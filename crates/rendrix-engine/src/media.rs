@@ -38,10 +38,19 @@ pub(crate) fn capture(command: &mut Command, limit: usize) -> Result<Vec<u8>> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .context("Could not start media tool; check FFmpeg/ffprobe installation")?;
     let stdout = child.stdout.take().context("Missing probe pipe")?;
+    let stderr = child
+        .stderr
+        .take()
+        .context("Missing media diagnostics pipe")?;
+    let errors = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stderr.take(64 * 1024).read_to_end(&mut bytes);
+        bytes
+    });
     let reader = std::thread::spawn(move || {
         let mut bytes = Vec::new();
         stdout
@@ -66,13 +75,15 @@ pub(crate) fn capture(command: &mut Command, limit: usize) -> Result<Vec<u8>> {
     let bytes = reader
         .join()
         .map_err(|_| anyhow::anyhow!("Probe reader panicked"))??;
+    let diagnostics = errors.join().unwrap_or_default();
     ensure!(
         bytes.len() <= limit,
         "Media response exceeds configured memory budget ({limit} bytes)"
     );
     ensure!(
         status.is_some_and(|status| status.success()),
-        "Media tool failed or exceeded 30-second deadline"
+        "Media tool failed or exceeded 30-second deadline: {}",
+        String::from_utf8_lossy(&diagnostics)
     );
     Ok(bytes)
 }

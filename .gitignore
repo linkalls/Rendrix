@@ -3,3 +3,4 @@ node_modules/
 /artifacts/
 *.mp4
 /.rendrix-benchmark.lock
+/examples/production-showcase/assets/
