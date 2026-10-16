@@ -74,7 +74,9 @@ integration("Unicode file URLs, relative assets and safe replacement of an exist
     try {
       const input = join(entryDir, "動画.tsx");
       await copyFile("examples/mark.png", join(entryDir, "画像.png"));
+      await copyFile("assets/Roboto.ttf", join(entryDir, "書体.ttf"));
       await Bun.write(input, `export const config={width:320,height:180,fps:30,durationInFrames:4};
+        export const fonts=["書体.ttf"];
         export default function Video(){return <div><img src="画像.png" width="48" height="48"/>Unicode path</div>}`);
       const out = join(dir, "動画 output.mp4");
       for (let i = 0; i < 2; i++) {
@@ -85,6 +87,10 @@ integration("Unicode file URLs, relative assets and safe replacement of an exist
       }
       const prior = await Bun.file(out).arrayBuffer();
       await expect(render({ input, out, renderer: "cpu", engine, encoder: "invalid" as never })).rejects.toThrow();
+      await expect(render({ input, out, renderer: "cpu", engine, fonts: [join(dir, "missing font.ttf")] })).rejects.toThrow();
+      const invalidFont = join(dir, "invalid.ttf");
+      await Bun.write(invalidFont, "not a font");
+      await expect(render({ input, out, renderer: "cpu", engine, fonts: [invalidFont] })).rejects.toThrow();
       expect(await Bun.file(out).arrayBuffer()).toEqual(prior);
       expect(await Array.fromAsync(new Bun.Glob("*.partial.mp4").scan(dir))).toEqual([]);
     } finally { await rm(entryDir, { recursive: true, force: true }); }

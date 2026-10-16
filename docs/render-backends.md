@@ -26,22 +26,23 @@ CPU, compute and hybrid use identical layout and command recording. Fonts are fi
 
 `hybrid` uses AnyRender's VelloHybridScenePainter, CPU sparse-strip path preparation, vello_gpu's GPU renderer, an offscreen color texture and depth texture. It also requires a hardware adapter. It is not the automatic fallback renderer.
 
-GPU-feature builds use wgpu 30 and shared readback utilities with row-padding removal. Textures and pipelines are retained per process. Hybrid image uploads are destroyed after the submitted frame, bounding atlas use. CPU image cache pruning is owned by AnyRender. The layout DOM is reconstructed per frame, so retaining/reusing image identities and DOM nodes is a future optimization.
+GPU-feature builds use wgpu 30 and a Rendrix-owned offscreen target plus one persistent readback buffer with row-padding removal. Rasterization and the following copy are submitted in queue order, then a single completion poll waits for the copy. Mapping and poll failures propagate, with a 30-second GPU completion timeout and one-second callback timeout. Device loss is recorded separately from initialization failure; later failures abort. Textures and pipelines are retained per process. Hybrid image uploads are destroyed after the submitted frame, bounding atlas use. CPU image cache pruning is owned by AnyRender. The layout DOM is reconstructed per frame, so retaining/reusing image identities and DOM nodes is a future optimization.
 
 ## Failure and test controls
 
 - `RENDRIX_TEST_GPU_FAILURE=adapter|device|renderer` injects an initialization failure at that stage. Only for testing; not a rendering mode.
 - `RENDRIX_ALLOW_SOFTWARE_GPU=1` explicitly permits a software adapter for shader QA on CPU CI. Logs and completion metadata append `-software-test`; no such run counts as hardware validation. Default behavior always rejects it.
+- `RENDRIX_TEST_GPU_FRAME_FAILURE=1` simulates a failure after initialization, including a successful smoke frame. This tests abort/cleanup rather than a real hardware device-loss event.
 - Missing driver, incompatible features, device request failure, renderer validation and initialization smoke-frame failure are errors in explicit GPU/hybrid, and reasons for CPU selection in auto.
 
 ## Visual and timing boundaries
 
 The comparison example records one scene once, replays it on all backends and writes PNGs plus numerical differences. RGB mean absolute error must be ≤2 on the 0–255 scale, with ≤2% of pixels having any RGB channel difference >16. Maximum error is reported. This fixture covers opaque page composition, transparency layers, gradients, glyphs, local PNGs, transforms and clipping. It does not establish equivalence for all CSS, HDR/color spaces, filters, wide gamut, custom resources or transparent video export.
 
-CPU raster time includes command replay and software rasterization. GPU raster time includes scene preparation and waits for GPU completion; transfer separately includes texture copy, map and row unpack. Layout time includes document creation, resource decoding, style/layout, shaping and AnyRender command recording. JS time includes React SSR, excluding module startup. End-to-end includes orchestration, initialization and ffprobe. Encoding pipe writes can overlap encoder work; use the separate raw-file encoding benchmark for isolated encoding wall time.
+CPU raster time includes command replay and software rasterization. GPU `raster_ms` now measures command preparation/submission; `transfer_ms` includes waiting for both the preceding raster work and copy, mapping and row unpack. These are CPU wall timings, not isolated GPU timestamps. Compare their **sum** against the old two-wait implementation; individual phase boundaries changed. Layout time includes document creation, resource decoding, style/layout, shaping and AnyRender command recording. JS time includes React SSR, excluding module startup. End-to-end includes orchestration, initialization and ffprobe. Encoding pipe writes can overlap encoder work; use the separate raw-file encoding benchmark for isolated encoding wall time. Bun exposes Rust-process CPU time and peak RSS where available; those exclude Bun and FFmpeg and are not whole-export utilization.
 
 ## Phase 2
 
-- Real GPU testing across Vulkan, Metal and DX12 hardware.
+- Additional GPU vendors/driver versions and Metal hardware (AMD Windows DX12/Vulkan validated).
 - Device-loss recovery: discard GPU resources, instantiate CPU, replay the failed deterministic frame, preserve previous frame order. Currently any such failure aborts.
 - Retained DOM/asset identity updates, broader CSS reference corpus, audio/video sources and configurable font collections.

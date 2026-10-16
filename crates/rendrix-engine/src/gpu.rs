@@ -6,14 +6,65 @@ use anyrender_vello_hybrid::{ImageManager, VelloHybridScenePainter};
 use rustc_hash::FxHashMap;
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    time::Instant,
+    sync::{Arc, Mutex, mpsc},
+    time::{Duration, Instant},
 };
-use wgpu_context::{BufferRenderer, BufferRendererConfig, DeviceHandle};
+use wgpu_context::DeviceHandle;
+
+/// Offscreen target owned by Rendrix, with one separately retained map buffer.
+struct Target {
+    device_handle: DeviceHandle,
+    view: wgpu::TextureView,
+}
+impl Target {
+    fn new(
+        width: u32,
+        height: u32,
+        usage: wgpu::TextureUsages,
+        device_handle: DeviceHandle,
+    ) -> Self {
+        let texture = device_handle
+            .device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("Rendrix offscreen RGBA"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: usage | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+        Self {
+            device_handle,
+            view: texture.create_view(&Default::default()),
+        }
+    }
+    fn device(&self) -> &wgpu::Device {
+        &self.device_handle.device
+    }
+    fn queue(&self) -> &wgpu::Queue {
+        &self.device_handle.queue
+    }
+    fn size(&self) -> wgpu::Extent3d {
+        self.view.texture().size()
+    }
+    fn target_texture_view(&self) -> wgpu::TextureView {
+        self.view.clone()
+    }
+}
 
 pub struct Gpu {
-    buffer: BufferRenderer,
+    buffer: Target,
     renderer: Raster,
     label: String,
+    readback: wgpu::Buffer,
+    device_lost: Arc<Mutex<Option<String>>>,
+    initialized: bool,
 }
 // Backend is already boxed; this enum is allocated once per process.
 #[allow(clippy::large_enum_variant)]
@@ -106,6 +157,11 @@ impl Gpu {
                     ..Default::default()
                 }))
                 .context("GPU device creation failed")?;
+            let device_lost = Arc::new(Mutex::new(None));
+            let lost = Arc::clone(&device_lost);
+            device.set_device_lost_callback(move |reason, message| {
+                *lost.lock().unwrap() = Some(format!("GPU device lost ({reason:?}): {message}"));
+            });
             let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
             inject("renderer")?;
             let handle = DeviceHandle {
@@ -119,15 +175,7 @@ impl Gpu {
             } else {
                 wgpu::TextureUsages::STORAGE_BINDING
             };
-            let buffer = BufferRenderer::new(
-                BufferRendererConfig {
-                    width,
-                    height,
-                    usage,
-                },
-                handle,
-                0,
-            );
+            let buffer = Target::new(width, height, usage, handle);
             let renderer = if hybrid {
                 let (renderer, resources) = vello_gpu::Renderer::new(
                     buffer.device(),
@@ -168,9 +216,18 @@ impl Gpu {
             if let Some(error) = pollster::block_on(scope.pop()) {
                 bail!("GPU renderer validation failed: {error}");
             }
+            let readback = buffer.device().create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Rendrix persistent readback"),
+                size: u64::from((width * 4).next_multiple_of(256)) * u64::from(height),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
             let mut this = Self {
                 buffer,
                 renderer,
+                readback,
+                device_lost,
+                initialized: false,
                 label: format!(
                     "{}{}",
                     if hybrid { "hybrid" } else { "gpu" },
@@ -180,11 +237,20 @@ impl Gpu {
             // Validate pipelines and readback before auto commits to this backend.
             this.render(Scene::new(), &mut Vec::new())
                 .context("GPU initialization smoke frame failed")?;
+            this.initialized = true;
             Ok(this)
         })
     }
     pub fn render(&mut self, commands: Scene, pixels: &mut Vec<u8>) -> Result<RenderTiming> {
         guarded(|| {
+            if self.initialized
+                && std::env::var("RENDRIX_TEST_GPU_FRAME_FAILURE").as_deref() == Ok("1")
+            {
+                bail!("Simulated GPU frame failure after initialization");
+            }
+            if let Some(reason) = self.device_lost.lock().unwrap().as_ref() {
+                bail!("{reason}");
+            }
             let start = Instant::now();
             let buffer = &self.buffer;
             let size = buffer.size();
@@ -259,14 +325,64 @@ impl Gpu {
                     buffer.queue().submit([cleanup.finish()]);
                 }
             }
-            buffer.device().poll(wgpu::PollType::wait_indefinitely())?;
-            if let Some(error) = pollster::block_on(scope.pop()) {
-                bail!("GPU frame validation failed: {error}");
-            }
+            // Preparation/submission only. Completion is waited once, with the
+            // subsequent copy submission, in transfer_ms. Queue order preserves frames.
             let raster_ms = start.elapsed().as_secs_f64() * 1000.0;
             let start = Instant::now();
             pixels.resize(size.width as usize * size.height as usize * 4, 0);
-            buffer.copy_texture_to_buffer(pixels);
+            let row_bytes = size.width as usize * 4;
+            let padded = row_bytes.next_multiple_of(256);
+            let mut copy =
+                buffer
+                    .device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("Rendrix ordered readback"),
+                    });
+            copy.copy_texture_to_buffer(
+                buffer.target_texture_view().texture().as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &self.readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded as u32),
+                        rows_per_image: None,
+                    },
+                },
+                size,
+            );
+            let submission = buffer.queue().submit([copy.finish()]);
+            let (sender, receiver) = mpsc::sync_channel(1);
+            self.readback
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |result| {
+                    let _ = sender.send(result);
+                });
+            buffer
+                .device()
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(submission),
+                    timeout: Some(Duration::from_secs(30)),
+                })
+                .context("GPU completion failed or exceeded 30 seconds")?;
+            if let Some(reason) = self.device_lost.lock().unwrap().as_ref() {
+                bail!("{reason}");
+            }
+            receiver
+                .recv_timeout(Duration::from_secs(1))
+                .context("GPU readback callback did not complete")?
+                .context("GPU readback mapping failed")?;
+            let mapped = self.readback.slice(..).get_mapped_range()?;
+            for (source, destination) in mapped
+                .chunks_exact(padded)
+                .zip(pixels.chunks_exact_mut(row_bytes))
+            {
+                destination.copy_from_slice(&source[..row_bytes]);
+            }
+            drop(mapped);
+            self.readback.unmap();
+            if let Some(error) = pollster::block_on(scope.pop()) {
+                bail!("GPU frame validation failed: {error}");
+            }
             Ok(RenderTiming {
                 raster_ms,
                 transfer_ms: start.elapsed().as_secs_f64() * 1000.0,

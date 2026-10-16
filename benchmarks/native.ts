@@ -21,19 +21,23 @@ const report = { date: new Date().toISOString(), bun: Bun.version, platform: pla
   engine: process.env.RENDRIX_ENGINE ?? "target/release/rendrix-engine",
   doctor, wgpu_backend: process.env.WGPU_BACKEND ?? "default (DX12 preferred on Windows)",
   encoder: "libx264", preset: "veryfast", crf: 18, warmups_per_case_backend: 1,
-  utilization: { cpu: "unmeasured", memory: "unmeasured", gpu: "unmeasured", gpu_memory: "unmeasured" }, results };
+  utilization: { cpu: "Rust process CPU time only; excludes Bun and FFmpeg", memory: "Rust process peak RSS only",
+    gpu: "unmeasured", gpu_memory: "unmeasured" }, results };
 for (const [width, height, fps] of cases) {
   const frames = fps * 5;
   const entry = resolve("artifacts", `native-${width}-${height}-${fps}.tsx`);
   await Bun.write(entry, `import Intro from "../examples/intro";
     export const config={width:${width},height:${height},fps:${fps},durationInFrames:${frames}};
-    export default function Video(){return <div style={{transform:"scale(${width / 1280})",transformOrigin:"top left",width:1280,height:720}}><Intro/></div>}`);
+    export default function Video(){return <div style={{transform:"scale(${width / 1280})",transformOrigin:"top left",width:1280,height:720}}><Intro markSrc="../examples/mark.png"/></div>}`);
   for (const renderer of ["cpu", "gpu", "hybrid", "auto"] as const) {
     for (let run = -1; run < runs; run++) {
       const out = resolve(root, `${width}-${height}-${fps}-${renderer}-${run < 0 ? "warmup" : run}.mp4`);
       const metrics = await render({ input: entry, out, renderer, encoder: "libx264" });
       results.push({ width, height, fps, frames, renderer, run, warmup: run < 0,
-        output_fps: frames / (metrics.end_to_end_ms / 1000), metrics });
+        output_fps: frames / (metrics.end_to_end_ms / 1000),
+        engine_cpu_percent_one_core: metrics.engine_resources
+          ? metrics.engine_resources.cpu_total_us / (metrics.end_to_end_ms * 10) : null,
+        metrics });
       await Bun.write(resolve(root, "results.json"), JSON.stringify(report, null, 2));
       console.error(`${width}x${height}@${fps} ${renderer} ${run < 0 ? "warmup" : run}: ${metrics.end_to_end_ms.toFixed(1)} ms`);
     }

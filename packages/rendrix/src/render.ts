@@ -4,7 +4,7 @@ import type { ComponentType } from "react";
 import { frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; stills?: string; frames?: number; rawFrames?: string };
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE ?? "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -28,6 +28,10 @@ export async function render(options: RenderOptions) {
     throw new Error("--frames must be between 1 and the composition durationInFrames");
   }
   const renderer = options.renderer ?? "auto";
+  const authoredFonts: unknown = module.fonts ?? [];
+  if (!Array.isArray(authoredFonts) || authoredFonts.some(font => typeof font !== "string")) throw new Error("Input fonts export must be an array of local paths");
+  const fonts = [...new Set([...authoredFonts.map(font => font.startsWith("file:") ? fileURLToPath(font) : resolve(dirname(input), font)),
+    ...(options.fonts ?? []).map(font => font.startsWith("file:") ? fileURLToPath(font) : resolve(font))])];
   if (!["auto", "cpu", "gpu", "hybrid"].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
   const engine = await resolveEngine(options.engine);
   // Snapshot current values explicitly: Bun on Windows can otherwise inherit the
@@ -55,7 +59,7 @@ export async function render(options: RenderOptions) {
   async function send(value: unknown) { child.stdin.write(JSON.stringify(value) + "\n"); await child.stdin.flush(); }
   try {
     await send({ width: config.width, height: config.height, fps: config.fps, frames,
-      renderer, encoder: options.encoder ?? "libx264", out: resolve(options.out), base_url: pathToFileURL(dirname(input) + sep).href,
+      renderer, encoder: options.encoder ?? "libx264", ...(fonts.length ? { fonts } : {}), out: resolve(options.out), base_url: pathToFileURL(dirname(input) + sep).href,
       raw_frames: options.rawFrames ? resolve(options.rawFrames) : null,
       stills: options.stills ? resolve(options.stills) : null });
     const ready = await next();
@@ -71,7 +75,12 @@ export async function render(options: RenderOptions) {
     await child.stdin.end();
     const result = await next();
     if (!result.complete || await child.exited !== 0) throw new Error("Render did not complete successfully");
-    return { ...result, js_ms, end_to_end_ms: performance.now() - started, out: resolve(options.out) };
+    const usage = child.resourceUsage();
+    // Bun's Windows implementation returns bigint CPU times despite its typings.
+    const engine_resources = usage ? { cpu_user_us: Number(usage.cpuTime.user),
+      cpu_system_us: Number(usage.cpuTime.system), cpu_total_us: Number(usage.cpuTime.total),
+      peak_rss_bytes: Number(usage.maxRSS) } : null;
+    return { ...result, js_ms, engine_resources, end_to_end_ms: performance.now() - started, out: resolve(options.out) };
   } finally {
     // EOF lets Rust stop/reap FFmpeg and remove its pending output after JS errors.
     try { await child.stdin.end(); } catch { /* Pipe may already be closed. */ }

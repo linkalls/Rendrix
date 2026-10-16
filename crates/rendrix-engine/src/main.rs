@@ -26,6 +26,8 @@ struct Config {
     raw_frames: Option<PathBuf>,
     #[serde(default = "default_encoder")]
     encoder: String,
+    #[serde(default)]
+    fonts: Vec<PathBuf>,
 }
 fn default_encoder() -> String {
     "libx264".into()
@@ -39,6 +41,7 @@ fn check_tool(name: &str) -> Result<()> {
     ensure!(
         Command::new(executable(name))
             .arg("-version")
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
@@ -73,6 +76,7 @@ fn encoder_works(name: &str) -> Result<bool> {
             "null",
             "-",
         ])
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()?
@@ -179,7 +183,10 @@ fn run() -> Result<()> {
         config.width.is_multiple_of(2) && config.height.is_multiple_of(2),
         "H.264 yuv420p requires even dimensions"
     );
-    let layout = Layout::new(config.width, config.height, config.base_url)?;
+    let mut layout = Layout::new(config.width, config.height, config.base_url)?;
+    for font in &config.fonts {
+        layout.add_font(font)?;
+    }
     let start = Instant::now();
     let mut backend = Backend::new(config.renderer, config.width, config.height)?;
     eprintln!("Selected renderer: {}", backend.name());

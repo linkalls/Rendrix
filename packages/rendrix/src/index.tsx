@@ -1,4 +1,4 @@
-import { createContext, useContext, type ComponentType, type ReactNode } from "react";
+import { createContext, useContext, type ComponentType, type ReactNode, type CSSProperties, type HTMLAttributes } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 export type VideoConfig = { width: number; height: number; fps: number; durationInFrames: number };
@@ -17,10 +17,71 @@ export function useVideoConfig(): VideoConfig {
   const { width, height, fps, durationInFrames } = useFrameContext();
   return { width, height, fps, durationInFrames };
 }
-export function interpolate(frame: number, input: readonly [number, number], output: readonly [number, number]) {
-  if (input[1] <= input[0]) throw new Error("Interpolation input must increase");
-  const t = Math.max(0, Math.min(1, (frame - input[0]) / (input[1] - input[0])));
-  return output[0] + (output[1] - output[0]) * t;
+export function interpolate(frame: number, input: readonly number[], output: readonly number[], options?: { easing?: (t: number) => number }) {
+  if (!Number.isFinite(frame) || input.length < 2 || input.length !== output.length ||
+    input.some((x, i) => !Number.isFinite(x) || (i > 0 && x <= input[i - 1])) ||
+    output.some(x => !Number.isFinite(x))) throw new Error("Interpolation requires finite, matching ranges and increasing input");
+  if (frame <= input[0]) return output[0];
+  if (frame >= input.at(-1)!) return output.at(-1)!;
+  let index = 0;
+  while (frame > input[index + 1]) index++;
+  const t = (frame - input[index]) / (input[index + 1] - input[index]);
+  return output[index] + (output[index + 1] - output[index]) * (options?.easing?.(t) ?? t);
+}
+
+const fillStyle: CSSProperties = { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", display: "flex", flexDirection: "column" };
+export function AbsoluteFill({ style, ...props }: HTMLAttributes<HTMLDivElement>) {
+  return <div {...props} style={style ? { ...fillStyle, ...style } : fillStyle} />;
+}
+export function Sequence({ from = 0, durationInFrames, layout = "absolute-fill", children }: {
+  from?: number; durationInFrames?: number; layout?: "absolute-fill" | "none"; children?: ReactNode;
+}) {
+  const context = useFrameContext();
+  const duration = durationInFrames ?? Infinity;
+  if (!Number.isSafeInteger(from) || (durationInFrames !== undefined && (!Number.isSafeInteger(duration) || duration <= 0))) throw new Error("Sequence requires integer from and positive integer duration");
+  const frame = context.frame - from;
+  if (frame < 0 || frame >= duration) return null;
+  const content = <Context.Provider value={{ ...context, frame }}>{children}</Context.Provider>;
+  return layout === "none" ? content : <AbsoluteFill>{content}</AbsoluteFill>;
+}
+
+type Ease = (t: number) => number;
+export const Easing = {
+  linear: (t: number) => t,
+  quad: (t: number) => t * t,
+  cubic: (t: number) => t * t * t,
+  in: (ease: Ease): Ease => ease,
+  out: (ease: Ease): Ease => t => 1 - ease(1 - t),
+  inOut: (ease: Ease): Ease => t => t < 0.5 ? ease(t * 2) / 2 : 1 - ease((1 - t) * 2) / 2,
+};
+
+/** Analytic unit step response of a damped oscillator; deterministic at frame/fps. */
+export function spring({ frame, fps, config = {} }: {
+  frame: number; fps: number; config?: { damping?: number; stiffness?: number; mass?: number; overshootClamping?: boolean };
+}) {
+  const { damping = 10, stiffness = 100, mass = 1, overshootClamping = false } = config;
+  if (![frame, fps, damping, stiffness, mass].every(Number.isFinite) || fps <= 0 || damping < 0 || stiffness <= 0 || mass <= 0) throw new Error("Invalid spring parameters");
+  if (frame <= 0) return 0;
+  const time = frame / fps;
+  const omega = Math.sqrt(stiffness / mass);
+  const alpha = damping / (2 * mass);
+  const discriminant = omega * omega - alpha * alpha;
+  if (!Number.isFinite(discriminant) || omega === 0) throw new Error("Spring parameters exceed numerical limits");
+  let displacement: number;
+  if (Math.abs(discriminant) <= 1e-10 * omega * omega) {
+    displacement = Math.exp(-alpha * time) * (1 + alpha * time);
+  } else if (discriminant > 0) {
+    const frequency = Math.sqrt(discriminant);
+    displacement = Math.exp(-alpha * time) * (Math.cos(frequency * time) + alpha / frequency * Math.sin(frequency * time));
+  } else {
+    const frequency = Math.sqrt(-discriminant);
+    // Stable roots avoid cosh overflow in strongly overdamped systems.
+    const slow = -omega * omega / (alpha + frequency);
+    const fast = -alpha - frequency;
+    displacement = (-fast * Math.exp(slow * time) + slow * Math.exp(fast * time)) / (slow - fast);
+  }
+  const value = 1 - displacement;
+  return overshootClamping ? Math.max(0, Math.min(1, value)) : value;
 }
 export function validateConfig(config: VideoConfig) {
   for (const [key, value] of Object.entries(config)) {

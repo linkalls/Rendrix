@@ -20,6 +20,15 @@ const composition = await selectComposition({serveUrl,id:"Intro",browserExecutab
 await renderStill({serveUrl,composition,output: `${output}/remotion-first.png`,frame:0,
   browserExecutable:browser.path,chromiumOptions});
 const results: Record<string, unknown>[] = [];
+const warmupChild = Bun.spawn([process.execPath,"packages/rendrix/src/cli.ts","render","examples/intro.tsx",
+  "--out",`${output}/rendrix-warmup.mp4`,"--renderer","cpu"], { env:{...process.env}, stdout:"pipe",stderr:"inherit" });
+const warmupMetrics = JSON.parse(await new Response(warmupChild.stdout).text());
+if (await warmupChild.exited !== 0) throw new Error("Rendrix warmup failed");
+const warmupErrors: string[] = [];
+await renderMedia({serveUrl,composition,codec:"h264",outputLocation:`${output}/remotion-warmup.mp4`,
+  browserExecutable:browser.path,chromiumOptions,concurrency,imageFormat:"png",crf:18,x264Preset:"veryfast",pixelFormat:"yuv420p",
+  onBrowserLog:log => { if(log.type === "error") warmupErrors.push(log.text); }});
+if(warmupErrors.length) throw new Error(`Remotion warmup errors: ${warmupErrors.join("; ")}`);
 const order = Array.from({length:runs}, (_,i) => i % 2 ? ["remotion","rendrix"] : ["rendrix","remotion"]).flat();
 for (const [index, name] of order.entries()) {
   const out = `${output}/${name}-${index}.mp4`;
@@ -49,6 +58,6 @@ for (const [index, name] of order.entries()) {
 const report = {date:new Date().toISOString(),bun:Bun.version,remotion:"4.0.536",browser:browser.path,
   hardware:{cpu:cpus()[0]?.model,logical_cpus:cpus().length,available_parallelism:availableParallelism(),mem_bytes:totalmem(),cpu_quota:await Bun.file("/sys/fs/cgroup/cpu.max").text().catch(()=>"unknown"),platform:platform(),arch:arch()},
   config:{width:1280,height:720,fps:30,frames:150,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency},
-  bundle_ms:bundleMs,results};
+  bundle_ms:bundleMs,warmups:{rendrix: warmupMetrics, remotion:"one full export excluded"},results};
 await Bun.write(`${output}/results.json`,JSON.stringify(report,null,2));
 console.log(JSON.stringify(report,null,2));

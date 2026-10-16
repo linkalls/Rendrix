@@ -5,5 +5,5 @@
     "allowImportingTsExtensions": true, "esModuleInterop": true,
     "skipLibCheck": true, "types": ["bun"]
   },
-  "include": ["packages/**/*.ts", "packages/**/*.tsx", "examples/**/*.tsx", "tests/**/*.ts", "benchmarks/**/*.ts", "benchmarks/**/*.tsx"]
+  "include": ["packages/**/*.ts", "packages/**/*.tsx", "examples/**/*.tsx", "tests/**/*.ts", "tests/**/*.tsx", "benchmarks/**/*.ts", "benchmarks/**/*.tsx"]
 }

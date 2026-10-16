@@ -1,4 +1,4 @@
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use anyrender::{ImageRenderer, PaintScene, recording::Scene};
 use anyrender_vello_cpu::VelloCpuImageRenderer;
 use blitz_dom::DocumentConfig;
@@ -150,6 +150,18 @@ pub struct Layout {
     fonts: parley::FontContext,
 }
 impl Layout {
+    /// Register file bytes once per export; every frame clones this collection.
+    pub fn add_font(&mut self, path: &std::path::Path) -> Result<()> {
+        let bytes = std::fs::read(path)
+            .with_context(|| format!("Could not read font {}", path.display()))?;
+        let registered = self.fonts.collection.register_fonts(bytes.into(), None);
+        ensure!(
+            !registered.is_empty(),
+            "No usable fonts in {}",
+            path.display()
+        );
+        Ok(())
+    }
     pub fn new(width: u32, height: u32, base_url: String) -> Result<Self> {
         if width == 0 || height == 0 || width > 8192 || height > 8192 {
             bail!("Dimensions must be between 1 and 8192");
@@ -208,11 +220,86 @@ impl Layout {
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "requires RENDRIX_TEST_JAPANESE_FONT pointing at Yu Gothic collection"]
+    fn japanese_local_font_and_explicit_fallback_have_no_missing_glyphs() -> Result<()> {
+        let path = std::env::var("RENDRIX_TEST_JAPANESE_FONT")?;
+        let mut layout = Layout::new(1280, 200, "file:///".into())?;
+        layout.add_font(std::path::Path::new(&path))?;
+        for families in ["'Yu Gothic',Roboto", "Roboto,'Yu Gothic'"] {
+            let html = format!(
+                "<p style=\"font-family:{families};font-size:40px\">日本語の動画レンダリング Rendrix</p>"
+            );
+            let scene = layout.scene(&html, 0.0)?;
+            let glyphs: Vec<_> = scene
+                .commands
+                .iter()
+                .filter_map(|command| {
+                    if let anyrender::recording::RenderCommand::GlyphRun(run) = command {
+                        Some(&run.glyphs)
+                    } else {
+                        None
+                    }
+                })
+                .flatten()
+                .collect();
+            assert!(glyphs.len() >= 19);
+            assert!(
+                glyphs.iter().all(|glyph| glyph.id != 0),
+                "missing glyphs for {families}"
+            );
+        }
+        Ok(())
+    }
+    #[cfg(feature = "gpu")]
+    #[test]
+    #[ignore = "requires physical GPU; run explicitly on a hardware host"]
+    fn gpu_padded_readback_preserves_rows_and_frame_order() -> Result<()> {
+        let layout = Layout::new(322, 182, "file:///".into())?;
+        for mode in [Mode::Gpu, Mode::Hybrid] {
+            let mut backend = Backend::new(mode, 322, 182)?;
+            assert!(!backend.name().contains("software"));
+            for color in ["#123456", "#abcdef", "#123456"] {
+                let scene = layout.scene(
+                    &format!("<style>body{{margin:0;background:{color}}}</style>"),
+                    0.0,
+                )?;
+                let mut pixels = Vec::new();
+                backend.render(scene, &mut pixels)?;
+                let expected = if color == "#abcdef" {
+                    [171, 205, 239, 255]
+                } else {
+                    [18, 52, 86, 255]
+                };
+                assert_eq!(pixels.len(), 322 * 182 * 4);
+                assert!(pixels.chunks_exact(4).all(|pixel| pixel == expected));
+            }
+        }
+        Ok(())
+    }
+    #[test]
     fn cpu_never_calls_gpu() {
         assert_eq!(
             select(Mode::Cpu, || 7, |_| panic!("GPU touched")).unwrap(),
             7
         );
+    }
+    #[test]
+    fn cpu_grid_and_flex_place_colored_cells() -> Result<()> {
+        let layout = Layout::new(200, 100, "file:///".into())?;
+        let mut backend = Backend::new(Mode::Cpu, 200, 100)?;
+        for container in [
+            "display:grid;grid-template-columns:100px 100px",
+            "display:flex",
+        ] {
+            let html = format!(
+                "<style>body{{margin:0;{container}}}div{{width:100px;height:100px}}</style><div style='background:red'></div><div style='background:blue'></div>"
+            );
+            let mut pixels = Vec::new();
+            backend.render(layout.scene(&html, 0.0)?, &mut pixels)?;
+            assert_eq!(&pixels[(50 * 200 + 50) * 4..][..4], &[255, 0, 0, 255]);
+            assert_eq!(&pixels[(50 * 200 + 150) * 4..][..4], &[0, 0, 255, 255]);
+        }
+        Ok(())
     }
     #[test]
     fn auto_falls_back_for_adapter_device_and_renderer_errors() {

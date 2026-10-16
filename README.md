@@ -6,7 +6,7 @@ A browserless React/TSX → Bun → Rust → MP4 renderer. The initial MVP rende
 
 ## Run
 
-Requires Rust 1.91+ (1.99.1 tested), Bun 1.4.3, FFmpeg and ffprobe with libx264. No Node.js runtime is required. Run from the repository root:
+Requires Rust 1.91+, Bun, FFmpeg and ffprobe with libx264. Windows is verified with Rust 1.92.0 MSVC/Bun 1.4.2; earlier Linux validation used Rust 1.99.1/Bun 1.4.3. No Node.js runtime is required. Run from the repository root:
 
 ```bash
 bun install --frozen-lockfile
@@ -64,13 +64,19 @@ export default function Video() {
 }
 ```
 
-`useVideoConfig()` exposes the configuration. React function components, synchronous hooks, static markup and inline CSS work through React server rendering. Every frame is evaluated independently; animate from the frame index, not effects or wall-clock time. `interpolate` clamps a two-point linear range.
+`useVideoConfig()` exposes the configuration. React function components, synchronous hooks, static markup and inline CSS work through React server rendering. Every frame is evaluated independently; animate from the frame index, not effects or wall-clock time. `interpolate` accepts matching arrays of two or more keyframes, clamps endpoints, and supports an optional `easing` function.
 
-Images and CSS font sources can use local relative files, file URLs and data URLs. Relative assets resolve beside the TSX entry point. HTTP assets fail with an explicit error; download them beforehand. A fixed Roboto font is included with its license; use `fontFamily: "Roboto"` or supply a local `@font-face` for additional glyph coverage.
+`AbsoluteFill`, nested `Sequence` (local frame offsets, duration clipping, optional `layout="none"`), `Easing.linear/quad/cubic/in/out/inOut` and a deterministic analytic `spring({frame,fps,config})` are available. Spring supports mass, stiffness, damping and overshoot clamping; duration fitting, looping and the broader Remotion animation API are planned. These are independent implementations, not full Remotion compatibility. `tests/motion.test.tsx` documents the verified boundaries.
+
+Images use local relative files, file URLs and data URLs. Relative assets resolve beside the TSX entry point. HTTP assets fail with an explicit error; download them beforehand. Roboto is included with its license but has no glyphs for the tested Japanese phrase. Register additional local TTF/TTC fonts **once per export** with a top-level `export const fonts = ["./font.ttf"]` or repeatable `--font PATH`. Exported paths resolve beside the TSX file; CLI font paths resolve from the working directory. Use the font's actual family name in CSS and list fallback families explicitly.
+
+`examples/japanese.tsx` uses the host's Yu Gothic collection on Windows, with verified glyph coverage, explicit Roboto/Yu Gothic fallback, CPU/compute/hybrid MP4s and image comparison. On other hosts set `RENDRIX_JAPANESE_FONT` and adapt the CSS family to the selected font. The OS font is not copied into the repository. CSS `@font-face` failed to load the tested TTC through this pinned Blitz path; use native registration for the verified behavior.
+
+![Japanese rendered with native local font registration](docs/japanese-preview.png)
 
 This is a Blitz-supported HTML/CSS subset, not browser or Remotion API compatibility. Browser APIs, canvas, audio, embedded video, client effects, asynchronous/Suspense content and general React application interactivity are outside this MVP. CSS filters and advanced blend/color behavior have not been validated across backends. Layout is rebuilt for each frame; retained DOM updates are planned.
 
-CLI options: `--renderer`, `--engine PATH`, `--frames N`, `--stills DIR` (PNG for each frame), `--raw-frames FILE` (raw RGBA diagnostic stream). `RENDRIX_ENGINE` selects the Rust executable. `bunx rendrix` is not a published package command; use the local commands above.
+CLI options: `--renderer`, `--encoder`, repeatable `--font PATH`, `--engine PATH`, `--frames N`, `--stills DIR` (PNG for each frame), `--raw-frames FILE` (raw RGBA diagnostic stream). `RENDRIX_ENGINE` selects the Rust executable. `bunx rendrix` is not a published package command; use the local commands above.
 
 ## Verify
 
@@ -98,6 +104,10 @@ The backend policy process test and optional software adapter setup are document
 ```bash
 bun run benchmark
 bun benchmarks/encode.ts
+# Native CPU/compute/hybrid/auto, four sizes/rates, warmup + three exports each:
+bun benchmarks/native.ts
+# Matching browser benchmark matrix; set REMOTION_BROWSER to installed Chrome:
+bun benchmarks/remotion-matrix.ts
 ```
 
 The first command runs the same Intro component in Rendrix and Remotion 4.0.536, alternating three exports each. It downloads a browser for **Remotion only**. `REMOTION_BROWSER=/path/to/chrome-headless-shell` can use an existing executable. In proxy environments where the Remotion downloader cannot connect, obtain the officially specified browser archive through the configured proxy and use this option. The second command isolates FFmpeg encoding from rendering using the exact generated RGBA frames.

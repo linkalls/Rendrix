@@ -43,7 +43,9 @@ Keep `std::fs::rename` after closing FFmpeg and verifying its temporary output. 
 
 Probe hardware encoders independently of renderer selection. A compiled FFmpeg encoder name is insufficient, so use an actual 128×128 encode probe. Retain libx264 as the default and apply CRF/preset only to x264. There is no GPU texture sharing with FFmpeg. Bun explicitly snapshots `process.env` for the Rust subprocess: on this Bun 1.4.2 Windows host, implicit environment inheritance missed a changed failure-injection variable, reproduced by the integration test.
 
-All checks run locally. Existing GitHub Actions definitions are untouched and no workflow is dispatched. No dependencies, remote visibility, remotes, or publishing settings are changed.
+Native font registration is retained in the per-export Parley collection and cloned into each frame document. This fixes the tested Japanese TTC use case without replacing Blitz or copying OS fonts into the repository. The CSS `@font-face` TTC route still produced missing glyphs, even with an explicit format hint, and is documented as a limitation. `skrifa =0.44.0` is now a direct **dev-only** dependency for the font coverage diagnostic, with default features disabled; it reuses the already locked transitive release and introduces no new resolved crate.
+
+All checks run locally. Existing GitHub Actions definitions are untouched and no workflow is dispatched. No dependency release lines, remote visibility, remotes, or publishing settings are changed.
 
 ## Licensing boundaries
 
