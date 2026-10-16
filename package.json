@@ -1,0 +1,28 @@
+{
+  "name": "rendrix-workspace",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "render": "bun packages/rendrix/src/cli.ts render",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test tests",
+    "benchmark": "bun benchmarks/run.ts",
+    "rendrix": "bun packages/rendrix/src/cli.ts"
+  },
+  "devDependencies": {
+    "@remotion/bundler": "4.0.536",
+    "@remotion/renderer": "4.0.536",
+    "@types/bun": "latest",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "remotion": "4.0.536",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "rendrix": "workspace:*",
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  }
+}

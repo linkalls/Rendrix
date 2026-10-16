@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "target": "ESNext", "module": "Preserve", "moduleResolution": "bundler",
+    "jsx": "react-jsx", "strict": true, "noEmit": true,
+    "allowImportingTsExtensions": true, "esModuleInterop": true,
+    "skipLibCheck": true, "types": ["bun"]
+  },
+  "include": ["packages/**/*.ts", "packages/**/*.tsx", "examples/**/*.tsx", "tests/**/*.ts", "benchmarks/**/*.ts", "benchmarks/**/*.tsx"]
+}
