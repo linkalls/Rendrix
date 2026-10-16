@@ -1,0 +1,23 @@
+# Compatibility matrix (current checkpoint)
+
+These are Rendrix's independent APIs, not Remotion source/API compatibility.
+
+| Capability | Status | Evidence / boundary |
+|---|---|---|
+| Bun React SSR, frame hooks, Sequence, spring/interpolate | Supported/tested | Existing API/motion suites; independent frames, no effects |
+| CPU rendering without GPU | Supported/tested | Default dependency graph and selection tests |
+| Local PNG/JPEG and local TTF/TTC | Supported/tested subset | Existing cache/Unicode/font fixtures; supply licensed CJK font |
+| Local VideoClip | Partial | Generated RGB H264 VFR fixture, exact trim/speed mapping, overlap/reverse seek |
+| General FFmpeg formats/codecs | Partial | Depends on installed FFmpeg and valid monotonic PTS/endpoint; not all codecs validated |
+| Source rotation, HDR/wide gamut | Unsupported | Rotation rejected; SDR production subset only |
+| Video positioning/opacity/transform | Partial | Shared img/CSS path; all CSS effects not verified |
+| Video source sound / AudioClip | Planned | VideoClip is explicitly silent at checkpoint A |
+| Japanese fallback | Partial | Registered local Yu Gothic + Roboto tested previously; no bundled OS fonts |
+| SRT, captions, transitions, Series | Planned | Existing Sequence/animation functions remain available |
+| Compute/Auto GPU | Experimental | Existing repeated-output mismatch unresolved |
+| Hybrid GPU | Experimental | Existing fixtures pass; broad production media tests pending |
+| Browser APIs, HTML5 media playback, canvas/WebGL | Unsupported | No Chromium in production |
+| Async components, effects, persistent React state | Unsupported | Ordinary per-frame synchronous SSR |
+| Single PNG, frame ranges, inspect/progress/cancel CLI | Planned | Existing first-N/stills/raw diagnostic flags preserved |
+| Multi-export daemon, retained DOM, zero-copy encoding | Planned | Not implemented |
+| 30-second vertical production showcase | Planned | Acceptance not yet passed |

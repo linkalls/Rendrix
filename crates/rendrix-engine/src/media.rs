@@ -1,0 +1,505 @@
+//! Export-owned local video decoding. Independent of the layout/raster backend.
+use anyhow::{Context, Result, ensure};
+use image::ImageEncoder;
+use serde::Deserialize;
+use std::{
+    collections::VecDeque,
+    io::Read,
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::mpsc::{self, Receiver},
+    thread::JoinHandle,
+    time::{Duration, Instant, SystemTime},
+};
+
+const CACHE_LIMIT: usize = 64 * 1024 * 1024;
+const FRAME_LIMIT: usize = 64 * 1024 * 1024;
+const INDEX_LIMIT: usize = 1_000_000;
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+fn executable(name: &str) -> std::ffi::OsString {
+    std::env::var_os(format!("RENDRIX_{}", name.to_uppercase())).unwrap_or_else(|| name.into())
+}
+
+/// Metadata commands cannot fill arbitrary memory or wait indefinitely.
+fn probe(path: &std::path::Path) -> Result<serde_json::Value> {
+    let mut child = Command::new(executable("ffprobe"))
+        .args(["-v", "error", "-select_streams", "v:0", "-show_frames", "-show_streams", "-show_entries",
+            "stream=width,height,time_base,duration_ts:stream_tags=rotate:stream_side_data=rotation:frame=best_effort_timestamp,duration,pkt_duration", "-of", "json"])
+        .arg(path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+        .context("Could not start ffprobe for video input")?;
+    let stdout = child.stdout.take().context("Missing probe pipe")?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout
+            .take((CACHE_LIMIT + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map(|_| bytes)
+    });
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status);
+        }
+        if start.elapsed() > TIMEOUT {
+            // A finished bounded reader with a live producer may indicate an
+            // oversized metadata response. Kill before waiting/joining.
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let bytes = reader
+        .join()
+        .map_err(|_| anyhow::anyhow!("Probe reader panicked"))??;
+    ensure!(
+        bytes.len() <= CACHE_LIMIT,
+        "Video metadata exceeds 64MiB budget"
+    );
+    ensure!(
+        status.is_some_and(|status| status.success()),
+        "Video probe failed or exceeded deadline: {}",
+        path.display()
+    );
+    serde_json::from_slice(&bytes).context("Invalid video metadata")
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rational {
+    pub numerator: u32,
+    pub denominator: u32,
+}
+impl Rational {
+    pub fn validate(self, allow_zero: bool) -> Result<()> {
+        ensure!(
+            self.denominator > 0
+                && self.denominator <= 1_000_000
+                && self.numerator <= 1_000_000
+                && (allow_zero || self.numerator > 0),
+            "Media rational must use integers 0..1000000 and a positive denominator"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VideoRequest {
+    pub src: String,
+    pub frame: u32,
+    pub fps: u32,
+    pub speed: Rational,
+    pub trim: Rational,
+    pub end: Option<Rational>,
+}
+
+/// Compare exact normalized PTS ticks to a requested rational time in seconds.
+pub fn frame_index(
+    pts: &[i64],
+    time_base: (i64, i64),
+    request: &VideoRequest,
+    end: i64,
+) -> Result<usize> {
+    request.speed.validate(false)?;
+    request.trim.validate(true)?;
+    ensure!(
+        end > 0
+            && end <= 1_000_000_000_000
+            && time_base.0 > 0
+            && time_base.0 <= 1_000_000
+            && time_base.1 > 0
+            && time_base.1 <= 1_000_000_000,
+        "Video timestamp range exceeds exact arithmetic budget"
+    );
+    ensure!(
+        request.fps > 0 && request.fps <= 240,
+        "Invalid media output FPS"
+    );
+    let denominator = i128::from(request.trim.denominator)
+        * i128::from(request.fps)
+        * i128::from(request.speed.denominator);
+    let numerator = i128::from(request.trim.numerator)
+        * i128::from(request.fps)
+        * i128::from(request.speed.denominator)
+        + i128::from(request.frame)
+            * i128::from(request.speed.numerator)
+            * i128::from(request.trim.denominator);
+    if let Some(trim_end) = request.end {
+        trim_end.validate(false)?;
+        ensure!(
+            numerator * i128::from(trim_end.denominator)
+                < i128::from(trim_end.numerator) * denominator,
+            "Video request exceeds trim end"
+        );
+    }
+    let tick = |pts: i64| i128::from(pts) * i128::from(time_base.0) * denominator;
+    let target = numerator * i128::from(time_base.1);
+    ensure!(
+        !pts.is_empty() && target >= tick(0) && target < tick(end),
+        "Video timestamp outside source duration"
+    );
+    Ok(pts
+        .partition_point(|&pts| tick(pts) <= target)
+        .saturating_sub(1))
+}
+
+struct Decoder {
+    child: Child,
+    receiver: Option<Receiver<Result<Vec<u8>, String>>>,
+    reader: Option<JoinHandle<()>>,
+    next: usize,
+}
+impl Decoder {
+    fn new(path: &std::path::Path, frame_bytes: usize) -> Result<Self> {
+        let mut child = Command::new(executable("ffmpeg"))
+            .args([
+                "-v",
+                "error",
+                "-xerror",
+                "-nostdin",
+                "-noautorotate",
+                "-threads",
+                "1",
+                "-i",
+            ])
+            .arg(path)
+            .args([
+                "-map",
+                "0:v:0",
+                "-an",
+                "-sn",
+                "-dn",
+                "-fps_mode",
+                "passthrough",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "-threads",
+                "1",
+                "pipe:1",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .context("Could not start video decoder")?;
+        let mut stdout = child.stdout.take().context("Missing decoder pipe")?;
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let reader = std::thread::spawn(move || {
+            loop {
+                let mut pixels = vec![0; frame_bytes];
+                let result = stdout
+                    .read_exact(&mut pixels)
+                    .map(|_| pixels)
+                    .map_err(|err| format!("Video decoder ended early or failed: {err}"));
+                let failed = result.is_err();
+                if sender.send(result).is_err() || failed {
+                    break;
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            receiver: Some(receiver),
+            reader: Some(reader),
+            next: 0,
+        })
+    }
+    fn read(&mut self, index: usize) -> Result<Vec<u8>> {
+        loop {
+            let pixels = self
+                .receiver
+                .as_ref()
+                .context("Decoder closed")?
+                .recv_timeout(TIMEOUT)
+                .context("Video decode deadline exceeded or reader disconnected")?
+                .map_err(anyhow::Error::msg)?;
+            let current = self.next;
+            self.next += 1;
+            if current == index {
+                return Ok(pixels);
+            }
+        }
+    }
+}
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        // Unblock a reader waiting on its bounded channel before joining it.
+        self.receiver.take();
+        let _ = self.child.wait();
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+    }
+}
+
+struct Source {
+    path: PathBuf,
+    identity: (u64, Option<SystemTime>),
+    width: u32,
+    height: u32,
+    pts: Vec<i64>,
+    time_base: (i64, i64),
+    end: i64,
+    decoder: Option<Decoder>,
+}
+fn integer(value: &serde_json::Value) -> Result<i64> {
+    value
+        .as_i64()
+        .or_else(|| value.as_str()?.parse().ok())
+        .context("Video is missing integer timestamp metadata")
+}
+fn identity(path: &std::path::Path) -> Result<(u64, Option<SystemTime>)> {
+    let meta = path
+        .metadata()
+        .with_context(|| format!("Cannot read video {}", path.display()))?;
+    ensure!(meta.is_file(), "Video source must be a regular file");
+    Ok((meta.len(), meta.modified().ok()))
+}
+impl Source {
+    fn new(path: PathBuf) -> Result<Self> {
+        let identity = identity(&path)?;
+        let meta = probe(&path)?;
+        let stream = &meta["streams"][0];
+        let width = stream["width"].as_u64().context("Video width missing")? as u32;
+        let height = stream["height"].as_u64().context("Video height missing")? as u32;
+        ensure!(
+            width > 0
+                && height > 0
+                && width <= 8192
+                && height <= 8192
+                && width as usize * height as usize * 4 <= FRAME_LIMIT,
+            "Video dimensions exceed conservative decoder budget"
+        );
+        ensure!(
+            stream["tags"]["rotate"]
+                .as_str()
+                .is_none_or(|angle| angle == "0")
+                && stream["side_data_list"].as_array().is_none_or(|items| items
+                    .iter()
+                    .all(|item| item["rotation"].as_i64().is_none_or(|angle| angle == 0))),
+            "Rotated video metadata is not supported; normalize the clip first"
+        );
+        let tb = stream["time_base"]
+            .as_str()
+            .context("Video time base missing")?
+            .split_once('/')
+            .context("Invalid time base")?;
+        let time_base = (tb.0.parse::<i64>()?, tb.1.parse::<i64>()?);
+        ensure!(
+            time_base.0 > 0
+                && time_base.1 > 0
+                && time_base.0 <= i32::MAX.into()
+                && time_base.1 <= i32::MAX.into(),
+            "Invalid time base"
+        );
+        let frames = meta["frames"]
+            .as_array()
+            .context("No decoded video frames")?;
+        ensure!(
+            !frames.is_empty() && frames.len() <= INDEX_LIMIT,
+            "Video frame index exceeds budget or is empty"
+        );
+        let origin = integer(&frames[0]["best_effort_timestamp"])?;
+        let pts: Vec<i64> = frames
+            .iter()
+            .map(|frame| {
+                integer(&frame["best_effort_timestamp"])?
+                    .checked_sub(origin)
+                    .context("Video PTS overflow")
+            })
+            .collect::<Result<_>>()?;
+        ensure!(
+            pts.windows(2).all(|pair| pair[1] > pair[0]),
+            "Video PTS must be strictly increasing"
+        );
+        let last = &frames[frames.len() - 1];
+        let duration = integer(&last["duration"])
+            .or_else(|_| integer(&last["pkt_duration"]))
+            .unwrap_or(0);
+        let end = if duration > 0 {
+            pts[pts.len() - 1]
+                .checked_add(duration)
+                .context("Duration overflow")?
+        } else {
+            integer(&stream["duration_ts"])?
+        };
+        ensure!(
+            end > pts[pts.len() - 1],
+            "Cannot determine exact video endpoint"
+        );
+        ensure!(
+            identity == self::identity(&path)?,
+            "Video changed during indexing"
+        );
+        Ok(Self {
+            path,
+            identity,
+            width,
+            height,
+            pts,
+            time_base,
+            end,
+            decoder: None,
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct Media {
+    sources: Vec<Source>,
+    cache: VecDeque<(usize, usize, Vec<u8>)>,
+    bytes: usize,
+    pub hits: u64,
+    pub decoded: u64,
+    pub starts: u64,
+}
+impl Media {
+    pub fn stats(&self) -> serde_json::Value {
+        serde_json::json!({"sources":self.sources.len(),"cached_png_bytes":self.bytes,"limit_bytes":CACHE_LIMIT,"cache_hits":self.hits,"decoded_frames":self.decoded,"decoder_starts":self.starts})
+    }
+    pub fn image(&mut self, url: &url::Url, base: &str) -> Result<Vec<u8>> {
+        let request: VideoRequest = serde_json::from_str(
+            &url.query_pairs()
+                .find(|(key, _)| key == "request")
+                .context("Missing video request")?
+                .1,
+        )?;
+        let source_url = if std::path::Path::new(&request.src).is_absolute() {
+            url::Url::from_file_path(&request.src)
+                .map_err(|_| anyhow::anyhow!("Invalid video path"))?
+        } else {
+            url::Url::parse(base)?.join(&request.src)?
+        };
+        ensure!(
+            source_url.scheme() == "file",
+            "VideoClip supports local file inputs only"
+        );
+        let path = source_url
+            .to_file_path()
+            .map_err(|_| anyhow::anyhow!("Invalid video file URL"))?
+            .canonicalize()
+            .context("Video file is missing")?;
+        let source_id =
+            if let Some(index) = self.sources.iter().position(|source| source.path == path) {
+                index
+            } else {
+                ensure!(
+                    self.sources.len() < 4,
+                    "Video export exceeds four-source conservative limit"
+                );
+                self.sources.push(Source::new(path)?);
+                self.sources.len() - 1
+            };
+        let source = &mut self.sources[source_id];
+        ensure!(
+            source.identity == identity(&source.path)?,
+            "Video source changed during export; restart the job"
+        );
+        let index = frame_index(&source.pts, source.time_base, &request, source.end)?;
+        if let Some(position) = self
+            .cache
+            .iter()
+            .position(|(s, frame, _)| *s == source_id && *frame == index)
+        {
+            let entry = self.cache.remove(position).unwrap();
+            let bytes = entry.2.clone();
+            self.cache.push_back(entry);
+            self.hits += 1;
+            return Ok(bytes);
+        }
+        if source
+            .decoder
+            .as_ref()
+            .is_none_or(|decoder| decoder.next > index)
+        {
+            source.decoder = None;
+            source.decoder = Some(Decoder::new(
+                &source.path,
+                source.width as usize * source.height as usize * 4,
+            )?);
+            self.starts += 1;
+        }
+        let decoder = source.decoder.as_mut().context("Missing decoder")?;
+        let start = decoder.next;
+        let pixels = decoder.read(index)?;
+        self.decoded += (decoder.next - start) as u64;
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new_with_quality(
+            &mut png,
+            image::codecs::png::CompressionType::Fast,
+            image::codecs::png::FilterType::NoFilter,
+        )
+        .write_image(
+            &pixels,
+            source.width,
+            source.height,
+            image::ExtendedColorType::Rgba8,
+        )?;
+        while self.bytes + png.len() > CACHE_LIMIT {
+            if let Some((_, _, old)) = self.cache.pop_front() {
+                self.bytes -= old.len();
+            } else {
+                break;
+            }
+        }
+        if png.len() <= CACHE_LIMIT {
+            while self.cache.len() >= 128 {
+                if let Some((_, _, old)) = self.cache.pop_front() {
+                    self.bytes -= old.len();
+                }
+            }
+            self.bytes += png.len();
+            self.cache.push_back((source_id, index, png.clone()));
+        }
+        Ok(png)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_vfr_speed_trim_and_boundaries() {
+        let mut request = VideoRequest {
+            src: String::new(),
+            frame: 0,
+            fps: 30,
+            speed: Rational {
+                numerator: 1,
+                denominator: 1,
+            },
+            trim: Rational {
+                numerator: 0,
+                denominator: 1,
+            },
+            end: None,
+        };
+        let pts = [0, 40, 110, 145, 250];
+        for (frame, index) in [(0, 0), (1, 0), (2, 1), (3, 1), (4, 2), (8, 4)] {
+            request.frame = frame;
+            assert_eq!(frame_index(&pts, (1, 1000), &request, 300).unwrap(), index);
+        }
+        request.frame = 9;
+        assert!(frame_index(&pts, (1, 1000), &request, 300).is_err());
+        request.frame = 1;
+        request.speed = Rational {
+            numerator: 3,
+            denominator: 2,
+        };
+        request.trim = Rational {
+            numerator: 1,
+            denominator: 10,
+        };
+        assert_eq!(frame_index(&pts, (1, 1000), &request, 300).unwrap(), 3);
+        request.end = Some(Rational {
+            numerator: 3,
+            denominator: 20,
+        });
+        assert!(frame_index(&pts, (1, 1000), &request, 300).is_err());
+    }
+}

@@ -1,5 +1,6 @@
 import { createContext, useContext, type ComponentType, type ReactNode, type CSSProperties, type HTMLAttributes } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+export { VideoClip, type VideoClipProps, type Rational } from "./media";
 
 export type VideoConfig = { width: number; height: number; fps: number; durationInFrames: number };
 export type Renderer = "auto" | "cpu" | "gpu" | "hybrid";

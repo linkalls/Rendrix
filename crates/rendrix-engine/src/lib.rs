@@ -17,6 +17,7 @@ use std::{
 mod gpu;
 #[cfg(feature = "gpu")]
 mod gpu_timestamps;
+pub mod media;
 
 /// Explicit diagnostic only; normal forced-CPU rendering never calls this.
 pub fn gpu_adapters() -> Result<serde_json::Value> {
@@ -124,11 +125,20 @@ pub struct RenderTiming {
 #[derive(Default)]
 struct Assets {
     errors: Mutex<Vec<String>>,
+    media: Arc<Mutex<media::Media>>,
+    base_url: String,
 }
 impl NetProvider for Assets {
     fn fetch(&self, _: usize, request: Request, handler: Box<dyn NetHandler>) {
         let read_span = blitz_dom::profile::Span::new("asset_read_ms");
         let result: Result<Vec<u8>> = (|| match request.url.scheme() {
+            "rendrix-video" => {
+                let _span = blitz_dom::profile::Span::new("video_decode_ms");
+                self.media
+                    .lock()
+                    .unwrap()
+                    .image(&request.url, &self.base_url)
+            }
             "data" => Ok(data_url::DataUrl::process(request.url.as_str())
                 .map_err(|e| anyhow::anyhow!("{e:?}"))?
                 .decode_to_vec()
@@ -161,6 +171,7 @@ pub struct Layout {
     fonts: parley::FontContext,
     profile: blitz_dom::profile::Profile,
     resources: Arc<blitz_dom::resources::Resources>,
+    media: Arc<Mutex<media::Media>>,
 }
 impl Layout {
     /// Register file bytes once per export; every frame clones this collection.
@@ -191,10 +202,14 @@ impl Layout {
             fonts,
             profile: Default::default(),
             resources: Arc::new(blitz_dom::resources::Resources::new(64 * 1024 * 1024)),
+            media: Default::default(),
         })
     }
     pub fn profile(&self) -> blitz_dom::profile::Timings {
         self.profile.timings()
+    }
+    pub fn media_stats(&self) -> serde_json::Value {
+        self.media.lock().unwrap().stats()
     }
     pub fn cache_stats(&self) -> serde_json::Value {
         let (entries, hits, misses) = self.resources.image_stats();
@@ -205,7 +220,11 @@ impl Layout {
         let _profile = self.profile.enter();
         let _resources = blitz_dom::resources::enter(self.resources.clone());
         let parse_span = blitz_dom::profile::Span::new("document_init_css_ms");
-        let assets = Arc::new(Assets::default());
+        let assets = Arc::new(Assets {
+            media: self.media.clone(),
+            base_url: self.base_url.clone(),
+            ..Default::default()
+        });
         let mut document = BaseDocument::new(DocumentConfig {
             resources: Some(self.resources.clone()),
             viewport: Some(Viewport::new(
