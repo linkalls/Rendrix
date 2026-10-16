@@ -2,6 +2,7 @@ import { createContext, useContext, type ComponentType, type ReactNode, type CSS
 import { renderToStaticMarkup } from "react-dom/server";
 export { VideoClip, AudioClip, type VideoClipProps, type AudioClipProps, type Rational, type AudioRequest } from "./media";
 import type { AudioRequest } from "./media";
+export { Series, Loop, Transition, Captions, parseSrt, type Subtitle } from "./timeline";
 
 export type VideoConfig = { width: number; height: number; fps: number; durationInFrames: number };
 export type Renderer = "auto" | "cpu" | "gpu" | "hybrid";
@@ -107,5 +108,9 @@ export function frameHtml(Component: ComponentType, config: VideoConfig, frame: 
 export function frameData(Component: ComponentType<any>, config: VideoConfig, frame: number, inputProps: Record<string, unknown> = {}) {
   const audio: AudioRequest[] = [];
   const markup = renderToStaticMarkup(<FrameProvider {...config} frame={frame} audio={audio}><Component {...inputProps}/></FrameProvider>);
+  if (/<(?:video|audio|canvas|iframe|script)\b/i.test(markup)) throw new Error("Browser media/canvas/iframe/script elements are unsupported; use VideoClip/AudioClip and native HTML/CSS");
+  const styles = [...markup.matchAll(/\bstyle="([^"]*)"|<style[^>]*>([\s\S]*?)<\/style>/g)].map(match=>match[1]??match[2]);
+  if (styles.some(style=>/(?:^|[;{\s])(?:backdrop-filter|filter|mix-blend-mode|perspective)\s*:\s*(?!none(?:[;}\s]|$))/i.test(style)))
+    throw new Error("CSS filter, blend mode and perspective effects are unsupported in the verified native subset");
   return { html: `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:${config.width}px;height:${config.height}px;overflow:hidden;background:#fff;font-family:Roboto}*{box-sizing:border-box}</style></head><body>${markup}</body></html>`, audio };
 }

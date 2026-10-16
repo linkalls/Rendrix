@@ -15,11 +15,12 @@ These are Rendrix's independent APIs, not Remotion source/API compatibility.
 | Audio trim/gain/fades/overlap/silence | Supported/tested subset | Native sample tests and repeated 30s sync fixture; source PCM <=64MiB total |
 | Audio playback speed/pitch, arbitrary stream edit lists | Unsupported | No implicit alteration or guessed browser audio semantics |
 | Japanese fallback | Partial | Registered local Yu Gothic + Roboto tested previously; no bundled OS fonts |
-| SRT, captions, transitions, Series | Planned | Existing Sequence/animation functions remain available |
+| SRT/captions, Series/Loop | Supported/tested subset | Exact cue ends, nested frame offsets, literal multiline Japanese/Latin text |
+| Fade/crossfade/slide/wipe/scale | Partial | Deterministic wrappers; crossfade uses overlapping Sequences; visual showcase pending |
 | Compute/Auto GPU | Experimental | Existing repeated-output mismatch unresolved |
 | Hybrid GPU | Experimental | Existing fixtures pass; broad production media tests pending |
 | Browser APIs, HTML5 media playback, canvas/WebGL | Unsupported | No Chromium in production |
 | Async components, effects, persistent React state | Unsupported | Ordinary per-frame synchronous SSR |
-| Single PNG, frame ranges, inspect/progress/cancel CLI | Planned | Existing first-N/stills/raw diagnostic flags preserved |
+| PNG/ranges/draft/props/inspect/progress/cancel CLI | Supported/tested subset | Windows process/encoder cleanup, output protection; Linux unverified; inspect excludes CSS URLs |
 | Multi-export daemon, retained DOM, zero-copy encoding | Planned | Not implemented |
 | 30-second vertical production showcase | Planned | Acceptance not yet passed |

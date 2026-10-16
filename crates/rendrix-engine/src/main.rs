@@ -28,6 +28,11 @@ struct Config {
     encoder: String,
     #[serde(default)]
     fonts: Vec<PathBuf>,
+    #[serde(default = "default_overwrite")]
+    overwrite: bool,
+}
+fn default_overwrite() -> bool {
+    true
 }
 fn default_encoder() -> String {
     "libx264".into()
@@ -255,7 +260,9 @@ fn run() -> Result<()> {
     );
     let render_result = (|| -> Result<()> {
         let mut pipe = encoder.stdin.take().context("FFmpeg stdin unavailable")?;
-        emit(json!({"ready":true,"backend":backend.name(),"init_ms":init_ms}))?;
+        emit(
+            json!({"ready":true,"backend":backend.name(),"init_ms":init_ms,"encoder_pid":encoder.id()}),
+        )?;
         let mut pixels = Vec::new();
         let mut raw = config
             .raw_frames
@@ -412,7 +419,12 @@ fn run() -> Result<()> {
             (duration - config.frames as f64 / config.fps as f64).abs() < 0.001,
             "Incorrect duration: {duration}"
         );
-        fs::rename(final_path, &config.out).with_context(|| {
+        (if config.overwrite {
+            fs::rename(final_path, &config.out)
+        } else {
+            fs::hard_link(final_path, &config.out)
+        })
+        .with_context(|| {
             format!(
                 "Could not replace output {}; close programs holding it open",
                 config.out.display()

@@ -37,8 +37,28 @@ silence and no clipped samples. Native overlap/trim/fade/peak-guard/cleanup test
 pass; rational sample boundaries show zero accumulated drift across tested FPS.
 Machine-readable evidence is in artifacts/production-audio-validation.json.
 
+## Checkpoint C/D: authoring and developer workflow
+
+Implemented Series/Loop, explicit fade/slide/wipe/scale transition wrappers,
+literal SRT parsing and animated multiline captions. No approximate text-width
+fitting or custom reconciler. Added input props, ranges preserving media time,
+whole-scene draft scaling, PNG frame preview, inspect dependency declarations,
+progress, AbortSignal/CLI cancellation and per-response deadlines. Existing
+render API/default replacement remains; CLI requires --overwrite. Native
+no-clobber hard-link finalization protects against races. Windows forced cleanup
+kills descendants and removes only this worker's pending files; Linux /proc
+cleanup is implemented but not run here. Existing protocol fields stay omitted
+when unused, allowing old benchmark binaries to render nonmedia compositions.
+
+Verification: Series/Loop/SRT/end boundaries/transition declarations pass. Range,
+draft pixel content, input props, PNG CLI, inspect missing asset, timeout and
+cancel tests pass. Cancellation checks Rust and encoder PIDs are gone and the
+previous output hash remains intact. Browser video/audio/canvas/script/iframe
+and known unsupported filter/blend/perspective effects fail early. This is not
+complete CSS feature validation. See getting-started.md for exact CLI semantics.
+
 Not production-ready: 900-frame vertical showcase has not passed.
-Captions, expanded CLI, cancellation deadlines, full GPU-stage
+Full GPU-stage
 investigation, real-media Remotion benchmarks and packaging remain pending.
 CPU is the trusted baseline; Compute/Auto repeat differences from the preserved
 performance report remain unresolved. Linux and additional GPU vendors are

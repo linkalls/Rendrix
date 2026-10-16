@@ -1,10 +1,14 @@
-import { resolve, dirname, sep } from "node:path";
+import { resolve, dirname, sep, parse, join } from "node:path";
+import { readFile, rm } from "node:fs/promises";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { frameData, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string };
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string;
+  startFrame?: number; endFrame?: number; inputProps?: Record<string,unknown>; width?: number; height?: number; fps?: number; draftScale?: number;
+  overwrite?: boolean; signal?: AbortSignal; timeoutMs?: number;
+  onProgress?: (progress: { completedFrames:number; totalFrames:number; compositionFrame:number; elapsedMs:number; fps:number; enginePid:number; encoderPid:number }) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -18,15 +22,26 @@ export async function render(options: RenderOptions) {
   const module = await import(pathToFileURL(input).href);
   const Component = module.default as ComponentType;
   if (typeof Component !== "function") throw new Error("Input must export a default React component");
-  const config: VideoConfig = { ...module.config };
+  const config: VideoConfig = { ...module.config, ...(options.width===undefined?{}:{width:options.width}), ...(options.height===undefined?{}:{height:options.height}), ...(options.fps===undefined?{}:{fps:options.fps}) };
   for (const key of ["width", "height", "fps", "durationInFrames"] as const) {
     if (config[key] === undefined) throw new Error(`Input config is missing ${key}`);
   }
   validateConfig(config);
-  const frames = options.frames ?? config.durationInFrames;
-  if (!Number.isSafeInteger(frames) || frames <= 0 || frames > config.durationInFrames) {
-    throw new Error("--frames must be between 1 and the composition durationInFrames");
-  }
+  const startFrame=options.startFrame??0;
+  if(options.frames!==undefined&&options.endFrame!==undefined)throw new Error("Use frames or endFrame, not both");
+  const endFrame=options.endFrame??(options.frames===undefined?config.durationInFrames:startFrame+options.frames);
+  const frames=endFrame-startFrame;
+  if(!Number.isSafeInteger(startFrame)||!Number.isSafeInteger(endFrame)||startFrame<0||endFrame>config.durationInFrames||frames<=0)
+    throw new Error("Frame range must be integer [start,end) inside composition duration");
+  const draftScale=options.draftScale??1;
+  if(!Number.isFinite(draftScale)||draftScale<=0||draftScale>1)throw new Error("draftScale must be >0 and <=1");
+  const width=Math.max(2,Math.floor(config.width*draftScale/2)*2),height=Math.max(2,Math.floor(config.height*draftScale/2)*2);
+  const timeoutMs=options.timeoutMs??120000;
+  if(!Number.isSafeInteger(timeoutMs)||timeoutMs<=0)throw new Error("timeoutMs must be a positive integer");
+  const out=resolve(options.out);
+  if(options.overwrite===false&&await Bun.file(out).exists())throw new Error(`Output already exists: ${out}; use --overwrite`);
+  options.signal?.throwIfAborted();
+  const inputProps={...module.defaultProps,...options.inputProps};
   const renderer = options.renderer ?? "auto";
   const authoredFonts: unknown = module.fonts ?? [];
   if (!Array.isArray(authoredFonts) || authoredFonts.some(font => typeof font !== "string")) throw new Error("Input fonts export must be an array of local paths");
@@ -37,6 +52,27 @@ export async function render(options: RenderOptions) {
   // Snapshot current values explicitly: Bun on Windows can otherwise inherit the
   // startup environment instead of later process.env updates.
   const child = Bun.spawn([engine], { env: { ...process.env }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+  let termination: Promise<void> | undefined;
+  function terminate() {
+    return termination??=(async()=>{
+      if(child.exitCode!==null)return;
+      if(process.platform==="win32") {
+        const killer=Bun.spawn(["taskkill","/PID",String(child.pid),"/T","/F"],{stdout:"ignore",stderr:"ignore"});
+        await killer.exited;
+      } else if(process.platform==="linux") {
+        async function descendants(pid:number):Promise<void> {
+          const children=await readFile(`/proc/${pid}/task/${pid}/children`,"utf8").catch(()=>"");
+          for(const value of children.trim().split(/\s+/).filter(Boolean)) {
+            const id=Number(value);await descendants(id);try{process.kill(id,"SIGKILL");}catch{}
+          }
+        }
+        await descendants(child.pid);
+      }
+      if(child.exitCode===null)child.kill();
+    })();
+  }
+  const abort=()=>{void terminate();};
+  options.signal?.addEventListener("abort",abort,{once:true});
   async function* lines() {
     let pending = "";
     const decoder = new TextDecoder();
@@ -52,14 +88,19 @@ export async function render(options: RenderOptions) {
   }
   const responses = lines();
   async function next() {
-    const { value, done } = await responses.next();
+    options.signal?.throwIfAborted();
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const {value,done}=await Promise.race([responses.next(),new Promise<never>((_,reject)=>{
+      timer=setTimeout(()=>{void terminate();reject(new Error(`Engine response exceeded ${timeoutMs}ms deadline`));},timeoutMs);
+    })]).finally(()=>clearTimeout(timer));
+    options.signal?.throwIfAborted();
     if (done) throw new Error(`Engine exited before completing render (exit ${await child.exited}); see diagnostics above`);
     return value;
   }
   async function send(value: unknown) { child.stdin.write(JSON.stringify(value) + "\n"); await child.stdin.flush(); }
   try {
-    await send({ width: config.width, height: config.height, fps: config.fps, frames,
-      renderer, encoder: options.encoder ?? "libx264", ...(fonts.length ? { fonts } : {}), out: resolve(options.out), base_url: pathToFileURL(dirname(input) + sep).href,
+    await send({ width, height, fps: config.fps, frames, ...(options.overwrite===false?{overwrite:false}:{}),
+      renderer, encoder: options.encoder ?? "libx264", ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,
       raw_frames: options.rawFrames ? resolve(options.rawFrames) : null,
       stills: options.stills ? resolve(options.stills) : null });
     const ready = await next();
@@ -67,10 +108,14 @@ export async function render(options: RenderOptions) {
     let js_ms = 0;
     for (let frame = 0; frame < frames; frame++) {
       const t = performance.now();
-      const data = frameData(Component, config, frame);
+      options.signal?.throwIfAborted();
+      const data = frameData(Component, config, startFrame+frame, inputProps);
+      if(draftScale!==1)data.html=data.html.replace("</head>",`<style>body{transform:scale(${width/config.width},${height/config.height});transform-origin:0 0}</style></head>`);
       js_ms += performance.now() - t;
-      await send({ frame, ...data });
+      await send({ frame, html:data.html, ...(data.audio.length?{audio:data.audio}:{}) });
       if ((await next()).frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
+      const elapsedMs=performance.now()-started;
+      options.onProgress?.({completedFrames:frame+1,totalFrames:frames,compositionFrame:startFrame+frame,elapsedMs,fps:(frame+1)*1000/elapsedMs,enginePid:child.pid,encoderPid:ready.encoder_pid});
     }
     await child.stdin.end();
     const result = await next();
@@ -80,15 +125,22 @@ export async function render(options: RenderOptions) {
     const engine_resources = usage ? { cpu_user_us: Number(usage.cpuTime.user),
       cpu_system_us: Number(usage.cpuTime.system), cpu_total_us: Number(usage.cpuTime.total),
       peak_rss_bytes: Number(usage.maxRSS) } : null;
-    return { ...result, js_ms, engine_resources, end_to_end_ms: performance.now() - started, out: resolve(options.out) };
+    return { ...result, js_ms, engine_resources, start_frame:startFrame, end_frame:endFrame, end_to_end_ms: performance.now() - started, out };
   } finally {
     // EOF lets Rust stop/reap FFmpeg and remove its pending output after JS errors.
     try { await child.stdin.end(); } catch { /* Pipe may already be closed. */ }
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([child.exited, new Promise<void>(resolve => {
-      timer = setTimeout(() => { child.kill(); resolve(); }, 5000);
+      timer = setTimeout(() => { void terminate().finally(resolve); }, 5000);
     })]);
     clearTimeout(timer);
     await child.exited;
+    await termination;
+    options.signal?.removeEventListener("abort",abort);
+    // Forced termination bypasses Rust Drop. Only remove this worker's exact
+    // known pending files, after the process tree has exited; preserve finals.
+    const output=parse(out);
+    for(const suffix of [`${child.pid}.partial.mp4`,`${child.pid}.mux.partial.mp4`,`${child.pid}.partial.audio.f32`])
+      await rm(join(output.dir,`${output.name}.${suffix}`),{force:true});
   }
 }

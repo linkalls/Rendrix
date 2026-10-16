@@ -9,6 +9,9 @@ feature branch. See [current readiness](docs/production-readiness.md),
 GPU modes have unresolved repeatability differences. The full vertical showcase
 is not yet accepted.
 
+For current media APIs, SRT captions, timeline helpers, PNG previews, partial/draft
+exports, input props and cancellation, see [getting started](docs/getting-started.md).
+
 ![CPU-rendered Intro frame](docs/intro-preview.png)
 
 ## Run
