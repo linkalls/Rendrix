@@ -7,6 +7,7 @@ type Decoded = (u32, u32, Arc<Vec<u8>>);
 struct ImageEntry {
     encoded: Vec<u8>,
     decoded: Decoded,
+    raster: crate::node::RasterImageData,
 }
 /// One immutable UA stylesheet and a bounded, content-keyed image LRU.
 pub struct Resources {
@@ -43,6 +44,15 @@ impl Resources {
             self.misses.load(Ordering::Relaxed),
         )
     }
+    /// Preserve the blob identity so downstream premultiplication/upload caches
+    /// see a cache hit too. Exact Arc identity also handles eviction before delivery.
+    pub(crate) fn raster(&self, width: u32, height: u32, data: Arc<Vec<u8>>) -> crate::node::RasterImageData {
+        let images = self.images.lock().unwrap();
+        if let Some(entry) = images.iter().find(|entry| {
+            entry.decoded.0 == width && entry.decoded.1 == height && Arc::ptr_eq(&entry.decoded.2, &data)
+        }) { return entry.raster.clone(); }
+        crate::node::RasterImageData::new(width, height, data)
+    }
     pub(crate) fn image(&self, encoded: &[u8]) -> Option<Decoded> {
         let mut images = self.images.lock().unwrap();
         let Some(index) = images.iter().position(|e| e.encoded == encoded) else {
@@ -72,6 +82,7 @@ impl Resources {
         }
         images.push(ImageEntry {
             encoded: encoded.to_vec(),
+            raster: crate::node::RasterImageData::new(decoded.0, decoded.1, decoded.2.clone()),
             decoded,
         });
     }

@@ -1,3 +1,10 @@
+# Latest optimization measurements
+
+The subsequent layout/resource optimization, expanded workloads and current
+Remotion comparison are in [performance results](performance-results.md), with
+[raw reports](performance/raw) and [decisions](performance-decisions.md).
+The earlier Windows/Linux measurements below are retained as historical reports.
+
 # Measured export comparison
 
 ## Windows native results — 2026-10-16

@@ -1,5 +1,6 @@
 // Deterministic PNGs, generated with Bun only; same bytes for both engines.
 import { mkdir } from "node:fs/promises";
+import { deflateSync } from "node:zlib";
 export async function generateAssets(root: string) {
   await mkdir(root, { recursive: true });
   function chunk(kind: string, bytes: Uint8Array) {
@@ -25,6 +26,6 @@ export async function generateAssets(root: string) {
     const header = Buffer.alloc(13); header.writeUInt32BE(width); header.writeUInt32BE(height, 4);
     header[8] = 8; header[9] = 2;
     await Bun.write(`${root}/photo-${i}.png`, Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),
-      chunk("IHDR", header), chunk("IDAT", Bun.deflateSync(pixels)), chunk("IEND", new Uint8Array())]));
+      chunk("IHDR", header), chunk("IDAT", deflateSync(pixels)), chunk("IEND", new Uint8Array())]));
   }
 }

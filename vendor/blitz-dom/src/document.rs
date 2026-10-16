@@ -1310,7 +1310,12 @@ impl BaseDocument {
             }
             Resource::Image(_kind, width, height, image_data) => {
                 // Create the ImageData and cache it
-                let image = ImageData::Raster(RasterImageData::new(width, height, image_data));
+                let raster = if let Some(resources) = &self.resources {
+                    resources.raster(width, height, image_data)
+                } else {
+                    RasterImageData::new(width, height, image_data)
+                };
+                let image = ImageData::Raster(raster);
 
                 let Some(url) = res.resolved_url.as_ref() else {
                     return;

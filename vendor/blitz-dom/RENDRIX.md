@@ -15,7 +15,8 @@ Local changes:
 - Timing spans in document CSS parsing, style attributes, external CSS,
   style resolution, layout construction/calculation, text construction/shaping
   and image decoding/conversion.
-- `resources.rs`: export-owned bounded raster cache and immutable UA sheet.
+- `resources.rs`: export-owned bounded raster cache (including stable blob IDs)
+  and immutable UA sheet, plus scoped resource-error reporting.
 - `DocumentConfig::resources`, document shared lock/default-UA reuse;
   iframe documents retain independent resources.
 - Synchronous `ImageHandler` consults the scoped decoded cache, preserving kind.

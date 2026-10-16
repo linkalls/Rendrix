@@ -15,8 +15,8 @@ function stats(values: number[]) {
 }
 const reports: Record<string, any> = {};
 for (const name of ["before", "before-4k-repeat", "after", "paired-cpu", "dx12", "timestamps",
-  "remotion-intro", ...["typography", "gallery", "dashboard"].flatMap(w => [`before-${w}-clean`, `after-${w}`, `remotion-${w}`])]) {
-  const directory = name === "after" ? "after-final" : name.startsWith("after-") ? name.replace("after-", "after-final-") : name;
+  "remotion-intro", ...["typography", "gallery", "dashboard"].flatMap(w => [w === "gallery" ? "before-gallery-valid" : `before-${w}-clean`, `after-${w}`, `remotion-${w}`, `before-gpu-${w}`, `after-gpu-${w}`])]) {
+  const directory = name === "after" ? "after-final" : name.startsWith("after-") && !name.startsWith("after-gpu-") ? name.replace("after-", "after-final-") : name;
   const path = `${root}/${directory}/results.json`;
   if (!await Bun.file(path).exists()) continue;
   reports[name] = await Bun.file(path).json();
@@ -44,7 +44,7 @@ function summarize(rows: any[]) {
 const summary = { date: new Date().toISOString(), baseline_commit: "2cb74da", before: summarize(before), after: summarize(after),
   additional: Object.fromEntries(Object.entries(reports).filter(([name]) => !["before", "before-4k-repeat", "after"].includes(name))
     .map(([name, report]) => [name, summarize(report.results)])),
-  excluded: "Initial before/results.json 4K rows overlap another harness. All 4K comparisons use before-4k-repeat; aborted initial workload directories are excluded.",
+  excluded: "Initial before/results.json 4K rows overlap another harness. All 4K comparisons use before-4k-repeat. Initial before-gallery/ before-gallery-clean/ after-gallery used malformed generated PNGs and are invalid. Adopt before-gallery-valid and after-final-gallery. Provisional after/after-* outputs are superseded by after-final/after-final-*; aborted directories are excluded.",
   statistics: "Warmups excluded; medians, min/max, population CV; p95 omitted below 20 measured samples because tail estimates are unstable.",
   resources: "Native Rust process CPU and peak RSS only; Remotion Bun driver fields exclude Chrome/FFmpeg. No whole-tree memory or GPU utilization comparison.",
 };

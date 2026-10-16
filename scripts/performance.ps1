@@ -1,10 +1,13 @@
 param(
-    [ValidateSet('baseline','optimized','paired','diagnostics','remotion')]
+    [ValidateSet('baseline','optimized','paired','diagnostics','remotion','workloads-gpu')]
     [string] $Stage = 'optimized',
     [string] $BaselineEngine
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
+if (Test-Path -LiteralPath 'artifacts/performance/pause-queue') {
+    throw 'Benchmark queue paused at a stage boundary; remove artifacts/performance/pause-queue to resume.'
+}
 function Invoke-Benchmark([string] $Script) {
     & bun $Script
     if ($LASTEXITCODE -ne 0) { throw "Benchmark failed: $Script" }
@@ -36,6 +39,20 @@ switch ($Stage) {
         if (!$BaselineEngine) { throw 'Pass -BaselineEngine' }
         $env:RENDRIX_BASELINE_ENGINE = $BaselineEngine
         Invoke-Benchmark 'benchmarks/paired-cpu.ts'
+    }
+    'workloads-gpu' {
+        if (!$BaselineEngine) { throw 'Pass -BaselineEngine' }
+        $env:RENDRIX_BENCH_QUICK = '1'
+        $env:RENDRIX_BENCH_MODES = 'gpu,hybrid,auto'
+        $env:RENDRIX_BENCH_RUNS = '3'
+        foreach ($workload in @('typography','gallery','dashboard')) {
+            $env:RENDRIX_WORKLOAD = $workload
+            foreach ($version in @('before','after')) {
+                $env:RENDRIX_ENGINE = if ($version -eq 'before') { $BaselineEngine } else { 'target/release/rendrix-engine' }
+                $env:RENDRIX_BENCH_DIR = "artifacts/performance/$version-gpu-$workload"
+                Invoke-Benchmark 'benchmarks/native.ts'
+            }
+        }
     }
     'diagnostics' {
         $env:RENDRIX_BENCH_QUICK = '1'

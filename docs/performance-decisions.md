@@ -42,6 +42,16 @@ released with `Layout`; no global asset cache or network freshness policy is
 introduced. Encoded-key comparisons trade some memory bandwidth for collision
 free invalidation without new dependencies.
 
+Retain the `RasterImageData` blob identity as well as its pixel allocation. The
+first valid gallery prototype retained pixels but assigned a fresh blob ID to
+each document; this defeated downstream conversion caches and kept their weak
+sources alive until their 64MiB eviction budget was reached. Profiling exposed
+the RSS increase. Stable IDs allow CPU premultiplication and compute image
+uploads to reuse the same source. Evicted or changed content receives a new ID;
+if eviction happens before a queued resource is delivered, delivery creates a
+normal uncached blob. Tests assert both unchanged-ID reuse and changed-ID
+invalidation across more frames than the upstream pruning interval.
+
 Synchronous image delivery enters a thread-local RAII scope referring to this
 export's resources. Nested scopes restore the previous owner, and guards cannot
 move between threads. Resource contents and profiling totals use mutexes;

@@ -101,6 +101,20 @@ The backend policy process test and optional software adapter setup are document
 
 ## Benchmarks
 
+The current profiling/resource-cache work is described in
+[performance results](docs/performance-results.md) and
+[architectural decisions](docs/performance-decisions.md). `Layout` retains the
+immutable default UA stylesheet and a decoded-image cache bounded to 64MiB/128
+entries per export. Author styles and DOM/layout still update every frame.
+Structured `layout_profile`, `resource_cache`, `startup_profile` and `gpu_profile`
+metrics accompany exports. Set `RENDRIX_GPU_TIMESTAMPS=1` for optional GPU query
+diagnostics; those results are measured separately from default exports.
+
+For the local release benchmark suite on Windows, use
+`./scripts/performance.ps1 -Stage optimized`, then `-Stage remotion` with
+`REMOTION_BROWSER` set. Build and validate before benchmarking; the harnesses
+share an exclusive lock. See the report for baseline/paired/diagnostic stages.
+
 ```bash
 bun run benchmark
 bun benchmarks/encode.ts

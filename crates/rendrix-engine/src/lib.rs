@@ -258,6 +258,15 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn image_ids(scene: &Scene) -> Vec<u64> {
+        scene.commands.iter().filter_map(|command| match command {
+            anyrender::recording::RenderCommand::Fill(fill) => match &fill.brush {
+                anyrender::Paint::Image(image) => Some(image.image.data.id()),
+                _ => None,
+            },
+            _ => None,
+        }).collect()
+    }
     #[test]
     fn corrupt_images_fail_and_do_not_poison_the_next_frame() -> Result<()> {
         let layout = Layout::new(100, 100, "file:///".into())?;
@@ -278,6 +287,7 @@ mod tests {
         layout.resources = Arc::new(blitz_dom::resources::Resources::new(512));
         let mut renderer = Backend::new(Mode::Cpu, 100, 100)?;
         let mut pixels = Vec::new();
+        let mut previous_image = Vec::new();
         for frame in 0..40 {
             let color = [frame * 5, 100, 200, 255];
             image::save_buffer(&path, &color.repeat(16), 4, 4, image::ColorType::Rgba8)?;
@@ -285,7 +295,12 @@ mod tests {
                 "<style>body{{margin:0;background:white}}.moving{{position:absolute;left:{}px;width:10px;height:10px;background:red}}</style><img src='changing.png' width='20' height='20'><div class='moving' style='top:50px'></div><p>{frame}</p>",
                 frame
             );
-            renderer.render(layout.scene(&html, frame as f64 / 30.0)?, &mut pixels)?;
+            let scene = layout.scene(&html, frame as f64 / 30.0)?;
+            let ids = image_ids(&scene);
+            assert_eq!(ids.len(), 1);
+            assert_ne!(ids, previous_image, "changed image bytes must invalidate raster identity");
+            previous_image = ids;
+            renderer.render(scene, &mut pixels)?;
             assert_eq!(&pixels[(5 * 100 + 5) * 4..][..4], &color);
             assert_eq!(
                 &pixels[(55 * 100 + frame as usize + 5) * 4..][..4],
@@ -431,6 +446,8 @@ mod tests {
             0.0,
         )?;
         let mut pixels = vec![];
+        let expected_ids = image_ids(&scene);
+        assert_eq!(expected_ids.len(), 1);
         renderer.render(scene, &mut pixels)?;
         // Cross the upstream image-cache prune interval with fresh asset blobs.
         for frame in 0..16 {
@@ -438,6 +455,7 @@ mod tests {
                 "<style>body{margin:0}</style><img src='mark.png' width='48' height='48'>",
                 frame as f64 / 30.0,
             )?;
+            assert_eq!(image_ids(&scene), expected_ids, "unchanged pixels must retain the renderer cache key");
             renderer.render(scene, &mut pixels)?;
         }
         assert_eq!(layout.resources.image_stats().2, 1);

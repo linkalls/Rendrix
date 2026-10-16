@@ -2,6 +2,12 @@
 
 ## Shared pipeline
 
+Per-export `Layout` state now reuses immutable UA CSS and decoded raster assets
+with explicit payload and entry limits. Author DOM, CSS, computed styles and layout
+remain frame-owned. Detailed ownership, invalidation and scoped profiling are in
+[performance decisions](performance-decisions.md). Malformed local image/CSS/font
+resources delivered by the synchronous provider now propagate export errors.
+
 ```text
 React/TSX evaluated by Bun + React SSR for frame n
   -> HTML + CSS + deterministic timestamp n/fps
