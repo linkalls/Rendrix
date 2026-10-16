@@ -51,7 +51,9 @@ Exact boundary tests and decoded AAC burst tests cover frame zero, offset tracks
 and 29.5s through a repeated 30-second export. AAC padding is allowed within one
 output frame; these tests do not establish arbitrary container edit-list parity.
 
-Subtitle helpers, production CLI and full 900-frame showcase follow. GPU modes remain experimental due to recorded repeat
+SRT captions, timeline helpers, production CLI and the900-frame CPU synthetic
+showcase are now verified; see production-readiness.md for exact acceptance
+boundaries and remaining work. GPU modes remain experimental due to recorded repeat
 differences; CPU is the trusted baseline. Existing public render calls remain
 compatible. Exact resource limits and remaining gaps accompany the readiness
 report. No universal format or browser parity claim is made.

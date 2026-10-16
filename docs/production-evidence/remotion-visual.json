@@ -1,0 +1,27 @@
+{
+  "native": "artifacts/production-benchmark/native-0.mp4",
+  "remotion": "artifacts/production-benchmark/remotion-0.mp4",
+  "ssim": "SSIM Y:0.985148 (18.282116) U:0.982386 (17.541496) V:0.983887 (17.928300) All:0.984478 (18.090387)",
+  "sampledFrames": [
+    0,
+    449,
+    899
+  ],
+  "native_stream": {
+    "width": 1080,
+    "height": 1920,
+    "pix_fmt": "yuv420p",
+    "r_frame_rate": "30/1",
+    "duration": "30.000000",
+    "nb_frames": "900"
+  },
+  "remotion_stream": {
+    "width": 1080,
+    "height": 1920,
+    "pix_fmt": "yuv420p",
+    "r_frame_rate": "30/1",
+    "duration": "30.000000",
+    "nb_frames": "900"
+  },
+  "boundary": "decoded H264 full stream; equal dimensions, fps and duration; visual differences need review"
+}

@@ -1,0 +1,791 @@
+{
+  "date": "2026-10-16T16:20:21.301Z",
+  "baseline": "628b809 historical nonmedia evidence preserved separately; media baseline is this implementation",
+  "bun": "1.4.2",
+  "engine_sha256": "4247a8b96fcefb6315f0e81d72996d51d923bd349bb98902685c9bdc492ed1bc",
+  "settings": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "frames": 900,
+    "codec": "h264",
+    "audio": "aac192k/48k/stereo",
+    "crf": 18,
+    "preset": "veryfast",
+    "encoder_threads": 2
+  },
+  "font_sha256": "cb2021bbfe40b21ec564848b8d702125661594e1b4f1eb2e77fd8a98b485cf19",
+  "assets": {
+    "clip-a.mp4": "d170c15d80961900a84b39eecd7297225043e001dc63a54b6020f6df304fb27e",
+    "clip-b.mp4": "c39216dac2c142090157e9eabe363d3f19c9a737c4458d6b34c39e360e4a771b",
+    "music.wav": "99bf0694e123bd5272a9ce1799f5a03bd53e8f07cae034e9a50a634d74e72ea6",
+    "photo-0.png": "d18fcb29185c779b8943f7c97ebb8afc0aea46738ba025fd7471d288403ae1bc",
+    "photo-1.png": "b0682690421977f01621b88493bd029c5121748482663f6423cb52f198f06024",
+    "photo-2.png": "fa84023b7ddcc57b4ee7c6af961a72637181cb787de41b3acd24c6a84e232405",
+    "photo-3.png": "018f2032f745422a3fafd588c9694f1bec454ec74b05a794f93292b1c3e8c577",
+    "voice.wav": "21f12f025ca82dbdf65f0364a9cab079dd0b79224248f49b17f687b441cb931a"
+  },
+  "sampling": "One excluded warmup plus three measured exports per engine, alternating engine order each round; no concurrent compiler/render benchmarks. Process-tree sampler overhead applies to both.",
+  "results": [
+    {
+      "kind": "native",
+      "run": -1,
+      "warmup": true,
+      "wall_ms": 12346.8538,
+      "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\native-warmup.mp4",
+      "metrics": {
+        "audio": {
+          "channels": 2,
+          "clipped_samples": 0,
+          "decode_ms": 172.7075,
+          "decoded_bytes": 27652096,
+          "limit_bytes": 67108864,
+          "mixing_ms": 13.152399999999997,
+          "sample_rate": 48000,
+          "sources": 3
+        },
+        "audio_mux_ms": 1462.3845,
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 253.2109,
+        "encode_write_ms": 734.1654999999992,
+        "encoder": "libx264",
+        "engine_ms": 12307.2639,
+        "frames": 900,
+        "gpu_profile": {},
+        "init_ms": 0.42250000000000004,
+        "layout_ms": 4069.2345000000037,
+        "layout_profile": {
+          "asset_read_ms": 1906.9053999999992,
+          "css_parse_ms": 154.20250000000942,
+          "document_init_css_ms": 56.89780000000008,
+          "drawing_commands_ms": 58.494899999999994,
+          "html_dom_construction_ms": 3415.927400000004,
+          "image_decode_rgba_ms": 1063.8734000000006,
+          "image_lookup_decode_rgba_ms": 1149.9178000000009,
+          "layout_calculation_ms": 73.88559999999991,
+          "layout_tree_ms": 10.65820000000007,
+          "resolve_first_ms": 474.0513000000002,
+          "resolve_second_ms": 5.073199999999998,
+          "style_resolution_ms": 175.7908999999996,
+          "text_construction_shaping_ms": 195.21870000000038,
+          "text_shaping_ms": 178.8035999999999,
+          "video_decode_ms": 1531.636799999998
+        },
+        "media": {
+          "cache_hits": 72,
+          "cached_png_bytes": 66567575,
+          "decoded_frames": 648,
+          "decoder_starts": 2,
+          "limit_bytes": 67108864,
+          "sources": 2
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "codec_type": "video",
+              "duration": "30.000000",
+              "height": 1920,
+              "nb_read_frames": "900",
+              "r_frame_rate": "30/1",
+              "width": 1080
+            },
+            {
+              "channels": 2,
+              "codec_name": "aac",
+              "codec_type": "audio",
+              "duration": "30.000000",
+              "nb_read_frames": "1407",
+              "r_frame_rate": "0/0",
+              "sample_rate": "48000"
+            }
+          ]
+        },
+        "raster_ms": 1859.7773000000004,
+        "resource_cache": {
+          "entries": 38,
+          "hits": 2769,
+          "image_bytes": 65532413,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 651
+        },
+        "startup_profile": {
+          "font_registration_ms": 4.436599999999999,
+          "tool_encoder_probe_ms": 104.04639999999999
+        },
+        "transfer_ms": 0,
+        "js_ms": 613.4057000000041,
+        "engine_resources": {
+          "cpu_user_us": 12312500,
+          "cpu_system_us": 1734375,
+          "cpu_total_us": 14046875,
+          "peak_rss_bytes": 275501056
+        },
+        "start_frame": 0,
+        "end_frame": 900,
+        "end_to_end_ms": 12346.8538,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\native-warmup.mp4"
+      },
+      "tree": {
+        "observed_processes": 8,
+        "boundary": "Sampled Bun worker and descendants; excludes monitor/controller. Working-set sum double-counts shared pages; private commit is not resident RAM. CPU is last observed per process (lower bound); 200ms sleep plus CIM query overhead.",
+        "sampled_cpu_ms": 43234.375,
+        "peak_summed_private_commit_bytes": 893140992,
+        "peak_summed_working_set_bytes": 684990464,
+        "samples": 35
+      },
+      "sampled_cpu_percent_one_core": 350.1651165578716
+    },
+    {
+      "kind": "remotion",
+      "run": -1,
+      "warmup": true,
+      "wall_ms": 81729.3787,
+      "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\remotion-warmup.mp4",
+      "metrics": {
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\remotion-warmup.mp4",
+        "wall_ms": 81729.3787,
+        "ffmpeg_commands": [
+          {
+            "type": "pre-stitcher",
+            "args": [
+              "-r",
+              30,
+              "-f",
+              "image2pipe",
+              "-s",
+              "1080x1920",
+              "-vcodec",
+              "png",
+              "-i",
+              "-",
+              "-c:v",
+              "libx264",
+              "-pix_fmt",
+              "yuv420p",
+              "-preset",
+              "veryfast",
+              "-video_track_timescale",
+              "90000",
+              "-crf",
+              "18",
+              "-y",
+              "-threads",
+              "2",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-renderVDrScO\\pre-encode.mp4"
+            ]
+          },
+          {
+            "type": "stitcher",
+            "args": [
+              "-i",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-renderVDrScO\\pre-encode.mp4",
+              "-itsoffset",
+              "-42667us",
+              "-i",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\remotion-v4.0.536-assetswne8qbd3rn\\remotion-audio-preprocessing\\audio.aac",
+              "-c:a",
+              "copy",
+              "-c:v",
+              "copy",
+              "-map_metadata",
+              "-1",
+              "-metadata",
+              "comment=Made with Remotion 4.0.536",
+              "-y",
+              "-f",
+              "mp4",
+              "-threads",
+              "2",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\remotion-v4.0.536-assetswne8qbd3rn\\remotion-stitch-temp-dir\\fast-start-intermediate.remotion-in-progress"
+            ]
+          }
+        ],
+        "boundary": "renderMedia including media decode/mix/encode; excludes bundle/select/probe; 3 workers, swangle"
+      },
+      "tree": {
+        "observed_processes": 18,
+        "boundary": "Sampled Bun worker and descendants; excludes monitor/controller. Working-set sum double-counts shared pages; private commit is not resident RAM. CPU is last observed per process (lower bound); 200ms sleep plus CIM query overhead.",
+        "sampled_cpu_ms": 456859.375,
+        "peak_summed_private_commit_bytes": 2479300608,
+        "peak_summed_working_set_bytes": 2600493056,
+        "samples": 190
+      },
+      "sampled_cpu_percent_one_core": 558.9903927655821
+    },
+    {
+      "kind": "remotion",
+      "run": 0,
+      "warmup": false,
+      "wall_ms": 81648.42050000001,
+      "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\remotion-0.mp4",
+      "metrics": {
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\remotion-0.mp4",
+        "wall_ms": 81648.42050000001,
+        "ffmpeg_commands": [
+          {
+            "type": "pre-stitcher",
+            "args": [
+              "-r",
+              30,
+              "-f",
+              "image2pipe",
+              "-s",
+              "1080x1920",
+              "-vcodec",
+              "png",
+              "-i",
+              "-",
+              "-c:v",
+              "libx264",
+              "-pix_fmt",
+              "yuv420p",
+              "-preset",
+              "veryfast",
+              "-video_track_timescale",
+              "90000",
+              "-crf",
+              "18",
+              "-y",
+              "-threads",
+              "2",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-rendermPnArl\\pre-encode.mp4"
+            ]
+          },
+          {
+            "type": "stitcher",
+            "args": [
+              "-i",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-rendermPnArl\\pre-encode.mp4",
+              "-itsoffset",
+              "-42667us",
+              "-i",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\remotion-v4.0.536-assetsm0oal5a7uk\\remotion-audio-preprocessing\\audio.aac",
+              "-c:a",
+              "copy",
+              "-c:v",
+              "copy",
+              "-map_metadata",
+              "-1",
+              "-metadata",
+              "comment=Made with Remotion 4.0.536",
+              "-y",
+              "-f",
+              "mp4",
+              "-threads",
+              "2",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\remotion-v4.0.536-assetsm0oal5a7uk\\remotion-stitch-temp-dir\\fast-start-intermediate.remotion-in-progress"
+            ]
+          }
+        ],
+        "boundary": "renderMedia including media decode/mix/encode; excludes bundle/select/probe; 3 workers, swangle"
+      },
+      "tree": {
+        "observed_processes": 21,
+        "boundary": "Sampled Bun worker and descendants; excludes monitor/controller. Working-set sum double-counts shared pages; private commit is not resident RAM. CPU is last observed per process (lower bound); 200ms sleep plus CIM query overhead.",
+        "sampled_cpu_ms": 465640.625,
+        "peak_summed_private_commit_bytes": 2475958272,
+        "peak_summed_working_set_bytes": 2633854976,
+        "samples": 191
+      },
+      "sampled_cpu_percent_one_core": 570.2996116134298
+    },
+    {
+      "kind": "native",
+      "run": 0,
+      "warmup": false,
+      "wall_ms": 12206.8035,
+      "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\native-0.mp4",
+      "metrics": {
+        "audio": {
+          "channels": 2,
+          "clipped_samples": 0,
+          "decode_ms": 171.2921,
+          "decoded_bytes": 27652096,
+          "limit_bytes": 67108864,
+          "mixing_ms": 12.991800000000008,
+          "sample_rate": 48000,
+          "sources": 3
+        },
+        "audio_mux_ms": 1463.1793,
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 230.15640000000002,
+        "encode_write_ms": 697.3913000000003,
+        "encoder": "libx264",
+        "engine_ms": 12163.161,
+        "frames": 900,
+        "gpu_profile": {},
+        "init_ms": 0.5805,
+        "layout_ms": 4089.864699999998,
+        "layout_profile": {
+          "asset_read_ms": 1904.6064000000017,
+          "css_parse_ms": 156.5236000000096,
+          "document_init_css_ms": 56.30209999999992,
+          "drawing_commands_ms": 59.463900000000045,
+          "html_dom_construction_ms": 3428.8619000000044,
+          "image_decode_rgba_ms": 1076.3775000000003,
+          "image_lookup_decode_rgba_ms": 1166.7259000000001,
+          "layout_calculation_ms": 73.60339999999968,
+          "layout_tree_ms": 11.182000000000096,
+          "resolve_first_ms": 479.4983000000002,
+          "resolve_second_ms": 5.057199999999997,
+          "style_resolution_ms": 180.62729999999945,
+          "text_construction_shaping_ms": 195.46620000000004,
+          "text_shaping_ms": 179.15730000000033,
+          "video_decode_ms": 1528.7102000000025
+        },
+        "media": {
+          "cache_hits": 72,
+          "cached_png_bytes": 66567575,
+          "decoded_frames": 648,
+          "decoder_starts": 2,
+          "limit_bytes": 67108864,
+          "sources": 2
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "codec_type": "video",
+              "duration": "30.000000",
+              "height": 1920,
+              "nb_read_frames": "900",
+              "r_frame_rate": "30/1",
+              "width": 1080
+            },
+            {
+              "channels": 2,
+              "codec_name": "aac",
+              "codec_type": "audio",
+              "duration": "30.000000",
+              "nb_read_frames": "1407",
+              "r_frame_rate": "0/0",
+              "sample_rate": "48000"
+            }
+          ]
+        },
+        "raster_ms": 1847.067800000001,
+        "resource_cache": {
+          "entries": 38,
+          "hits": 2769,
+          "image_bytes": 65532413,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 651
+        },
+        "startup_profile": {
+          "font_registration_ms": 3.5505,
+          "tool_encoder_probe_ms": 105.9902
+        },
+        "transfer_ms": 0,
+        "js_ms": 599.4766000000187,
+        "engine_resources": {
+          "cpu_user_us": 13593750,
+          "cpu_system_us": 1781250,
+          "cpu_total_us": 15375000,
+          "peak_rss_bytes": 274046976
+        },
+        "start_frame": 0,
+        "end_frame": 900,
+        "end_to_end_ms": 12206.8035,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\native-0.mp4"
+      },
+      "tree": {
+        "observed_processes": 7,
+        "boundary": "Sampled Bun worker and descendants; excludes monitor/controller. Working-set sum double-counts shared pages; private commit is not resident RAM. CPU is last observed per process (lower bound); 200ms sleep plus CIM query overhead.",
+        "sampled_cpu_ms": 44531.25,
+        "peak_summed_private_commit_bytes": 884985856,
+        "peak_summed_working_set_bytes": 693129216,
+        "samples": 35
+      },
+      "sampled_cpu_percent_one_core": 364.8068063027311
+    },
+    {
+      "kind": "native",
+      "run": 1,
+      "warmup": false,
+      "wall_ms": 12209.7155,
+      "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\native-1.mp4",
+      "metrics": {
+        "audio": {
+          "channels": 2,
+          "clipped_samples": 0,
+          "decode_ms": 172.5207,
+          "decoded_bytes": 27652096,
+          "limit_bytes": 67108864,
+          "mixing_ms": 13.113900000000008,
+          "sample_rate": 48000,
+          "sources": 3
+        },
+        "audio_mux_ms": 1490.7874,
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 233.01569999999998,
+        "encode_write_ms": 691.4312,
+        "encoder": "libx264",
+        "engine_ms": 12174.6744,
+        "frames": 900,
+        "gpu_profile": {},
+        "init_ms": 0.3791,
+        "layout_ms": 4066.562200000004,
+        "layout_profile": {
+          "asset_read_ms": 1899.5832999999966,
+          "css_parse_ms": 156.79400000000823,
+          "document_init_css_ms": 54.687899999999985,
+          "drawing_commands_ms": 56.91750000000004,
+          "html_dom_construction_ms": 3415.660500000003,
+          "image_decode_rgba_ms": 1066.9319999999996,
+          "image_lookup_decode_rgba_ms": 1154.6679999999965,
+          "layout_calculation_ms": 72.93549999999966,
+          "layout_tree_ms": 11.058600000000123,
+          "resolve_first_ms": 474.83870000000024,
+          "resolve_second_ms": 5.014499999999996,
+          "style_resolution_ms": 178.8010999999997,
+          "text_construction_shaping_ms": 193.52140000000006,
+          "text_shaping_ms": 177.34349999999998,
+          "video_decode_ms": 1520.0666999999992
+        },
+        "media": {
+          "cache_hits": 72,
+          "cached_png_bytes": 66567575,
+          "decoded_frames": 648,
+          "decoder_starts": 2,
+          "limit_bytes": 67108864,
+          "sources": 2
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "codec_type": "video",
+              "duration": "30.000000",
+              "height": 1920,
+              "nb_read_frames": "900",
+              "r_frame_rate": "30/1",
+              "width": 1080
+            },
+            {
+              "channels": 2,
+              "codec_name": "aac",
+              "codec_type": "audio",
+              "duration": "30.000000",
+              "nb_read_frames": "1407",
+              "r_frame_rate": "0/0",
+              "sample_rate": "48000"
+            }
+          ]
+        },
+        "raster_ms": 1834.4437000000025,
+        "resource_cache": {
+          "entries": 38,
+          "hits": 2769,
+          "image_bytes": 65532413,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 651
+        },
+        "startup_profile": {
+          "font_registration_ms": 3.4822,
+          "tool_encoder_probe_ms": 97.9145
+        },
+        "transfer_ms": 0,
+        "js_ms": 602.8862999999901,
+        "engine_resources": {
+          "cpu_user_us": 12046875,
+          "cpu_system_us": 2031250,
+          "cpu_total_us": 14078125,
+          "peak_rss_bytes": 278765568
+        },
+        "start_frame": 0,
+        "end_frame": 900,
+        "end_to_end_ms": 12209.7155,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\native-1.mp4"
+      },
+      "tree": {
+        "observed_processes": 7,
+        "boundary": "Sampled Bun worker and descendants; excludes monitor/controller. Working-set sum double-counts shared pages; private commit is not resident RAM. CPU is last observed per process (lower bound); 200ms sleep plus CIM query overhead.",
+        "sampled_cpu_ms": 45593.75,
+        "peak_summed_private_commit_bytes": 874020864,
+        "peak_summed_working_set_bytes": 692338688,
+        "samples": 35
+      },
+      "sampled_cpu_percent_one_core": 373.42188685723266
+    },
+    {
+      "kind": "remotion",
+      "run": 1,
+      "warmup": false,
+      "wall_ms": 83447.8806,
+      "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\remotion-1.mp4",
+      "metrics": {
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\remotion-1.mp4",
+        "wall_ms": 83447.8806,
+        "ffmpeg_commands": [
+          {
+            "type": "pre-stitcher",
+            "args": [
+              "-r",
+              30,
+              "-f",
+              "image2pipe",
+              "-s",
+              "1080x1920",
+              "-vcodec",
+              "png",
+              "-i",
+              "-",
+              "-c:v",
+              "libx264",
+              "-pix_fmt",
+              "yuv420p",
+              "-preset",
+              "veryfast",
+              "-video_track_timescale",
+              "90000",
+              "-crf",
+              "18",
+              "-y",
+              "-threads",
+              "2",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-rendereV9tow\\pre-encode.mp4"
+            ]
+          },
+          {
+            "type": "stitcher",
+            "args": [
+              "-i",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-rendereV9tow\\pre-encode.mp4",
+              "-itsoffset",
+              "-42667us",
+              "-i",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\remotion-v4.0.536-assetsf1xgv1owie\\remotion-audio-preprocessing\\audio.aac",
+              "-c:a",
+              "copy",
+              "-c:v",
+              "copy",
+              "-map_metadata",
+              "-1",
+              "-metadata",
+              "comment=Made with Remotion 4.0.536",
+              "-y",
+              "-f",
+              "mp4",
+              "-threads",
+              "2",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\remotion-v4.0.536-assetsf1xgv1owie\\remotion-stitch-temp-dir\\fast-start-intermediate.remotion-in-progress"
+            ]
+          }
+        ],
+        "boundary": "renderMedia including media decode/mix/encode; excludes bundle/select/probe; 3 workers, swangle"
+      },
+      "tree": {
+        "observed_processes": 19,
+        "boundary": "Sampled Bun worker and descendants; excludes monitor/controller. Working-set sum double-counts shared pages; private commit is not resident RAM. CPU is last observed per process (lower bound); 200ms sleep plus CIM query overhead.",
+        "sampled_cpu_ms": 490359.375,
+        "peak_summed_private_commit_bytes": 2483245056,
+        "peak_summed_working_set_bytes": 2629926912,
+        "samples": 192
+      },
+      "sampled_cpu_percent_one_core": 587.6235219807368
+    },
+    {
+      "kind": "remotion",
+      "run": 2,
+      "warmup": false,
+      "wall_ms": 84764.40580000001,
+      "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\remotion-2.mp4",
+      "metrics": {
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\remotion-2.mp4",
+        "wall_ms": 84764.40580000001,
+        "ffmpeg_commands": [
+          {
+            "type": "pre-stitcher",
+            "args": [
+              "-r",
+              30,
+              "-f",
+              "image2pipe",
+              "-s",
+              "1080x1920",
+              "-vcodec",
+              "png",
+              "-i",
+              "-",
+              "-c:v",
+              "libx264",
+              "-pix_fmt",
+              "yuv420p",
+              "-preset",
+              "veryfast",
+              "-video_track_timescale",
+              "90000",
+              "-crf",
+              "18",
+              "-y",
+              "-threads",
+              "2",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-renderbnk1iw\\pre-encode.mp4"
+            ]
+          },
+          {
+            "type": "stitcher",
+            "args": [
+              "-i",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-renderbnk1iw\\pre-encode.mp4",
+              "-itsoffset",
+              "-42667us",
+              "-i",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\remotion-v4.0.536-assetsf1po2haz5n\\remotion-audio-preprocessing\\audio.aac",
+              "-c:a",
+              "copy",
+              "-c:v",
+              "copy",
+              "-map_metadata",
+              "-1",
+              "-metadata",
+              "comment=Made with Remotion 4.0.536",
+              "-y",
+              "-f",
+              "mp4",
+              "-threads",
+              "2",
+              "C:\\Users\\nao03\\AppData\\Local\\Temp\\remotion-v4.0.536-assetsf1po2haz5n\\remotion-stitch-temp-dir\\fast-start-intermediate.remotion-in-progress"
+            ]
+          }
+        ],
+        "boundary": "renderMedia including media decode/mix/encode; excludes bundle/select/probe; 3 workers, swangle"
+      },
+      "tree": {
+        "observed_processes": 15,
+        "boundary": "Sampled Bun worker and descendants; excludes monitor/controller. Working-set sum double-counts shared pages; private commit is not resident RAM. CPU is last observed per process (lower bound); 200ms sleep plus CIM query overhead.",
+        "sampled_cpu_ms": 503250,
+        "peak_summed_private_commit_bytes": 2461749248,
+        "peak_summed_working_set_bytes": 2592325632,
+        "samples": 197
+      },
+      "sampled_cpu_percent_one_core": 593.7043918970054
+    },
+    {
+      "kind": "native",
+      "run": 2,
+      "warmup": false,
+      "wall_ms": 12792.1546,
+      "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\native-2.mp4",
+      "metrics": {
+        "audio": {
+          "channels": 2,
+          "clipped_samples": 0,
+          "decode_ms": 181.27139999999997,
+          "decoded_bytes": 27652096,
+          "limit_bytes": 67108864,
+          "mixing_ms": 14.114300000000048,
+          "sample_rate": 48000,
+          "sources": 3
+        },
+        "audio_mux_ms": 1477.3976,
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 245.36450000000002,
+        "encode_write_ms": 740.5491,
+        "encoder": "libx264",
+        "engine_ms": 12748.2469,
+        "frames": 900,
+        "gpu_profile": {},
+        "init_ms": 0.4529,
+        "layout_ms": 4374.113600000003,
+        "layout_profile": {
+          "asset_read_ms": 2016.8536999999976,
+          "css_parse_ms": 164.3800000000099,
+          "document_init_css_ms": 59.083099999999995,
+          "drawing_commands_ms": 62.30349999999996,
+          "html_dom_construction_ms": 3680.8254000000015,
+          "image_decode_rgba_ms": 1197.6713999999997,
+          "image_lookup_decode_rgba_ms": 1289.849699999997,
+          "layout_calculation_ms": 79.11660000000059,
+          "layout_tree_ms": 11.314800000000144,
+          "resolve_first_ms": 504.14770000000016,
+          "resolve_second_ms": 5.477499999999992,
+          "style_resolution_ms": 186.85689999999977,
+          "text_construction_shaping_ms": 207.28509999999972,
+          "text_shaping_ms": 189.98860000000013,
+          "video_decode_ms": 1625.4778000000022
+        },
+        "media": {
+          "cache_hits": 72,
+          "cached_png_bytes": 66567575,
+          "decoded_frames": 648,
+          "decoder_starts": 2,
+          "limit_bytes": 67108864,
+          "sources": 2
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "codec_type": "video",
+              "duration": "30.000000",
+              "height": 1920,
+              "nb_read_frames": "900",
+              "r_frame_rate": "30/1",
+              "width": 1080
+            },
+            {
+              "channels": 2,
+              "codec_name": "aac",
+              "codec_type": "audio",
+              "duration": "30.000000",
+              "nb_read_frames": "1407",
+              "r_frame_rate": "0/0",
+              "sample_rate": "48000"
+            }
+          ]
+        },
+        "raster_ms": 1955.687799999999,
+        "resource_cache": {
+          "entries": 38,
+          "hits": 2769,
+          "image_bytes": 65532413,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 651
+        },
+        "startup_profile": {
+          "font_registration_ms": 3.8266,
+          "tool_encoder_probe_ms": 101.43050000000001
+        },
+        "transfer_ms": 0,
+        "js_ms": 629.9045999999993,
+        "engine_resources": {
+          "cpu_user_us": 13546875,
+          "cpu_system_us": 1796875,
+          "cpu_total_us": 15343750,
+          "peak_rss_bytes": 276430848
+        },
+        "start_frame": 0,
+        "end_frame": 900,
+        "end_to_end_ms": 12792.1546,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\production-benchmark\\native-2.mp4"
+      },
+      "tree": {
+        "observed_processes": 8,
+        "boundary": "Sampled Bun worker and descendants; excludes monitor/controller. Working-set sum double-counts shared pages; private commit is not resident RAM. CPU is last observed per process (lower bound); 200ms sleep plus CIM query overhead.",
+        "sampled_cpu_ms": 48000,
+        "peak_summed_private_commit_bytes": 889663488,
+        "peak_summed_working_set_bytes": 691871744,
+        "samples": 36
+      },
+      "sampled_cpu_percent_one_core": 375.22998666698413
+    }
+  ]
+}

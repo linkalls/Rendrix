@@ -2,15 +2,28 @@
 
 A browserless React/TSX → Bun → Rust → MP4 renderer. The initial MVP renders real HTML/CSS with Blitz, records AnyRender commands, and rasterizes with native Vello CPU, Vello compute GPU, or Vello hybrid. Chromium is not used by Rendrix.
 
-Native local video and synchronized audio are being added on the production
-feature branch. See [current readiness](docs/production-readiness.md),
+Native local video and synchronized audio are implemented for a tested CPU
+subset. See [current readiness](docs/production-readiness.md),
 [compatibility matrix](docs/compatibility-matrix.md) and
 [media design/limits](docs/media-architecture.md). CPU remains the trusted path;
-GPU modes have unresolved repeatability differences. The full vertical showcase
-is not yet accepted.
+GPU modes have unresolved repeatability differences. The synthetic 30-second
+vertical CPU showcase passes frame/audio/sync/repeat checks; broader real-world
+production readiness remains incomplete.
 
 For current media APIs, SRT captions, timeline helpers, PNG previews, partial/draft
 exports, input props and cancellation, see [getting started](docs/getting-started.md).
+
+Render the complete synthetic media example with one local command:
+
+```bash
+bun examples/production-showcase/render.ts
+```
+
+This builds CPU-only release and writes1080×1920/30fps/900-frame H264+AAC MP4
+under artifacts/production-showcase. Requires a local CJK font (Yu Gothic on
+Windows; set RENDRIX_JAPANESE_FONT/FAMILY elsewhere). See
+[showcase assets and limitations](examples/production-showcase/README.md) and
+[measured media comparison](docs/production-performance.md).
 
 ![CPU-rendered Intro frame](docs/intro-preview.png)
 

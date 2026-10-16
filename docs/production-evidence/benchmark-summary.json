@@ -1,0 +1,76 @@
+{
+  "date": "2026-10-16T16:20:21.301Z",
+  "summary": {
+    "native": {
+      "wall_ms": {
+        "n": 3,
+        "median": 12209.7155,
+        "min": 12206.8035,
+        "max": 12792.1546,
+        "cv_percent": 2.2192676903744055,
+        "p95": null
+      },
+      "tree_private_mib": {
+        "n": 3,
+        "median": 843.98828125,
+        "min": 833.53125,
+        "max": 848.44921875,
+        "cv_percent": 0.7425351497911611,
+        "p95": null
+      },
+      "tree_working_set_mib": {
+        "n": 3,
+        "median": 660.265625,
+        "min": 659.8203125,
+        "max": 661.01953125,
+        "cv_percent": 0.07495098500647959,
+        "p95": null
+      },
+      "sampled_cpu_percent_one_core": {
+        "n": 3,
+        "median": 373.42188685723266,
+        "min": 364.8068063027311,
+        "max": 375.22998666698413,
+        "cv_percent": 1.2252814673797514,
+        "p95": null
+      }
+    },
+    "remotion": {
+      "wall_ms": {
+        "n": 3,
+        "median": 83447.8806,
+        "min": 81648.42050000001,
+        "max": 84764.40580000001,
+        "cv_percent": 1.5334683638279039,
+        "p95": null
+      },
+      "tree_private_mib": {
+        "n": 3,
+        "median": 2361.2578125,
+        "min": 2347.70703125,
+        "max": 2368.20703125,
+        "cv_percent": 0.3608436817415147,
+        "p95": null
+      },
+      "tree_working_set_mib": {
+        "n": 3,
+        "median": 2508.09375,
+        "min": 2472.234375,
+        "max": 2511.83984375,
+        "cv_percent": 0.7148608656653409,
+        "p95": null
+      },
+      "sampled_cpu_percent_one_core": {
+        "n": 3,
+        "median": 587.6235219807368,
+        "min": 570.2996116134298,
+        "max": 593.7043918970054,
+        "cv_percent": 1.6982439744367597,
+        "p95": null
+      }
+    }
+  },
+  "statistics": "Excluded one warmup, n3 medians/range/CV; no useful p95 at n3",
+  "resource_boundary": "Sampled Bun worker and descendants; excludes monitor/controller. Working-set sum double-counts shared pages; private commit is not resident RAM. CPU is last observed per process (lower bound); 200ms sleep plus CIM query overhead.",
+  "cpu_caveat": "Last-observed process-lifetime CPU totals include worker preparation before export and miss unobserved short-lived children. Percent is an approximation, not isolated export utilization."
+}

@@ -1,0 +1,46 @@
+{
+  "input": "artifacts/production-benchmark/native-0.mp4",
+  "results": [
+    {
+      "compositionFrame": 120,
+      "sourceName": "clip-a.mp4",
+      "expectedFrame": 60,
+      "candidates": [
+        {
+          "frame": 59,
+          "ssim": 0.936527
+        },
+        {
+          "frame": 60,
+          "ssim": 0.992198
+        },
+        {
+          "frame": 61,
+          "ssim": 0.936098
+        }
+      ],
+      "selected": 60
+    },
+    {
+      "compositionFrame": 600,
+      "sourceName": "clip-b.mp4",
+      "expectedFrame": 168,
+      "candidates": [
+        {
+          "frame": 167,
+          "ssim": 0.922004
+        },
+        {
+          "frame": 168,
+          "ssim": 0.994568
+        },
+        {
+          "frame": 169,
+          "ssim": 0.921978
+        }
+      ],
+      "selected": 168
+    }
+  ],
+  "boundary": "Native video ROI compared with previous/exact/next source frames, bilinear reference; validates source phase without requiring identical renderer sampling"
+}

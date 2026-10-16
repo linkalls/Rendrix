@@ -1,0 +1,247 @@
+{
+  "boundary": "One layout and one immutable AnyRender Scene, same raster/font IDs and bytes, cloned into three fresh backends per mode and reused for20 frames each. No encoder.",
+  "results": [
+    {
+      "backend": "cpu",
+      "differences": [],
+      "frames": 20,
+      "instance": 0
+    },
+    {
+      "backend": "cpu",
+      "differences": [],
+      "frames": 20,
+      "instance": 1
+    },
+    {
+      "backend": "cpu",
+      "differences": [],
+      "frames": 20,
+      "instance": 2
+    },
+    {
+      "backend": "gpu",
+      "differences": [
+        {
+          "frame": 2,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 3,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 5,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 7,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 10,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 11,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 12,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 13,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 14,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 15,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 17,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        }
+      ],
+      "frames": 20,
+      "instance": 0
+    },
+    {
+      "backend": "gpu",
+      "differences": [
+        {
+          "frame": 0,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 1,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 4,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 5,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 6,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 7,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 8,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 9,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 10,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 11,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 13,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 14,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 15,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 16,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 17,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 18,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 19,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        }
+      ],
+      "frames": 20,
+      "instance": 1
+    },
+    {
+      "backend": "gpu",
+      "differences": [
+        {
+          "frame": 1,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 2,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 3,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 6,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 11,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 12,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 14,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 16,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        },
+        {
+          "frame": 17,
+          "maximum": 1,
+          "rgb_mae": 3.616898148148148e-7
+        }
+      ],
+      "frames": 20,
+      "instance": 2
+    },
+    {
+      "backend": "hybrid",
+      "differences": [],
+      "frames": 20,
+      "instance": 0
+    },
+    {
+      "backend": "hybrid",
+      "differences": [],
+      "frames": 20,
+      "instance": 1
+    },
+    {
+      "backend": "hybrid",
+      "differences": [],
+      "frames": 20,
+      "instance": 2
+    }
+  ]
+}

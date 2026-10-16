@@ -1,0 +1,193 @@
+{
+  "result": {
+    "audio": {
+      "channels": 2,
+      "clipped_samples": 0,
+      "decode_ms": 46.3553,
+      "decoded_bytes": 384000,
+      "limit_bytes": 67108864,
+      "mixing_ms": 6.211100000000001,
+      "sample_rate": 48000,
+      "sources": 1
+    },
+    "audio_mux_ms": 145.15,
+    "backend": "cpu",
+    "complete": true,
+    "encode_drain_ms": 18.639599999999998,
+    "encode_write_ms": 20.340899999999998,
+    "encoder": "libx264",
+    "engine_ms": 3300.7182,
+    "frames": 900,
+    "gpu_profile": {},
+    "init_ms": 0.9207,
+    "layout_ms": 1115.3783,
+    "layout_profile": {
+      "css_parse_ms": 130.85970000000805,
+      "document_init_css_ms": 208.56810000000013,
+      "drawing_commands_ms": 40.916399999999996,
+      "html_dom_construction_ms": 266.8405999999997,
+      "layout_calculation_ms": 56.44750000000039,
+      "layout_tree_ms": 21.402599999999698,
+      "resolve_first_ms": 501.6320000000006,
+      "resolve_second_ms": 18.174800000000005,
+      "style_resolution_ms": 401.54659999999876
+    },
+    "media": {
+      "cache_hits": 0,
+      "cached_png_bytes": 0,
+      "decoded_frames": 0,
+      "decoder_starts": 0,
+      "limit_bytes": 67108864,
+      "sources": 0
+    },
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "duration": "30.000000",
+          "height": 48,
+          "nb_read_frames": "900",
+          "r_frame_rate": "30/1",
+          "width": 64
+        },
+        {
+          "channels": 2,
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "duration": "30.000000",
+          "nb_read_frames": "1407",
+          "r_frame_rate": "0/0",
+          "sample_rate": "48000"
+        }
+      ]
+    },
+    "raster_ms": 1365.1021000000003,
+    "resource_cache": {
+      "entries": 0,
+      "hits": 0,
+      "image_bytes": 0,
+      "limit_bytes": 67108864,
+      "limit_entries": 128,
+      "misses": 0
+    },
+    "startup_profile": {
+      "font_registration_ms": 0.6981999999999999,
+      "tool_encoder_probe_ms": 98.7184
+    },
+    "transfer_ms": 0,
+    "js_ms": 140.8668000000007,
+    "engine_resources": {
+      "cpu_user_us": 5718750,
+      "cpu_system_us": 1078125,
+      "cpu_total_us": 6796875,
+      "peak_rss_bytes": 23121920
+    },
+    "start_frame": 0,
+    "end_frame": 900,
+    "end_to_end_ms": 6134.9519,
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\audio-test-1792168122538\\sync.mp4"
+  },
+  "repeat": {
+    "audio": {
+      "channels": 2,
+      "clipped_samples": 0,
+      "decode_ms": 49.8127,
+      "decoded_bytes": 384000,
+      "limit_bytes": 67108864,
+      "mixing_ms": 6.224500000000003,
+      "sample_rate": 48000,
+      "sources": 1
+    },
+    "audio_mux_ms": 138.7706,
+    "backend": "cpu",
+    "complete": true,
+    "encode_drain_ms": 18.9854,
+    "encode_write_ms": 18.845200000000006,
+    "encoder": "libx264",
+    "engine_ms": 3358.2774,
+    "frames": 900,
+    "gpu_profile": {},
+    "init_ms": 0.5454,
+    "layout_ms": 1178.9175999999986,
+    "layout_profile": {
+      "css_parse_ms": 138.446400000011,
+      "document_init_css_ms": 216.9429,
+      "drawing_commands_ms": 44.11329999999996,
+      "html_dom_construction_ms": 281.8389,
+      "layout_calculation_ms": 58.68439999999986,
+      "layout_tree_ms": 23.000399999999654,
+      "resolve_first_ms": 532.7355999999995,
+      "resolve_second_ms": 19.24589999999997,
+      "style_resolution_ms": 427.9577000000001
+    },
+    "media": {
+      "cache_hits": 0,
+      "cached_png_bytes": 0,
+      "decoded_frames": 0,
+      "decoder_starts": 0,
+      "limit_bytes": 67108864,
+      "sources": 0
+    },
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "duration": "30.000000",
+          "height": 48,
+          "nb_read_frames": "900",
+          "r_frame_rate": "30/1",
+          "width": 64
+        },
+        {
+          "channels": 2,
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "duration": "30.000000",
+          "nb_read_frames": "1407",
+          "r_frame_rate": "0/0",
+          "sample_rate": "48000"
+        }
+      ]
+    },
+    "raster_ms": 1387.652300000002,
+    "resource_cache": {
+      "entries": 0,
+      "hits": 0,
+      "image_bytes": 0,
+      "limit_bytes": 67108864,
+      "limit_entries": 128,
+      "misses": 0
+    },
+    "startup_profile": {
+      "font_registration_ms": 0.41829999999999995,
+      "tool_encoder_probe_ms": 104.0686
+    },
+    "transfer_ms": 0,
+    "js_ms": 112.5228999999872,
+    "engine_resources": {
+      "cpu_user_us": 6890625,
+      "cpu_system_us": 781250,
+      "cpu_total_us": 7671875,
+      "peak_rss_bytes": 23150592
+    },
+    "start_frame": 0,
+    "end_frame": 900,
+    "end_to_end_ms": 3428.2586999999994,
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\audio-test-1792168122538\\repeat.mp4"
+  },
+  "sync_tolerance_seconds": 0.03333333333333333,
+  "checked_onsets_seconds": [
+    0,
+    0.5,
+    1,
+    29.5
+  ],
+  "decoded_samples": 1440768,
+  "repeat_hash_equal": true
+}

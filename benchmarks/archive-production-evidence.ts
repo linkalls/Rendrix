@@ -9,6 +9,7 @@ await copy("artifacts/production-audio-validation.json","audio-sync.json");
 await copy("artifacts/production-showcase/validation/results.json","showcase-repeat-01.json");
 await copy("artifacts/production-showcase/validation-final/results.json","showcase-final-repeat-2.json");
 await copy("artifacts/production-showcase/clip-placement.json","clip-placement.json");
+await copy("artifacts/production-font-coverage.json","font-coverage.json");
 for(const name of ["validation-remotion","validation-remotion-1","validation-remotion-2"])
   await copy(`artifacts/production-showcase/${name}/results.json`,`${name}.json`);
 await copy("artifacts/performance/visual/production/metrics.json","remotion-visual.json");

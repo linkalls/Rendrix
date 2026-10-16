@@ -1,0 +1,92 @@
+{
+  "input": "artifacts/production-benchmark/native-0.mp4",
+  "repeat": "artifacts/production-benchmark/native-1.mp4",
+  "date": "2026-10-16T16:27:40.232Z",
+  "video": {
+    "codec_name": "h264",
+    "codec_type": "video",
+    "width": 1080,
+    "height": 1920,
+    "r_frame_rate": "30/1",
+    "duration": "30.000000",
+    "disposition": {
+      "default": 1,
+      "dub": 0,
+      "original": 0,
+      "comment": 0,
+      "lyrics": 0,
+      "karaoke": 0,
+      "forced": 0,
+      "hearing_impaired": 0,
+      "visual_impaired": 0,
+      "clean_effects": 0,
+      "attached_pic": 0,
+      "timed_thumbnails": 0,
+      "non_diegetic": 0,
+      "captions": 0,
+      "descriptions": 0,
+      "metadata": 0,
+      "dependent": 0,
+      "still_image": 0,
+      "multilayer": 0
+    },
+    "tags": {
+      "language": "und",
+      "handler_name": "VideoHandler",
+      "vendor_id": "[0][0][0][0]",
+      "encoder": "Lavc61.31.100 libx264"
+    }
+  },
+  "audio": {
+    "codec_name": "aac",
+    "codec_type": "audio",
+    "sample_rate": "48000",
+    "channels": 2,
+    "r_frame_rate": "0/0",
+    "duration": "30.000000",
+    "disposition": {
+      "default": 1,
+      "dub": 0,
+      "original": 0,
+      "comment": 0,
+      "lyrics": 0,
+      "karaoke": 0,
+      "forced": 0,
+      "hearing_impaired": 0,
+      "visual_impaired": 0,
+      "clean_effects": 0,
+      "attached_pic": 0,
+      "timed_thumbnails": 0,
+      "non_diegetic": 0,
+      "captions": 0,
+      "descriptions": 0,
+      "metadata": 0,
+      "dependent": 0,
+      "still_image": 0,
+      "multilayer": 0
+    },
+    "tags": {
+      "language": "und",
+      "handler_name": "SoundHandler",
+      "vendor_id": "[0][0][0][0]"
+    }
+  },
+  "decoded_frames": 900,
+  "all_pts_valid": true,
+  "all_barcode_indices_valid": true,
+  "audio_marker_expected": 29.5,
+  "audio_marker_observed": 29.5,
+  "sync_tolerance": 0.03333333333333333,
+  "repeated_decoded_av_identical": true,
+  "sampled_frames": [
+    0,
+    75,
+    120,
+    405,
+    600,
+    825,
+    899
+  ],
+  "decoded_av_framemd5_sha256": "b47658439f43069230b7886e6daf3818cc33d1bc6adaf16255f81584139c0c39",
+  "limitations": "Japanese readability and clip/image placement additionally require sampled image review; synthetic vowel voice is not spoken narration. Not a blanket compatibility assessment."
+}

@@ -1,0 +1,14 @@
+    Finished `dev` profile [unoptimized] target(s) in 0.74s
+     Running `target\debug\examples\repeat-scene.exe artifacts/production-gpu-repeat/fixed-scene.html`
+GPU adapter: AdapterInfo { name: "AMD Radeon TM Graphics", vendor: 4098, device: 6400, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "AMD proprietary driver", driver_info: "26.8.1 (LLPC)", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: Some(false), limit_bucket: None }
+GPU timestamp queries: disabled or unavailable (opt in with RENDRIX_GPU_TIMESTAMPS=1)
+GPU adapter: AdapterInfo { name: "AMD Radeon TM Graphics", vendor: 4098, device: 6400, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "AMD proprietary driver", driver_info: "26.8.1 (LLPC)", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: Some(false), limit_bucket: None }
+GPU timestamp queries: disabled or unavailable (opt in with RENDRIX_GPU_TIMESTAMPS=1)
+GPU adapter: AdapterInfo { name: "AMD Radeon TM Graphics", vendor: 4098, device: 6400, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "AMD proprietary driver", driver_info: "26.8.1 (LLPC)", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: Some(false), limit_bucket: None }
+GPU timestamp queries: disabled or unavailable (opt in with RENDRIX_GPU_TIMESTAMPS=1)
+GPU adapter: AdapterInfo { name: "AMD Radeon TM Graphics", vendor: 4098, device: 6400, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "AMD proprietary driver", driver_info: "26.8.1 (LLPC)", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: Some(false), limit_bucket: None }
+GPU timestamp queries: disabled or unavailable (opt in with RENDRIX_GPU_TIMESTAMPS=1)
+GPU adapter: AdapterInfo { name: "AMD Radeon TM Graphics", vendor: 4098, device: 6400, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "AMD proprietary driver", driver_info: "26.8.1 (LLPC)", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: Some(false), limit_bucket: None }
+GPU timestamp queries: disabled or unavailable (opt in with RENDRIX_GPU_TIMESTAMPS=1)
+GPU adapter: AdapterInfo { name: "AMD Radeon TM Graphics", vendor: 4098, device: 6400, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "AMD proprietary driver", driver_info: "26.8.1 (LLPC)", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: Some(false), limit_bucket: None }
+GPU timestamp queries: disabled or unavailable (opt in with RENDRIX_GPU_TIMESTAMPS=1)

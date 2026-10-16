@@ -1,0 +1,378 @@
+bun install v1.4.2 (744846f84)
+
+Checked 187 installs across 231 packages (no changes) [35.00ms]
+    Finished `dev` profile [unoptimized] target(s) in 0.31s
+    Checking rendrix-engine v0.1.0 (C:\Users\nao03\Downloads\Rendrix\crates\rendrix-engine)
+    Finished `dev` profile [unoptimized] target(s) in 0.82s
+   Compiling rendrix-engine v0.1.0 (C:\Users\nao03\Downloads\Rendrix\crates\rendrix-engine)
+    Finished `test` profile [unoptimized] target(s) in 3.25s
+     Running unittests src\lib.rs (target\debug\deps\rendrix_engine-e778cc1f8c2dd7ea.exe)
+
+running 12 tests
+test tests::japanese_local_font_and_explicit_fallback_have_no_missing_glyphs ... ignored, requires RENDRIX_TEST_JAPANESE_FONT pointing at Yu Gothic collection
+test media::tests::exact_vfr_speed_trim_and_boundaries ... ok
+test tests::auto_falls_back_for_adapter_device_and_renderer_errors ... ok
+test audio::tests::sample_boundaries_do_not_accumulate_drift ... ok
+test tests::cpu_never_calls_gpu ... ok
+test audio::tests::mix_overlap_trim_fades_silence_and_peak_guard ... ok
+test tests::corrupt_images_fail_and_do_not_poison_the_next_frame ... ok
+test tests::cpu_paints_layout_text_opacity ... ok
+test tests::cpu_grid_and_flex_place_colored_cells ... ok
+test tests::cpu_paints_local_image_and_reports_missing_assets ... ok
+test tests::shared_resources_preserve_animation_and_file_changes_with_bounded_memory ... ok
+test tests::cached_and_uncached_scenes_are_pixel_identical ... ok
+
+test result: ok. 11 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running unittests src\main.rs (target\debug\deps\rendrix_engine-1304cd30f8a97bd2.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rendrix_engine
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized] target(s) in 0.28s
+     Running unittests src\lib.rs (target\debug\deps\rendrix_engine-e778cc1f8c2dd7ea.exe)
+
+running 1 test
+test tests::japanese_local_font_and_explicit_fallback_have_no_missing_glyphs ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.02s
+
+     Running unittests src\main.rs (target\debug\deps\rendrix_engine-1304cd30f8a97bd2.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling rendrix-engine v0.1.0 (C:\Users\nao03\Downloads\Rendrix\crates\rendrix-engine)
+    Finished `dev` profile [unoptimized] target(s) in 2.51s
+$ bun node_modules/typescript/bin/tsc --noEmit
+bun test v1.4.2 (744846f84)
+
+tests\api.test.ts:
+(pass) frame hooks feed React SSR with deterministic frame state [7.32ms]
+(pass) interpolate clamps and validates range [0.08ms]
+(pass) invalid video configurations fail before spawning [0.16ms]
+
+tests\audio.test.tsx:
+(pass) audio declarations follow nested local frames and validate gain [1.10ms]
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+(pass) AAC mix has sample-rate conversion, leading/tail silence and <= one-frame sync through 30 seconds [8873.86ms]
+
+tests\authoring.test.tsx:
+(pass) Series and Loop preserve local frame semantics [1.61ms]
+(pass) SRT handles BOM/CRLF, exact exclusive ends, mixed Japanese and literal markup [1.33ms]
+(pass) transitions expose deterministic fade/slide/wipe/scale and reject browser effects [1.23ms]
+
+tests\backend-policy.test.ts:
+(skip) GPU-feature binary: forced CPU isolation and initialization fallback
+(skip) runtime GPU failure aborts auto without publishing or switching renderer
+
+tests\benchmark-assets.test.ts:
+(pass) benchmark PNGs decode through an independent decoder [292.45ms]
+
+tests\cli-production.test.ts:
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Rendrix failed: Frame stream ended early
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Rendrix failed: Frame stream ended early
+(pass) partial/draft/input-props/PNG/inspect and cancellation preserve outputs and reap encoder [941.70ms]
+
+tests\gpu.test.ts:
+   Compiling rendrix-engine v0.1.0 (C:\Users\nao03\Downloads\Rendrix\crates\rendrix-engine)
+    Finished `dev` profile [unoptimized] target(s) in 2.81s
+     Running `target\debug\examples\compare.exe`
+GPU adapter: AdapterInfo { name: "AMD Radeon TM Graphics", vendor: 4098, device: 6400, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "AMD proprietary driver", driver_info: "26.8.1 (LLPC)", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: Some(false), limit_bucket: None }
+GPU timestamp queries: disabled or unavailable (opt in with RENDRIX_GPU_TIMESTAMPS=1)
+{"backend":"gpu","max_channel_error":23,"pixels_over_16_fraction":0.00003472222222222222,"rgb_mae_255":0.1423755787037037}
+GPU adapter: AdapterInfo { name: "AMD Radeon TM Graphics", vendor: 4098, device: 6400, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "AMD proprietary driver", driver_info: "26.8.1 (LLPC)", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: Some(false), limit_bucket: None }
+GPU timestamp queries: disabled or unavailable (opt in with RENDRIX_GPU_TIMESTAMPS=1)
+{"backend":"hybrid","max_channel_error":13,"pixels_over_16_fraction":0.0,"rgb_mae_255":0.06974971064814815}
+(pass) hardware GPU: shared CPU/compute/hybrid visual comparison [7049.06ms]
+
+tests\integration.test.ts:
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+GPU initialization unavailable: GPU support is not compiled; build with cargo build --release --features gpu, or use --renderer cpu; falling back to native CPU
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+(pass) CPU renders an actual MP4 and auto has a real fallback [475.76ms]
+Selected renderer: cpu
+Rendrix failed: ffmpeg is required; install it on PATH or set RENDRIX_FFMPEG: 指定されたファイルが見つかりません。 (os error 2)
+Selected renderer: cpu
+Rendrix failed: ffprobe is required; install it on PATH or set RENDRIX_FFPROBE: 指定されたファイルが見つかりません。 (os error 2)
+(pass) missing FFmpeg/ffprobe reports failure and preserves an existing output [62.34ms]
+(pass) protocol rejects missing and misordered frames and removes partial output [252.73ms]
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Selected renderer: cpu
+Rendrix failed: Unknown encoder: invalid
+Rendrix failed: Could not read font C:\Users\nao03\AppData\Local\Temp\rendrix-日本語 space-HjtLdc\missing font.ttf: 指定されたファイルが見つかりません。 (os error 2)
+Rendrix failed: No usable fonts in C:\Users\nao03\AppData\Local\Temp\rendrix-日本語 space-HjtLdc\invalid.ttf
+(pass) Unicode file URLs, relative assets and safe replacement of an existing MP4 [564.03ms]
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Rendrix failed: Frame stream ended early
+(pass) React frame failure lets Rust reap FFmpeg and remove temporary output [141.94ms]
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+(pass) one-frame preview preserves composition duration and frame hooks [269.34ms]
+
+tests\media.test.tsx:
+(pass) VideoClip declares explicit rational time and never emits HTML5 playback [0.56ms]
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Rendrix failed: Asset loading failed: rendrix-video:frame?request=%7B%22src%22%3A%22missing.mp4%22%2C%22frame%22%3A0%2C%22fps%22%3A30%2C%22speed%22%3A%7B%22numerator%22%3A1%2C%22denominator%22%3A1%7D%2C%22trim%22%3A%7B%22numerator%22%3A0%2C%22denominator%22%3A1%7D%2C%22end%22%3Anull%7D: Video file is missing: 指定されたファイルが見つかりません。 (os error 2)
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Rendrix failed: Asset loading failed: rendrix-video:frame?request=%7B%22src%22%3A%22corrupt.mp4%22%2C%22frame%22%3A0%2C%22fps%22%3A30%2C%22speed%22%3A%7B%22numerator%22%3A1%2C%22denominator%22%3A1%7D%2C%22trim%22%3A%7B%22numerator%22%3A0%2C%22denominator%22%3A1%7D%2C%22end%22%3Anull%7D: Video probe failed: \\?\C:\Users\nao03\Downloads\Rendrix\artifacts\media-test-日本語 space-1792168111440\corrupt.mp4: Media tool failed or exceeded 30-second deadline: [mov,mp4,m4a,3gp,3g2,mj2 @ 000001ed35d3b100] moov atom not found
+\\?\C:\Users\nao03\Downloads\Rendrix\artifacts\media-test-日本語 space-1792168111440\corrupt.mp4: Invalid data found when processing input
+
+(pass) VFR video: exact PTS selection, overlap, out-of-order seeks, Unicode and failure cleanup [1001.21ms]
+
+tests\motion.test.tsx:
+(pass) nested Sequence offsets frames, clips boundaries and supports layout none [0.54ms]
+(pass) multi-keyframe interpolation respects descending outputs, clamping and easing [0.16ms]
+(pass) spring matches the analytic response for under, critical and overdamping [0.22ms]
+
+2 tests skipped:
+(skip) GPU-feature binary: forced CPU isolation and initialization fallback
+(skip) runtime GPU failure aborts auto without publishing or switching renderer
+
+ 22 pass
+ 2 skip
+ 0 fail
+ 186 expect() calls
+Ran 24 tests across 10 files. [19.98s]
+    Checking rendrix-engine v0.1.0 (C:\Users\nao03\Downloads\Rendrix\crates\rendrix-engine)
+    Finished `dev` profile [unoptimized] target(s) in 0.59s
+    Checking rendrix-engine v0.1.0 (C:\Users\nao03\Downloads\Rendrix\crates\rendrix-engine)
+    Finished `dev` profile [unoptimized] target(s) in 0.76s
+   Compiling rendrix-engine v0.1.0 (C:\Users\nao03\Downloads\Rendrix\crates\rendrix-engine)
+    Finished `test` profile [unoptimized] target(s) in 3.44s
+     Running unittests src\lib.rs (target\debug\deps\rendrix_engine-7855cdf47a1c7d0a.exe)
+
+running 13 tests
+test tests::gpu_padded_readback_preserves_rows_and_frame_order ... ignored, requires physical GPU; run explicitly on a hardware host
+test tests::japanese_local_font_and_explicit_fallback_have_no_missing_glyphs ... ignored, requires RENDRIX_TEST_JAPANESE_FONT pointing at Yu Gothic collection
+test media::tests::exact_vfr_speed_trim_and_boundaries ... ok
+test tests::auto_falls_back_for_adapter_device_and_renderer_errors ... ok
+test tests::cpu_never_calls_gpu ... ok
+test audio::tests::sample_boundaries_do_not_accumulate_drift ... ok
+test audio::tests::mix_overlap_trim_fades_silence_and_peak_guard ... ok
+test tests::corrupt_images_fail_and_do_not_poison_the_next_frame ... ok
+test tests::cpu_grid_and_flex_place_colored_cells ... ok
+test tests::cpu_paints_layout_text_opacity ... ok
+test tests::cpu_paints_local_image_and_reports_missing_assets ... ok
+test tests::shared_resources_preserve_animation_and_file_changes_with_bounded_memory ... ok
+test tests::cached_and_uncached_scenes_are_pixel_identical ... ok
+
+test result: ok. 11 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+     Running unittests src\main.rs (target\debug\deps\rendrix_engine-d497a3b32321947c.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rendrix_engine
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized] target(s) in 0.37s
+     Running unittests src\lib.rs (target\debug\deps\rendrix_engine-7855cdf47a1c7d0a.exe)
+
+running 1 test
+test tests::gpu_padded_readback_preserves_rows_and_frame_order ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.51s
+
+     Running unittests src\main.rs (target\debug\deps\rendrix_engine-d497a3b32321947c.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling rendrix-engine v0.1.0 (C:\Users\nao03\Downloads\Rendrix\crates\rendrix-engine)
+    Finished `dev` profile [unoptimized] target(s) in 3.03s
+bun test v1.4.2 (744846f84)
+
+tests\api.test.ts:
+(pass) frame hooks feed React SSR with deterministic frame state [8.64ms]
+(pass) interpolate clamps and validates range [0.13ms]
+(pass) invalid video configurations fail before spawning [0.20ms]
+
+tests\audio.test.tsx:
+(pass) audio declarations follow nested local frames and validate gain [1.11ms]
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+(pass) AAC mix has sample-rate conversion, leading/tail silence and <= one-frame sync through 30 seconds [9807.99ms]
+
+tests\authoring.test.tsx:
+(pass) Series and Loop preserve local frame semantics [2.15ms]
+(pass) SRT handles BOM/CRLF, exact exclusive ends, mixed Japanese and literal markup [1.26ms]
+(pass) transitions expose deterministic fade/slide/wipe/scale and reject browser effects [0.99ms]
+
+tests\backend-policy.test.ts:
+(pass) GPU-feature binary: forced CPU isolation and initialization fallback [3104.33ms]
+(pass) runtime GPU failure aborts auto without publishing or switching renderer [472.95ms]
+
+tests\benchmark-assets.test.ts:
+(pass) benchmark PNGs decode through an independent decoder [268.30ms]
+
+tests\cli-production.test.ts:
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Rendrix failed: Frame stream ended early
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Rendrix failed: Frame stream ended early
+(pass) partial/draft/input-props/PNG/inspect and cancellation preserve outputs and reap encoder [967.07ms]
+
+tests\gpu.test.ts:
+    Finished `dev` profile [unoptimized] target(s) in 0.37s
+     Running `target\debug\examples\compare.exe`
+GPU adapter: AdapterInfo { name: "AMD Radeon TM Graphics", vendor: 4098, device: 6400, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "AMD proprietary driver", driver_info: "26.8.1 (LLPC)", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: Some(false), limit_bucket: None }
+GPU timestamp queries: disabled or unavailable (opt in with RENDRIX_GPU_TIMESTAMPS=1)
+{"backend":"gpu","max_channel_error":23,"pixels_over_16_fraction":0.00003472222222222222,"rgb_mae_255":0.1423755787037037}
+GPU adapter: AdapterInfo { name: "AMD Radeon TM Graphics", vendor: 4098, device: 6400, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "AMD proprietary driver", driver_info: "26.8.1 (LLPC)", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 64, transient_saves_memory: Some(false), limit_bucket: None }
+GPU timestamp queries: disabled or unavailable (opt in with RENDRIX_GPU_TIMESTAMPS=1)
+{"backend":"hybrid","max_channel_error":13,"pixels_over_16_fraction":0.0,"rgb_mae_255":0.06974971064814815}
+(pass) hardware GPU: shared CPU/compute/hybrid visual comparison [1301.32ms]
+
+tests\integration.test.ts:
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+GPU initialization unavailable: Simulated GPU adapter failure; falling back to native CPU
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+(pass) CPU renders an actual MP4 and auto has a real fallback [553.93ms]
+Selected renderer: cpu
+Rendrix failed: ffmpeg is required; install it on PATH or set RENDRIX_FFMPEG: 指定されたファイルが見つかりません。 (os error 2)
+Selected renderer: cpu
+Rendrix failed: ffprobe is required; install it on PATH or set RENDRIX_FFPROBE: 指定されたファイルが見つかりません。 (os error 2)
+(pass) missing FFmpeg/ffprobe reports failure and preserves an existing output [187.13ms]
+(pass) protocol rejects missing and misordered frames and removes partial output [374.34ms]
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Selected renderer: cpu
+Rendrix failed: Unknown encoder: invalid
+Rendrix failed: Could not read font C:\Users\nao03\AppData\Local\Temp\rendrix-日本語 space-efhujZ\missing font.ttf: 指定されたファイルが見つかりません。 (os error 2)
+Rendrix failed: No usable fonts in C:\Users\nao03\AppData\Local\Temp\rendrix-日本語 space-efhujZ\invalid.ttf
+(pass) Unicode file URLs, relative assets and safe replacement of an existing MP4 [815.65ms]
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Rendrix failed: Frame stream ended early
+(pass) React frame failure lets Rust reap FFmpeg and remove temporary output [186.72ms]
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+(pass) one-frame preview preserves composition duration and frame hooks [316.72ms]
+
+tests\media.test.tsx:
+(pass) VideoClip declares explicit rational time and never emits HTML5 playback [0.55ms]
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Rendrix failed: Asset loading failed: rendrix-video:frame?request=%7B%22src%22%3A%22missing.mp4%22%2C%22frame%22%3A0%2C%22fps%22%3A30%2C%22speed%22%3A%7B%22numerator%22%3A1%2C%22denominator%22%3A1%7D%2C%22trim%22%3A%7B%22numerator%22%3A0%2C%22denominator%22%3A1%7D%2C%22end%22%3Anull%7D: Video file is missing: 指定されたファイルが見つかりません。 (os error 2)
+Selected renderer: cpu
+Selected encoder: libx264 (codec h264)
+Rendrix failed: Asset loading failed: rendrix-video:frame?request=%7B%22src%22%3A%22corrupt.mp4%22%2C%22frame%22%3A0%2C%22fps%22%3A30%2C%22speed%22%3A%7B%22numerator%22%3A1%2C%22denominator%22%3A1%7D%2C%22trim%22%3A%7B%22numerator%22%3A0%2C%22denominator%22%3A1%7D%2C%22end%22%3Anull%7D: Video probe failed: \\?\C:\Users\nao03\Downloads\Rendrix\artifacts\media-test-日本語 space-1792168140911\corrupt.mp4: Media tool failed or exceeded 30-second deadline: [mov,mp4,m4a,3gp,3g2,mj2 @ 000001f84d261c80] moov atom not found
+\\?\C:\Users\nao03\Downloads\Rendrix\artifacts\media-test-日本語 space-1792168140911\corrupt.mp4: Invalid data found when processing input
+
+(pass) VFR video: exact PTS selection, overlap, out-of-order seeks, Unicode and failure cleanup [1224.74ms]
+
+tests\motion.test.tsx:
+(pass) nested Sequence offsets frames, clips boundaries and supports layout none [0.55ms]
+(pass) multi-keyframe interpolation respects descending outputs, clamping and easing [0.21ms]
+(pass) spring matches the analytic response for under, critical and overdamping [0.34ms]
+
+ 24 pass
+ 0 fail
+ 234 expect() calls
+Ran 24 tests across 10 files. [19.64s]
+$ bun packages/rendrix/src/cli.ts doctor --engine target/debug/rendrix-engine
+{"adapters":[{"backend":"Vulkan","device":6400,"device_type":"IntegratedGpu","driver":"AMD proprietary driver","driver_info":"26.8.1 (LLPC)","hardware":true,"name":"AMD Radeon TM Graphics","vendor":4098}],"encode_probes_128x128":{"h264_amf":true,"h264_nvenc":false,"h264_qsv":false,"libx264":true},"encoders":[" V....D libx264              libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (codec h264)"," V....D libx264rgb           libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 RGB (codec h264)"," V....D h264_amf             AMD AMF H.264 Encoder (codec h264)"," V....D h264_nvenc           NVIDIA NVENC H.264 encoder (codec h264)"," V..... h264_qsv             H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (Intel Quick Sync Video acceleration) (codec h264)"],"ffmpeg":"ffmpeg","ffprobe":"ffprobe","gpu_compiled":true}
+{
+  "injected_gpu_failure": "adapter",
+  "backend": "cpu",
+  "startup_graphics_modules": [
+    "dxgi.dll"
+  ],
+  "modules": [
+    "rendrix-engine.exe",
+    "ntdll.dll",
+    "KERNEL32.DLL",
+    "KERNELBASE.dll",
+    "user32.dll",
+    "win32u.dll",
+    "GDI32.dll",
+    "gdi32full.dll",
+    "msvcp_win.dll",
+    "ucrtbase.dll",
+    "setupapi.dll",
+    "msvcrt.dll",
+    "oleaut32.dll",
+    "combase.dll",
+    "RPCRT4.dll",
+    "bcryptprimitives.dll",
+    "opengl32.dll",
+    "dxgi.dll",
+    "VCRUNTIME140.dll",
+    "ADVAPI32.dll",
+    "sechost.dll",
+    "powrprof.dll",
+    "GLU32.dll",
+    "dxcore.dll",
+    "IMM32.DLL",
+    "UMPDC.dll"
+  ],
+  "probe": {
+    "programs": [],
+    "stream_groups": [],
+    "streams": [
+      {
+        "codec_name": "h264",
+        "codec_type": "video",
+        "duration": "0.033333",
+        "height": 180,
+        "nb_read_frames": "1",
+        "r_frame_rate": "30/1",
+        "width": 320
+      }
+    ]
+  },
+  "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\cpu-isolation.mp4",
+  "graphics_modules": [
+    "dxgi.dll"
+  ]
+}

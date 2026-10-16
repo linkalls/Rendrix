@@ -1,0 +1,59 @@
+{
+  "boundary": "One layout and one immutable AnyRender Scene, same raster/font IDs and bytes, cloned into three fresh backends per mode and reused for20 frames each. No encoder.",
+  "results": [
+    {
+      "backend": "cpu",
+      "differences": [],
+      "frames": 20,
+      "instance": 0
+    },
+    {
+      "backend": "cpu",
+      "differences": [],
+      "frames": 20,
+      "instance": 1
+    },
+    {
+      "backend": "cpu",
+      "differences": [],
+      "frames": 20,
+      "instance": 2
+    },
+    {
+      "backend": "gpu",
+      "differences": [],
+      "frames": 20,
+      "instance": 0
+    },
+    {
+      "backend": "gpu",
+      "differences": [],
+      "frames": 20,
+      "instance": 1
+    },
+    {
+      "backend": "gpu",
+      "differences": [],
+      "frames": 20,
+      "instance": 2
+    },
+    {
+      "backend": "hybrid",
+      "differences": [],
+      "frames": 20,
+      "instance": 0
+    },
+    {
+      "backend": "hybrid",
+      "differences": [],
+      "frames": 20,
+      "instance": 1
+    },
+    {
+      "backend": "hybrid",
+      "differences": [],
+      "frames": 20,
+      "instance": 2
+    }
+  ]
+}

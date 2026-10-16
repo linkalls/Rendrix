@@ -1,5 +1,12 @@
 # Rendering backends
 
+Native VideoClip/AudioClip now extend this shared pipeline. See
+[media ownership/timestamp design](media-architecture.md),
+[compatibility](compatibility-matrix.md) and [current readiness](production-readiness.md).
+Video frames enter as explicit native image resources; Rust mixes audio to a
+bounded PCM spool and copies verified H264 into a final AAC MP4. No browser is
+involved. GPU repeatability remains experimental despite small fixture passes.
+
 ## Shared pipeline
 
 Per-export `Layout` state now reuses immutable UA CSS and decoded raster assets
@@ -51,4 +58,6 @@ CPU raster time includes command replay and software rasterization. GPU `raster_
 
 - Additional GPU vendors/driver versions and Metal hardware (AMD Windows DX12/Vulkan validated).
 - Device-loss recovery: discard GPU resources, instantiate CPU, replay the failed deterministic frame, preserve previous frame order. Currently any such failure aborts.
-- Retained DOM/asset identity updates, broader CSS reference corpus, audio/video sources and configurable font collections.
+- Retained DOM, broader CSS corpus, chunked long-media decoding and configurable
+  global resource budgets. Local video/audio and native font registration are
+  implemented for the subset in the readiness report.
