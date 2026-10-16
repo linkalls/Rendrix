@@ -1,0 +1,2938 @@
+{
+  "date": "2026-10-16T15:06:02.303Z",
+  "warmups_per_version": 1,
+  "order": "alternating AB/BA each pair",
+  "before_engine": "artifacts/performance/baseline/profiled-engine.exe",
+  "engine_sha256": {
+    "before": "224f9a2f8a47cc40c5df200b6f1e5d04b8af2b21001009473e844fd68c8d2e90",
+    "after": "f0fb13dedf182713c3598e1f956e331079d9a55ba164e14e4db740b3875ee662"
+  },
+  "results": [
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": -1,
+      "warmup": true,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 71.4336,
+        "encode_write_ms": 92.86980000000007,
+        "encoder": "libx264",
+        "engine_ms": 1157.6976000000002,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.4528,
+        "layout_ms": 273.01550000000003,
+        "layout_profile": {
+          "asset_read_ms": 44.98199999999999,
+          "css_parse_ms": 28.44899999999971,
+          "document_init_css_ms": 19.218700000000005,
+          "drawing_commands_ms": 18.8044,
+          "html_dom_construction_ms": 103.44579999999998,
+          "image_decode_rgba_ms": 0.1563,
+          "image_lookup_decode_rgba_ms": 0.3549,
+          "layout_calculation_ms": 19.316499999999984,
+          "layout_tree_ms": 2.8108999999999957,
+          "resolve_first_ms": 113.62699999999994,
+          "resolve_second_ms": 1.5198999999999994,
+          "style_resolution_ms": 41.978499999999976,
+          "text_construction_shaping_ms": 45.84760000000003,
+          "text_shaping_ms": 41.458900000000014
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 268.21859999999987,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.19269999999999998,
+          "tool_encoder_probe_ms": 140.1268
+        },
+        "transfer_ms": 0,
+        "js_ms": 116.10480000000007,
+        "engine_resources": {
+          "cpu_user_us": 953125,
+          "cpu_system_us": 421875,
+          "cpu_total_us": 1375000,
+          "peak_rss_bytes": 22294528
+        },
+        "end_to_end_ms": 1269.4986,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after--1.mp4"
+      },
+      "engine_cpu_percent_one_core": 108.3104778532249
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": -1,
+      "warmup": true,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 66.9867,
+        "encode_write_ms": 80.28790000000002,
+        "encoder": "libx264",
+        "engine_ms": 1165.3759,
+        "frames": 150,
+        "init_ms": 0.4551,
+        "layout_ms": 440.41569999999984,
+        "layout_profile": {
+          "css_parse_ms": 168.63940000000292,
+          "document_html_css_ms": 260.45569999999987,
+          "drawing_commands_ms": 15.244200000000005,
+          "image_decode_rgba_ms": 11.759200000000002,
+          "layout_calculation_ms": 15.617200000000004,
+          "layout_tree_ms": 2.420499999999995,
+          "resolve_first_ms": 151.69179999999986,
+          "resolve_second_ms": 1.0313999999999997,
+          "style_resolution_ms": 94.3827999999999,
+          "text_construction_shaping_ms": 35.78049999999999
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 206.05049999999991,
+        "transfer_ms": 0,
+        "js_ms": 60.08119999999599,
+        "engine_resources": {
+          "cpu_user_us": 593750,
+          "cpu_system_us": 656250,
+          "cpu_total_us": 1250000,
+          "peak_rss_bytes": 22654976
+        },
+        "end_to_end_ms": 1252.5232,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before--1.mp4"
+      },
+      "engine_cpu_percent_one_core": 99.79855063762491
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 0,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 72.4527,
+        "encode_write_ms": 89.24230000000001,
+        "encoder": "libx264",
+        "engine_ms": 1238.0181000000002,
+        "frames": 150,
+        "init_ms": 0.3058,
+        "layout_ms": 478.9263,
+        "layout_profile": {
+          "css_parse_ms": 190.41830000000314,
+          "document_html_css_ms": 287.7264,
+          "drawing_commands_ms": 16.9005,
+          "image_decode_rgba_ms": 15.819600000000001,
+          "layout_calculation_ms": 17.076900000000016,
+          "layout_tree_ms": 2.472699999999996,
+          "resolve_first_ms": 161.0617,
+          "resolve_second_ms": 1.1425999999999994,
+          "style_resolution_ms": 97.9319999999999,
+          "text_construction_shaping_ms": 39.937200000000004
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 228.1052,
+        "transfer_ms": 0,
+        "js_ms": 64.49709999999686,
+        "engine_resources": {
+          "cpu_user_us": 796875,
+          "cpu_system_us": 1000000,
+          "cpu_total_us": 1796875,
+          "peak_rss_bytes": 22589440
+        },
+        "end_to_end_ms": 1326.9355,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-0.mp4"
+      },
+      "engine_cpu_percent_one_core": 135.41539886452657
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 0,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 80.5961,
+        "encode_write_ms": 93.24569999999997,
+        "encoder": "libx264",
+        "engine_ms": 1030.4094,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.424,
+        "layout_ms": 238.25540000000004,
+        "layout_profile": {
+          "asset_read_ms": 36.33930000000002,
+          "css_parse_ms": 24.685499999999795,
+          "document_init_css_ms": 15.958399999999992,
+          "drawing_commands_ms": 15.013500000000002,
+          "html_dom_construction_ms": 86.9445,
+          "image_decode_rgba_ms": 0.14479999999999998,
+          "image_lookup_decode_rgba_ms": 0.2808000000000002,
+          "layout_calculation_ms": 17.81470000000001,
+          "layout_tree_ms": 2.5959999999999965,
+          "resolve_first_ms": 104.46389999999995,
+          "resolve_second_ms": 1.318,
+          "style_resolution_ms": 38.95659999999998,
+          "text_construction_shaping_ms": 41.78829999999999,
+          "text_shaping_ms": 37.885400000000004
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 235.7564000000001,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.1959,
+          "tool_encoder_probe_ms": 141.2881
+        },
+        "transfer_ms": 0,
+        "js_ms": 59.02410000000418,
+        "engine_resources": {
+          "cpu_user_us": 875000,
+          "cpu_system_us": 609375,
+          "cpu_total_us": 1484375,
+          "peak_rss_bytes": 22175744
+        },
+        "end_to_end_ms": 1108.4823999999999,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-0.mp4"
+      },
+      "engine_cpu_percent_one_core": 133.9105609615453
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 1,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 90.16730000000001,
+        "encode_write_ms": 93.34570000000004,
+        "encoder": "libx264",
+        "engine_ms": 1169.6345999999999,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.4552,
+        "layout_ms": 290.45430000000005,
+        "layout_profile": {
+          "asset_read_ms": 42.0916,
+          "css_parse_ms": 30.90759999999966,
+          "document_init_css_ms": 19.9007,
+          "drawing_commands_ms": 18.034899999999997,
+          "html_dom_construction_ms": 109.10139999999997,
+          "image_decode_rgba_ms": 0.1469,
+          "image_lookup_decode_rgba_ms": 0.3065000000000001,
+          "layout_calculation_ms": 20.92659999999998,
+          "layout_tree_ms": 3.0011000000000028,
+          "resolve_first_ms": 124.43900000000004,
+          "resolve_second_ms": 1.6016999999999986,
+          "style_resolution_ms": 45.79890000000001,
+          "text_construction_shaping_ms": 51.0007,
+          "text_shaping_ms": 46.001300000000015
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 281.601,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.20320000000000002,
+          "tool_encoder_probe_ms": 140.3512
+        },
+        "transfer_ms": 0,
+        "js_ms": 70.0888999999961,
+        "engine_resources": {
+          "cpu_user_us": 1281250,
+          "cpu_system_us": 500000,
+          "cpu_total_us": 1781250,
+          "peak_rss_bytes": 22462464
+        },
+        "end_to_end_ms": 1251.6810999999998,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-1.mp4"
+      },
+      "engine_cpu_percent_one_core": 142.30861199390168
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 1,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 63.1839,
+        "encode_write_ms": 86.9705,
+        "encoder": "libx264",
+        "engine_ms": 1174.692,
+        "frames": 150,
+        "init_ms": 0.6265,
+        "layout_ms": 436.6047000000002,
+        "layout_profile": {
+          "css_parse_ms": 173.74460000000332,
+          "document_html_css_ms": 259.6796999999999,
+          "drawing_commands_ms": 13.631300000000003,
+          "image_decode_rgba_ms": 10.496199999999998,
+          "layout_calculation_ms": 15.286799999999996,
+          "layout_tree_ms": 2.322999999999999,
+          "resolve_first_ms": 150.54989999999998,
+          "resolve_second_ms": 1.0211000000000003,
+          "style_resolution_ms": 92.69019999999993,
+          "text_construction_shaping_ms": 36.461500000000036
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 207.81719999999993,
+        "transfer_ms": 0,
+        "js_ms": 53.97219999999652,
+        "engine_resources": {
+          "cpu_user_us": 718750,
+          "cpu_system_us": 437500,
+          "cpu_total_us": 1156250,
+          "peak_rss_bytes": 22573056
+        },
+        "end_to_end_ms": 1255.4983999999995,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-1.mp4"
+      },
+      "engine_cpu_percent_one_core": 92.09490032006417
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 2,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 63.4377,
+        "encode_write_ms": 78.95029999999997,
+        "encoder": "libx264",
+        "engine_ms": 1001.9563,
+        "frames": 150,
+        "init_ms": 0.3191,
+        "layout_ms": 366.70769999999993,
+        "layout_profile": {
+          "css_parse_ms": 137.75070000000238,
+          "document_html_css_ms": 215.07060000000004,
+          "drawing_commands_ms": 13.137099999999997,
+          "image_decode_rgba_ms": 8.888900000000001,
+          "layout_calculation_ms": 13.62390000000001,
+          "layout_tree_ms": 2.030899999999995,
+          "resolve_first_ms": 128.3082,
+          "resolve_second_ms": 0.8682999999999998,
+          "style_resolution_ms": 77.52719999999994,
+          "text_construction_shaping_ms": 32.06039999999998
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 174.37089999999998,
+        "transfer_ms": 0,
+        "js_ms": 48.84910000000673,
+        "engine_resources": {
+          "cpu_user_us": 593750,
+          "cpu_system_us": 671875,
+          "cpu_total_us": 1265625,
+          "peak_rss_bytes": 22519808
+        },
+        "end_to_end_ms": 1085.492900000001,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-2.mp4"
+      },
+      "engine_cpu_percent_one_core": 116.59449822288093
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 2,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 69.0635,
+        "encode_write_ms": 88.64349999999999,
+        "encoder": "libx264",
+        "engine_ms": 987.427,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.37560000000000004,
+        "layout_ms": 255.27939999999995,
+        "layout_profile": {
+          "asset_read_ms": 45.26939999999998,
+          "css_parse_ms": 25.326699999999743,
+          "document_init_css_ms": 17.0866,
+          "drawing_commands_ms": 16.106300000000005,
+          "html_dom_construction_ms": 97.79429999999999,
+          "image_decode_rgba_ms": 0.1495,
+          "image_lookup_decode_rgba_ms": 0.2711000000000002,
+          "layout_calculation_ms": 17.613699999999998,
+          "layout_tree_ms": 3.4094999999999986,
+          "resolve_first_ms": 107.41779999999999,
+          "resolve_second_ms": 1.2749000000000006,
+          "style_resolution_ms": 40.04359999999999,
+          "text_construction_shaping_ms": 42.72219999999998,
+          "text_shaping_ms": 38.647200000000005
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 232.46740000000005,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.2154,
+          "tool_encoder_probe_ms": 116.0419
+        },
+        "transfer_ms": 0,
+        "js_ms": 57.36010000000351,
+        "engine_resources": {
+          "cpu_user_us": 968750,
+          "cpu_system_us": 515625,
+          "cpu_total_us": 1484375,
+          "peak_rss_bytes": 22134784
+        },
+        "end_to_end_ms": 1060.7942000000003,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-2.mp4"
+      },
+      "engine_cpu_percent_one_core": 139.93053506514266
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 3,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 74.4747,
+        "encode_write_ms": 88.90160000000002,
+        "encoder": "libx264",
+        "engine_ms": 918.9861000000001,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.4878,
+        "layout_ms": 222.29599999999994,
+        "layout_profile": {
+          "asset_read_ms": 40.355499999999985,
+          "css_parse_ms": 22.976499999999767,
+          "document_init_css_ms": 15.152599999999996,
+          "drawing_commands_ms": 14.187099999999996,
+          "html_dom_construction_ms": 86.41020000000009,
+          "image_decode_rgba_ms": 0.1178,
+          "image_lookup_decode_rgba_ms": 0.27,
+          "layout_calculation_ms": 15.852500000000015,
+          "layout_tree_ms": 2.3152999999999975,
+          "resolve_first_ms": 92.44469999999997,
+          "resolve_second_ms": 1.1609000000000005,
+          "style_resolution_ms": 34.6405,
+          "text_construction_shaping_ms": 36.530199999999994,
+          "text_shaping_ms": 33.0683
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 209.23500000000016,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.1478,
+          "tool_encoder_probe_ms": 114.9891
+        },
+        "transfer_ms": 0,
+        "js_ms": 53.12699999998949,
+        "engine_resources": {
+          "cpu_user_us": 593750,
+          "cpu_system_us": 343750,
+          "cpu_total_us": 937500,
+          "peak_rss_bytes": 22355968
+        },
+        "end_to_end_ms": 989.4035000000003,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-3.mp4"
+      },
+      "engine_cpu_percent_one_core": 94.75406141174957
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 3,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 61.995799999999996,
+        "encode_write_ms": 78.06530000000004,
+        "encoder": "libx264",
+        "engine_ms": 1039.7841,
+        "frames": 150,
+        "init_ms": 0.4129,
+        "layout_ms": 388.8773999999998,
+        "layout_profile": {
+          "css_parse_ms": 151.58240000000265,
+          "document_html_css_ms": 232.52679999999998,
+          "drawing_commands_ms": 12.602099999999998,
+          "image_decode_rgba_ms": 9.449500000000002,
+          "layout_calculation_ms": 13.830100000000014,
+          "layout_tree_ms": 2.0859999999999967,
+          "resolve_first_ms": 132.22649999999996,
+          "resolve_second_ms": 0.9327000000000001,
+          "style_resolution_ms": 81.20149999999995,
+          "text_construction_shaping_ms": 32.13080000000001
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 186.8615,
+        "transfer_ms": 0,
+        "js_ms": 48.445900000011534,
+        "engine_resources": {
+          "cpu_user_us": 796875,
+          "cpu_system_us": 750000,
+          "cpu_total_us": 1546875,
+          "peak_rss_bytes": 22642688
+        },
+        "end_to_end_ms": 1124.5425999999989,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-3.mp4"
+      },
+      "engine_cpu_percent_one_core": 137.55592718319446
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 4,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 60.2444,
+        "encode_write_ms": 78.726,
+        "encoder": "libx264",
+        "engine_ms": 1002.9354999999999,
+        "frames": 150,
+        "init_ms": 0.4001,
+        "layout_ms": 365.2642000000001,
+        "layout_profile": {
+          "css_parse_ms": 138.02390000000275,
+          "document_html_css_ms": 215.1617,
+          "drawing_commands_ms": 12.460300000000004,
+          "image_decode_rgba_ms": 8.73690000000001,
+          "layout_calculation_ms": 13.452500000000018,
+          "layout_tree_ms": 1.9806999999999957,
+          "resolve_first_ms": 126.39199999999994,
+          "resolve_second_ms": 0.8460000000000001,
+          "style_resolution_ms": 77.65080000000002,
+          "text_construction_shaping_ms": 30.41379999999999
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 177.46170000000012,
+        "transfer_ms": 0,
+        "js_ms": 42.81030000000101,
+        "engine_resources": {
+          "cpu_user_us": 703125,
+          "cpu_system_us": 203125,
+          "cpu_total_us": 906250,
+          "peak_rss_bytes": 22650880
+        },
+        "end_to_end_ms": 1083.7602000000006,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-4.mp4"
+      },
+      "engine_cpu_percent_one_core": 83.62089694749811
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 4,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 85.3904,
+        "encode_write_ms": 87.62390000000002,
+        "encoder": "libx264",
+        "engine_ms": 977.7983,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.4047,
+        "layout_ms": 236.9825000000001,
+        "layout_profile": {
+          "asset_read_ms": 42.81830000000001,
+          "css_parse_ms": 23.397199999999746,
+          "document_init_css_ms": 15.592499999999998,
+          "drawing_commands_ms": 14.303100000000004,
+          "html_dom_construction_ms": 90.76910000000001,
+          "image_decode_rgba_ms": 0.2024,
+          "image_lookup_decode_rgba_ms": 0.34380000000000005,
+          "layout_calculation_ms": 17.131900000000016,
+          "layout_tree_ms": 2.4314999999999976,
+          "resolve_first_ms": 100.74159999999995,
+          "resolve_second_ms": 1.2369,
+          "style_resolution_ms": 37.85990000000001,
+          "text_construction_shaping_ms": 39.84639999999997,
+          "text_shaping_ms": 36.003299999999996
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 228.1633000000001,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.2421,
+          "tool_encoder_probe_ms": 115.1049
+        },
+        "transfer_ms": 0,
+        "js_ms": 48.955199999996694,
+        "engine_resources": {
+          "cpu_user_us": 687500,
+          "cpu_system_us": 359375,
+          "cpu_total_us": 1046875,
+          "peak_rss_bytes": 22159360
+        },
+        "end_to_end_ms": 1050.4195,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-4.mp4"
+      },
+      "engine_cpu_percent_one_core": 99.66256338539031
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 5,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 77.3067,
+        "encode_write_ms": 91.7827,
+        "encoder": "libx264",
+        "engine_ms": 1000.5575,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.3212,
+        "layout_ms": 246.72200000000004,
+        "layout_profile": {
+          "asset_read_ms": 44.40709999999996,
+          "css_parse_ms": 23.404399999999807,
+          "document_init_css_ms": 15.058000000000003,
+          "drawing_commands_ms": 18.332599999999996,
+          "html_dom_construction_ms": 93.81520000000003,
+          "image_decode_rgba_ms": 0.12769999999999998,
+          "image_lookup_decode_rgba_ms": 0.2518000000000002,
+          "layout_calculation_ms": 18.0558,
+          "layout_tree_ms": 2.516499999999999,
+          "resolve_first_ms": 103.35219999999998,
+          "resolve_second_ms": 1.3277999999999996,
+          "style_resolution_ms": 37.31969999999999,
+          "text_construction_shaping_ms": 41.85190000000006,
+          "text_shaping_ms": 37.831600000000016
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 239.94010000000003,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.17,
+          "tool_encoder_probe_ms": 117.52669999999999
+        },
+        "transfer_ms": 0,
+        "js_ms": 50.82540000001063,
+        "engine_resources": {
+          "cpu_user_us": 1156250,
+          "cpu_system_us": 578125,
+          "cpu_total_us": 1734375,
+          "peak_rss_bytes": 22024192
+        },
+        "end_to_end_ms": 1083.062,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-5.mp4"
+      },
+      "engine_cpu_percent_one_core": 160.13626182065295
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 5,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 65.7802,
+        "encode_write_ms": 88.75710000000005,
+        "encoder": "libx264",
+        "engine_ms": 1276.3653,
+        "frames": 150,
+        "init_ms": 0.3826,
+        "layout_ms": 512.2656000000001,
+        "layout_profile": {
+          "css_parse_ms": 200.7955000000037,
+          "document_html_css_ms": 305.6191,
+          "drawing_commands_ms": 17.277500000000007,
+          "image_decode_rgba_ms": 12.400099999999997,
+          "layout_calculation_ms": 18.120500000000003,
+          "layout_tree_ms": 2.7131000000000007,
+          "resolve_first_ms": 174.57099999999994,
+          "resolve_second_ms": 1.2441,
+          "style_resolution_ms": 107.61109999999994,
+          "text_construction_shaping_ms": 42.27100000000003
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 238.1821999999999,
+        "transfer_ms": 0,
+        "js_ms": 49.81550000000789,
+        "engine_resources": {
+          "cpu_user_us": 1109375,
+          "cpu_system_us": 421875,
+          "cpu_total_us": 1531250,
+          "peak_rss_bytes": 22831104
+        },
+        "end_to_end_ms": 1352.006300000001,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-5.mp4"
+      },
+      "engine_cpu_percent_one_core": 113.25760834102614
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 6,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 106.2567,
+        "encode_write_ms": 86.28920000000006,
+        "encoder": "libx264",
+        "engine_ms": 1389.3136,
+        "frames": 150,
+        "init_ms": 0.5851,
+        "layout_ms": 484.57579999999984,
+        "layout_profile": {
+          "css_parse_ms": 191.57410000000345,
+          "document_html_css_ms": 292.3341,
+          "drawing_commands_ms": 15.608699999999995,
+          "image_decode_rgba_ms": 11.860600000000007,
+          "layout_calculation_ms": 16.9224,
+          "layout_tree_ms": 2.4513999999999956,
+          "resolve_first_ms": 162.0749999999999,
+          "resolve_second_ms": 1.1459,
+          "style_resolution_ms": 99.91679999999995,
+          "text_construction_shaping_ms": 38.9675
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 229.65510000000003,
+        "transfer_ms": 0,
+        "js_ms": 48.865200000000186,
+        "engine_resources": {
+          "cpu_user_us": 1046875,
+          "cpu_system_us": 359375,
+          "cpu_total_us": 1406250,
+          "peak_rss_bytes": 22708224
+        },
+        "end_to_end_ms": 1472.2898999999998,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-6.mp4"
+      },
+      "engine_cpu_percent_one_core": 95.5144771420357
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 6,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 99.3716,
+        "encode_write_ms": 105.50410000000001,
+        "encoder": "libx264",
+        "engine_ms": 1259.6987,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.5584,
+        "layout_ms": 288.10900000000004,
+        "layout_profile": {
+          "asset_read_ms": 49.86759999999997,
+          "css_parse_ms": 29.465299999999672,
+          "document_init_css_ms": 18.820500000000003,
+          "drawing_commands_ms": 18.082900000000002,
+          "html_dom_construction_ms": 109.56600000000002,
+          "image_decode_rgba_ms": 0.19110000000000002,
+          "image_lookup_decode_rgba_ms": 0.3546000000000002,
+          "layout_calculation_ms": 20.098200000000002,
+          "layout_tree_ms": 2.8643999999999963,
+          "resolve_first_ms": 122.75549999999997,
+          "resolve_second_ms": 1.4666999999999997,
+          "style_resolution_ms": 46.00349999999999,
+          "text_construction_shaping_ms": 49.2241,
+          "text_shaping_ms": 44.54249999999999
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 272.8656,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.2778,
+          "tool_encoder_probe_ms": 167.8743
+        },
+        "transfer_ms": 0,
+        "js_ms": 57.6139000000112,
+        "engine_resources": {
+          "cpu_user_us": 968750,
+          "cpu_system_us": 671875,
+          "cpu_total_us": 1640625,
+          "peak_rss_bytes": 22163456
+        },
+        "end_to_end_ms": 1345.5720000000001,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-6.mp4"
+      },
+      "engine_cpu_percent_one_core": 121.9277006358634
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 7,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 76.4794,
+        "encode_write_ms": 93.7082,
+        "encoder": "libx264",
+        "engine_ms": 1067.7059,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.3639,
+        "layout_ms": 261.3096,
+        "layout_profile": {
+          "asset_read_ms": 46.306,
+          "css_parse_ms": 25.656899999999794,
+          "document_init_css_ms": 17.46590000000001,
+          "drawing_commands_ms": 17.290200000000002,
+          "html_dom_construction_ms": 101.26080000000003,
+          "image_decode_rgba_ms": 0.1802,
+          "image_lookup_decode_rgba_ms": 0.3139999999999999,
+          "layout_calculation_ms": 18.55760000000001,
+          "layout_tree_ms": 2.692799999999997,
+          "resolve_first_ms": 107.90740000000004,
+          "resolve_second_ms": 1.2890999999999992,
+          "style_resolution_ms": 38.69619999999998,
+          "text_construction_shaping_ms": 44.00570000000001,
+          "text_shaping_ms": 39.85709999999999
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 252.08589999999984,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.19790000000000002,
+          "tool_encoder_probe_ms": 121.2167
+        },
+        "transfer_ms": 0,
+        "js_ms": 52.90379999997094,
+        "engine_resources": {
+          "cpu_user_us": 1156250,
+          "cpu_system_us": 421875,
+          "cpu_total_us": 1578125,
+          "peak_rss_bytes": 22110208
+        },
+        "end_to_end_ms": 1145.749899999999,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-7.mp4"
+      },
+      "engine_cpu_percent_one_core": 137.73730200631059
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 7,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 58.6586,
+        "encode_write_ms": 80.14380000000003,
+        "encoder": "libx264",
+        "engine_ms": 1070.442,
+        "frames": 150,
+        "init_ms": 0.49169999999999997,
+        "layout_ms": 390.0219000000001,
+        "layout_profile": {
+          "css_parse_ms": 144.37180000000254,
+          "document_html_css_ms": 229.35139999999998,
+          "drawing_commands_ms": 13.229799999999996,
+          "image_decode_rgba_ms": 9.760199999999992,
+          "layout_calculation_ms": 14.104000000000012,
+          "layout_tree_ms": 2.1725999999999948,
+          "resolve_first_ms": 136.52270000000001,
+          "resolve_second_ms": 0.9028999999999998,
+          "style_resolution_ms": 84.38979999999994,
+          "text_construction_shaping_ms": 32.694299999999984
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 180.91029999999998,
+        "transfer_ms": 0,
+        "js_ms": 42.341500000009546,
+        "engine_resources": {
+          "cpu_user_us": 687500,
+          "cpu_system_us": 312500,
+          "cpu_total_us": 1000000,
+          "peak_rss_bytes": 22548480
+        },
+        "end_to_end_ms": 1155.0910000000003,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-7.mp4"
+      },
+      "engine_cpu_percent_one_core": 86.57326565612577
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 8,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 61.9223,
+        "encode_write_ms": 75.83769999999997,
+        "encoder": "libx264",
+        "engine_ms": 1082.6507000000001,
+        "frames": 150,
+        "init_ms": 0.3664,
+        "layout_ms": 401.88540000000006,
+        "layout_profile": {
+          "css_parse_ms": 148.51400000000268,
+          "document_html_css_ms": 233.6919,
+          "drawing_commands_ms": 14.459099999999998,
+          "image_decode_rgba_ms": 10.3233,
+          "layout_calculation_ms": 15.183699999999998,
+          "layout_tree_ms": 2.1798999999999955,
+          "resolve_first_ms": 141.61859999999993,
+          "resolve_second_ms": 0.9790999999999996,
+          "style_resolution_ms": 86.7502000000001,
+          "text_construction_shaping_ms": 34.13169999999997
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 187.85940000000014,
+        "transfer_ms": 0,
+        "js_ms": 45.247499999990396,
+        "engine_resources": {
+          "cpu_user_us": 953125,
+          "cpu_system_us": 562500,
+          "cpu_total_us": 1515625,
+          "peak_rss_bytes": 22560768
+        },
+        "end_to_end_ms": 1160.1650999999983,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-8.mp4"
+      },
+      "engine_cpu_percent_one_core": 130.63873409051885
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 8,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 91.2188,
+        "encode_write_ms": 93.32689999999997,
+        "encoder": "libx264",
+        "engine_ms": 1083.9234,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.41340000000000005,
+        "layout_ms": 269.64769999999993,
+        "layout_profile": {
+          "asset_read_ms": 47.47769999999999,
+          "css_parse_ms": 27.290099999999732,
+          "document_init_css_ms": 17.502299999999984,
+          "drawing_commands_ms": 16.534500000000005,
+          "html_dom_construction_ms": 105.28520000000002,
+          "image_decode_rgba_ms": 0.1549,
+          "image_lookup_decode_rgba_ms": 0.30569999999999997,
+          "layout_calculation_ms": 18.970299999999998,
+          "layout_tree_ms": 2.845699999999998,
+          "resolve_first_ms": 112.09610000000002,
+          "resolve_second_ms": 1.3837999999999997,
+          "style_resolution_ms": 41.308200000000035,
+          "text_construction_shaping_ms": 45.3088,
+          "text_shaping_ms": 40.9616000000001
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 248.837,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.18100000000000002,
+          "tool_encoder_probe_ms": 118.946
+        },
+        "transfer_ms": 0,
+        "js_ms": 52.54279999996652,
+        "engine_resources": {
+          "cpu_user_us": 906250,
+          "cpu_system_us": 531250,
+          "cpu_total_us": 1437500,
+          "peak_rss_bytes": 22204416
+        },
+        "end_to_end_ms": 1157.9285000000018,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-8.mp4"
+      },
+      "engine_cpu_percent_one_core": 124.14410734341523
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 9,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 74.9186,
+        "encode_write_ms": 94.13189999999997,
+        "encoder": "libx264",
+        "engine_ms": 1073.7921999999999,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.5246,
+        "layout_ms": 268.21490000000006,
+        "layout_profile": {
+          "asset_read_ms": 48.09130000000001,
+          "css_parse_ms": 27.74139999999978,
+          "document_init_css_ms": 17.164399999999997,
+          "drawing_commands_ms": 17.1493,
+          "html_dom_construction_ms": 105.82349999999998,
+          "image_decode_rgba_ms": 0.122,
+          "image_lookup_decode_rgba_ms": 0.2722000000000003,
+          "layout_calculation_ms": 18.8558,
+          "layout_tree_ms": 2.7296999999999967,
+          "resolve_first_ms": 111.0565,
+          "resolve_second_ms": 1.3766000000000003,
+          "style_resolution_ms": 40.57690000000001,
+          "text_construction_shaping_ms": 44.91500000000003,
+          "text_shaping_ms": 40.754700000000035
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 249.685,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.2281,
+          "tool_encoder_probe_ms": 141.5506
+        },
+        "transfer_ms": 0,
+        "js_ms": 54.167599999982485,
+        "engine_resources": {
+          "cpu_user_us": 1046875,
+          "cpu_system_us": 765625,
+          "cpu_total_us": 1812500,
+          "peak_rss_bytes": 22081536
+        },
+        "end_to_end_ms": 1157.5483999999997,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-9.mp4"
+      },
+      "engine_cpu_percent_one_core": 156.58092568742703
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 9,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 59.462300000000006,
+        "encode_write_ms": 85.41329999999996,
+        "encoder": "libx264",
+        "engine_ms": 1179.6022,
+        "frames": 150,
+        "init_ms": 0.36479999999999996,
+        "layout_ms": 460.90670000000006,
+        "layout_profile": {
+          "css_parse_ms": 177.34000000000285,
+          "document_html_css_ms": 272.1464999999999,
+          "drawing_commands_ms": 16.119500000000006,
+          "image_decode_rgba_ms": 10.989100000000008,
+          "layout_calculation_ms": 16.614300000000004,
+          "layout_tree_ms": 2.4714999999999967,
+          "resolve_first_ms": 159.20029999999994,
+          "resolve_second_ms": 1.1742999999999997,
+          "style_resolution_ms": 97.8977,
+          "text_construction_shaping_ms": 38.59919999999999
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 219.32210000000012,
+        "transfer_ms": 0,
+        "js_ms": 46.37639999997191,
+        "engine_resources": {
+          "cpu_user_us": 968750,
+          "cpu_system_us": 609375,
+          "cpu_total_us": 1578125,
+          "peak_rss_bytes": 22581248
+        },
+        "end_to_end_ms": 1256.3058999999994,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-9.mp4"
+      },
+      "engine_cpu_percent_one_core": 125.61630093435052
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 10,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 68.9079,
+        "encode_write_ms": 98.78270000000005,
+        "encoder": "libx264",
+        "engine_ms": 1400.7297,
+        "frames": 150,
+        "init_ms": 0.4018,
+        "layout_ms": 561.0688000000001,
+        "layout_profile": {
+          "css_parse_ms": 220.35270000000364,
+          "document_html_css_ms": 336.01779999999985,
+          "drawing_commands_ms": 18.3402,
+          "image_decode_rgba_ms": 14.068800000000001,
+          "layout_calculation_ms": 19.100200000000015,
+          "layout_tree_ms": 2.890699999999995,
+          "resolve_first_ms": 190.7174,
+          "resolve_second_ms": 1.4064000000000008,
+          "style_resolution_ms": 118.05200000000002,
+          "text_construction_shaping_ms": 46.46949999999996
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 259.21529999999996,
+        "transfer_ms": 0,
+        "js_ms": 52.902499999981956,
+        "engine_resources": {
+          "cpu_user_us": 1093750,
+          "cpu_system_us": 562500,
+          "cpu_total_us": 1656250,
+          "peak_rss_bytes": 22540288
+        },
+        "end_to_end_ms": 1480.2248999999974,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-10.mp4"
+      },
+      "engine_cpu_percent_one_core": 111.89178076926032
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 10,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 108.28269999999999,
+        "encode_write_ms": 99.82509999999995,
+        "encoder": "libx264",
+        "engine_ms": 1179.2547,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.49260000000000004,
+        "layout_ms": 268.2949999999999,
+        "layout_profile": {
+          "asset_read_ms": 48.6185,
+          "css_parse_ms": 27.283699999999676,
+          "document_init_css_ms": 17.19429999999999,
+          "drawing_commands_ms": 18.154600000000002,
+          "html_dom_construction_ms": 104.39800000000001,
+          "image_decode_rgba_ms": 0.15430000000000002,
+          "image_lookup_decode_rgba_ms": 0.2916000000000001,
+          "layout_calculation_ms": 19.050700000000003,
+          "layout_tree_ms": 2.6908999999999934,
+          "resolve_first_ms": 110.92029999999998,
+          "resolve_second_ms": 1.4107,
+          "style_resolution_ms": 40.0714,
+          "text_construction_shaping_ms": 45.33290000000002,
+          "text_shaping_ms": 41.05209999999993
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 264.02060000000006,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.243,
+          "tool_encoder_probe_ms": 132.9665
+        },
+        "transfer_ms": 0,
+        "js_ms": 57.256999999986874,
+        "engine_resources": {
+          "cpu_user_us": 687500,
+          "cpu_system_us": 515625,
+          "cpu_total_us": 1203125,
+          "peak_rss_bytes": 22052864
+        },
+        "end_to_end_ms": 1250.6575000000012,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-10.mp4"
+      },
+      "engine_cpu_percent_one_core": 96.19939911606485
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 11,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 83.7611,
+        "encode_write_ms": 103.229,
+        "encoder": "libx264",
+        "engine_ms": 1214.2815,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.44680000000000003,
+        "layout_ms": 296.8539999999997,
+        "layout_profile": {
+          "asset_read_ms": 51.62120000000002,
+          "css_parse_ms": 30.240399999999685,
+          "document_init_css_ms": 19.3588,
+          "drawing_commands_ms": 19.675299999999996,
+          "html_dom_construction_ms": 113.31130000000002,
+          "image_decode_rgba_ms": 0.1585,
+          "image_lookup_decode_rgba_ms": 0.3315,
+          "layout_calculation_ms": 20.76999999999999,
+          "layout_tree_ms": 2.954999999999998,
+          "resolve_first_ms": 125.23629999999997,
+          "resolve_second_ms": 1.6282999999999992,
+          "style_resolution_ms": 46.65150000000001,
+          "text_construction_shaping_ms": 50.636600000000044,
+          "text_shaping_ms": 45.803700000000006
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 281.4656999999998,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.20249999999999999,
+          "tool_encoder_probe_ms": 138.75390000000002
+        },
+        "transfer_ms": 0,
+        "js_ms": 58.54350000001432,
+        "engine_resources": {
+          "cpu_user_us": 906250,
+          "cpu_system_us": 593750,
+          "cpu_total_us": 1500000,
+          "peak_rss_bytes": 22138880
+        },
+        "end_to_end_ms": 1291.7812999999987,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-11.mp4"
+      },
+      "engine_cpu_percent_one_core": 116.11872690833978
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 11,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 61.8724,
+        "encode_write_ms": 107.53539999999991,
+        "encoder": "libx264",
+        "engine_ms": 1457.4905,
+        "frames": 150,
+        "init_ms": 0.45080000000000003,
+        "layout_ms": 557.0905000000002,
+        "layout_profile": {
+          "css_parse_ms": 221.65360000000393,
+          "document_html_css_ms": 334.85580000000004,
+          "drawing_commands_ms": 19.356000000000005,
+          "image_decode_rgba_ms": 13.132199999999997,
+          "layout_calculation_ms": 19.58800000000001,
+          "layout_tree_ms": 2.885299999999998,
+          "resolve_first_ms": 186.74290000000005,
+          "resolve_second_ms": 1.4281999999999988,
+          "style_resolution_ms": 115.21799999999989,
+          "text_construction_shaping_ms": 44.91819999999999
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 263.53750000000014,
+        "transfer_ms": 0,
+        "js_ms": 54.700999999993655,
+        "engine_resources": {
+          "cpu_user_us": 1171875,
+          "cpu_system_us": 734375,
+          "cpu_total_us": 1906250,
+          "peak_rss_bytes": 22663168
+        },
+        "end_to_end_ms": 1550.718300000004,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-11.mp4"
+      },
+      "engine_cpu_percent_one_core": 122.92690426107663
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 12,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 72.6197,
+        "encode_write_ms": 89.51520000000004,
+        "encoder": "libx264",
+        "engine_ms": 1320.1515,
+        "frames": 150,
+        "init_ms": 0.9479,
+        "layout_ms": 477.9326,
+        "layout_profile": {
+          "css_parse_ms": 186.60310000000362,
+          "document_html_css_ms": 287.87250000000006,
+          "drawing_commands_ms": 15.514500000000004,
+          "image_decode_rgba_ms": 12.3764,
+          "layout_calculation_ms": 16.327899999999993,
+          "layout_tree_ms": 2.490699999999998,
+          "resolve_first_ms": 160.85500000000005,
+          "resolve_second_ms": 1.1052999999999997,
+          "style_resolution_ms": 98.74210000000008,
+          "text_construction_shaping_ms": 39.677299999999974
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 229.19379999999998,
+        "transfer_ms": 0,
+        "js_ms": 52.032500000001164,
+        "engine_resources": {
+          "cpu_user_us": 1390625,
+          "cpu_system_us": 671875,
+          "cpu_total_us": 2062500,
+          "peak_rss_bytes": 22724608
+        },
+        "end_to_end_ms": 1421.4778000000006,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-12.mp4"
+      },
+      "engine_cpu_percent_one_core": 145.09547739683302
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 12,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 91.4355,
+        "encode_write_ms": 109.1961,
+        "encoder": "libx264",
+        "engine_ms": 1210.4633000000001,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.5113,
+        "layout_ms": 309.28289999999987,
+        "layout_profile": {
+          "asset_read_ms": 54.8246,
+          "css_parse_ms": 31.2401999999997,
+          "document_init_css_ms": 19.410800000000002,
+          "drawing_commands_ms": 21.423899999999996,
+          "html_dom_construction_ms": 119.84870000000002,
+          "image_decode_rgba_ms": 0.1917,
+          "image_lookup_decode_rgba_ms": 0.34380000000000055,
+          "layout_calculation_ms": 21.302699999999962,
+          "layout_tree_ms": 3.5261999999999984,
+          "resolve_first_ms": 127.30230000000003,
+          "resolve_second_ms": 1.5836000000000006,
+          "style_resolution_ms": 45.68000000000001,
+          "text_construction_shaping_ms": 52.05350000000005,
+          "text_shaping_ms": 47.06879999999997
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 297.31609999999995,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.24939999999999998,
+          "tool_encoder_probe_ms": 138.54579999999999
+        },
+        "transfer_ms": 0,
+        "js_ms": 59.44210000001476,
+        "engine_resources": {
+          "cpu_user_us": 1046875,
+          "cpu_system_us": 531250,
+          "cpu_total_us": 1578125,
+          "peak_rss_bytes": 22183936
+        },
+        "end_to_end_ms": 1284.2315999999992,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-12.mp4"
+      },
+      "engine_cpu_percent_one_core": 122.88476626801591
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 13,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 82.9985,
+        "encode_write_ms": 97.27799999999993,
+        "encoder": "libx264",
+        "engine_ms": 1153.154,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.3427,
+        "layout_ms": 293.22360000000015,
+        "layout_profile": {
+          "asset_read_ms": 49.40040000000001,
+          "css_parse_ms": 29.91719999999971,
+          "document_init_css_ms": 19.0783,
+          "drawing_commands_ms": 19.369699999999995,
+          "html_dom_construction_ms": 114.30790000000003,
+          "image_decode_rgba_ms": 0.1676,
+          "image_lookup_decode_rgba_ms": 0.3437000000000004,
+          "layout_calculation_ms": 20.508499999999955,
+          "layout_tree_ms": 2.9895000000000005,
+          "resolve_first_ms": 121.13189999999996,
+          "resolve_second_ms": 1.5039,
+          "style_resolution_ms": 44.4601,
+          "text_construction_shaping_ms": 49.153500000000015,
+          "text_shaping_ms": 44.20299999999995
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 284.6244,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.187,
+          "tool_encoder_probe_ms": 132.1759
+        },
+        "transfer_ms": 0,
+        "js_ms": 60.20460000003368,
+        "engine_resources": {
+          "cpu_user_us": 1171875,
+          "cpu_system_us": 468750,
+          "cpu_total_us": 1640625,
+          "peak_rss_bytes": 22212608
+        },
+        "end_to_end_ms": 1232.9598999999944,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-13.mp4"
+      },
+      "engine_cpu_percent_one_core": 133.06393825135817
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 13,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 93.7322,
+        "encode_write_ms": 81.42569999999999,
+        "encoder": "libx264",
+        "engine_ms": 1193.5096,
+        "frames": 150,
+        "init_ms": 0.5917,
+        "layout_ms": 450.33820000000003,
+        "layout_profile": {
+          "css_parse_ms": 176.99050000000318,
+          "document_html_css_ms": 270.6698999999999,
+          "drawing_commands_ms": 14.343500000000004,
+          "image_decode_rgba_ms": 10.409600000000005,
+          "layout_calculation_ms": 15.9502,
+          "layout_tree_ms": 2.3508999999999958,
+          "resolve_first_ms": 152.28309999999993,
+          "resolve_second_ms": 1.0829000000000002,
+          "style_resolution_ms": 93.10929999999995,
+          "text_construction_shaping_ms": 37.278000000000006
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 207.13510000000005,
+        "transfer_ms": 0,
+        "js_ms": 45.64190000002418,
+        "engine_resources": {
+          "cpu_user_us": 562500,
+          "cpu_system_us": 343750,
+          "cpu_total_us": 906250,
+          "peak_rss_bytes": 22589440
+        },
+        "end_to_end_ms": 1273.5376000000033,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-13.mp4"
+      },
+      "engine_cpu_percent_one_core": 71.16005055524059
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 14,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 59.9617,
+        "encode_write_ms": 78.03150000000001,
+        "encoder": "libx264",
+        "engine_ms": 1075.1529,
+        "frames": 150,
+        "init_ms": 0.2989,
+        "layout_ms": 402.59720000000004,
+        "layout_profile": {
+          "css_parse_ms": 154.86730000000293,
+          "document_html_css_ms": 238.91770000000008,
+          "drawing_commands_ms": 12.983199999999998,
+          "image_decode_rgba_ms": 9.950900000000006,
+          "layout_calculation_ms": 14.499700000000008,
+          "layout_tree_ms": 2.129699999999995,
+          "resolve_first_ms": 138.78930000000005,
+          "resolve_second_ms": 0.9909999999999994,
+          "style_resolution_ms": 85.91829999999995,
+          "text_construction_shaping_ms": 32.89129999999998
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 188.47969999999995,
+        "transfer_ms": 0,
+        "js_ms": 41.66539999993256,
+        "engine_resources": {
+          "cpu_user_us": 1109375,
+          "cpu_system_us": 671875,
+          "cpu_total_us": 1781250,
+          "peak_rss_bytes": 22818816
+        },
+        "end_to_end_ms": 1148.3615999999965,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-14.mp4"
+      },
+      "engine_cpu_percent_one_core": 155.11229215606002
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 14,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 75.27159999999999,
+        "encode_write_ms": 91.695,
+        "encoder": "libx264",
+        "engine_ms": 1017.5094,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.435,
+        "layout_ms": 254.2181,
+        "layout_profile": {
+          "asset_read_ms": 45.89349999999999,
+          "css_parse_ms": 25.958699999999762,
+          "document_init_css_ms": 16.1558,
+          "drawing_commands_ms": 17.72910000000001,
+          "html_dom_construction_ms": 98.48039999999997,
+          "image_decode_rgba_ms": 0.12530000000000002,
+          "image_lookup_decode_rgba_ms": 0.28260000000000013,
+          "layout_calculation_ms": 17.525900000000007,
+          "layout_tree_ms": 2.5590999999999955,
+          "resolve_first_ms": 104.84770000000002,
+          "resolve_second_ms": 1.6415000000000004,
+          "style_resolution_ms": 38.72249999999999,
+          "text_construction_shaping_ms": 43.05799999999999,
+          "text_shaping_ms": 38.86320000000002
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 239.22020000000003,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.1724,
+          "tool_encoder_probe_ms": 116.56790000000001
+        },
+        "transfer_ms": 0,
+        "js_ms": 51.42840000000433,
+        "engine_resources": {
+          "cpu_user_us": 1203125,
+          "cpu_system_us": 640625,
+          "cpu_total_us": 1843750,
+          "peak_rss_bytes": 22077440
+        },
+        "end_to_end_ms": 1095.5109000000011,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-14.mp4"
+      },
+      "engine_cpu_percent_one_core": 168.30047058408985
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 15,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 65.4164,
+        "encode_write_ms": 87.51249999999993,
+        "encoder": "libx264",
+        "engine_ms": 954.5519,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.3618,
+        "layout_ms": 239.08200000000005,
+        "layout_profile": {
+          "asset_read_ms": 44.273199999999996,
+          "css_parse_ms": 23.701099999999744,
+          "document_init_css_ms": 15.327200000000003,
+          "drawing_commands_ms": 16.8281,
+          "html_dom_construction_ms": 93.19729999999993,
+          "image_decode_rgba_ms": 0.1583,
+          "image_lookup_decode_rgba_ms": 0.2828000000000001,
+          "layout_calculation_ms": 16.4688,
+          "layout_tree_ms": 2.4609999999999963,
+          "resolve_first_ms": 97.76170000000002,
+          "resolve_second_ms": 1.2794,
+          "style_resolution_ms": 35.612499999999976,
+          "text_construction_shaping_ms": 39.906400000000005,
+          "text_shaping_ms": 36.18179999999997
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 224.91640000000007,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.18569999999999998,
+          "tool_encoder_probe_ms": 125.13579999999999
+        },
+        "transfer_ms": 0,
+        "js_ms": 49.85259999996924,
+        "engine_resources": {
+          "cpu_user_us": 984375,
+          "cpu_system_us": 359375,
+          "cpu_total_us": 1343750,
+          "peak_rss_bytes": 22167552
+        },
+        "end_to_end_ms": 1033.0895000000019,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-15.mp4"
+      },
+      "engine_cpu_percent_one_core": 130.0710151443798
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 15,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 57.8959,
+        "encode_write_ms": 71.90200000000003,
+        "encoder": "libx264",
+        "engine_ms": 954.7629,
+        "frames": 150,
+        "init_ms": 0.2993,
+        "layout_ms": 356.7321,
+        "layout_profile": {
+          "css_parse_ms": 131.14710000000244,
+          "document_html_css_ms": 207.7363,
+          "drawing_commands_ms": 12.397099999999998,
+          "image_decode_rgba_ms": 9.299399999999997,
+          "layout_calculation_ms": 13.513500000000006,
+          "layout_tree_ms": 2.1188999999999965,
+          "resolve_first_ms": 126.05130000000001,
+          "resolve_second_ms": 0.8293000000000001,
+          "style_resolution_ms": 77.04909999999998,
+          "text_construction_shaping_ms": 30.335499999999982
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 166.80440000000004,
+        "transfer_ms": 0,
+        "js_ms": 39.735699999953795,
+        "engine_resources": {
+          "cpu_user_us": 765625,
+          "cpu_system_us": 531250,
+          "cpu_total_us": 1296875,
+          "peak_rss_bytes": 22511616
+        },
+        "end_to_end_ms": 1036.2088999999978,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-15.mp4"
+      },
+      "engine_cpu_percent_one_core": 125.15574803497661
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 16,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 64.29650000000001,
+        "encode_write_ms": 75.94850000000005,
+        "encoder": "libx264",
+        "engine_ms": 963.7336,
+        "frames": 150,
+        "init_ms": 0.4516,
+        "layout_ms": 348.446,
+        "layout_profile": {
+          "css_parse_ms": 127.11320000000221,
+          "document_html_css_ms": 203.28349999999992,
+          "drawing_commands_ms": 11.587399999999999,
+          "image_decode_rgba_ms": 8.8463,
+          "layout_calculation_ms": 12.84070000000001,
+          "layout_tree_ms": 2.0660999999999965,
+          "resolve_first_ms": 123.46360000000008,
+          "resolve_second_ms": 0.7986000000000002,
+          "style_resolution_ms": 76.36470000000001,
+          "text_construction_shaping_ms": 29.273500000000023
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 166.94299999999998,
+        "transfer_ms": 0,
+        "js_ms": 38.59169999995356,
+        "engine_resources": {
+          "cpu_user_us": 875000,
+          "cpu_system_us": 390625,
+          "cpu_total_us": 1265625,
+          "peak_rss_bytes": 22675456
+        },
+        "end_to_end_ms": 1036.1771000000008,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-16.mp4"
+      },
+      "engine_cpu_percent_one_core": 122.14369532003738
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 16,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 69.06439999999999,
+        "encode_write_ms": 81.52489999999999,
+        "encoder": "libx264",
+        "engine_ms": 886.5685,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.44680000000000003,
+        "layout_ms": 210.90589999999975,
+        "layout_profile": {
+          "asset_read_ms": 39.77350000000001,
+          "css_parse_ms": 20.506799999999814,
+          "document_init_css_ms": 12.953600000000002,
+          "drawing_commands_ms": 13.599499999999999,
+          "html_dom_construction_ms": 85.1285,
+          "image_decode_rgba_ms": 0.154,
+          "image_lookup_decode_rgba_ms": 0.2608000000000002,
+          "layout_calculation_ms": 14.402199999999999,
+          "layout_tree_ms": 2.448599999999997,
+          "resolve_first_ms": 85.8685,
+          "resolve_second_ms": 1.0317999999999998,
+          "style_resolution_ms": 31.715299999999978,
+          "text_construction_shaping_ms": 34.370900000000006,
+          "text_shaping_ms": 31.076000000000032
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 199.2422,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.2366,
+          "tool_encoder_probe_ms": 115.98410000000001
+        },
+        "transfer_ms": 0,
+        "js_ms": 41.374600000046485,
+        "engine_resources": {
+          "cpu_user_us": 859375,
+          "cpu_system_us": 453125,
+          "cpu_total_us": 1312500,
+          "peak_rss_bytes": 22355968
+        },
+        "end_to_end_ms": 957.3630000000048,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-16.mp4"
+      },
+      "engine_cpu_percent_one_core": 137.09533374487978
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 17,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 67.50150000000001,
+        "encode_write_ms": 84.64549999999998,
+        "encoder": "libx264",
+        "engine_ms": 898.2849000000001,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.3264,
+        "layout_ms": 218.08790000000005,
+        "layout_profile": {
+          "asset_read_ms": 40.62529999999998,
+          "css_parse_ms": 21.706299999999775,
+          "document_init_css_ms": 14.741100000000005,
+          "drawing_commands_ms": 13.3405,
+          "html_dom_construction_ms": 85.61289999999998,
+          "image_decode_rgba_ms": 0.165,
+          "image_lookup_decode_rgba_ms": 0.2809000000000001,
+          "layout_calculation_ms": 15.639200000000013,
+          "layout_tree_ms": 2.1549999999999967,
+          "resolve_first_ms": 90.7785,
+          "resolve_second_ms": 1.0748,
+          "style_resolution_ms": 33.39789999999998,
+          "text_construction_shaping_ms": 36.65140000000003,
+          "text_shaping_ms": 33.13130000000002
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 208.84779999999995,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.1553,
+          "tool_encoder_probe_ms": 118.1889
+        },
+        "transfer_ms": 0,
+        "js_ms": 44.81719999995403,
+        "engine_resources": {
+          "cpu_user_us": 796875,
+          "cpu_system_us": 593750,
+          "cpu_total_us": 1390625,
+          "peak_rss_bytes": 22032384
+        },
+        "end_to_end_ms": 970.3252999999968,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-17.mp4"
+      },
+      "engine_cpu_percent_one_core": 143.31533971133234
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 17,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 60.255900000000004,
+        "encode_write_ms": 73.08360000000005,
+        "encoder": "libx264",
+        "engine_ms": 954.5604,
+        "frames": 150,
+        "init_ms": 0.3827,
+        "layout_ms": 350.54850000000005,
+        "layout_profile": {
+          "css_parse_ms": 130.31610000000205,
+          "document_html_css_ms": 204.48149999999995,
+          "drawing_commands_ms": 11.7145,
+          "image_decode_rgba_ms": 8.820300000000001,
+          "layout_calculation_ms": 13.26280000000001,
+          "layout_tree_ms": 1.9200999999999961,
+          "resolve_first_ms": 124.26160000000006,
+          "resolve_second_ms": 0.7885999999999996,
+          "style_resolution_ms": 75.98939999999996,
+          "text_construction_shaping_ms": 30.24720000000002
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 162.78010000000006,
+        "transfer_ms": 0,
+        "js_ms": 39.44289999999455,
+        "engine_resources": {
+          "cpu_user_us": 671875,
+          "cpu_system_us": 484375,
+          "cpu_total_us": 1156250,
+          "peak_rss_bytes": 22458368
+        },
+        "end_to_end_ms": 1035.792300000001,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-17.mp4"
+      },
+      "engine_cpu_percent_one_core": 111.62952263692237
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 18,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 57.427899999999994,
+        "encode_write_ms": 73.41319999999999,
+        "encoder": "libx264",
+        "engine_ms": 953.5523999999999,
+        "frames": 150,
+        "init_ms": 0.3074,
+        "layout_ms": 354.0479999999999,
+        "layout_profile": {
+          "css_parse_ms": 129.04150000000206,
+          "document_html_css_ms": 205.29199999999997,
+          "drawing_commands_ms": 11.5557,
+          "image_decode_rgba_ms": 8.891000000000005,
+          "layout_calculation_ms": 13.305900000000003,
+          "layout_tree_ms": 1.9871999999999965,
+          "resolve_first_ms": 126.74520000000007,
+          "resolve_second_ms": 0.8360000000000001,
+          "style_resolution_ms": 77.58589999999997,
+          "text_construction_shaping_ms": 30.84049999999999
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 165.99179999999996,
+        "transfer_ms": 0,
+        "js_ms": 39.35359999999491,
+        "engine_resources": {
+          "cpu_user_us": 515625,
+          "cpu_system_us": 421875,
+          "cpu_total_us": 937500,
+          "peak_rss_bytes": 22515712
+        },
+        "end_to_end_ms": 1035.6045999999988,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-18.mp4"
+      },
+      "engine_cpu_percent_one_core": 90.52682848260824
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 18,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 66.0231,
+        "encode_write_ms": 81.14769999999996,
+        "encoder": "libx264",
+        "engine_ms": 897.963,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.3587,
+        "layout_ms": 217.95810000000006,
+        "layout_profile": {
+          "asset_read_ms": 40.350600000000014,
+          "css_parse_ms": 21.659999999999794,
+          "document_init_css_ms": 13.889099999999997,
+          "drawing_commands_ms": 15.449600000000009,
+          "html_dom_construction_ms": 85.57169999999996,
+          "image_decode_rgba_ms": 0.17980000000000002,
+          "image_lookup_decode_rgba_ms": 0.3117000000000003,
+          "layout_calculation_ms": 14.712000000000016,
+          "layout_tree_ms": 2.3042999999999996,
+          "resolve_first_ms": 88.75079999999998,
+          "resolve_second_ms": 1.1186999999999998,
+          "style_resolution_ms": 32.82219999999998,
+          "text_construction_shaping_ms": 35.7905,
+          "text_shaping_ms": 32.35889999999998
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 204.81340000000006,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.2233,
+          "tool_encoder_probe_ms": 115.0064
+        },
+        "transfer_ms": 0,
+        "js_ms": 42.794099999991886,
+        "engine_resources": {
+          "cpu_user_us": 703125,
+          "cpu_system_us": 578125,
+          "cpu_total_us": 1281250,
+          "peak_rss_bytes": 22044672
+        },
+        "end_to_end_ms": 978.6252000000022,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-18.mp4"
+      },
+      "engine_cpu_percent_one_core": 130.92346283337042
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 19,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 66.56720000000001,
+        "encode_write_ms": 83.7382,
+        "encoder": "libx264",
+        "engine_ms": 890.5130999999999,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.2964,
+        "layout_ms": 218.3244,
+        "layout_profile": {
+          "asset_read_ms": 40.12389999999999,
+          "css_parse_ms": 21.41439999999979,
+          "document_init_css_ms": 14.327499999999997,
+          "drawing_commands_ms": 14.475299999999997,
+          "html_dom_construction_ms": 84.92739999999999,
+          "image_decode_rgba_ms": 0.12840000000000001,
+          "image_lookup_decode_rgba_ms": 0.2486000000000002,
+          "layout_calculation_ms": 15.596200000000012,
+          "layout_tree_ms": 2.1529999999999965,
+          "resolve_first_ms": 90.58790000000002,
+          "resolve_second_ms": 1.0906000000000005,
+          "style_resolution_ms": 32.95399999999999,
+          "text_construction_shaping_ms": 36.76880000000001,
+          "text_shaping_ms": 33.39600000000002
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 203.89499999999998,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.1527,
+          "tool_encoder_probe_ms": 118.6942
+        },
+        "transfer_ms": 0,
+        "js_ms": 43.49859999995533,
+        "engine_resources": {
+          "cpu_user_us": 531250,
+          "cpu_system_us": 359375,
+          "cpu_total_us": 890625,
+          "peak_rss_bytes": 22306816
+        },
+        "end_to_end_ms": 968.5300999999963,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-19.mp4"
+      },
+      "engine_cpu_percent_one_core": 91.95635737082445
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 19,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 57.4899,
+        "encode_write_ms": 74.77069999999999,
+        "encoder": "libx264",
+        "engine_ms": 967.1445,
+        "frames": 150,
+        "init_ms": 0.30650000000000005,
+        "layout_ms": 361.36,
+        "layout_profile": {
+          "css_parse_ms": 134.79240000000237,
+          "document_html_css_ms": 211.52399999999997,
+          "drawing_commands_ms": 11.8875,
+          "image_decode_rgba_ms": 8.744899999999998,
+          "layout_calculation_ms": 13.963000000000008,
+          "layout_tree_ms": 1.9806999999999972,
+          "resolve_first_ms": 127.66729999999998,
+          "resolve_second_ms": 0.8949000000000007,
+          "style_resolution_ms": 78.06739999999999,
+          "text_construction_shaping_ms": 30.704000000000015
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 168.9373,
+        "transfer_ms": 0,
+        "js_ms": 40.244099999988975,
+        "engine_resources": {
+          "cpu_user_us": 984375,
+          "cpu_system_us": 562500,
+          "cpu_total_us": 1546875,
+          "peak_rss_bytes": 22441984
+        },
+        "end_to_end_ms": 1039.9352999999974,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-19.mp4"
+      },
+      "engine_cpu_percent_one_core": 148.74723456353524
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "before",
+      "run": 20,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 55.821999999999996,
+        "encode_write_ms": 74.4588,
+        "encoder": "libx264",
+        "engine_ms": 955.8298,
+        "frames": 150,
+        "init_ms": 0.393,
+        "layout_ms": 353.5459999999999,
+        "layout_profile": {
+          "css_parse_ms": 130.90620000000212,
+          "document_html_css_ms": 205.34039999999993,
+          "drawing_commands_ms": 11.857400000000002,
+          "image_decode_rgba_ms": 9.0343,
+          "layout_calculation_ms": 13.266399999999994,
+          "layout_tree_ms": 2.120999999999998,
+          "resolve_first_ms": 125.67479999999999,
+          "resolve_second_ms": 0.8099,
+          "style_resolution_ms": 76.80809999999994,
+          "text_construction_shaping_ms": 30.556999999999988
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 162.59189999999998,
+        "transfer_ms": 0,
+        "js_ms": 39.28380000001198,
+        "engine_resources": {
+          "cpu_user_us": 843750,
+          "cpu_system_us": 515625,
+          "cpu_total_us": 1359375,
+          "peak_rss_bytes": 22503424
+        },
+        "end_to_end_ms": 1026.2281000000003,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-before-20.mp4"
+      },
+      "engine_cpu_percent_one_core": 132.46324087208288
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "after",
+      "run": 20,
+      "warmup": false,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 67.2594,
+        "encode_write_ms": 83.08580000000002,
+        "encoder": "libx264",
+        "engine_ms": 904.1568,
+        "frames": 150,
+        "gpu_profile": {},
+        "init_ms": 0.34259999999999996,
+        "layout_ms": 214.2325000000001,
+        "layout_profile": {
+          "asset_read_ms": 38.323599999999985,
+          "css_parse_ms": 22.55479999999981,
+          "document_init_css_ms": 14.070600000000006,
+          "drawing_commands_ms": 13.006300000000001,
+          "html_dom_construction_ms": 83.9795,
+          "image_decode_rgba_ms": 0.1219,
+          "image_lookup_decode_rgba_ms": 0.24160000000000015,
+          "layout_calculation_ms": 14.886200000000002,
+          "layout_tree_ms": 2.070399999999996,
+          "resolve_first_ms": 89.56519999999999,
+          "resolve_second_ms": 1.196000000000001,
+          "style_resolution_ms": 33.761899999999976,
+          "text_construction_shaping_ms": 36.07840000000001,
+          "text_shaping_ms": 32.69229999999994
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 207.6415,
+        "resource_cache": {
+          "entries": 1,
+          "hits": 149,
+          "image_bytes": 9450,
+          "limit_bytes": 67108864,
+          "limit_entries": 128,
+          "misses": 1
+        },
+        "startup_profile": {
+          "font_registration_ms": 0.1598,
+          "tool_encoder_probe_ms": 118.7227
+        },
+        "transfer_ms": 0,
+        "js_ms": 43.44139999997424,
+        "engine_resources": {
+          "cpu_user_us": 937500,
+          "cpu_system_us": 593750,
+          "cpu_total_us": 1531250,
+          "peak_rss_bytes": 22134784
+        },
+        "end_to_end_ms": 975.7830000000031,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-stable\\1280-after-20.mp4"
+      },
+      "engine_cpu_percent_one_core": 156.92525899713308
+    }
+  ]
+}

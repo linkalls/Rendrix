@@ -1,0 +1,750 @@
+{
+  "date": "2026-10-16T15:15:37.579Z",
+  "bun": "1.4.2",
+  "platform": "win32",
+  "cpu": "AMD Ryzen 7 8840HS w/ Radeon 780M Graphics     ",
+  "logical_cpus": 16,
+  "memory_bytes": 16423702528,
+  "engine": "artifacts/performance/baseline/profiled-engine.exe",
+  "engine_sha256": "224f9a2f8a47cc40c5df200b6f1e5d04b8af2b21001009473e844fd68c8d2e90",
+  "doctor": {
+    "adapters": [
+      {
+        "backend": "Vulkan",
+        "device": 6400,
+        "device_type": "IntegratedGpu",
+        "driver": "AMD proprietary driver",
+        "driver_info": "26.8.1 (LLPC)",
+        "hardware": true,
+        "name": "AMD Radeon TM Graphics",
+        "vendor": 4098
+      }
+    ],
+    "encode_probes_128x128": {
+      "h264_amf": true,
+      "h264_nvenc": false,
+      "h264_qsv": false,
+      "libx264": true
+    },
+    "encoders": [
+      " V....D libx264              libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (codec h264)",
+      " V....D libx264rgb           libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 RGB (codec h264)",
+      " V....D h264_amf             AMD AMF H.264 Encoder (codec h264)",
+      " V....D h264_nvenc           NVIDIA NVENC H.264 encoder (codec h264)",
+      " V..... h264_qsv             H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (Intel Quick Sync Video acceleration) (codec h264)"
+    ],
+    "ffmpeg": "ffmpeg",
+    "ffprobe": "ffprobe",
+    "gpu_compiled": true
+  },
+  "wgpu_backend": "vulkan",
+  "workload": "typography",
+  "encoder": "libx264",
+  "preset": "veryfast",
+  "crf": 18,
+  "warmups_per_case_backend": 1,
+  "utilization": {
+    "cpu": "Rust process CPU time only; excludes Bun and FFmpeg",
+    "memory": "Rust process peak RSS only",
+    "gpu": "unmeasured",
+    "gpu_memory": "unmeasured"
+  },
+  "results": [
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "gpu",
+      "run": -1,
+      "warmup": true,
+      "output_fps": 73.45700979921409,
+      "engine_cpu_percent_one_core": 47.44098549532577,
+      "metrics": {
+        "backend": "gpu",
+        "complete": true,
+        "encode_drain_ms": 72.63419999999999,
+        "encode_write_ms": 75.0447,
+        "encoder": "libx264",
+        "engine_ms": 1896.3537999999999,
+        "frames": 150,
+        "init_ms": 184.1794,
+        "layout_ms": 442.50789999999984,
+        "layout_profile": {
+          "css_parse_ms": 139.08969999999974,
+          "document_html_css_ms": 181.91719999999998,
+          "drawing_commands_ms": 24.55660000000001,
+          "layout_calculation_ms": 31.789200000000008,
+          "layout_tree_ms": 4.842299999999999,
+          "resolve_first_ms": 218.6452,
+          "resolve_second_ms": 1.290400000000001,
+          "style_resolution_ms": 101.88990000000003,
+          "text_construction_shaping_ms": 74.53329999999889
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 138.94029999999998,
+        "transfer_ms": 346.11159999999995,
+        "js_ms": 139.44660000000204,
+        "engine_resources": {
+          "cpu_user_us": 765625,
+          "cpu_system_us": 203125,
+          "cpu_total_us": 968750,
+          "peak_rss_bytes": 620658688
+        },
+        "end_to_end_ms": 2042.0106999999998,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\before-gpu-typography\\1280-720-30-gpu-warmup.mp4"
+      }
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "gpu",
+      "run": 0,
+      "warmup": false,
+      "output_fps": 77.7236021241757,
+      "engine_cpu_percent_one_core": 49.386872183069976,
+      "metrics": {
+        "backend": "gpu",
+        "complete": true,
+        "encode_drain_ms": 72.82329999999999,
+        "encode_write_ms": 80.16610000000003,
+        "encoder": "libx264",
+        "engine_ms": 1797.2001,
+        "frames": 150,
+        "init_ms": 176.79,
+        "layout_ms": 444.8846999999999,
+        "layout_profile": {
+          "css_parse_ms": 138.9885999999997,
+          "document_html_css_ms": 181.3355999999999,
+          "drawing_commands_ms": 25.198299999999996,
+          "layout_calculation_ms": 30.832399999999996,
+          "layout_tree_ms": 4.950500000000001,
+          "resolve_first_ms": 219.8025,
+          "resolve_second_ms": 1.3516000000000004,
+          "style_resolution_ms": 101.96640000000001,
+          "text_construction_shaping_ms": 76.21759999999865
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 137.13969999999992,
+        "transfer_ms": 336.6583000000001,
+        "js_ms": 118.32820000000265,
+        "engine_resources": {
+          "cpu_user_us": 656250,
+          "cpu_system_us": 296875,
+          "cpu_total_us": 953125,
+          "peak_rss_bytes": 621301760
+        },
+        "end_to_end_ms": 1929.9156999999996,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\before-gpu-typography\\1280-720-30-gpu-0.mp4"
+      }
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "gpu",
+      "run": 1,
+      "warmup": false,
+      "output_fps": 77.90446948848079,
+      "engine_cpu_percent_one_core": 42.198254306260424,
+      "metrics": {
+        "backend": "gpu",
+        "complete": true,
+        "encode_drain_ms": 73.6516,
+        "encode_write_ms": 81.03340000000003,
+        "encoder": "libx264",
+        "engine_ms": 1784.0728000000001,
+        "frames": 150,
+        "init_ms": 176.8547,
+        "layout_ms": 431.0554,
+        "layout_profile": {
+          "css_parse_ms": 135.2609999999991,
+          "document_html_css_ms": 176.81920000000002,
+          "drawing_commands_ms": 24.615700000000004,
+          "layout_calculation_ms": 30.218700000000034,
+          "layout_tree_ms": 5.066600000000005,
+          "resolve_first_ms": 212.0397,
+          "resolve_second_ms": 1.2565000000000008,
+          "style_resolution_ms": 98.08989999999997,
+          "text_construction_shaping_ms": 73.04879999999945
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 134.38669999999996,
+        "transfer_ms": 337.76529999999997,
+        "js_ms": 119.21980000000258,
+        "engine_resources": {
+          "cpu_user_us": 625000,
+          "cpu_system_us": 187500,
+          "cpu_total_us": 812500,
+          "peak_rss_bytes": 621481984
+        },
+        "end_to_end_ms": 1925.4351000000006,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\before-gpu-typography\\1280-720-30-gpu-1.mp4"
+      }
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "gpu",
+      "run": 2,
+      "warmup": false,
+      "output_fps": 77.06242554806416,
+      "engine_cpu_percent_one_core": 48.9667495669991,
+      "metrics": {
+        "backend": "gpu",
+        "complete": true,
+        "encode_drain_ms": 76.9386,
+        "encode_write_ms": 81.14419999999998,
+        "encoder": "libx264",
+        "engine_ms": 1812.7097999999999,
+        "frames": 150,
+        "init_ms": 175.9855,
+        "layout_ms": 448.33620000000025,
+        "layout_profile": {
+          "css_parse_ms": 139.26829999999882,
+          "document_html_css_ms": 181.43569999999994,
+          "drawing_commands_ms": 25.4239,
+          "layout_calculation_ms": 31.534099999999984,
+          "layout_tree_ms": 5.408400000000001,
+          "resolve_first_ms": 222.8007,
+          "resolve_second_ms": 1.3384,
+          "style_resolution_ms": 104.41859999999996,
+          "text_construction_shaping_ms": 75.49819999999887
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 139.41739999999996,
+        "transfer_ms": 339.12099999999987,
+        "js_ms": 117.3731999999909,
+        "engine_resources": {
+          "cpu_user_us": 734375,
+          "cpu_system_us": 218750,
+          "cpu_total_us": 953125,
+          "peak_rss_bytes": 620871680
+        },
+        "end_to_end_ms": 1946.473899999999,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\before-gpu-typography\\1280-720-30-gpu-2.mp4"
+      }
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "hybrid",
+      "run": -1,
+      "warmup": true,
+      "output_fps": 71.77873887914058,
+      "engine_cpu_percent_one_core": 56.82483494598629,
+      "metrics": {
+        "backend": "hybrid",
+        "complete": true,
+        "encode_drain_ms": 71.1865,
+        "encode_write_ms": 99.78130000000002,
+        "encoder": "libx264",
+        "engine_ms": 1979.6849,
+        "frames": 150,
+        "init_ms": 141.5883,
+        "layout_ms": 435.9388999999999,
+        "layout_profile": {
+          "css_parse_ms": 132.67980000000077,
+          "document_html_css_ms": 178.54589999999988,
+          "drawing_commands_ms": 29.274199999999997,
+          "layout_calculation_ms": 29.495099999999987,
+          "layout_tree_ms": 4.266799999999996,
+          "resolve_first_ms": 211.72980000000018,
+          "resolve_second_ms": 1.1693000000000002,
+          "style_resolution_ms": 98.48869999999995,
+          "text_construction_shaping_ms": 74.12020000000055
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 365.43229999999994,
+        "transfer_ms": 301.5537,
+        "js_ms": 128.1927000000087,
+        "engine_resources": {
+          "cpu_user_us": 921875,
+          "cpu_system_us": 265625,
+          "cpu_total_us": 1187500,
+          "peak_rss_bytes": 338440192
+        },
+        "end_to_end_ms": 2089.755299999999,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\before-gpu-typography\\1280-720-30-hybrid-warmup.mp4"
+      }
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "hybrid",
+      "run": 0,
+      "warmup": false,
+      "output_fps": 71.74433876184477,
+      "engine_cpu_percent_one_core": 55.30292779558868,
+      "metrics": {
+        "backend": "hybrid",
+        "complete": true,
+        "encode_drain_ms": 74.4282,
+        "encode_write_ms": 94.15750000000004,
+        "encoder": "libx264",
+        "engine_ms": 1985.7962,
+        "frames": 150,
+        "init_ms": 149.8447,
+        "layout_ms": 438.6826999999998,
+        "layout_profile": {
+          "css_parse_ms": 133.2300000000003,
+          "document_html_css_ms": 178.09210000000002,
+          "drawing_commands_ms": 29.652299999999993,
+          "layout_calculation_ms": 31.95550000000002,
+          "layout_tree_ms": 4.439799999999997,
+          "resolve_first_ms": 214.67730000000006,
+          "resolve_second_ms": 1.1915000000000007,
+          "style_resolution_ms": 97.84509999999993,
+          "text_construction_shaping_ms": 75.04350000000078
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 371.57050000000004,
+        "transfer_ms": 287.9225,
+        "js_ms": 133.23639999999614,
+        "engine_resources": {
+          "cpu_user_us": 953125,
+          "cpu_system_us": 203125,
+          "cpu_total_us": 1156250,
+          "peak_rss_bytes": 338448384
+        },
+        "end_to_end_ms": 2090.757300000001,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\before-gpu-typography\\1280-720-30-hybrid-0.mp4"
+      }
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "hybrid",
+      "run": 1,
+      "warmup": false,
+      "output_fps": 72.42540364488089,
+      "engine_cpu_percent_one_core": 52.05575886975813,
+      "metrics": {
+        "backend": "hybrid",
+        "complete": true,
+        "encode_drain_ms": 76.4563,
+        "encode_write_ms": 107.004,
+        "encoder": "libx264",
+        "engine_ms": 1968.7462,
+        "frames": 150,
+        "init_ms": 144.4268,
+        "layout_ms": 416.99789999999985,
+        "layout_profile": {
+          "css_parse_ms": 130.99340000000078,
+          "document_html_css_ms": 172.23949999999994,
+          "drawing_commands_ms": 23.78839999999999,
+          "layout_calculation_ms": 28.80660000000002,
+          "layout_tree_ms": 4.390299999999995,
+          "resolve_first_ms": 205.88139999999999,
+          "resolve_second_ms": 1.1632999999999996,
+          "style_resolution_ms": 97.19379999999992,
+          "text_construction_shaping_ms": 70.02660000000053
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 354.98980000000006,
+        "transfer_ms": 303.9031000000001,
+        "js_ms": 130.52830000000722,
+        "engine_resources": {
+          "cpu_user_us": 875000,
+          "cpu_system_us": 203125,
+          "cpu_total_us": 1078125,
+          "peak_rss_bytes": 338538496
+        },
+        "end_to_end_ms": 2071.0964999999997,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\before-gpu-typography\\1280-720-30-hybrid-1.mp4"
+      }
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "hybrid",
+      "run": 2,
+      "warmup": false,
+      "output_fps": 73.2482605247252,
+      "engine_cpu_percent_one_core": 45.78016282795325,
+      "metrics": {
+        "backend": "hybrid",
+        "complete": true,
+        "encode_drain_ms": 74.2458,
+        "encode_write_ms": 94.02139999999996,
+        "encoder": "libx264",
+        "engine_ms": 1935.9548,
+        "frames": 150,
+        "init_ms": 138.9507,
+        "layout_ms": 423.24640000000005,
+        "layout_profile": {
+          "css_parse_ms": 132.49180000000004,
+          "document_html_css_ms": 174.14260000000016,
+          "drawing_commands_ms": 25.320800000000016,
+          "layout_calculation_ms": 29.498000000000037,
+          "layout_tree_ms": 4.578899999999998,
+          "resolve_first_ms": 208.15950000000004,
+          "resolve_second_ms": 1.1949000000000003,
+          "style_resolution_ms": 97.03579999999998,
+          "text_construction_shaping_ms": 71.60700000000143
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 361.09319999999985,
+        "transfer_ms": 284.0506999999999,
+        "js_ms": 118.86399999998866,
+        "engine_resources": {
+          "cpu_user_us": 812500,
+          "cpu_system_us": 125000,
+          "cpu_total_us": 937500,
+          "peak_rss_bytes": 338657280
+        },
+        "end_to_end_ms": 2047.8301999999985,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\before-gpu-typography\\1280-720-30-hybrid-2.mp4"
+      }
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "auto",
+      "run": -1,
+      "warmup": true,
+      "output_fps": 78.602143669103,
+      "engine_cpu_percent_one_core": 50.76388445296235,
+      "metrics": {
+        "backend": "gpu",
+        "complete": true,
+        "encode_drain_ms": 75.5374,
+        "encode_write_ms": 84.26479999999998,
+        "encoder": "libx264",
+        "engine_ms": 1777.4901,
+        "frames": 150,
+        "init_ms": 170.9342,
+        "layout_ms": 424.33850000000007,
+        "layout_profile": {
+          "css_parse_ms": 132.54899999999932,
+          "document_html_css_ms": 172.59099999999995,
+          "drawing_commands_ms": 23.860499999999995,
+          "layout_calculation_ms": 30.30610000000002,
+          "layout_tree_ms": 4.865900000000003,
+          "resolve_first_ms": 211.21099999999993,
+          "resolve_second_ms": 1.2364,
+          "style_resolution_ms": 96.50739999999998,
+          "text_construction_shaping_ms": 74.01749999999893
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 137.1676,
+        "transfer_ms": 343.7249000000001,
+        "js_ms": 110.36029999998209,
+        "engine_resources": {
+          "cpu_user_us": 859375,
+          "cpu_system_us": 109375,
+          "cpu_total_us": 968750,
+          "peak_rss_bytes": 621121536
+        },
+        "end_to_end_ms": 1908.3449,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\before-gpu-typography\\1280-720-30-auto-warmup.mp4"
+      }
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "auto",
+      "run": 0,
+      "warmup": false,
+      "output_fps": 77.49754436114432,
+      "engine_cpu_percent_one_core": 57.31589218376299,
+      "metrics": {
+        "backend": "gpu",
+        "complete": true,
+        "encode_drain_ms": 75.0488,
+        "encode_write_ms": 76.07100000000001,
+        "encoder": "libx264",
+        "engine_ms": 1796.6544,
+        "frames": 150,
+        "init_ms": 175.32610000000003,
+        "layout_ms": 442.20460000000014,
+        "layout_profile": {
+          "css_parse_ms": 138.72830000000081,
+          "document_html_css_ms": 181.49549999999994,
+          "drawing_commands_ms": 24.718100000000007,
+          "layout_calculation_ms": 30.52109999999998,
+          "layout_tree_ms": 5.047599999999999,
+          "resolve_first_ms": 217.77470000000008,
+          "resolve_second_ms": 1.3063999999999996,
+          "style_resolution_ms": 101.61839999999994,
+          "text_construction_shaping_ms": 74.6361999999996
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 143.51729999999995,
+        "transfer_ms": 340.1637999999997,
+        "js_ms": 116.10990000000675,
+        "engine_resources": {
+          "cpu_user_us": 796875,
+          "cpu_system_us": 312500,
+          "cpu_total_us": 1109375,
+          "peak_rss_bytes": 620945408
+        },
+        "end_to_end_ms": 1935.5452000000005,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\before-gpu-typography\\1280-720-30-auto-0.mp4"
+      }
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "auto",
+      "run": 1,
+      "warmup": false,
+      "output_fps": 67.73333116586664,
+      "engine_cpu_percent_one_core": 45.861109643555544,
+      "metrics": {
+        "backend": "gpu",
+        "complete": true,
+        "encode_drain_ms": 90.8432,
+        "encode_write_ms": 81.06079999999999,
+        "encoder": "libx264",
+        "engine_ms": 2077.0575,
+        "frames": 150,
+        "init_ms": 177.4141,
+        "layout_ms": 552.1709999999997,
+        "layout_profile": {
+          "css_parse_ms": 170.9894000000029,
+          "document_html_css_ms": 223.84330000000003,
+          "drawing_commands_ms": 30.921599999999987,
+          "layout_calculation_ms": 39.65100000000002,
+          "layout_tree_ms": 6.1726999999999945,
+          "resolve_first_ms": 273.85109999999986,
+          "resolve_second_ms": 1.8269000000000004,
+          "style_resolution_ms": 126.49709999999982,
+          "text_construction_shaping_ms": 94.52329999999978
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 160.6732,
+        "transfer_ms": 342.46789999999993,
+        "js_ms": 136.48449999996592,
+        "engine_resources": {
+          "cpu_user_us": 859375,
+          "cpu_system_us": 156250,
+          "cpu_total_us": 1015625,
+          "peak_rss_bytes": 620998656
+        },
+        "end_to_end_ms": 2214.5670000000027,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\before-gpu-typography\\1280-720-30-auto-1.mp4"
+      }
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "renderer": "auto",
+      "run": 2,
+      "warmup": false,
+      "output_fps": 66.11609298320484,
+      "engine_cpu_percent_one_core": 57.85158136030423,
+      "metrics": {
+        "backend": "gpu",
+        "complete": true,
+        "encode_drain_ms": 89.8781,
+        "encode_write_ms": 81.74619999999992,
+        "encoder": "libx264",
+        "engine_ms": 2121.3484,
+        "frames": 150,
+        "init_ms": 206.5601,
+        "layout_ms": 560.4688000000001,
+        "layout_profile": {
+          "css_parse_ms": 172.96260000000285,
+          "document_html_css_ms": 226.82259999999988,
+          "drawing_commands_ms": 32.25200000000001,
+          "layout_calculation_ms": 39.635900000000014,
+          "layout_tree_ms": 5.839999999999995,
+          "resolve_first_ms": 277.62769999999983,
+          "resolve_second_ms": 1.7464000000000022,
+          "style_resolution_ms": 128.58389999999997,
+          "text_construction_shaping_ms": 96.14410000000038
+        },
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 164.20209999999994,
+        "transfer_ms": 340.98769999999996,
+        "js_ms": 135.09010000002672,
+        "engine_resources": {
+          "cpu_user_us": 953125,
+          "cpu_system_us": 359375,
+          "cpu_total_us": 1312500,
+          "peak_rss_bytes": 621117440
+        },
+        "end_to_end_ms": 2268.7366,
+        "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\before-gpu-typography\\1280-720-30-auto-2.mp4"
+      }
+    }
+  ]
+}

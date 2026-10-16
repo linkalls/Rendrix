@@ -1,0 +1,333 @@
+{
+  "date": "2026-10-16T12:01:57.915Z",
+  "remotion": "4.0.536",
+  "bun": "1.4.2",
+  "browser": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "bundle_ms": 1253.3618,
+  "workload": "typography",
+  "concurrency": 3,
+  "encoder_threads": 2,
+  "crf": 18,
+  "preset": "veryfast",
+  "pixel_format": "yuv420p",
+  "gl": "swangle",
+  "results": [
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "run": -1,
+      "warmup": true,
+      "wall_ms": 15156.7019,
+      "output_fps": 9.896612138291115,
+      "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\remotion-typography/1280-720-30-warmup.mp4",
+      "probe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "width": 1280,
+            "height": 720,
+            "r_frame_rate": "30/1",
+            "duration": "5.000000",
+            "nb_read_frames": "150"
+          }
+        ]
+      },
+      "ffmpeg_commands": [
+        {
+          "type": "pre-stitcher",
+          "args": [
+            "-r",
+            30,
+            "-f",
+            "image2pipe",
+            "-s",
+            "1280x720",
+            "-vcodec",
+            "png",
+            "-i",
+            "-",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-preset",
+            "veryfast",
+            "-video_track_timescale",
+            "90000",
+            "-crf",
+            "18",
+            "-y",
+            "-threads",
+            "2",
+            "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-renderUYbC5j\\pre-encode.mp4"
+          ]
+        },
+        {
+          "type": "stitcher",
+          "args": [
+            "-i",
+            "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-renderUYbC5j\\pre-encode.mp4",
+            "-an",
+            "-c:v",
+            "copy",
+            "-map_metadata",
+            "-1",
+            "-metadata",
+            "comment=Made with Remotion 4.0.536",
+            "-y",
+            "-f",
+            "mp4",
+            "-threads",
+            "2",
+            "C:\\Users\\nao03\\AppData\\Local\\Temp\\remotion-v4.0.536-assetsewv5u8w19j\\remotion-stitch-temp-dir\\fast-start-intermediate.remotion-in-progress"
+          ]
+        }
+      ],
+      "driver_cpu_percent_one_core": 8.247176781909262,
+      "driver_peak_rss_bytes": 744980480,
+      "resource_boundary": "Bun driver only; excludes Chrome and FFmpeg; peak RSS is process-lifetime high-water mark"
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "run": 0,
+      "warmup": false,
+      "wall_ms": 15027.4251,
+      "output_fps": 9.98174996726485,
+      "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\remotion-typography/1280-720-30-0.mp4",
+      "probe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "width": 1280,
+            "height": 720,
+            "r_frame_rate": "30/1",
+            "duration": "5.000000",
+            "nb_read_frames": "150"
+          }
+        ]
+      },
+      "ffmpeg_commands": [
+        {
+          "type": "pre-stitcher",
+          "args": [
+            "-r",
+            30,
+            "-f",
+            "image2pipe",
+            "-s",
+            "1280x720",
+            "-vcodec",
+            "png",
+            "-i",
+            "-",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-preset",
+            "veryfast",
+            "-video_track_timescale",
+            "90000",
+            "-crf",
+            "18",
+            "-y",
+            "-threads",
+            "2",
+            "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-renderh6o8ah\\pre-encode.mp4"
+          ]
+        },
+        {
+          "type": "stitcher",
+          "args": [
+            "-i",
+            "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-renderh6o8ah\\pre-encode.mp4",
+            "-an",
+            "-c:v",
+            "copy",
+            "-map_metadata",
+            "-1",
+            "-metadata",
+            "comment=Made with Remotion 4.0.536",
+            "-y",
+            "-f",
+            "mp4",
+            "-threads",
+            "2",
+            "C:\\Users\\nao03\\AppData\\Local\\Temp\\remotion-v4.0.536-assets68bp818dc0\\remotion-stitch-temp-dir\\fast-start-intermediate.remotion-in-progress"
+          ]
+        }
+      ],
+      "driver_cpu_percent_one_core": 6.654499978176568,
+      "driver_peak_rss_bytes": 744980480,
+      "resource_boundary": "Bun driver only; excludes Chrome and FFmpeg; peak RSS is process-lifetime high-water mark"
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "run": 1,
+      "warmup": false,
+      "wall_ms": 15053.801599999999,
+      "output_fps": 9.964260456308924,
+      "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\remotion-typography/1280-720-30-1.mp4",
+      "probe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "width": 1280,
+            "height": 720,
+            "r_frame_rate": "30/1",
+            "duration": "5.000000",
+            "nb_read_frames": "150"
+          }
+        ]
+      },
+      "ffmpeg_commands": [
+        {
+          "type": "pre-stitcher",
+          "args": [
+            "-r",
+            30,
+            "-f",
+            "image2pipe",
+            "-s",
+            "1280x720",
+            "-vcodec",
+            "png",
+            "-i",
+            "-",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-preset",
+            "veryfast",
+            "-video_track_timescale",
+            "90000",
+            "-crf",
+            "18",
+            "-y",
+            "-threads",
+            "2",
+            "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-renderdSejbV\\pre-encode.mp4"
+          ]
+        },
+        {
+          "type": "stitcher",
+          "args": [
+            "-i",
+            "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-renderdSejbV\\pre-encode.mp4",
+            "-an",
+            "-c:v",
+            "copy",
+            "-map_metadata",
+            "-1",
+            "-metadata",
+            "comment=Made with Remotion 4.0.536",
+            "-y",
+            "-f",
+            "mp4",
+            "-threads",
+            "2",
+            "C:\\Users\\nao03\\AppData\\Local\\Temp\\remotion-v4.0.536-assets987hzcdix8\\remotion-stitch-temp-dir\\fast-start-intermediate.remotion-in-progress"
+          ]
+        }
+      ],
+      "driver_cpu_percent_one_core": 6.749125749073244,
+      "driver_peak_rss_bytes": 744980480,
+      "resource_boundary": "Bun driver only; excludes Chrome and FFmpeg; peak RSS is process-lifetime high-water mark"
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "frames": 150,
+      "run": 2,
+      "warmup": false,
+      "wall_ms": 15095.631699999998,
+      "output_fps": 9.936649421567434,
+      "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\remotion-typography/1280-720-30-2.mp4",
+      "probe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "width": 1280,
+            "height": 720,
+            "r_frame_rate": "30/1",
+            "duration": "5.000000",
+            "nb_read_frames": "150"
+          }
+        ]
+      },
+      "ffmpeg_commands": [
+        {
+          "type": "pre-stitcher",
+          "args": [
+            "-r",
+            30,
+            "-f",
+            "image2pipe",
+            "-s",
+            "1280x720",
+            "-vcodec",
+            "png",
+            "-i",
+            "-",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-preset",
+            "veryfast",
+            "-video_track_timescale",
+            "90000",
+            "-crf",
+            "18",
+            "-y",
+            "-threads",
+            "2",
+            "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-renderoy5xN5\\pre-encode.mp4"
+          ]
+        },
+        {
+          "type": "stitcher",
+          "args": [
+            "-i",
+            "C:\\Users\\nao03\\AppData\\Local\\Temp\\react-motion-renderoy5xN5\\pre-encode.mp4",
+            "-an",
+            "-c:v",
+            "copy",
+            "-map_metadata",
+            "-1",
+            "-metadata",
+            "comment=Made with Remotion 4.0.536",
+            "-y",
+            "-f",
+            "mp4",
+            "-threads",
+            "2",
+            "C:\\Users\\nao03\\AppData\\Local\\Temp\\remotion-v4.0.536-assetsk8jyvfu0hq\\remotion-stitch-temp-dir\\fast-start-intermediate.remotion-in-progress"
+          ]
+        }
+      ],
+      "driver_cpu_percent_one_core": 6.213718104953502,
+      "driver_peak_rss_bytes": 744980480,
+      "resource_boundary": "Bun driver only; excludes Chrome and FFmpeg; peak RSS is process-lifetime high-water mark"
+    }
+  ],
+  "boundary": "renderMedia wall time; excludes bundling, previews, warmup and final ffprobe"
+}

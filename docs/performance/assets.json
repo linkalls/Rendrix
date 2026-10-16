@@ -1,0 +1,81 @@
+{
+  "assets": [
+    {
+      "name": "Roboto.ttf",
+      "native": "assets/Roboto.ttf",
+      "sha256": "319cff6e7a31f0f2a41c475dca42890aa5d19fe16017e2290f8c1d4e14f76481",
+      "bytes": 168260,
+      "browser_copies": [
+        "artifacts/performance/remotion-intro/public/Roboto.ttf",
+        "artifacts/performance/remotion-typography/public/Roboto.ttf",
+        "artifacts/performance/remotion-gallery/public/Roboto.ttf",
+        "artifacts/performance/remotion-dashboard/public/Roboto.ttf"
+      ]
+    },
+    {
+      "name": "mark.png",
+      "native": "examples/mark.png",
+      "sha256": "9a75639c90036a0c9f11753fa5ae1e6ba185185b99760acc46628c15de8a7ee5",
+      "bytes": 234,
+      "browser_copies": [
+        "artifacts/performance/remotion-intro/public/mark.png",
+        "artifacts/performance/remotion-typography/public/mark.png",
+        "artifacts/performance/remotion-gallery/public/mark.png",
+        "artifacts/performance/remotion-dashboard/public/mark.png"
+      ]
+    },
+    {
+      "name": "photo-0.png",
+      "native": "artifacts/performance-assets/photo-0.png",
+      "sha256": "d18fcb29185c779b8943f7c97ebb8afc0aea46738ba025fd7471d288403ae1bc",
+      "bytes": 377329,
+      "browser_copies": [
+        "artifacts/performance/remotion-intro/public/photo-0.png",
+        "artifacts/performance/remotion-typography/public/photo-0.png",
+        "artifacts/performance/remotion-gallery/public/photo-0.png",
+        "artifacts/performance/remotion-dashboard/public/photo-0.png"
+      ]
+    },
+    {
+      "name": "photo-1.png",
+      "native": "artifacts/performance-assets/photo-1.png",
+      "sha256": "b0682690421977f01621b88493bd029c5121748482663f6423cb52f198f06024",
+      "bytes": 377422,
+      "browser_copies": [
+        "artifacts/performance/remotion-intro/public/photo-1.png",
+        "artifacts/performance/remotion-typography/public/photo-1.png",
+        "artifacts/performance/remotion-gallery/public/photo-1.png",
+        "artifacts/performance/remotion-dashboard/public/photo-1.png"
+      ]
+    },
+    {
+      "name": "photo-2.png",
+      "native": "artifacts/performance-assets/photo-2.png",
+      "sha256": "fa84023b7ddcc57b4ee7c6af961a72637181cb787de41b3acd24c6a84e232405",
+      "bytes": 377375,
+      "browser_copies": [
+        "artifacts/performance/remotion-intro/public/photo-2.png",
+        "artifacts/performance/remotion-typography/public/photo-2.png",
+        "artifacts/performance/remotion-gallery/public/photo-2.png",
+        "artifacts/performance/remotion-dashboard/public/photo-2.png"
+      ]
+    },
+    {
+      "name": "photo-3.png",
+      "native": "artifacts/performance-assets/photo-3.png",
+      "sha256": "018f2032f745422a3fafd588c9694f1bec454ec74b05a794f93292b1c3e8c577",
+      "bytes": 377382,
+      "browser_copies": [
+        "artifacts/performance/remotion-intro/public/photo-3.png",
+        "artifacts/performance/remotion-typography/public/photo-3.png",
+        "artifacts/performance/remotion-gallery/public/photo-3.png",
+        "artifacts/performance/remotion-dashboard/public/photo-3.png"
+      ]
+    }
+  ],
+  "source": {
+    "examples/intro.tsx": "97a513ffd64acb989bfbedaa64725d26bf49ad5696a89a52cd539b69891c2061",
+    "benchmarks/workloads.tsx": "442bfd441a928ef21386c2ba1aebf347252b2337be7ab6b01c4c8e6753bf0822",
+    "packages/rendrix/src/index.tsx": "48dd8b605c6edd68af77595d7266cf49cdb6c95b83d5604ee04992a2f732dc51"
+  }
+}

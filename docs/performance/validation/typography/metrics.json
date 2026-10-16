@@ -1,0 +1,27 @@
+{
+  "native": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\typography-1280-720-30-cpu-after-0.mp4",
+  "remotion": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\remotion-typography/1280-720-30-0.mp4",
+  "ssim": "SSIM Y:0.959466 (13.921786) U:0.991954 (20.944310) V:0.994822 (22.858789) All:0.970773 (15.342207)",
+  "sampledFrames": [
+    0,
+    74,
+    149
+  ],
+  "native_stream": {
+    "width": 1280,
+    "height": 720,
+    "pix_fmt": "yuv420p",
+    "r_frame_rate": "30/1",
+    "duration": "5.000000",
+    "nb_frames": "150"
+  },
+  "remotion_stream": {
+    "width": 1280,
+    "height": 720,
+    "pix_fmt": "yuv420p",
+    "r_frame_rate": "30/1",
+    "duration": "5.000000",
+    "nb_frames": "150"
+  },
+  "boundary": "decoded H264 full stream; equal dimensions, fps and duration; visual differences need review"
+}

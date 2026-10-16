@@ -13,6 +13,13 @@ Reviewed the official manifests, licenses, offscreen examples and backend source
 
 Use crates.io releases, not these local clones or unpinned git dependencies. Cargo.lock records the complete resolved graph. Verified APIs against downloaded release sources as well as the repositories.
 
+The subsequent performance work vendors the exact published `blitz-dom`
+0.3.0-beta.3 source with scoped profiling, bounded immutable resources and stable
+raster IDs. The release line and other Blitz/AnyRender versions remain pinned.
+See [patch provenance](../vendor/blitz-dom/RENDRIX.md) and
+[performance decisions](performance-decisions.md); upstream MIT/Apache and Mozilla
+MPL notices/texts are retained with the source. No new resolved dependency is added.
+
 | Dependency | Release line | License |
 | --- | --- | --- |
 | blitz-dom/html/paint/traits | =0.3.0-beta.3 | MIT OR Apache-2.0 |

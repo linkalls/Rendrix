@@ -14,7 +14,7 @@ function stats(values: number[]) {
     p95: n >= 20 ? sorted[Math.ceil(n * 0.95) - 1] : null };
 }
 const reports: Record<string, any> = {};
-for (const name of ["before", "before-4k-repeat", "after", "paired-cpu", "dx12", "timestamps",
+for (const name of ["before", "before-4k-repeat", "after", "paired-cpu", "paired-matrix", "dx12", "timestamps",
   "remotion-intro", ...["typography", "gallery", "dashboard"].flatMap(w => [w === "gallery" ? "before-gallery-valid" : `before-${w}-clean`, `after-${w}`, `remotion-${w}`, `before-gpu-${w}`, `after-gpu-${w}`])]) {
   const directory = name === "after" ? "after-stable" : name === "paired-cpu" ? "paired-stable" : ["dx12", "timestamps"].includes(name) ? `${name}-stable` : name.startsWith("after-") && !name.startsWith("after-gpu-") ? name.replace("after-", "after-stable-") : name;
   const path = `${root}/${directory}/results.json`;
@@ -22,8 +22,10 @@ for (const name of ["before", "before-4k-repeat", "after", "paired-cpu", "dx12",
   reports[name] = await Bun.file(path).json();
   await copyFile(path, `${destination}/raw/${name}.json`);
 }
-const before = [...reports.before.results.filter((r: any) => r.width !== 3840), ...reports["before-4k-repeat"].results];
-const after = reports.after.results;
+if (!reports["paired-matrix"]) throw new Error("Complete the alternating matrix before summarizing");
+const primary = reports["paired-matrix"].results;
+const before = primary.filter((r: any) => r.workload === "intro" && r.version === "before");
+const after = primary.filter((r: any) => r.workload === "intro" && r.version === "after");
 function summarize(rows: any[]) {
   rows = rows.filter(r => !r.warmup);
   const groups: Record<string, any[]> = {};
@@ -40,13 +42,24 @@ function summarize(rows: any[]) {
         [name, stats(group.map(r => r.metrics.layout_profile[name]))])),
       gpu_profile: Object.fromEntries(Object.keys(group[0].metrics.gpu_profile ?? {}).map(name =>
         [name, stats(group.map(r => r.metrics.gpu_profile[name]))])),
+      export_phases: Object.fromEntries(["js_ms","init_ms","raster_ms","transfer_ms","encode_write_ms","encode_drain_ms"].map(name =>
+        [name, stats(group.map(r => r.metrics[name]))])),
+      startup_profile: Object.fromEntries(Object.keys(group[0].metrics.startup_profile ?? {}).map(name =>
+        [name, stats(group.map(r => r.metrics.startup_profile[name]))])),
+      resource_cache: group[0].metrics.resource_cache ?? null,
     } : {}),
   } ]));
 }
-const summary = { date: new Date().toISOString(), baseline_commit: "2cb74da", before: summarize(before), after: summarize(after),
-  additional: Object.fromEntries(Object.entries(reports).filter(([name]) => !["before", "before-4k-repeat", "after"].includes(name))
+const summary = { date: new Date().toISOString(), baseline_commit: "2cb74da", optimized_rust_commit:"7862824",
+  primary_source:"paired-matrix: counterbalanced nearby exports; earlier standalone matrices retained as supporting raw data",
+  before: summarize(before), after: summarize(after),
+  workloads: Object.fromEntries(["typography","gallery","dashboard"].map(workload => [workload, {
+    before:summarize(primary.filter((r:any)=>r.workload===workload&&r.version==="before")),
+    after:summarize(primary.filter((r:any)=>r.workload===workload&&r.version==="after")),
+  }])),
+  additional: Object.fromEntries(Object.entries(reports).filter(([name]) => !["before", "before-4k-repeat", "after", "paired-matrix"].includes(name))
     .map(([name, report]) => [name, summarize(report.results)])),
-  excluded: "Initial before/results.json 4K rows overlap another harness. All 4K comparisons use before-4k-repeat. Initial before-gallery/ before-gallery-clean/ after-gallery used malformed generated PNGs and are invalid. Adopt before-gallery-valid and after-stable-gallery. Provisional after/after-final/paired-cpu/dx12/timestamps outputs precede stable image IDs; use after-stable/paired-stable/dx12-stable/timestamps-stable. Superseded raw reports remain in artifacts/performance.",
+  excluded: "Initial before/results.json 4K rows overlap another harness and are excluded; before-4k-repeat is a nonconcurrent historical control. Primary comparisons use paired-matrix. Initial before-gallery/ before-gallery-clean/ after-gallery used malformed generated PNGs and are invalid; before-gallery-valid is a valid historical control. Provisional after/after-final/paired-cpu/dx12/timestamps precede stable image IDs; use after-stable/paired-stable/dx12-stable/timestamps-stable as supporting final data. Superseded raw reports remain in artifacts/performance.",
   statistics: "Warmups excluded; medians, min/max, population CV; p95 omitted below 20 measured samples because tail estimates are unstable.",
   resources: "Native Rust process CPU and peak RSS only; Remotion Bun driver fields exclude Chrome/FFmpeg. No whole-tree memory or GPU utilization comparison.",
 };

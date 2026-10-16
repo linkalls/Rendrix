@@ -1,0 +1,272 @@
+[
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1280-720-30-cpu-before-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1280-720-30-cpu-after-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1280-720-30-gpu-before-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1280-720-30-gpu-after-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1280-720-30-hybrid-before-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1280-720-30-hybrid-after-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1280-720-30-auto-before-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1280-720-30-auto-after-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-30-cpu-before-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-30-cpu-after-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-30-gpu-before-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-30-gpu-after-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-30-hybrid-before-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-30-hybrid-after-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-30-auto-before-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-30-auto-after-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-60-cpu-before-0.mp4",
+    "frames": 300,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-60-cpu-after-0.mp4",
+    "frames": 300,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-60-gpu-before-0.mp4",
+    "frames": 300,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-60-gpu-after-0.mp4",
+    "frames": 300,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-60-hybrid-before-0.mp4",
+    "frames": 300,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-60-hybrid-after-0.mp4",
+    "frames": 300,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-60-auto-before-0.mp4",
+    "frames": 300,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-1920-1080-60-auto-after-0.mp4",
+    "frames": 300,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-3840-2160-30-cpu-before-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-3840-2160-30-cpu-after-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-3840-2160-30-gpu-before-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-3840-2160-30-gpu-after-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-3840-2160-30-hybrid-before-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-3840-2160-30-hybrid-after-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-3840-2160-30-auto-before-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\intro-3840-2160-30-auto-after-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\typography-1280-720-30-cpu-before-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\typography-1280-720-30-cpu-after-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\gallery-1280-720-30-cpu-before-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\gallery-1280-720-30-cpu-after-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\dashboard-1280-720-30-cpu-before-0.mp4",
+    "frames": 450,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\paired-matrix\\dashboard-1280-720-30-cpu-after-0.mp4",
+    "frames": 450,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\remotion-intro/1280-720-30-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\remotion-intro/1920-1080-30-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\remotion-intro/1920-1080-60-0.mp4",
+    "frames": 300,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\remotion-intro/3840-2160-30-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\remotion-typography/1280-720-30-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\remotion-gallery/1280-720-30-0.mp4",
+    "frames": 150,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  },
+  {
+    "out": "C:\\Users\\nao03\\Downloads\\Rendrix\\artifacts\\performance\\remotion-dashboard/1280-720-30-0.mp4",
+    "frames": 450,
+    "timestamps": "all frames start at zero, match index/fps",
+    "dimensions": "all match"
+  }
+]

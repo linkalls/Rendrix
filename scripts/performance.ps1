@@ -39,6 +39,7 @@ switch ($Stage) {
         if (!$BaselineEngine) { throw 'Pass -BaselineEngine' }
         $env:RENDRIX_BASELINE_ENGINE = $BaselineEngine
         Invoke-Benchmark 'benchmarks/paired-cpu.ts'
+        Invoke-Benchmark 'benchmarks/paired-matrix.ts'
     }
     'workloads-gpu' {
         if (!$BaselineEngine) { throw 'Pass -BaselineEngine' }

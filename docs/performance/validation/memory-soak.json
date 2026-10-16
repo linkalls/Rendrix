@@ -1,0 +1,138 @@
+{
+  "date": "2026-10-16T14:56:12.659Z",
+  "frames": 12000,
+  "samples": [
+    {
+      "frame": 1000,
+      "private_bytes": 13664256,
+      "rss_bytes": 25296896,
+      "handles": 135
+    },
+    {
+      "frame": 2000,
+      "private_bytes": 14045184,
+      "rss_bytes": 25677824,
+      "handles": 135
+    },
+    {
+      "frame": 3000,
+      "private_bytes": 14376960,
+      "rss_bytes": 25837568,
+      "handles": 135
+    },
+    {
+      "frame": 4000,
+      "private_bytes": 14594048,
+      "rss_bytes": 25923584,
+      "handles": 135
+    },
+    {
+      "frame": 5000,
+      "private_bytes": 14594048,
+      "rss_bytes": 25939968,
+      "handles": 135
+    },
+    {
+      "frame": 6000,
+      "private_bytes": 14594048,
+      "rss_bytes": 25878528,
+      "handles": 135
+    },
+    {
+      "frame": 7000,
+      "private_bytes": 14450688,
+      "rss_bytes": 25915392,
+      "handles": 135
+    },
+    {
+      "frame": 8000,
+      "private_bytes": 14594048,
+      "rss_bytes": 25964544,
+      "handles": 135
+    },
+    {
+      "frame": 9000,
+      "private_bytes": 14409728,
+      "rss_bytes": 25870336,
+      "handles": 135
+    },
+    {
+      "frame": 10000,
+      "private_bytes": 14442496,
+      "rss_bytes": 25915392,
+      "handles": 135
+    },
+    {
+      "frame": 11000,
+      "private_bytes": 14589952,
+      "rss_bytes": 25915392,
+      "handles": 135
+    },
+    {
+      "frame": 12000,
+      "private_bytes": 14589952,
+      "rss_bytes": 25899008,
+      "handles": 135
+    }
+  ],
+  "private_growth_after_1000_bytes": 925696,
+  "guard_bytes": 16777216,
+  "metrics": {
+    "backend": "cpu",
+    "complete": true,
+    "encode_drain_ms": 32.9813,
+    "encode_write_ms": 354.9168000000031,
+    "encoder": "libx264",
+    "engine_ms": 19795.2185,
+    "frames": 12000,
+    "gpu_profile": {},
+    "init_ms": 0.7022,
+    "layout_ms": 7203.47050000004,
+    "layout_profile": {
+      "asset_read_ms": 2512.550500000005,
+      "css_parse_ms": 256.57020000011585,
+      "document_init_css_ms": 467.37419999999946,
+      "drawing_commands_ms": 292.53940000000136,
+      "html_dom_construction_ms": 3921.823899999996,
+      "image_decode_rgba_ms": 11.335,
+      "image_lookup_decode_rgba_ms": 450.4252000000003,
+      "layout_calculation_ms": 318.8030000000171,
+      "layout_tree_ms": 109.43209999999519,
+      "resolve_first_ms": 2080.0630000000046,
+      "resolve_second_ms": 43.74829999999934,
+      "style_resolution_ms": 745.6943000000331,
+      "text_construction_shaping_ms": 806.3713999999887,
+      "text_shaping_ms": 701.597500000007
+    },
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "duration": "400.000000",
+          "height": 128,
+          "nb_read_frames": "12000",
+          "r_frame_rate": "30/1",
+          "width": 128
+        }
+      ]
+    },
+    "raster_ms": 3224.2394000000018,
+    "resource_cache": {
+      "entries": 4,
+      "hits": 11996,
+      "image_bytes": 5703812,
+      "limit_bytes": 67108864,
+      "limit_entries": 128,
+      "misses": 4
+    },
+    "startup_profile": {
+      "font_registration_ms": 0.3253,
+      "tool_encoder_probe_ms": 158.11849999999998
+    },
+    "transfer_ms": 0
+  },
+  "rust_resources": {},
+  "boundary": "128px CPU export, changing text/style and rotating four 512px assets; samples add overhead; plateau guard is not a heap-leak proof"
+}
