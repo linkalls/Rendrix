@@ -127,6 +127,8 @@ impl Drop for Encoder {
 struct Frame {
     frame: u32,
     html: String,
+    #[serde(default)]
+    audio: Vec<rendrix_engine::audio::AudioRequest>,
 }
 
 struct PendingOutput(PathBuf);
@@ -184,7 +186,7 @@ fn run() -> Result<()> {
         "H.264 yuv420p requires even dimensions"
     );
     let font_start = Instant::now();
-    let mut layout = Layout::new(config.width, config.height, config.base_url)?;
+    let mut layout = Layout::new(config.width, config.height, config.base_url.clone())?;
     for font in &config.fonts {
         layout.add_font(font)?;
     }
@@ -207,6 +209,12 @@ fn run() -> Result<()> {
         .out
         .with_extension(format!("{}.partial.mp4", std::process::id()));
     let _pending_output = PendingOutput(temporary.clone());
+    let muxed = config
+        .out
+        .with_extension(format!("{}.mux.partial.mp4", std::process::id()));
+    let _pending_mux = PendingOutput(muxed.clone());
+    let mut audio =
+        rendrix_engine::audio::Mixer::new(&config.base_url, temporary.with_extension("audio.f32"))?;
     let mut command = Command::new(executable("ffmpeg"));
     command.args([
         "-hide_banner",
@@ -267,6 +275,7 @@ fn run() -> Result<()> {
                 "Frame order mismatch: expected {expected}, received {}",
                 frame.frame
             );
+            audio.frame(expected, config.fps, &frame.audio)?;
             let t = Instant::now();
             let scene = layout.scene(&frame.html, expected as f64 / config.fps as f64)?;
             layout_ms += t.elapsed().as_secs_f64() * 1000.0;
@@ -308,19 +317,48 @@ fn run() -> Result<()> {
         let t = Instant::now();
         ensure!(encoder.wait()?.success(), "FFmpeg encoding failed");
         let encode_drain_ms = t.elapsed().as_secs_f64() * 1000.0;
+        let audio_start = Instant::now();
+        let pcm = audio.finish(config.frames, config.fps)?;
+        let final_path = if let Some(pcm) = pcm.as_ref() {
+            let mut mux = Command::new(executable("ffmpeg"));
+            mux.args(["-v", "error", "-xerror", "-nostdin", "-y", "-i"])
+                .arg(&temporary)
+                .args(["-f", "f32le", "-ar", "48000", "-ac", "2", "-i"])
+                .arg(pcm)
+                .args([
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "1:a:0",
+                    "-c:v",
+                    "copy",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-t",
+                    &format!("{:.9}", config.frames as f64 / config.fps as f64),
+                    "-movflags",
+                    "+faststart",
+                ])
+                .arg(&muxed);
+            rendrix_engine::media::run_tool(&mut mux)?;
+            &muxed
+        } else {
+            &temporary
+        };
+        let audio_mux_ms = audio_start.elapsed().as_secs_f64() * 1000.0;
         let probe = Command::new(executable("ffprobe"))
             .args([
                 "-v",
                 "error",
                 "-count_frames",
-                "-select_streams",
-                "v:0",
                 "-show_entries",
-                "stream=codec_name,width,height,nb_read_frames,r_frame_rate,duration",
+                "stream=codec_type,codec_name,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels",
                 "-of",
                 "json",
             ])
-            .arg(&temporary)
+            .arg(final_path)
             .output()?;
         ensure!(
             probe.status.success(),
@@ -329,6 +367,26 @@ fn run() -> Result<()> {
         );
         let metadata: serde_json::Value = serde_json::from_slice(&probe.stdout)?;
         let stream = &metadata["streams"][0];
+        if pcm.is_some() {
+            let sound = metadata["streams"]
+                .as_array()
+                .context("Missing streams")?
+                .iter()
+                .find(|stream| stream["codec_type"] == "audio")
+                .context("Missing output audio")?;
+            let audio_duration: f64 = sound["duration"]
+                .as_str()
+                .context("Missing audio duration")?
+                .parse()?;
+            ensure!(
+                sound["codec_name"] == "aac"
+                    && sound["sample_rate"] == "48000"
+                    && sound["channels"] == 2
+                    && (audio_duration - config.frames as f64 / config.fps as f64).abs()
+                        <= 1.0 / config.fps as f64,
+                "Invalid AAC format or synchronization: {sound}"
+            );
+        }
         ensure!(
             stream["codec_name"] == "h264"
                 && stream["width"] == config.width
@@ -354,14 +412,14 @@ fn run() -> Result<()> {
             (duration - config.frames as f64 / config.fps as f64).abs() < 0.001,
             "Incorrect duration: {duration}"
         );
-        fs::rename(&temporary, &config.out).with_context(|| {
+        fs::rename(final_path, &config.out).with_context(|| {
             format!(
                 "Could not replace output {}; close programs holding it open",
                 config.out.display()
             )
         })?;
         emit(
-            json!({"complete":true,"backend":backend.name(),"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"startup_profile":{"font_registration_ms":font_registration_ms,"tool_encoder_probe_ms":tool_probe_ms},"layout_profile":layout.profile(),"resource_cache":layout.cache_stats(),"media":layout.media_stats(),"raster_ms":raster_ms,"transfer_ms":transfer_ms,"gpu_profile":gpu_phases,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
+            json!({"complete":true,"backend":backend.name(),"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"startup_profile":{"font_registration_ms":font_registration_ms,"tool_encoder_probe_ms":tool_probe_ms},"layout_profile":layout.profile(),"resource_cache":layout.cache_stats(),"media":layout.media_stats(),"audio":audio.stats(),"audio_mux_ms":audio_mux_ms,"raster_ms":raster_ms,"transfer_ms":transfer_ms,"gpu_profile":gpu_phases,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
         )?;
         Ok(())
     })();

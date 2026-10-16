@@ -11,7 +11,9 @@ These are Rendrix's independent APIs, not Remotion source/API compatibility.
 | General FFmpeg formats/codecs | Partial | Depends on installed FFmpeg and valid monotonic PTS/endpoint; not all codecs validated |
 | Source rotation, HDR/wide gamut | Unsupported | Rotation rejected; SDR production subset only |
 | Video positioning/opacity/transform | Partial | Shared img/CSS path; all CSS effects not verified |
-| Video source sound / AudioClip | Planned | VideoClip is explicitly silent at checkpoint A |
+| AudioClip, video source sound | Partial/tested | Explicit AudioClip using WAV/video path; 48k stereo mix/AAC; generated 32k mono fixture |
+| Audio trim/gain/fades/overlap/silence | Supported/tested subset | Native sample tests and repeated 30s sync fixture; source PCM <=64MiB total |
+| Audio playback speed/pitch, arbitrary stream edit lists | Unsupported | No implicit alteration or guessed browser audio semantics |
 | Japanese fallback | Partial | Registered local Yu Gothic + Roboto tested previously; no bundled OS fonts |
 | SRT, captions, transitions, Series | Planned | Existing Sequence/animation functions remain available |
 | Compute/Auto GPU | Experimental | Existing repeated-output mismatch unresolved |

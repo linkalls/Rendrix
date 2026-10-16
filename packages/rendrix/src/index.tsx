@@ -1,11 +1,12 @@
 import { createContext, useContext, type ComponentType, type ReactNode, type CSSProperties, type HTMLAttributes } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-export { VideoClip, type VideoClipProps, type Rational } from "./media";
+export { VideoClip, AudioClip, type VideoClipProps, type AudioClipProps, type Rational, type AudioRequest } from "./media";
+import type { AudioRequest } from "./media";
 
 export type VideoConfig = { width: number; height: number; fps: number; durationInFrames: number };
 export type Renderer = "auto" | "cpu" | "gpu" | "hybrid";
-const Context = createContext<(VideoConfig & { frame: number }) | null>(null);
-export function FrameProvider({ children, ...value }: VideoConfig & { frame: number; children: ReactNode }) {
+const Context = createContext<(VideoConfig & { frame: number; audio?: AudioRequest[] }) | null>(null);
+export function FrameProvider({ children, ...value }: VideoConfig & { frame: number; audio?: AudioRequest[]; children: ReactNode }) {
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 function useFrameContext() {
@@ -14,6 +15,15 @@ function useFrameContext() {
   return value;
 }
 export function useCurrentFrame() { return useFrameContext().frame; }
+/** Internal export-scoped SSR declaration collector; never global mutable state. */
+export function useAudioDeclaration(request: AudioRequest | null) {
+  const context = useFrameContext();
+  if (!context.audio) throw new Error("AudioClip requires Rendrix frameData/render; HTML-only FrameProvider cannot export audio");
+  if (request) {
+    if (context.audio.length >= 64) throw new Error("At most 64 simultaneous audio tracks supported");
+    context.audio.push(request);
+  }
+}
 export function useVideoConfig(): VideoConfig {
   const { width, height, fps, durationInFrames } = useFrameContext();
   return { width, height, fps, durationInFrames };
@@ -92,6 +102,10 @@ export function validateConfig(config: VideoConfig) {
   if (config.width % 2 || config.height % 2) throw new Error("H.264 requires even width and height");
 }
 export function frameHtml(Component: ComponentType, config: VideoConfig, frame: number) {
-  const markup = renderToStaticMarkup(<FrameProvider {...config} frame={frame}><Component /></FrameProvider>);
-  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:${config.width}px;height:${config.height}px;overflow:hidden;background:#fff;font-family:Roboto}*{box-sizing:border-box}</style></head><body>${markup}</body></html>`;
+  return frameData(Component, config, frame).html;
+}
+export function frameData(Component: ComponentType<any>, config: VideoConfig, frame: number, inputProps: Record<string, unknown> = {}) {
+  const audio: AudioRequest[] = [];
+  const markup = renderToStaticMarkup(<FrameProvider {...config} frame={frame} audio={audio}><Component {...inputProps}/></FrameProvider>);
+  return { html: `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:${config.width}px;height:${config.height}px;overflow:hidden;background:#fff;font-family:Roboto}*{box-sizing:border-box}</style></head><body>${markup}</body></html>`, audio };
 }

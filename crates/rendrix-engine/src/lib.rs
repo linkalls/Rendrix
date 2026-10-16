@@ -13,6 +13,7 @@ use std::{
     time::Instant,
 };
 
+pub mod audio;
 #[cfg(feature = "gpu")]
 mod gpu;
 #[cfg(feature = "gpu")]

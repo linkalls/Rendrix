@@ -20,16 +20,31 @@ overlap, reverse seeks, Unicode paths, valid MP4 output and failure cleanup (27
 Bun assertions). CPU cargo check/test/clippy and Bun typecheck pass. Source
 fixtures are generated locally, no downloaded or unlicensed media.
 
-Not production-ready: 900-frame vertical audio/video showcase has not passed.
-Audio/mixing/AAC, captions, expanded CLI, cancellation deadlines, full GPU-stage
+## Checkpoint B: synchronized audio
+
+Implemented AudioClip, native sample-aligned mixing, FFmpeg source resampling,
+trim, static/frame-dependent gain, sample fades, mute, overlapping tracks,
+leading/tail silence, peak guard counters and post-video AAC muxing. Output is
+verified before finalization and spool/mux files are removed. Source sound is
+explicitly included using AudioClip with the video's path, not implicit playback.
+Limits: 64MiB retained source PCM, 16 assets, 64 simultaneous declarations,
+512MiB output PCM spool. Chunked long audio and pitch/speed remain pending.
+
+Verification: 30-second/900-frame small-resolution export twice, decoded A/V
+hashes equal. 32kHz mono source converts to 48kHz stereo AAC. Known bursts at
+0,0.5,1,29.5 seconds align within one 30fps frame, with decoded leading/tail
+silence and no clipped samples. Native overlap/trim/fade/peak-guard/cleanup tests
+pass; rational sample boundaries show zero accumulated drift across tested FPS.
+Machine-readable evidence is in artifacts/production-audio-validation.json.
+
+Not production-ready: 900-frame vertical showcase has not passed.
+Captions, expanded CLI, cancellation deadlines, full GPU-stage
 investigation, real-media Remotion benchmarks and packaging remain pending.
 CPU is the trusted baseline; Compute/Auto repeat differences from the preserved
 performance report remain unresolved. Linux and additional GPU vendors are
 unverified in this run. No new performance claim is made before release timing.
 
-Next: implement bounded audio source decoding, sample-aligned native mixing,
-trim/gain/fades and AAC muxing; validate decoded samples and 30-second sync.
-Then captions/timeline utilities, developer CLI, showcase, full checks and
+Next: captions/timeline utilities, developer CLI, showcase, full checks and
 controlled Remotion media benchmarks. See media-architecture.md for ownership,
 limits and intentional seek/PNG tradeoffs. Existing historical results remain
 unchanged under docs/performance.

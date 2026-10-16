@@ -1,7 +1,7 @@
 import { resolve, dirname, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
-import { frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
+import { frameData, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
 export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string };
@@ -67,9 +67,9 @@ export async function render(options: RenderOptions) {
     let js_ms = 0;
     for (let frame = 0; frame < frames; frame++) {
       const t = performance.now();
-      const html = frameHtml(Component, config, frame);
+      const data = frameData(Component, config, frame);
       js_ms += performance.now() - t;
-      await send({ frame, html });
+      await send({ frame, ...data });
       if ((await next()).frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
     }
     await child.stdin.end();

@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { useCurrentFrame, useVideoConfig } from "./index";
+import { useCurrentFrame, useVideoConfig, useAudioDeclaration } from "./index";
 
 /** Exact rational seconds/speed; no accumulated floating-point playback clock. */
 export type Rational = { numerator: number; denominator: number };
@@ -12,6 +12,12 @@ export type VideoClipProps = {
   playbackRate?: Rational;
   style?: CSSProperties;
 };
+export type AudioClipProps = {
+  src: string; from?: number; durationInFrames: number; trimStart?: Rational;
+  volume?: number | ((localFrame: number) => number); muted?: boolean;
+  fadeInFrames?: number; fadeOutFrames?: number;
+};
+export type AudioRequest = { src: string; frame: number; trim: Rational; gain: number; duration: number; fade_in: number; fade_out: number };
 const zero = { numerator: 0, denominator: 1 };
 const one = { numerator: 1, denominator: 1 };
 export function validateRational(value: Rational, allowZero = false) {
@@ -34,4 +40,18 @@ export function VideoClip({ src, from = 0, durationInFrames, trimStart = zero, t
   if (frame < 0 || frame >= durationInFrames) return null;
   const query = new URLSearchParams({ request: JSON.stringify({ src, frame, fps, speed: playbackRate, trim: trimStart, end: trimEnd ?? null }) });
   return <img alt="" src={`rendrix-video:frame?${query}`} style={style} />;
+}
+
+/** Native stereo 48kHz mix, AAC output. Use the video's src to include its audio. */
+export function AudioClip({ src, from = 0, durationInFrames, trimStart = zero, volume = 1, muted = false, fadeInFrames = 0, fadeOutFrames = 0 }: AudioClipProps) {
+  const frame = useCurrentFrame() - from;
+  validateRational(trimStart, true);
+  if (!src || !Number.isSafeInteger(from) || !Number.isSafeInteger(durationInFrames) || durationInFrames <= 0 ||
+      !Number.isSafeInteger(fadeInFrames) || fadeInFrames < 0 || !Number.isSafeInteger(fadeOutFrames) || fadeOutFrames < 0)
+    throw new Error("AudioClip requires valid src and integer timeline/fades");
+  const active = frame >= 0 && frame < durationInFrames;
+  const gain = active ? (typeof volume === "function" ? volume(frame) : volume) : 0;
+  if (!Number.isFinite(gain) || gain < 0 || gain > 8) throw new Error("AudioClip volume must be finite and between 0 and 8; leave headroom when mixing");
+  useAudioDeclaration(active && !muted ? { src, frame, trim: trimStart, gain, duration: durationInFrames, fade_in: fadeInFrames, fade_out: fadeOutFrames } : null);
+  return null;
 }

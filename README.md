@@ -2,6 +2,13 @@
 
 A browserless React/TSX → Bun → Rust → MP4 renderer. The initial MVP renders real HTML/CSS with Blitz, records AnyRender commands, and rasterizes with native Vello CPU, Vello compute GPU, or Vello hybrid. Chromium is not used by Rendrix.
 
+Native local video and synchronized audio are being added on the production
+feature branch. See [current readiness](docs/production-readiness.md),
+[compatibility matrix](docs/compatibility-matrix.md) and
+[media design/limits](docs/media-architecture.md). CPU remains the trusted path;
+GPU modes have unresolved repeatability differences. The full vertical showcase
+is not yet accepted.
+
 ![CPU-rendered Intro frame](docs/intro-preview.png)
 
 ## Run
@@ -74,7 +81,18 @@ Images use local relative files, file URLs and data URLs. Relative assets resolv
 
 ![Japanese rendered with native local font registration](docs/japanese-preview.png)
 
-This is a Blitz-supported HTML/CSS subset, not browser or Remotion API compatibility. Browser APIs, canvas, audio, embedded video, client effects, asynchronous/Suspense content and general React application interactivity are outside this MVP. CSS filters and advanced blend/color behavior have not been validated across backends. Layout is rebuilt for each frame; retained DOM updates are planned.
+This is a Blitz-supported HTML/CSS subset, not browser or Remotion API compatibility. Use explicit `VideoClip` and `AudioClip` for native media; ordinary HTML video/audio playback is unsupported. Browser APIs, canvas, client effects, asynchronous/Suspense content and general React application interactivity are outside this subset. CSS filters and advanced blend/color behavior have not been validated across backends. Layout is rebuilt for each frame; retained DOM updates are planned.
+
+```tsx
+import { VideoClip, AudioClip } from "rendrix";
+// Local paths resolve beside the composition. Timing uses composition frames.
+<VideoClip src="./clip.mp4" from={0} durationInFrames={150}
+  trimStart={{ numerator: 1, denominator: 2 }}
+  style={{ position: "absolute", width: 1280, height: 720 }} />;
+<AudioClip src="./music.wav" durationInFrames={150} volume={0.25}
+  fadeInFrames={15} fadeOutFrames={30} />;
+// Source sound is opt-in: AudioClip can also use ./clip.mp4.
+```
 
 CLI options: `--renderer`, `--encoder`, repeatable `--font PATH`, `--engine PATH`, `--frames N`, `--stills DIR` (PNG for each frame), `--raw-frames FILE` (raw RGBA diagnostic stream). `RENDRIX_ENGINE` selects the Rust executable. `bunx rendrix` is not a published package command; use the local commands above.
 

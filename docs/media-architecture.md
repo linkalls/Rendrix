@@ -1,4 +1,4 @@
-# Native media pipeline — checkpoint A
+# Native media pipeline
 
 Decision: keep ordinary Bun React SSR and the shared Blitz/AnyRender layout.
 `VideoClip` emits an explicit `rendrix-video:` image resource with a local source
@@ -31,10 +31,27 @@ Drop closes channels before joining reader threads. Source size/mtime changes
 during export fail explicitly; a new export re-indexes new content. Rotated
 metadata inputs are rejected until their layout semantics are tested.
 
-Audio is a separate timeline/mixer concern; this first checkpoint does not
-silently include source sound. VideoClip is explicitly silent. Audio/AAC,
-subtitle helpers, production CLI and full 900-frame showcase follow after the
-video slice is verified. GPU modes remain experimental due to recorded repeat
+Audio is separately declared with AudioClip (use the same local video path for
+source sound). Per-frame SSR collects declarations in an export-local React
+context; Sequence offsets therefore apply normally. Native Rust mixes stereo
+48kHz float samples at integer sample boundaries, with trim, frame-evaluated
+gain, sample-level fades, overlap, silence and an explicit hard peak guard.
+Choose gains with headroom; clipped-sample counts are reported, not hidden.
+FFmpeg decodes/resamples each distinct audio source once. Aggregate retained
+PCM is limited to 64MiB/16 sources; oversize input fails, and chunked long-source
+decoding is planned. Temporary transient decode buffers add to retained memory.
+Playback-speed/pitch modification of audio is not yet offered.
+
+A lazily created, 512MiB-limited PCM disk spool includes leading/trailing silence.
+After visual encoding it is muxed with copied H264 and AAC192k; no video re-encode.
+Only after both streams are probed does atomic output finalization occur. All
+PCM/mux/video temporary files are export-owned and removed on ordinary errors.
+Source sample-rate/channel conversion uses FFmpeg, with no browser audio graph.
+Exact boundary tests and decoded AAC burst tests cover frame zero, offset tracks
+and 29.5s through a repeated 30-second export. AAC padding is allowed within one
+output frame; these tests do not establish arbitrary container edit-list parity.
+
+Subtitle helpers, production CLI and full 900-frame showcase follow. GPU modes remain experimental due to recorded repeat
 differences; CPU is the trusted baseline. Existing public render calls remain
 compatible. Exact resource limits and remaining gaps accompany the readiness
 report. No universal format or browser parity claim is made.

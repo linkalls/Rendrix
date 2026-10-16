@@ -17,22 +17,35 @@ const FRAME_LIMIT: usize = 64 * 1024 * 1024;
 const INDEX_LIMIT: usize = 1_000_000;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-fn executable(name: &str) -> std::ffi::OsString {
+pub(crate) fn executable(name: &str) -> std::ffi::OsString {
     std::env::var_os(format!("RENDRIX_{}", name.to_uppercase())).unwrap_or_else(|| name.into())
 }
 
 /// Metadata commands cannot fill arbitrary memory or wait indefinitely.
 fn probe(path: &std::path::Path) -> Result<serde_json::Value> {
-    let mut child = Command::new(executable("ffprobe"))
+    let mut command = Command::new(executable("ffprobe"));
+    command
         .args(["-v", "error", "-select_streams", "v:0", "-show_frames", "-show_streams", "-show_entries",
             "stream=width,height,time_base,duration_ts:stream_tags=rotate:stream_side_data=rotation:frame=best_effort_timestamp,duration,pkt_duration", "-of", "json"])
-        .arg(path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
-        .context("Could not start ffprobe for video input")?;
+        .arg(path);
+    let bytes = capture(&mut command, CACHE_LIMIT)
+        .with_context(|| format!("Video probe failed: {}", path.display()))?;
+    serde_json::from_slice(&bytes).context("Invalid video metadata")
+}
+
+/// Bounded, deadline-controlled output capture for external media tools.
+pub(crate) fn capture(command: &mut Command, limit: usize) -> Result<Vec<u8>> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("Could not start media tool; check FFmpeg/ffprobe installation")?;
     let stdout = child.stdout.take().context("Missing probe pipe")?;
     let reader = std::thread::spawn(move || {
         let mut bytes = Vec::new();
         stdout
-            .take((CACHE_LIMIT + 1) as u64)
+            .take((limit + 1) as u64)
             .read_to_end(&mut bytes)
             .map(|_| bytes)
     });
@@ -54,15 +67,20 @@ fn probe(path: &std::path::Path) -> Result<serde_json::Value> {
         .join()
         .map_err(|_| anyhow::anyhow!("Probe reader panicked"))??;
     ensure!(
-        bytes.len() <= CACHE_LIMIT,
-        "Video metadata exceeds 64MiB budget"
+        bytes.len() <= limit,
+        "Media response exceeds configured memory budget ({limit} bytes)"
     );
     ensure!(
         status.is_some_and(|status| status.success()),
-        "Video probe failed or exceeded deadline: {}",
-        path.display()
+        "Media tool failed or exceeded 30-second deadline"
     );
-    serde_json::from_slice(&bytes).context("Invalid video metadata")
+    Ok(bytes)
+}
+pub fn run_tool(command: &mut Command) -> Result<()> {
+    capture(command, 1024 * 1024).context(
+        "Media finalization failed; check codec availability, disk space and input integrity",
+    )?;
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
