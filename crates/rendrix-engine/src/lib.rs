@@ -16,6 +16,18 @@ use std::{
 #[cfg(feature = "gpu")]
 mod gpu;
 
+/// Explicit diagnostic only; normal forced-CPU rendering never calls this.
+pub fn gpu_adapters() -> Result<serde_json::Value> {
+    #[cfg(feature = "gpu")]
+    {
+        gpu::adapters()
+    }
+    #[cfg(not(feature = "gpu"))]
+    {
+        Ok(serde_json::json!({"skipped":"GPU feature not compiled"}))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {

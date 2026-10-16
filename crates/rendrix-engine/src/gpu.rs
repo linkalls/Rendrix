@@ -46,6 +46,20 @@ fn inject(stage: &str) -> Result<()> {
     );
     Ok(())
 }
+pub fn adapters() -> Result<serde_json::Value> {
+    guarded(|| {
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+        Ok(serde_json::Value::Array(adapters.iter().map(|adapter| {
+            let info = adapter.get_info();
+            serde_json::json!({"name":info.name,"vendor":info.vendor,"device":info.device,
+                "driver":info.driver,"driver_info":info.driver_info,
+                "backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),
+                "hardware":matches!(info.device_type,wgpu::DeviceType::DiscreteGpu|wgpu::DeviceType::IntegratedGpu)})
+        }).collect()))
+    })
+}
 impl Gpu {
     pub fn name(&self) -> &str {
         &self.label
@@ -58,21 +72,23 @@ impl Gpu {
             );
             let allow_software = std::env::var("RENDRIX_ALLOW_SOFTWARE_GPU").as_deref() == Ok("1");
             let adapters = instance.enumerate_adapters(wgpu::Backends::all());
-            let adapters = pollster::block_on(adapters);
+            let mut adapters = pollster::block_on(adapters);
+            // Respect WGPU_BACKEND filtering; prefer native DX12 among Windows adapters.
+            if cfg!(target_os = "windows") {
+                adapters.sort_by_key(|a| a.get_info().backend != wgpu::Backend::Dx12);
+            }
             let info = adapters
                 .iter()
                 .map(|a| format!("{:?}", a.get_info()))
                 .collect::<Vec<_>>()
                 .join("; ");
             let adapter = adapters.into_iter().find(|a| {
-                matches!(a.get_info().device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::VirtualGpu) || allow_software
+                matches!(a.get_info().device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu) || allow_software
             }).with_context(|| format!("No hardware GPU adapter. Discovered: [{info}]. Install a supported Vulkan/Metal/DX12 driver or select cpu"))?;
             eprintln!("GPU adapter: {:?}", adapter.get_info());
             let software = !matches!(
                 adapter.get_info().device_type,
-                wgpu::DeviceType::DiscreteGpu
-                    | wgpu::DeviceType::IntegratedGpu
-                    | wgpu::DeviceType::VirtualGpu
+                wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu
             );
             inject("device")?;
             let features = if hybrid {

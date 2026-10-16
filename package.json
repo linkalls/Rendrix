@@ -6,7 +6,7 @@
   ],
   "scripts": {
     "render": "bun packages/rendrix/src/cli.ts render",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "bun node_modules/typescript/bin/tsc --noEmit",
     "test": "bun test tests",
     "benchmark": "bun benchmarks/run.ts",
     "rendrix": "bun packages/rendrix/src/cli.ts"

@@ -1,12 +1,20 @@
-import { resolve, dirname } from "node:path";
-import { pathToFileURL } from "node:url";
+import { resolve, dirname, sep } from "node:path";
+import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; engine?: string; stills?: string; frames?: number; rawFrames?: string };
+export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; stills?: string; frames?: number; rawFrames?: string };
+export async function resolveEngine(path = process.env.RENDRIX_ENGINE ?? "target/release/rendrix-engine") {
+  const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
+  const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
+    ? [engine + ".exe", engine] : [engine];
+  for (const candidate of candidates) if (await Bun.file(candidate).exists()) return candidate;
+  throw new Error(`Engine not found: ${engine}. Run cargo build --release (add --features gpu for GPU/hybrid).`);
+}
 export async function render(options: RenderOptions) {
   const started = performance.now();
-  const input = resolve(options.input);
+  const input = resolve(options.input.startsWith("file:") ? fileURLToPath(options.input) : options.input);
   const module = await import(pathToFileURL(input).href);
   const Component = module.default as ComponentType;
   if (typeof Component !== "function") throw new Error("Input must export a default React component");
@@ -21,9 +29,10 @@ export async function render(options: RenderOptions) {
   }
   const renderer = options.renderer ?? "auto";
   if (!["auto", "cpu", "gpu", "hybrid"].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
-  const engine = resolve(options.engine ?? process.env.RENDRIX_ENGINE ?? "target/release/rendrix-engine");
-  if (!await Bun.file(engine).exists()) throw new Error(`Engine not found: ${engine}. Run cargo build --release (add --features gpu for GPU/hybrid).`);
-  const child = Bun.spawn([engine], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+  const engine = await resolveEngine(options.engine);
+  // Snapshot current values explicitly: Bun on Windows can otherwise inherit the
+  // startup environment instead of later process.env updates.
+  const child = Bun.spawn([engine], { env: { ...process.env }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
   async function* lines() {
     let pending = "";
     const decoder = new TextDecoder();
@@ -46,7 +55,7 @@ export async function render(options: RenderOptions) {
   async function send(value: unknown) { child.stdin.write(JSON.stringify(value) + "\n"); await child.stdin.flush(); }
   try {
     await send({ width: config.width, height: config.height, fps: config.fps, frames,
-      renderer, out: resolve(options.out), base_url: pathToFileURL(dirname(input) + "/").href,
+      renderer, encoder: options.encoder ?? "libx264", out: resolve(options.out), base_url: pathToFileURL(dirname(input) + sep).href,
       raw_frames: options.rawFrames ? resolve(options.rawFrames) : null,
       stills: options.stills ? resolve(options.stills) : null });
     const ready = await next();
@@ -63,5 +72,14 @@ export async function render(options: RenderOptions) {
     const result = await next();
     if (!result.complete || await child.exited !== 0) throw new Error("Render did not complete successfully");
     return { ...result, js_ms, end_to_end_ms: performance.now() - started, out: resolve(options.out) };
-  } finally { child.kill(); }
+  } finally {
+    // EOF lets Rust stop/reap FFmpeg and remove its pending output after JS errors.
+    try { await child.stdin.end(); } catch { /* Pipe may already be closed. */ }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([child.exited, new Promise<void>(resolve => {
+      timer = setTimeout(() => { child.kill(); resolve(); }, 5000);
+    })]);
+    clearTimeout(timer);
+    await child.exited;
+  }
 }

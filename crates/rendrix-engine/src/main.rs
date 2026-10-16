@@ -24,6 +24,99 @@ struct Config {
     stills: Option<PathBuf>,
     #[serde(default)]
     raw_frames: Option<PathBuf>,
+    #[serde(default = "default_encoder")]
+    encoder: String,
+}
+fn default_encoder() -> String {
+    "libx264".into()
+}
+
+fn executable(name: &str) -> std::ffi::OsString {
+    std::env::var_os(format!("RENDRIX_{}", name.to_uppercase())).unwrap_or_else(|| name.into())
+}
+
+fn check_tool(name: &str) -> Result<()> {
+    ensure!(
+        Command::new(executable(name))
+            .arg("-version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .with_context(|| format!(
+                "{name} is required; install it on PATH or set RENDRIX_{}",
+                name.to_uppercase()
+            ))?
+            .success(),
+        "{name} -version failed"
+    );
+    Ok(())
+}
+
+// A compiled encoder listing alone does not prove that its driver can encode.
+fn encoder_works(name: &str) -> Result<bool> {
+    Ok(Command::new(executable("ffmpeg"))
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=size=128x128:rate=30",
+            "-frames:v",
+            "1",
+            "-c:v",
+            name,
+            "-pix_fmt",
+            "yuv420p",
+            "-f",
+            "null",
+            "-",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?
+        .success())
+}
+
+fn choose_encoder(requested: &str) -> Result<String> {
+    ensure!(
+        ["auto", "libx264", "h264_amf", "h264_nvenc", "h264_qsv"].contains(&requested),
+        "Unknown encoder: {requested}"
+    );
+    if requested == "auto" {
+        for name in ["h264_amf", "h264_nvenc", "h264_qsv", "libx264"] {
+            if encoder_works(name)? {
+                return Ok(name.into());
+            }
+            eprintln!("Encoder {name} unavailable; trying next encoder");
+        }
+        anyhow::bail!("No working H.264 encoder available");
+    }
+    ensure!(
+        encoder_works(requested)?,
+        "Requested encoder {requested} failed its encode probe; use --encoder libx264 or auto"
+    );
+    Ok(requested.into())
+}
+
+struct Encoder(std::process::Child);
+impl std::ops::Deref for Encoder {
+    type Target = std::process::Child;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for Encoder {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,6 +146,28 @@ fn main() {
     }
 }
 fn run() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("doctor") {
+        check_tool("ffmpeg")?;
+        check_tool("ffprobe")?;
+        let encoders = Command::new(executable("ffmpeg"))
+            .args(["-hide_banner", "-encoders"])
+            .output()?;
+        ensure!(
+            encoders.status.success(),
+            "FFmpeg encoder enumeration failed"
+        );
+        let mut encode_probes = serde_json::Map::new();
+        for name in ["libx264", "h264_amf", "h264_nvenc", "h264_qsv"] {
+            encode_probes.insert(name.into(), json!(encoder_works(name)?));
+        }
+        return emit(json!({"gpu_compiled":cfg!(feature="gpu"),
+            "adapters":rendrix_engine::gpu_adapters()?,
+            "encode_probes_128x128":encode_probes,
+            "ffmpeg":executable("ffmpeg").to_string_lossy(),"ffprobe":executable("ffprobe").to_string_lossy(),
+            "encoders":String::from_utf8_lossy(&encoders.stdout).lines()
+                .filter(|line| ["libx264","h264_amf","h264_nvenc","h264_qsv"].iter().any(|name| line.contains(name)))
+                .collect::<Vec<_>>()}));
+    }
     let mut lines = io::stdin().lock().lines();
     let config: Config =
         serde_json::from_str(&lines.next().context("Expected configuration JSON line")??)?;
@@ -69,26 +184,10 @@ fn run() -> Result<()> {
     let mut backend = Backend::new(config.renderer, config.width, config.height)?;
     eprintln!("Selected renderer: {}", backend.name());
     let init_ms = start.elapsed().as_secs_f64() * 1000.0;
-    ensure!(
-        Command::new("ffmpeg")
-            .arg("-version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .context("FFmpeg is required; install ffmpeg and ffprobe")?
-            .success(),
-        "ffmpeg -version failed"
-    );
-    ensure!(
-        Command::new("ffprobe")
-            .arg("-version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .context("ffprobe is required to verify the MP4")?
-            .success(),
-        "ffprobe -version failed"
-    );
+    check_tool("ffmpeg")?;
+    check_tool("ffprobe")?;
+    let selected_encoder = choose_encoder(&config.encoder)?;
+    eprintln!("Selected encoder: {selected_encoder} (codec h264)");
     if let Some(parent) = config.out.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -97,42 +196,44 @@ fn run() -> Result<()> {
         .out
         .with_extension(format!("{}.partial.mp4", std::process::id()));
     let _pending_output = PendingOutput(temporary.clone());
-    let mut encoder = Command::new("ffmpeg")
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-f",
-            "rawvideo",
-            "-pixel_format",
-            "rgba",
-            "-video_size",
-            &format!("{}x{}", config.width, config.height),
-            "-framerate",
-            &config.fps.to_string(),
-            "-i",
-            "pipe:0",
-            "-an",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "18",
-            "-pix_fmt",
-            "yuv420p",
-            "-threads",
-            "2",
-            "-movflags",
-            "+faststart",
-        ])
-        .arg(&temporary)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .context("Could not start FFmpeg")?;
+    let mut command = Command::new(executable("ffmpeg"));
+    command.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "rawvideo",
+        "-pixel_format",
+        "rgba",
+        "-video_size",
+        &format!("{}x{}", config.width, config.height),
+        "-framerate",
+        &config.fps.to_string(),
+        "-i",
+        "pipe:0",
+        "-an",
+        "-c:v",
+        &selected_encoder,
+        "-pix_fmt",
+        "yuv420p",
+        "-threads",
+        "2",
+        "-movflags",
+        "+faststart",
+    ]);
+    if selected_encoder == "libx264" {
+        command.args(["-preset", "veryfast", "-crf", "18"]);
+    }
+    let mut encoder = Encoder(
+        command
+            .arg(&temporary)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .context("Could not start FFmpeg")?,
+    );
     let render_result = (|| -> Result<()> {
         let mut pipe = encoder.stdin.take().context("FFmpeg stdin unavailable")?;
         emit(json!({"ready":true,"backend":backend.name(),"init_ms":init_ms}))?;
@@ -192,7 +293,7 @@ fn run() -> Result<()> {
         let t = Instant::now();
         ensure!(encoder.wait()?.success(), "FFmpeg encoding failed");
         let encode_drain_ms = t.elapsed().as_secs_f64() * 1000.0;
-        let probe = Command::new("ffprobe")
+        let probe = Command::new(executable("ffprobe"))
             .args([
                 "-v",
                 "error",
@@ -238,9 +339,14 @@ fn run() -> Result<()> {
             (duration - config.frames as f64 / config.fps as f64).abs() < 0.001,
             "Incorrect duration: {duration}"
         );
-        fs::rename(&temporary, &config.out)?;
+        fs::rename(&temporary, &config.out).with_context(|| {
+            format!(
+                "Could not replace output {}; close programs holding it open",
+                config.out.display()
+            )
+        })?;
         emit(
-            json!({"complete":true,"backend":backend.name(),"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"raster_ms":raster_ms,"transfer_ms":transfer_ms,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
+            json!({"complete":true,"backend":backend.name(),"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"raster_ms":raster_ms,"transfer_ms":transfer_ms,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
         )?;
         Ok(())
     })();

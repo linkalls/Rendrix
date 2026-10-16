@@ -32,7 +32,20 @@ bun run render examples/intro.tsx --out artifacts/hybrid.mp4 --renderer hybrid
 | `gpu` | Vello compute GPU; initialization failure is an error. Software adapters are rejected. |
 | `hybrid` | Vello CPU path preparation plus GPU rasterization through `vello_gpu`; requires a GPU and fails clearly without one. |
 
-Hardware GPU execution remains unverified in the current CPU-only development environment. Compute and hybrid shaders have been executed on an explicitly enabled software Vulkan adapter and compared with CPU images. This does not establish hardware GPU performance. See [validation results](docs/validation.md).
+Windows hardware validation now covers AMD Radeon integrated graphics with both Direct3D 12 and Vulkan. Compute and hybrid pass the shared CPU image comparison. Earlier software Vulkan results remain separate. See [validation results](docs/validation.md).
+
+On Windows use PowerShell and the MSVC Rust toolchain. Engine paths automatically resolve `.exe`, including `--engine target/debug/rendrix-engine`. Unicode paths and file URL inputs are supported. Diagnose adapters and actual encoder availability with:
+
+```powershell
+bun run rendrix doctor
+bun run render examples/intro.tsx --renderer gpu --encoder libx264 --out artifacts/windows.mp4
+# Explicit API selection; otherwise Windows prefers DX12:
+$env:WGPU_BACKEND = 'vulkan'
+bun run render examples/intro.tsx --renderer hybrid --out artifacts/vulkan.mp4
+Remove-Item Env:WGPU_BACKEND
+```
+
+`--encoder libx264` is the default. `auto` probes AMF, NVENC, QSV, then libx264 with an actual short encode. An explicit unavailable encoder fails; it never silently changes encoder. Hardware encoder output uses FFmpeg defaults beyond H.264/yuv420p and is not claimed to match x264 CRF 18 quality. Rendering and encoding choices are independent. `RENDRIX_FFMPEG` and `RENDRIX_FFPROBE` can specify executable paths. Frames still travel through CPU RGBA and FFmpeg stdin; zero-copy encoding is not implemented.
 
 ## Author a video
 
@@ -76,7 +89,7 @@ cargo test --features gpu
 cargo run --features gpu --example compare
 ```
 
-CPU CI builds without GPU dependencies and runs actual MP4 integration tests. The image comparison covers text, gradients, image assets, opacity, transforms and clipping; its tolerance is RGB MAE ≤2/255 and at most 2% of pixels with any channel difference >16/255.
+Local CPU validation builds without GPU dependencies and runs actual MP4 integration tests. `scripts/validate.ps1` runs the Windows checks locally; GitHub Actions is not used for this work. Set `RENDRIX_HARDWARE_GPU=1` to include hardware acceptance and `RENDRIX_GPU_ENGINE` to point at a GPU-feature binary for process fallback tests. The image comparison covers text, gradients, image assets, opacity, transforms and clipping; its tolerance is RGB MAE ≤2/255 and at most 2% of pixels with any channel difference >16/255.
 
 The backend policy process test and optional software adapter setup are documented in [validation](docs/validation.md). GPU device loss after initialization stops rendering with an explicit error; automatic CPU replay of a failed frame is phase 2.
 

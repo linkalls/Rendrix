@@ -35,6 +35,16 @@ AnyRender's compute `ImageRenderer` constructs its own device and panics on fail
 
 CPU is independently compiled and tested first. GPU initialization includes an empty render/readback before selection succeeds. Runtime GPU errors stop the export; automatic replay after device loss is reserved for phase 2.
 
+## Windows native decision (2026-10-16)
+
+Retain the verified, locked Blitz/AnyRender/Vello/wgpu release lines; the existing shared recording scene works on MSVC Rust 1.92.0, including GPU features. Do not replace layout or adopt a custom reconciler for Windows support. Windows adapter ordering prefers DX12 while respecting `WGPU_BACKEND`; Vulkan is tested separately. Only integrated/discrete adapters count as physical hardware; other adapters require the explicit software QA override.
+
+Keep `std::fs::rename` after closing FFmpeg and verifying its temporary output. Rust's Windows implementation replaces existing files; deleting the destination first would unnecessarily risk losing a valid previous video. Report a useful error if another application prevents replacement. See [Rust rename documentation](https://doc.rust-lang.org/std/fs/fn.rename.html).
+
+Probe hardware encoders independently of renderer selection. A compiled FFmpeg encoder name is insufficient, so use an actual 128×128 encode probe. Retain libx264 as the default and apply CRF/preset only to x264. There is no GPU texture sharing with FFmpeg. Bun explicitly snapshots `process.env` for the Rust subprocess: on this Bun 1.4.2 Windows host, implicit environment inheritance missed a changed failure-injection variable, reproduced by the integration test.
+
+All checks run locally. Existing GitHub Actions definitions are untouched and no workflow is dispatched. No dependencies, remote visibility, remotes, or publishing settings are changed.
+
 ## Licensing boundaries
 
 No project open-source license has been selected. Third-party code retains its licenses. A resolved Rust inventory is in [dependency-licenses.json](dependency-licenses.json); this is metadata, not a replacement for upstream license texts. Stylo's MPL obligations apply when distributing its covered files. FFmpeg is an external executable; the tested Debian build enables GPL and libx264. Distribution of FFmpeg must respect that build's licenses. Rendrix does not bundle FFmpeg.
