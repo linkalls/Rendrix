@@ -14,16 +14,17 @@ const cases = process.env.RENDRIX_BENCH_4K === "1" ? [[3840, 2160, 30]] : proces
   ? [[1280, 720, 30]] : [[1280, 720, 30], [1920, 1080, 30], [1920, 1080, 60], [3840, 2160, 30]];
 const runs = Number(process.env.RENDRIX_BENCH_RUNS ?? 3);
 if (!Number.isSafeInteger(runs) || runs < 3) throw new Error("At least three measured runs required");
-const workload = process.env.RENDRIX_WORKLOAD as Workload | undefined;
+const workload = (process.env.RENDRIX_WORKLOAD || undefined) as Workload | undefined;
 if (workload && !workloads.includes(workload)) throw new Error("Unknown workload");
 await generateAssets(resolve("artifacts/performance-assets"));
-const modes = (process.env.RENDRIX_BENCH_MODES ?? "cpu,gpu,hybrid,auto").split(",") as ("cpu" | "gpu" | "hybrid" | "auto")[];
+const modes = (process.env.RENDRIX_BENCH_MODES || "cpu,gpu,hybrid,auto").split(",") as ("cpu" | "gpu" | "hybrid" | "auto")[];
 const results: Record<string, unknown>[] = [];
 const diagnostic = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "doctor"], {
   env: { ...process.env }, stdout: "pipe", stderr: "inherit",
 });
-const doctor = JSON.parse(await new Response(diagnostic.stdout).text());
+const doctorOutput = await new Response(diagnostic.stdout).text();
 if (await diagnostic.exited !== 0) throw new Error("Doctor failed");
+const doctor = JSON.parse(doctorOutput);
 const report = { date: new Date().toISOString(), bun: Bun.version, platform: platform(),
   cpu: cpus()[0]?.model, logical_cpus: cpus().length, memory_bytes: totalmem(),
   engine: process.env.RENDRIX_ENGINE ?? "target/release/rendrix-engine",

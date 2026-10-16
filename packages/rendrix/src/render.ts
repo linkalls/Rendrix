@@ -5,7 +5,7 @@ import { frameHtml, validateConfig, type Renderer, type VideoConfig } from "./in
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
 export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string };
-export async function resolveEngine(path = process.env.RENDRIX_ENGINE ?? "target/release/rendrix-engine") {
+export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
     ? [engine + ".exe", engine] : [engine];

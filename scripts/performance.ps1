@@ -13,7 +13,7 @@ function Invoke-Benchmark([string] $Script) {
 $env:WGPU_BACKEND = 'vulkan'
 $env:RENDRIX_BENCH_RUNS = '5'
 foreach ($key in @('RENDRIX_BENCH_QUICK','RENDRIX_BENCH_4K','RENDRIX_WORKLOAD','RENDRIX_BENCH_MODES','RENDRIX_GPU_TIMESTAMPS','RENDRIX_ENGINE')) {
-    [Environment]::SetEnvironmentVariable($key, $null, 'Process')
+    Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue
 }
 switch ($Stage) {
     { $_ -in 'baseline','optimized' } {

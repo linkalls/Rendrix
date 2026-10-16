@@ -7,7 +7,7 @@ import { generateAssets } from "./generate-assets";
 const browser = process.env.REMOTION_BROWSER;
 if (!browser) throw new Error("Set REMOTION_BROWSER to an installed compatible Chrome executable");
 const root = resolve(process.env.RENDRIX_BENCH_DIR ?? "artifacts/remotion-matrix");
-const workload = process.env.RENDRIX_WORKLOAD ?? "Intro";
+const workload = process.env.RENDRIX_WORKLOAD || "Intro";
 const runs = Number(process.env.RENDRIX_BENCH_RUNS ?? 3);
 if (!Number.isSafeInteger(runs) || runs < 3) throw new Error("At least three measured runs required");
 await mkdir(`${root}/public`, { recursive: true });
