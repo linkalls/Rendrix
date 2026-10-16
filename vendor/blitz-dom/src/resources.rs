@@ -46,11 +46,20 @@ impl Resources {
     }
     /// Preserve the blob identity so downstream premultiplication/upload caches
     /// see a cache hit too. Exact Arc identity also handles eviction before delivery.
-    pub(crate) fn raster(&self, width: u32, height: u32, data: Arc<Vec<u8>>) -> crate::node::RasterImageData {
+    pub(crate) fn raster(
+        &self,
+        width: u32,
+        height: u32,
+        data: Arc<Vec<u8>>,
+    ) -> crate::node::RasterImageData {
         let images = self.images.lock().unwrap();
         if let Some(entry) = images.iter().find(|entry| {
-            entry.decoded.0 == width && entry.decoded.1 == height && Arc::ptr_eq(&entry.decoded.2, &data)
-        }) { return entry.raster.clone(); }
+            entry.decoded.0 == width
+                && entry.decoded.1 == height
+                && Arc::ptr_eq(&entry.decoded.2, &data)
+        }) {
+            return entry.raster.clone();
+        }
         crate::node::RasterImageData::new(width, height, data)
     }
     pub(crate) fn image(&self, encoded: &[u8]) -> Option<Decoded> {

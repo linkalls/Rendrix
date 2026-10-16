@@ -279,7 +279,10 @@ impl Gpu {
                 .device()
                 .push_error_scope(wgpu::ErrorFilter::Validation);
             let mut phases = std::collections::BTreeMap::new();
-            if let Some(ts) = &self.timestamps {
+            let hybrid_timing = matches!(&self.renderer, Raster::Hybrid { .. });
+            if let Some(ts) = &self.timestamps
+                && !hybrid_timing
+            {
                 let mut marker = buffer.device().create_command_encoder(&Default::default());
                 marker.write_timestamp(&ts.queries, 0);
                 buffer.queue().submit([marker.finish()]);
@@ -344,6 +347,9 @@ impl Gpu {
                         prepare.elapsed().as_secs_f64() * 1000.0,
                     );
                     let submit = Instant::now();
+                    if let Some(ts) = &self.timestamps {
+                        encoder.write_timestamp(&ts.queries, 0);
+                    }
                     renderer.render(
                         scene,
                         resources,
@@ -359,6 +365,9 @@ impl Gpu {
                         &vello_gpu::TextureBindings::new(),
                         vello_gpu::TargetInit::Clear(vello_gpu::ClearSettings::default()),
                     )?;
+                    if let Some(ts) = &self.timestamps {
+                        encoder.write_timestamp(&ts.queries, 1);
+                    }
                     buffer.queue().submit([encoder.finish()]);
                     phases.insert(
                         "prepare_submit_api_ms",
@@ -387,7 +396,10 @@ impl Gpu {
                     });
             let copy_start = Instant::now();
             if let Some(ts) = &self.timestamps {
-                copy.write_timestamp(&ts.queries, 1);
+                if !hybrid_timing {
+                    copy.write_timestamp(&ts.queries, 1);
+                }
+                copy.write_timestamp(&ts.queries, 2);
             }
             copy.copy_texture_to_buffer(
                 buffer.target_texture_view().texture().as_image_copy(),
@@ -402,7 +414,7 @@ impl Gpu {
                 size,
             );
             if let Some(ts) = &self.timestamps {
-                copy.write_timestamp(&ts.queries, 2);
+                copy.write_timestamp(&ts.queries, 3);
                 ts.resolve(&mut copy);
             }
             let submission = buffer.queue().submit([copy.finish()]);
@@ -473,12 +485,16 @@ impl Gpu {
                     .collect();
                 let period_ms = f64::from(buffer.queue().get_timestamp_period()) / 1_000_000.0;
                 phases.insert(
-                    "gpu_render_queue_interval_ms",
+                    if hybrid_timing {
+                        "gpu_render_execution_ms"
+                    } else {
+                        "gpu_render_queue_interval_ms"
+                    },
                     ticks[1].wrapping_sub(ticks[0]) as f64 * period_ms,
                 );
                 phases.insert(
                     "gpu_texture_copy_ms",
-                    ticks[2].wrapping_sub(ticks[1]) as f64 * period_ms,
+                    ticks[3].wrapping_sub(ticks[2]) as f64 * period_ms,
                 );
                 drop(values);
                 ts.read.unmap();

@@ -16,7 +16,7 @@ function stats(values: number[]) {
 const reports: Record<string, any> = {};
 for (const name of ["before", "before-4k-repeat", "after", "paired-cpu", "dx12", "timestamps",
   "remotion-intro", ...["typography", "gallery", "dashboard"].flatMap(w => [w === "gallery" ? "before-gallery-valid" : `before-${w}-clean`, `after-${w}`, `remotion-${w}`, `before-gpu-${w}`, `after-gpu-${w}`])]) {
-  const directory = name === "after" ? "after-final" : name.startsWith("after-") && !name.startsWith("after-gpu-") ? name.replace("after-", "after-final-") : name;
+  const directory = name === "after" ? "after-stable" : name === "paired-cpu" ? "paired-stable" : ["dx12", "timestamps"].includes(name) ? `${name}-stable` : name.startsWith("after-") && !name.startsWith("after-gpu-") ? name.replace("after-", "after-stable-") : name;
   const path = `${root}/${directory}/results.json`;
   if (!await Bun.file(path).exists()) continue;
   reports[name] = await Bun.file(path).json();
@@ -28,9 +28,11 @@ function summarize(rows: any[]) {
   rows = rows.filter(r => !r.warmup);
   const groups: Record<string, any[]> = {};
   for (const r of rows) (groups[`${r.width}x${r.height}@${r.fps}/${r.renderer ?? "remotion"}`] ??= []).push(r);
+  for (const [key, group] of Object.entries(groups)) if (group.length < 3) throw new Error(`Incomplete measured group: ${key}`);
   return Object.fromEntries(Object.entries(groups).map(([key, group]) => [key, {
     wall_ms: stats(group.map(r => r.wall_ms ?? r.metrics.end_to_end_ms)),
     ...(group[0].metrics ? {
+      actual_backends: [...new Set(group.map(r => r.metrics.backend))],
       layout_ms: stats(group.map(r => r.metrics.layout_ms)),
       cpu_percent_one_core: stats(group.map(r => r.engine_cpu_percent_one_core)),
       rust_peak_rss_mib: stats(group.map(r => r.metrics.engine_resources.peak_rss_bytes / 1048576)),
@@ -44,7 +46,7 @@ function summarize(rows: any[]) {
 const summary = { date: new Date().toISOString(), baseline_commit: "2cb74da", before: summarize(before), after: summarize(after),
   additional: Object.fromEntries(Object.entries(reports).filter(([name]) => !["before", "before-4k-repeat", "after"].includes(name))
     .map(([name, report]) => [name, summarize(report.results)])),
-  excluded: "Initial before/results.json 4K rows overlap another harness. All 4K comparisons use before-4k-repeat. Initial before-gallery/ before-gallery-clean/ after-gallery used malformed generated PNGs and are invalid. Adopt before-gallery-valid and after-final-gallery. Provisional after/after-* outputs are superseded by after-final/after-final-*; aborted directories are excluded.",
+  excluded: "Initial before/results.json 4K rows overlap another harness. All 4K comparisons use before-4k-repeat. Initial before-gallery/ before-gallery-clean/ after-gallery used malformed generated PNGs and are invalid. Adopt before-gallery-valid and after-stable-gallery. Provisional after/after-final/paired-cpu/dx12/timestamps outputs precede stable image IDs; use after-stable/paired-stable/dx12-stable/timestamps-stable. Superseded raw reports remain in artifacts/performance.",
   statistics: "Warmups excluded; medians, min/max, population CV; p95 omitted below 20 measured samples because tail estimates are unstable.",
   resources: "Native Rust process CPU and peak RSS only; Remotion Bun driver fields exclude Chrome/FFmpeg. No whole-tree memory or GPU utilization comparison.",
 };

@@ -1,0 +1,3 @@
+[test]
+# Ignore benchmark archives and temporary checkouts under artifacts.
+root = "tests"

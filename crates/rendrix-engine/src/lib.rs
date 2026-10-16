@@ -259,13 +259,17 @@ impl Layout {
 mod tests {
     use super::*;
     fn image_ids(scene: &Scene) -> Vec<u64> {
-        scene.commands.iter().filter_map(|command| match command {
-            anyrender::recording::RenderCommand::Fill(fill) => match &fill.brush {
-                anyrender::Paint::Image(image) => Some(image.image.data.id()),
+        scene
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                anyrender::recording::RenderCommand::Fill(fill) => match &fill.brush {
+                    anyrender::Paint::Image(image) => Some(image.image.data.id()),
+                    _ => None,
+                },
                 _ => None,
-            },
-            _ => None,
-        }).collect()
+            })
+            .collect()
     }
     #[test]
     fn corrupt_images_fail_and_do_not_poison_the_next_frame() -> Result<()> {
@@ -298,7 +302,10 @@ mod tests {
             let scene = layout.scene(&html, frame as f64 / 30.0)?;
             let ids = image_ids(&scene);
             assert_eq!(ids.len(), 1);
-            assert_ne!(ids, previous_image, "changed image bytes must invalidate raster identity");
+            assert_ne!(
+                ids, previous_image,
+                "changed image bytes must invalidate raster identity"
+            );
             previous_image = ids;
             renderer.render(scene, &mut pixels)?;
             assert_eq!(&pixels[(5 * 100 + 5) * 4..][..4], &color);
@@ -455,7 +462,11 @@ mod tests {
                 "<style>body{margin:0}</style><img src='mark.png' width='48' height='48'>",
                 frame as f64 / 30.0,
             )?;
-            assert_eq!(image_ids(&scene), expected_ids, "unchanged pixels must retain the renderer cache key");
+            assert_eq!(
+                image_ids(&scene),
+                expected_ids,
+                "unchanged pixels must retain the renderer cache key"
+            );
             renderer.render(scene, &mut pixels)?;
         }
         assert_eq!(layout.resources.image_stats().2, 1);

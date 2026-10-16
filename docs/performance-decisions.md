@@ -81,11 +81,14 @@ and submission, completion wait, map request to readiness, and CPU unpacking.
 Map-to-ready includes the completion wait and is not additive to it.
 
 Opt-in `RENDRIX_GPU_TIMESTAMPS=1` requests timestamp features only if the adapter
-supports both required features. Three timestamps bracket the queue render
-interval and texture copy. The queue interval includes CPU submission gaps and
-is **not isolated GPU kernel execution**. The texture-copy pair is in one encoder.
-The pinned compute renderer submits internally, so isolated pass timings require
-upstream profiler integration. Unsupported hardware simply omits GPU timestamp
+supports both required features. Four timestamps bracket rendering and texture
+copy. Hybrid's render pair is in its command encoder and measures GPU execution
+of the recorded render commands. Compute's queue interval includes CPU submission
+gaps and is **not isolated GPU kernel execution**. The texture-copy pair is in one
+encoder. The pinned compute renderer submits internally, and marks its optional
+wgpu-profiler interface non-public, so isolated compute pass timings require an
+upstream integration rather than enabling an unstable production dependency.
+Unsupported hardware simply omits GPU timestamp
 fields; CPU-only mode never initializes this machinery.
 
 Timestamp diagnostics add submissions/readback and must be benchmarked separately

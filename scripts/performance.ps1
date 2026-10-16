@@ -24,7 +24,7 @@ switch ($Stage) {
             if (!$BaselineEngine) { throw 'Pass -BaselineEngine with a release baseline executable' }
             $env:RENDRIX_ENGINE = $BaselineEngine
         }
-        $label = if ($Stage -eq 'baseline') { 'before-reproduction' } else { 'after-final' }
+        $label = if ($Stage -eq 'baseline') { 'before-reproduction' } else { 'after-stable' }
         $env:RENDRIX_BENCH_DIR = "artifacts/performance/$label"
         Invoke-Benchmark 'benchmarks/native.ts'
         $env:RENDRIX_BENCH_QUICK = '1'
@@ -59,11 +59,11 @@ switch ($Stage) {
         $env:RENDRIX_BENCH_MODES = 'gpu,hybrid'
         $env:RENDRIX_BENCH_RUNS = '3'
         $env:WGPU_BACKEND = 'dx12'
-        $env:RENDRIX_BENCH_DIR = 'artifacts/performance/dx12'
+        $env:RENDRIX_BENCH_DIR = 'artifacts/performance/dx12-stable'
         Invoke-Benchmark 'benchmarks/native.ts'
         $env:WGPU_BACKEND = 'vulkan'
         $env:RENDRIX_GPU_TIMESTAMPS = '1'
-        $env:RENDRIX_BENCH_DIR = 'artifacts/performance/timestamps'
+        $env:RENDRIX_BENCH_DIR = 'artifacts/performance/timestamps-stable'
         Invoke-Benchmark 'benchmarks/native.ts'
     }
     'remotion' {
