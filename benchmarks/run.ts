@@ -1,3 +1,4 @@
+import "./lock";
 import { mkdir, copyFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { cpus, totalmem, platform, arch, availableParallelism } from "node:os";

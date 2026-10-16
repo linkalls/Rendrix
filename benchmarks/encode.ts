@@ -1,3 +1,4 @@
+import "./lock";
 import { render } from "../packages/rendrix/src/render";
 import { mkdir } from "node:fs/promises";
 await mkdir("artifacts/encoding",{recursive:true});

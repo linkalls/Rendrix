@@ -183,17 +183,21 @@ fn run() -> Result<()> {
         config.width.is_multiple_of(2) && config.height.is_multiple_of(2),
         "H.264 yuv420p requires even dimensions"
     );
+    let font_start = Instant::now();
     let mut layout = Layout::new(config.width, config.height, config.base_url)?;
     for font in &config.fonts {
         layout.add_font(font)?;
     }
+    let font_registration_ms = font_start.elapsed().as_secs_f64() * 1000.0;
     let start = Instant::now();
     let mut backend = Backend::new(config.renderer, config.width, config.height)?;
     eprintln!("Selected renderer: {}", backend.name());
     let init_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let tools_start = Instant::now();
     check_tool("ffmpeg")?;
     check_tool("ffprobe")?;
     let selected_encoder = choose_encoder(&config.encoder)?;
+    let tool_probe_ms = tools_start.elapsed().as_secs_f64() * 1000.0;
     eprintln!("Selected encoder: {selected_encoder} (codec h264)");
     if let Some(parent) = config.out.parent() {
         fs::create_dir_all(parent)?;
@@ -253,6 +257,7 @@ fn run() -> Result<()> {
         let mut layout_ms = 0.0;
         let mut raster_ms = 0.0;
         let mut transfer_ms = 0.0;
+        let mut gpu_phases = std::collections::BTreeMap::<&str, f64>::new();
         let mut encode_write_ms = 0.0;
         for expected in 0..config.frames {
             let frame: Frame =
@@ -272,6 +277,9 @@ fn run() -> Result<()> {
             })?;
             raster_ms += timing.raster_ms;
             transfer_ms += timing.transfer_ms;
+            for (name, ms) in backend.take_profile() {
+                *gpu_phases.entry(name).or_default() += ms;
+            }
             ensure!(
                 pixels.len() == config.width as usize * config.height as usize * 4,
                 "Invalid RGBA frame length"
@@ -353,7 +361,7 @@ fn run() -> Result<()> {
             )
         })?;
         emit(
-            json!({"complete":true,"backend":backend.name(),"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"raster_ms":raster_ms,"transfer_ms":transfer_ms,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
+            json!({"complete":true,"backend":backend.name(),"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"startup_profile":{"font_registration_ms":font_registration_ms,"tool_encoder_probe_ms":tool_probe_ms},"layout_profile":layout.profile(),"resource_cache":layout.cache_stats(),"raster_ms":raster_ms,"transfer_ms":transfer_ms,"gpu_profile":gpu_phases,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
         )?;
         Ok(())
     })();

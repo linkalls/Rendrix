@@ -59,12 +59,14 @@ impl Target {
 }
 
 pub struct Gpu {
+    pub profile: std::collections::BTreeMap<&'static str, f64>,
     buffer: Target,
     renderer: Raster,
     label: String,
     readback: wgpu::Buffer,
     device_lost: Arc<Mutex<Option<String>>>,
     initialized: bool,
+    timestamps: Option<crate::gpu_timestamps::Timestamps>,
 }
 // Backend is already boxed; this enum is allocated once per process.
 #[allow(clippy::large_enum_variant)]
@@ -142,7 +144,7 @@ impl Gpu {
                 wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu
             );
             inject("device")?;
-            let features = if hybrid {
+            let mut features = if hybrid {
                 wgpu::Features::CLEAR_TEXTURE
             } else {
                 wgpu::Features::empty()
@@ -150,6 +152,21 @@ impl Gpu {
             ensure!(
                 adapter.features().contains(features),
                 "Adapter lacks required features {features:?}"
+            );
+            let timestamp_features =
+                wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+            let timestamps = std::env::var("RENDRIX_GPU_TIMESTAMPS").as_deref() == Ok("1")
+                && adapter.features().contains(timestamp_features);
+            if timestamps {
+                features |= timestamp_features;
+            }
+            eprintln!(
+                "GPU timestamp queries: {} (opt in with RENDRIX_GPU_TIMESTAMPS=1)",
+                if timestamps {
+                    "enabled"
+                } else {
+                    "disabled or unavailable"
+                }
             );
             let (device, queue) =
                 pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -222,12 +239,16 @@ impl Gpu {
                 usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
+            let timestamps =
+                timestamps.then(|| crate::gpu_timestamps::Timestamps::new(buffer.device()));
             let mut this = Self {
+                profile: Default::default(),
                 buffer,
                 renderer,
                 readback,
                 device_lost,
                 initialized: false,
+                timestamps,
                 label: format!(
                     "{}{}",
                     if hybrid { "hybrid" } else { "gpu" },
@@ -257,10 +278,22 @@ impl Gpu {
             let scope = buffer
                 .device()
                 .push_error_scope(wgpu::ErrorFilter::Validation);
+            let mut phases = std::collections::BTreeMap::new();
+            if let Some(ts) = &self.timestamps {
+                let mut marker = buffer.device().create_command_encoder(&Default::default());
+                marker.write_timestamp(&ts.queries, 0);
+                buffer.queue().submit([marker.finish()]);
+            }
             match &mut self.renderer {
                 Raster::Compute { renderer, scene } => {
                     scene.reset();
+                    let prepare = Instant::now();
                     VelloScenePainter::new(scene).append_scene(commands, Default::default());
+                    phases.insert(
+                        "command_replay_ms",
+                        prepare.elapsed().as_secs_f64() * 1000.0,
+                    );
+                    let submit = Instant::now();
                     renderer
                         .render_to_texture(
                             buffer.device(),
@@ -275,6 +308,10 @@ impl Gpu {
                             },
                         )
                         .context("Vello rendering failed")?;
+                    phases.insert(
+                        "prepare_submit_api_ms",
+                        submit.elapsed().as_secs_f64() * 1000.0,
+                    );
                 }
                 Raster::Hybrid {
                     renderer,
@@ -294,6 +331,7 @@ impl Gpu {
                         &mut encoder,
                         &mut cache,
                     );
+                    let prepare = Instant::now();
                     VelloHybridScenePainter::new(
                         scene,
                         manager,
@@ -301,6 +339,11 @@ impl Gpu {
                         &buffer.device_handle,
                     )
                     .append_scene(commands, Default::default());
+                    phases.insert(
+                        "command_replay_ms",
+                        prepare.elapsed().as_secs_f64() * 1000.0,
+                    );
+                    let submit = Instant::now();
                     renderer.render(
                         scene,
                         resources,
@@ -317,6 +360,10 @@ impl Gpu {
                         vello_gpu::TargetInit::Clear(vello_gpu::ClearSettings::default()),
                     )?;
                     buffer.queue().submit([encoder.finish()]);
+                    phases.insert(
+                        "prepare_submit_api_ms",
+                        submit.elapsed().as_secs_f64() * 1000.0,
+                    );
                     // Images were uploaded for this frame; release after the submitted render.
                     let mut cleanup = buffer.device().create_command_encoder(&Default::default());
                     for id in cache.values() {
@@ -338,6 +385,10 @@ impl Gpu {
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                         label: Some("Rendrix ordered readback"),
                     });
+            let copy_start = Instant::now();
+            if let Some(ts) = &self.timestamps {
+                copy.write_timestamp(&ts.queries, 1);
+            }
             copy.copy_texture_to_buffer(
                 buffer.target_texture_view().texture().as_image_copy(),
                 wgpu::TexelCopyBufferInfo {
@@ -350,13 +401,31 @@ impl Gpu {
                 },
                 size,
             );
+            if let Some(ts) = &self.timestamps {
+                copy.write_timestamp(&ts.queries, 2);
+                ts.resolve(&mut copy);
+            }
             let submission = buffer.queue().submit([copy.finish()]);
+            phases.insert(
+                "copy_prepare_submit_ms",
+                copy_start.elapsed().as_secs_f64() * 1000.0,
+            );
+            let (ts_sender, ts_receiver) = mpsc::sync_channel(1);
+            if let Some(ts) = &self.timestamps {
+                ts.read
+                    .slice(..)
+                    .map_async(wgpu::MapMode::Read, move |result| {
+                        let _ = ts_sender.send(result);
+                    });
+            }
+            let map_start = Instant::now();
             let (sender, receiver) = mpsc::sync_channel(1);
             self.readback
                 .slice(..)
                 .map_async(wgpu::MapMode::Read, move |result| {
                     let _ = sender.send(result);
                 });
+            let wait_start = Instant::now();
             buffer
                 .device()
                 .poll(wgpu::PollType::Wait {
@@ -364,6 +433,10 @@ impl Gpu {
                     timeout: Some(Duration::from_secs(30)),
                 })
                 .context("GPU completion failed or exceeded 30 seconds")?;
+            phases.insert(
+                "completion_wait_ms",
+                wait_start.elapsed().as_secs_f64() * 1000.0,
+            );
             if let Some(reason) = self.device_lost.lock().unwrap().as_ref() {
                 bail!("{reason}");
             }
@@ -371,6 +444,11 @@ impl Gpu {
                 .recv_timeout(Duration::from_secs(1))
                 .context("GPU readback callback did not complete")?
                 .context("GPU readback mapping failed")?;
+            phases.insert(
+                "map_request_to_ready_ms",
+                map_start.elapsed().as_secs_f64() * 1000.0,
+            );
+            let unpack_start = Instant::now();
             let mapped = self.readback.slice(..).get_mapped_range()?;
             for (source, destination) in mapped
                 .chunks_exact(padded)
@@ -380,9 +458,35 @@ impl Gpu {
             }
             drop(mapped);
             self.readback.unmap();
+            phases.insert(
+                "cpu_unpack_ms",
+                unpack_start.elapsed().as_secs_f64() * 1000.0,
+            );
+            if let Some(ts) = &self.timestamps {
+                ts_receiver
+                    .recv_timeout(Duration::from_secs(1))
+                    .context("Timestamp map callback timeout")??;
+                let values = ts.read.slice(..).get_mapped_range()?;
+                let ticks: Vec<u64> = values
+                    .chunks_exact(8)
+                    .map(|v| u64::from_le_bytes(v.try_into().unwrap()))
+                    .collect();
+                let period_ms = f64::from(buffer.queue().get_timestamp_period()) / 1_000_000.0;
+                phases.insert(
+                    "gpu_render_queue_interval_ms",
+                    ticks[1].wrapping_sub(ticks[0]) as f64 * period_ms,
+                );
+                phases.insert(
+                    "gpu_texture_copy_ms",
+                    ticks[2].wrapping_sub(ticks[1]) as f64 * period_ms,
+                );
+                drop(values);
+                ts.read.unmap();
+            }
             if let Some(error) = pollster::block_on(scope.pop()) {
                 bail!("GPU frame validation failed: {error}");
             }
+            self.profile = phases;
             Ok(RenderTiming {
                 raster_ms,
                 transfer_ms: start.elapsed().as_secs_f64() * 1000.0,

@@ -1,0 +1,64 @@
+param(
+    [ValidateSet('baseline','optimized','paired','diagnostics','remotion')]
+    [string] $Stage = 'optimized',
+    [string] $BaselineEngine
+)
+$ErrorActionPreference = 'Stop'
+Set-Location (Split-Path $PSScriptRoot -Parent)
+function Invoke-Benchmark([string] $Script) {
+    & bun $Script
+    if ($LASTEXITCODE -ne 0) { throw "Benchmark failed: $Script" }
+}
+# Build release and run validation BEFORE this script. The harnesses share a lock.
+$env:WGPU_BACKEND = 'vulkan'
+$env:RENDRIX_BENCH_RUNS = '5'
+foreach ($key in @('RENDRIX_BENCH_QUICK','RENDRIX_BENCH_4K','RENDRIX_WORKLOAD','RENDRIX_BENCH_MODES','RENDRIX_GPU_TIMESTAMPS','RENDRIX_ENGINE')) {
+    [Environment]::SetEnvironmentVariable($key, $null, 'Process')
+}
+switch ($Stage) {
+    { $_ -in 'baseline','optimized' } {
+        if ($Stage -eq 'baseline') {
+            if (!$BaselineEngine) { throw 'Pass -BaselineEngine with a release baseline executable' }
+            $env:RENDRIX_ENGINE = $BaselineEngine
+        }
+        $label = if ($Stage -eq 'baseline') { 'before-reproduction' } else { 'after-final' }
+        $env:RENDRIX_BENCH_DIR = "artifacts/performance/$label"
+        Invoke-Benchmark 'benchmarks/native.ts'
+        $env:RENDRIX_BENCH_QUICK = '1'
+        $env:RENDRIX_BENCH_MODES = 'cpu'
+        foreach ($workload in @('typography','gallery','dashboard')) {
+            $env:RENDRIX_WORKLOAD = $workload
+            $env:RENDRIX_BENCH_DIR = "artifacts/performance/$label-$workload"
+            Invoke-Benchmark 'benchmarks/native.ts'
+        }
+    }
+    'paired' {
+        if (!$BaselineEngine) { throw 'Pass -BaselineEngine' }
+        $env:RENDRIX_BASELINE_ENGINE = $BaselineEngine
+        Invoke-Benchmark 'benchmarks/paired-cpu.ts'
+    }
+    'diagnostics' {
+        $env:RENDRIX_BENCH_QUICK = '1'
+        $env:RENDRIX_BENCH_MODES = 'gpu,hybrid'
+        $env:RENDRIX_BENCH_RUNS = '3'
+        $env:WGPU_BACKEND = 'dx12'
+        $env:RENDRIX_BENCH_DIR = 'artifacts/performance/dx12'
+        Invoke-Benchmark 'benchmarks/native.ts'
+        $env:WGPU_BACKEND = 'vulkan'
+        $env:RENDRIX_GPU_TIMESTAMPS = '1'
+        $env:RENDRIX_BENCH_DIR = 'artifacts/performance/timestamps'
+        Invoke-Benchmark 'benchmarks/native.ts'
+    }
+    'remotion' {
+        if (!$env:REMOTION_BROWSER) { throw 'Set REMOTION_BROWSER to an installed Chrome executable' }
+        $env:RENDRIX_BENCH_RUNS = '3'
+        $env:RENDRIX_BENCH_DIR = 'artifacts/performance/remotion-intro'
+        Invoke-Benchmark 'benchmarks/remotion-matrix.ts'
+        $env:RENDRIX_BENCH_QUICK = '1'
+        foreach ($workload in @('typography','gallery','dashboard')) {
+            $env:RENDRIX_WORKLOAD = $workload
+            $env:RENDRIX_BENCH_DIR = "artifacts/performance/remotion-$workload"
+            Invoke-Benchmark 'benchmarks/remotion-matrix.ts'
+        }
+    }
+}

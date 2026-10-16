@@ -1,8 +1,8 @@
 use anyhow::{Context, Result, bail, ensure};
 use anyrender::{ImageRenderer, PaintScene, recording::Scene};
 use anyrender_vello_cpu::VelloCpuImageRenderer;
-use blitz_dom::DocumentConfig;
-use blitz_html::HtmlDocument;
+use blitz_dom::{BaseDocument, DocumentConfig};
+use blitz_html::DocumentHtmlParser;
 use blitz_traits::{
     net::{NetHandler, NetProvider, Request},
     shell::{ColorScheme, Viewport},
@@ -15,6 +15,8 @@ use std::{
 
 #[cfg(feature = "gpu")]
 mod gpu;
+#[cfg(feature = "gpu")]
+mod gpu_timestamps;
 
 /// Explicit diagnostic only; normal forced-CPU rendering never calls this.
 pub fn gpu_adapters() -> Result<serde_json::Value> {
@@ -103,6 +105,13 @@ impl Backend {
             Self::Gpu(r) => r.render(scene, pixels),
         }
     }
+    pub fn take_profile(&mut self) -> std::collections::BTreeMap<&'static str, f64> {
+        match self {
+            Self::Cpu(_) => Default::default(),
+            #[cfg(feature = "gpu")]
+            Self::Gpu(gpu) => std::mem::take(&mut gpu.profile),
+        }
+    }
 }
 
 #[derive(Default, Serialize)]
@@ -118,6 +127,7 @@ struct Assets {
 }
 impl NetProvider for Assets {
     fn fetch(&self, _: usize, request: Request, handler: Box<dyn NetHandler>) {
+        let read_span = blitz_dom::profile::Span::new("asset_read_ms");
         let result: Result<Vec<u8>> = (|| match request.url.scheme() {
             "data" => Ok(data_url::DataUrl::process(request.url.as_str())
                 .map_err(|e| anyhow::anyhow!("{e:?}"))?
@@ -132,6 +142,7 @@ impl NetProvider for Assets {
             )?),
             scheme => bail!("Unsupported asset scheme {scheme}; use local file or data URLs"),
         })();
+        drop(read_span);
         match result {
             Ok(bytes) => handler.bytes(request.url.to_string(), bytes.into()),
             Err(err) => self
@@ -148,6 +159,8 @@ pub struct Layout {
     height: u32,
     base_url: String,
     fonts: parley::FontContext,
+    profile: blitz_dom::profile::Profile,
+    resources: Arc<blitz_dom::resources::Resources>,
 }
 impl Layout {
     /// Register file bytes once per export; every frame clones this collection.
@@ -176,36 +189,62 @@ impl Layout {
             height,
             base_url,
             fonts,
+            profile: Default::default(),
+            resources: Arc::new(blitz_dom::resources::Resources::new(64 * 1024 * 1024)),
         })
     }
+    pub fn profile(&self) -> blitz_dom::profile::Timings {
+        self.profile.timings()
+    }
+    pub fn cache_stats(&self) -> serde_json::Value {
+        let (entries, hits, misses) = self.resources.image_stats();
+        serde_json::json!({"image_bytes":self.resources.image_bytes(), "entries":entries,
+            "hits":hits,"misses":misses,"limit_bytes":64*1024*1024,"limit_entries":128})
+    }
     pub fn scene(&self, html: &str, time: f64) -> Result<Scene> {
+        let _profile = self.profile.enter();
+        let _resources = blitz_dom::resources::enter(self.resources.clone());
+        let parse_span = blitz_dom::profile::Span::new("document_init_css_ms");
         let assets = Arc::new(Assets::default());
-        let mut document = HtmlDocument::from_html(
-            html,
-            DocumentConfig {
-                viewport: Some(Viewport::new(
-                    self.width,
-                    self.height,
-                    1.0,
-                    ColorScheme::Light,
-                )),
-                base_url: Some(self.base_url.clone()),
-                net_provider: Some(assets.clone()),
-                font_ctx: Some(self.fonts.clone()),
-                ..Default::default()
-            },
-        );
+        let mut document = BaseDocument::new(DocumentConfig {
+            resources: Some(self.resources.clone()),
+            viewport: Some(Viewport::new(
+                self.width,
+                self.height,
+                1.0,
+                ColorScheme::Light,
+            )),
+            base_url: Some(self.base_url.clone()),
+            net_provider: Some(assets.clone()),
+            font_ctx: Some(self.fonts.clone()),
+            ..Default::default()
+        });
+        drop(parse_span);
+        {
+            let _span = blitz_dom::profile::Span::new("html_dom_construction_ms");
+            let mut mutator = document.mutate();
+            DocumentHtmlParser::parse_into_mutator(&mut mutator, html);
+        }
         // Resolve delivers synchronous image/font resources back into the DOM.
-        document.as_mut().resolve(time);
-        document.as_mut().resolve(time);
+        {
+            let _span = blitz_dom::profile::Span::new("resolve_first_ms");
+            document.resolve(time);
+        }
+        {
+            let _span = blitz_dom::profile::Span::new("resolve_second_ms");
+            document.resolve(time);
+        }
         let errors = assets.errors.lock().unwrap();
+        let mut errors = errors.clone();
+        errors.extend(_resources.errors());
         if !errors.is_empty() {
             bail!("Asset loading failed: {}", errors.join("; "));
         }
         let mut scene = Scene::new();
+        let _span = blitz_dom::profile::Span::new("drawing_commands_ms");
         blitz_paint::paint_scene(
             &mut scene,
-            document.as_mut(),
+            &mut document,
             1.0,
             self.width,
             self.height,
@@ -219,6 +258,67 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn corrupt_images_fail_and_do_not_poison_the_next_frame() -> Result<()> {
+        let layout = Layout::new(100, 100, "file:///".into())?;
+        let Err(error) = layout.scene("<img src='data:image/png;base64,bm90IGEgcG5n'>", 0.0) else {
+            panic!("corrupt image must fail");
+        };
+        assert!(error.to_string().contains("Could not parse image"));
+        assert!(layout.scene("<div>Next frame</div>", 1.0).is_ok());
+        Ok(())
+    }
+    #[test]
+    fn shared_resources_preserve_animation_and_file_changes_with_bounded_memory() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("rendrix-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("changing.png");
+        let base = url::Url::from_directory_path(&dir).unwrap().to_string();
+        let mut layout = Layout::new(100, 100, base)?;
+        layout.resources = Arc::new(blitz_dom::resources::Resources::new(512));
+        let mut renderer = Backend::new(Mode::Cpu, 100, 100)?;
+        let mut pixels = Vec::new();
+        for frame in 0..40 {
+            let color = [frame * 5, 100, 200, 255];
+            image::save_buffer(&path, &color.repeat(16), 4, 4, image::ColorType::Rgba8)?;
+            let html = format!(
+                "<style>body{{margin:0;background:white}}.moving{{position:absolute;left:{}px;width:10px;height:10px;background:red}}</style><img src='changing.png' width='20' height='20'><div class='moving' style='top:50px'></div><p>{frame}</p>",
+                frame
+            );
+            renderer.render(layout.scene(&html, frame as f64 / 30.0)?, &mut pixels)?;
+            assert_eq!(&pixels[(5 * 100 + 5) * 4..][..4], &color);
+            assert_eq!(
+                &pixels[(55 * 100 + frame as usize + 5) * 4..][..4],
+                &[255, 0, 0, 255]
+            );
+            assert!(layout.resources.image_bytes() <= 512);
+        }
+        // Deleting an already cached asset must still produce a loading error.
+        std::fs::remove_file(&path)?;
+        assert!(layout.scene("<img src='changing.png'>", 2.0).is_err());
+        std::fs::remove_dir(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn cached_and_uncached_scenes_are_pixel_identical() -> Result<()> {
+        let cached = Layout::new(200, 100, "file:///".into())?;
+        let mut backend = Backend::new(Mode::Cpu, 200, 100)?;
+        for frame in 0..12 {
+            let html = format!(
+                "<style>body{{margin:0;background:white;font-family:Roboto}}.x{{position:absolute;left:{}px;top:20px;transform:rotate({}deg);opacity:.6;color:blue}}</style><div class=x>Frame {frame}</div>",
+                frame * 3,
+                frame * 2
+            );
+            let fresh = Layout::new(200, 100, "file:///".into())?;
+            let mut a = Vec::new();
+            let mut b = Vec::new();
+            backend.render(cached.scene(&html, frame as f64 / 30.0)?, &mut a)?;
+            backend.render(fresh.scene(&html, frame as f64 / 30.0)?, &mut b)?;
+            assert_eq!(a, b, "frame {frame}");
+        }
+        Ok(())
+    }
     #[test]
     #[ignore = "requires RENDRIX_TEST_JAPANESE_FONT pointing at Yu Gothic collection"]
     fn japanese_local_font_and_explicit_fallback_have_no_missing_glyphs() -> Result<()> {
@@ -340,6 +440,8 @@ mod tests {
             )?;
             renderer.render(scene, &mut pixels)?;
         }
+        assert_eq!(layout.resources.image_stats().2, 1);
+        assert_eq!(layout.resources.image_stats().1, 16);
         let i = (24 * 100 + 24) * 4;
         assert_eq!(&pixels[i..i + 4], &[133, 220, 176, 255]);
         let blank = layout.scene("<style>body{margin:0;background:white}</style>", 0.0)?;

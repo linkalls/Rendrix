@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
+if (Test-Path -LiteralPath '.rendrix-benchmark.lock') { throw 'A benchmark is running; do not compile or validate concurrently.' }
 function Invoke-Check([scriptblock] $Command) {
     & $Command
     if ($LASTEXITCODE -ne 0) { throw "Validation failed: $Command" }

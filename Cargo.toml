@@ -7,3 +7,6 @@ debug = 0
 
 [profile.release]
 debug = 0
+
+[patch.crates-io]
+blitz-dom = { path = "vendor/blitz-dom" }
