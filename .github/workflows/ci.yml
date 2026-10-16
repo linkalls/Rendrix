@@ -1,0 +1,43 @@
+name: CPU-first CI
+on: [push, pull_request]
+jobs:
+  cpu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: bun install --frozen-lockfile
+      - run: cargo fmt --check
+      - run: cargo check --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked
+      - name: Assert CPU dependency graph has no GPU API
+        run: '! cargo tree --prefix none --edges normal | grep -E "^(wgpu|ash |vello_gpu|vello )"'
+      - run: bun run typecheck
+      - run: bun test tests
+        env:
+          RENDRIX_ENGINE: target/debug/rendrix-engine
+          VK_DRIVER_FILES: /nonexistent/no-gpu.json
+      - run: cargo build --release --locked
+      - run: bun run render examples/intro.tsx --renderer cpu --out artifacts/intro.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpu-video
+          path: artifacts/intro.mp4
+  gpu-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo check --locked --features gpu --all-targets
+      - run: cargo clippy --locked --features gpu --all-targets -- -D warnings
+      # Hardware execution is intentionally not reported as passed by this compile job.

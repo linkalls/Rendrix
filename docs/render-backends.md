@@ -1,77 +1,47 @@
-# Rendrix renderer backends: GPU and CPU
-
-> Architecture decision: **both backends are first-class**. GPU is an acceleration path; it is not a prerequisite for rendering.
+# Rendering backends
 
 ## Shared pipeline
 
 ```text
-React/TSX (Bun)
-  -> frame-specific serialized content / retained scene (later)
-  -> Blitz DOM + style + layout
-  -> blitz-paint / AnyRender PaintScene
-  -> GPU renderer OR CPU renderer
-  -> consistent RGBA frame buffers / export bridge
-  -> FFmpeg encoding
+React/TSX evaluated by Bun + React SSR for frame n
+  -> HTML + CSS + deterministic timestamp n/fps
+  -> Blitz DOM, Stylo styles, Taffy layout, Parley shaping
+  -> blitz-paint -> AnyRender recording::Scene
+  -> native CPU OR Vello compute GPU OR Vello hybrid GPU
+  -> 8-bit RGBA at scale 1, opaque white page background
+  -> persistent FFmpeg stdin -> H.264/yuv420p MP4 -> ffprobe verification
 ```
 
-Validate whether the current Blitz integration supports offscreen `ImageRenderer` and which AnyRender release versions match. Do not design against obsolete crate APIs.
+One Rust process and one FFmpeg process serve the whole export. Bun sends configuration and ordered JSON frame lines over stdin. Rust acknowledges each frame after the encoder pipe accepts its pixels; Bun uses these acknowledgements for bounded backpressure. Rust rejects wrong frame indexes, early EOF and extra frames. EOF after the last frame commits encoding. Process failure returns nonzero, removes the temporary video, and never reports success.
 
-## Candidate implementations
+CPU, compute and hybrid use identical layout and command recording. Fonts are fixed; local/data assets are loaded synchronously. No live network, JavaScript inside HTML, window, Chromium, or GPU surface is needed. The default Cargo graph has no GPU API dependencies.
 
-- **GPU:** a currently compatible AnyRender Vello/wgpu backend, using GPU render targets. Confirm headless texture rendering with an actual build. Driver/device discovery and feature checks must precede resource allocation.
-- **CPU:** `anyrender_vello_cpu` backed by `vello_cpu`, providing native software rasterization, multithreading/SIMD where supported, and no wgpu dependency in the runtime execution path.
-- **Alternative/fallback study:** `anyrender_skia` and `tiny-skia` if the Vello CPU integration is inadequate. Note that `tiny-skia` does not itself support text; any replacement must provide a text shaping and rasterization path.
+## State selection
 
-## Backend state machine
+`cpu` directly creates `VelloCpuImageRenderer`. It does not enter the GPU constructor, even when compiled with GPU support. The renderer is reset before every frame; this is essential to prevent old image IDs surviving cache eviction.
 
-```text
-auto:
-  TryGpuAdapter -> TryGpuDevice -> TryGpuRenderer
-    -> GPU_READY
-  on unavailable/unsupported/init failure -> CPU_READY
+`auto` tries adapter -> device -> renderer -> empty smoke-frame + readback. Any initialization error/panic is diagnosed and selects CPU. In a CPU-only build it reports that GPU support was not compiled. Later frame failures stop with a message; no implicit renderer switch mid-video is claimed.
 
-gpu:
-  TryGpuAdapter -> TryGpuDevice -> TryGpuRenderer
-    -> GPU_READY
-  on failure -> ERROR (with adapter and platform diagnostics)
+`gpu` uses AnyRender's public VelloScenePainter with the compute Vello renderer and an offscreen RGBA8 texture. Adapter discovery rejects software/CPU and unknown adapters. No suitable hardware is an error. Validation and render/readback failures propagate to the caller.
 
-cpu:
-  CPU_READY (do not call GPU adapter discovery)
-```
+`hybrid` uses AnyRender's VelloHybridScenePainter, CPU sparse-strip path preparation, vello_gpu's GPU renderer, an offscreen color texture and depth texture. It also requires a hardware adapter. It is not the automatic fallback renderer.
 
-When a device is lost during a render in auto mode, release GPU-specific resources, construct the CPU backend, and **replay the failed frame** from its deterministic scene state. Prior frames must remain valid and ordered. Treat this as a post-MVP feature; until implemented, stop with an explicit, accurate error.
+GPU-feature builds use wgpu 30 and shared readback utilities with row-padding removal. Textures and pipelines are retained per process. Hybrid image uploads are destroyed after the submitted frame, bounding atlas use. CPU image cache pruning is owned by AnyRender. The layout DOM is reconstructed per frame, so retaining/reusing image identities and DOM nodes is a future optimization.
 
-Never describe a software Vulkan/D3D adapter as “native CPU backend” without verification.
+## Failure and test controls
 
-## Public interface (planned)
+- `RENDRIX_TEST_GPU_FAILURE=adapter|device|renderer` injects an initialization failure at that stage. Only for testing; not a rendering mode.
+- `RENDRIX_ALLOW_SOFTWARE_GPU=1` explicitly permits a software adapter for shader QA on CPU CI. Logs and completion metadata append `-software-test`; no such run counts as hardware validation. Default behavior always rejects it.
+- Missing driver, incompatible features, device request failure, renderer validation and initialization smoke-frame failure are errors in explicit GPU/hybrid, and reasons for CPU selection in auto.
 
-```text
-rendrix render INPUT --out FILE --renderer auto|gpu|cpu
-```
+## Visual and timing boundaries
 
-The selected backend must be logged. A future `rendrix doctor` command can report usable adapters and CPU support.
+The comparison example records one scene once, replays it on all backends and writes PNGs plus numerical differences. RGB mean absolute error must be ≤2 on the 0–255 scale, with ≤2% of pixels having any RGB channel difference >16. Maximum error is reported. This fixture covers opaque page composition, transparency layers, gradients, glyphs, local PNGs, transforms and clipping. It does not establish equivalence for all CSS, HDR/color spaces, filters, wide gamut, custom resources or transparent video export.
 
-## Visual consistency
+CPU raster time includes command replay and software rasterization. GPU raster time includes scene preparation and waits for GPU completion; transfer separately includes texture copy, map and row unpack. Layout time includes document creation, resource decoding, style/layout, shaping and AnyRender command recording. JS time includes React SSR, excluding module startup. End-to-end includes orchestration, initialization and ffprobe. Encoding pipe writes can overlap encoder work; use the separate raw-file encoding benchmark for isolated encoding wall time.
 
-- Keep explicit width, height, pixel format, alpha compositing and color-space conventions.
-- Use the same font collection, text shaping, layout, image decoding and asset resolution for both backends.
-- Render a set of reference scenes (solid fills, gradients, glyphs, transforms, opacity, clipping).
-- Compare CPU and GPU frame PNG outputs using a documented numerical tolerance. Do not promise exact byte-for-byte matches.
-- Validate FFmpeg's color conversion and verify output video dimensions, duration and frame count.
+## Phase 2
 
-## Acceptance criteria for first MVP
-
-1. `--renderer cpu` produces real images on a GPU-less environment.
-2. `--renderer auto` falls back to CPU on simulated missing/failed GPU.
-3. `--renderer gpu` fails with a useful message if GPU is unavailable.
-4. CPU and GPU share their scene/layout path and pass visual regression tests within a stated tolerance.
-5. Video export produces a verifiable MP4, not a placeholder.
-6. No renderer is reported “finished” without compiled and executed integration tests.
-
-## References
-
-- https://github.com/DioxusLabs/blitz
-- https://github.com/DioxusLabs/anyrender
-- https://github.com/linebender/vello
-- https://github.com/linebender/tiny-skia
-- https://docs.rs/wgpu/latest/wgpu/type.RequestAdapterOptions.html
+- Real GPU testing across Vulkan, Metal and DX12 hardware.
+- Device-loss recovery: discard GPU resources, instantiate CPU, replay the failed deterministic frame, preserve previous frame order. Currently any such failure aborts.
+- Retained DOM/asset identity updates, broader CSS reference corpus, audio/video sources and configurable font collections.

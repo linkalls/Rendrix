@@ -1,0 +1,319 @@
+{
+  "date": "2026-10-16T09:59:15.076Z",
+  "bun": "1.4.3",
+  "remotion": "4.0.536",
+  "browser": "/workspace/remotion-browser/chrome-headless-shell-linux64/chrome-headless-shell",
+  "hardware": {
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "logical_cpus": 3,
+    "available_parallelism": 2,
+    "mem_bytes": 10452496384,
+    "cpu_quota": "200000 100000\n",
+    "platform": "linux",
+    "arch": "x64"
+  },
+  "config": {
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "frames": 150,
+    "crf": 18,
+    "preset": "veryfast",
+    "pixel_format": "yuv420p",
+    "remotion_concurrency": 2
+  },
+  "bundle_ms": 2219.001009,
+  "results": [
+    {
+      "name": "rendrix",
+      "wall_ms": 1645.6105620000003,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 35.413628,
+        "encode_write_ms": 345.96633900000006,
+        "engine_ms": 1620.109381,
+        "frames": 150,
+        "init_ms": 0.686956,
+        "layout_ms": 266.9755160000001,
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 507.31248899999997,
+        "transfer_ms": 0,
+        "js_ms": 90.80510199999964,
+        "end_to_end_ms": 1624.587871,
+        "out": "/workspace/Rendrix/artifacts/benchmark/rendrix-0.mp4"
+      }
+    },
+    {
+      "name": "remotion",
+      "wall_ms": 5409.305270999999,
+      "render_result": {
+        "buffer": null,
+        "slowestFrames": [
+          {
+            "frame": 1,
+            "time": 169.16241199999968
+          },
+          {
+            "frame": 0,
+            "time": 163.08835499999986
+          },
+          {
+            "frame": 9,
+            "time": 73.22489099999984
+          },
+          {
+            "frame": 8,
+            "time": 72.25800400000026
+          },
+          {
+            "frame": 5,
+            "time": 69.17564700000003
+          },
+          {
+            "frame": 4,
+            "time": 69.09486500000003
+          },
+          {
+            "frame": 2,
+            "time": 68.2159189999993
+          },
+          {
+            "frame": 7,
+            "time": 67.8445899999997
+          },
+          {
+            "frame": 6,
+            "time": 67.83366300000034
+          },
+          {
+            "frame": 3,
+            "time": 64.30055600000014
+          }
+        ],
+        "contentType": "video/mp4"
+      },
+      "probe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "width": 1280,
+            "height": 720,
+            "r_frame_rate": "30/1",
+            "duration": "5.000000",
+            "nb_read_frames": "150"
+          }
+        ]
+      }
+    },
+    {
+      "name": "remotion",
+      "wall_ms": 5339.993743000001,
+      "render_result": {
+        "buffer": null,
+        "slowestFrames": [
+          {
+            "frame": 1,
+            "time": 156.75538400000005
+          },
+          {
+            "frame": 0,
+            "time": 151.4718009999997
+          },
+          {
+            "frame": 2,
+            "time": 74.53750899999977
+          },
+          {
+            "frame": 3,
+            "time": 72.21725400000105
+          },
+          {
+            "frame": 6,
+            "time": 70.98807099999976
+          },
+          {
+            "frame": 5,
+            "time": 67.6307199999992
+          },
+          {
+            "frame": 7,
+            "time": 66.91218800000024
+          },
+          {
+            "frame": 8,
+            "time": 64.97179400000095
+          },
+          {
+            "frame": 4,
+            "time": 64.2770959999998
+          },
+          {
+            "frame": 9,
+            "time": 64.05812700000024
+          }
+        ],
+        "contentType": "video/mp4"
+      },
+      "probe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "width": 1280,
+            "height": 720,
+            "r_frame_rate": "30/1",
+            "duration": "5.000000",
+            "nb_read_frames": "150"
+          }
+        ]
+      }
+    },
+    {
+      "name": "rendrix",
+      "wall_ms": 1499.6197110000012,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 33.428872999999996,
+        "encode_write_ms": 313.73202299999997,
+        "engine_ms": 1475.0791530000001,
+        "frames": 150,
+        "init_ms": 0.26877500000000004,
+        "layout_ms": 241.84434100000018,
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 449.2122770000001,
+        "transfer_ms": 0,
+        "js_ms": 91.5477590000003,
+        "end_to_end_ms": 1479.743083,
+        "out": "/workspace/Rendrix/artifacts/benchmark/rendrix-3.mp4"
+      }
+    },
+    {
+      "name": "rendrix",
+      "wall_ms": 1446.6054090000034,
+      "metrics": {
+        "backend": "cpu",
+        "complete": true,
+        "encode_drain_ms": 30.157173,
+        "encode_write_ms": 309.9139000000001,
+        "engine_ms": 1421.7253,
+        "frames": 150,
+        "init_ms": 0.280302,
+        "layout_ms": 234.02057599999995,
+        "probe": {
+          "programs": [],
+          "stream_groups": [],
+          "streams": [
+            {
+              "codec_name": "h264",
+              "duration": "5.000000",
+              "height": 720,
+              "nb_read_frames": "150",
+              "r_frame_rate": "30/1",
+              "width": 1280
+            }
+          ]
+        },
+        "raster_ms": 438.39519400000006,
+        "transfer_ms": 0,
+        "js_ms": 74.04675099999952,
+        "end_to_end_ms": 1425.686171,
+        "out": "/workspace/Rendrix/artifacts/benchmark/rendrix-4.mp4"
+      }
+    },
+    {
+      "name": "remotion",
+      "wall_ms": 5402.497287000002,
+      "render_result": {
+        "buffer": null,
+        "slowestFrames": [
+          {
+            "frame": 1,
+            "time": 159.28267699999924
+          },
+          {
+            "frame": 0,
+            "time": 152.93938600000183
+          },
+          {
+            "frame": 4,
+            "time": 73.76224300000104
+          },
+          {
+            "frame": 6,
+            "time": 68.82220700000107
+          },
+          {
+            "frame": 9,
+            "time": 67.31124999999884
+          },
+          {
+            "frame": 5,
+            "time": 65.27993800000331
+          },
+          {
+            "frame": 8,
+            "time": 65.01968699999998
+          },
+          {
+            "frame": 7,
+            "time": 63.43627000000197
+          },
+          {
+            "frame": 3,
+            "time": 60.10937600000034
+          },
+          {
+            "frame": 2,
+            "time": 52.31804199999897
+          }
+        ],
+        "contentType": "video/mp4"
+      },
+      "probe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "width": 1280,
+            "height": 720,
+            "r_frame_rate": "30/1",
+            "duration": "5.000000",
+            "nb_read_frames": "150"
+          }
+        ]
+      }
+    }
+  ]
+}
