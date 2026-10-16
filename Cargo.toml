@@ -1,0 +1,9 @@
+[workspace]
+members = ["crates/rendrix-engine"]
+resolver = "2"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+debug = 0
