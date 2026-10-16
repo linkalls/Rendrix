@@ -1,5 +1,87 @@
 # Measured export comparison
 
+## Windows native results — 2026-10-16
+
+Windows 11 Home 10.0.26300, Ryzen 7 8840HS (8 cores/16 logical CPUs), 15.3 GiB visible RAM, AMD Radeon integrated adapter 0x1002/0x1900. Windows driver 32.0.31041.1004; Vulkan driver reports 26.8.1 (LLPC). Rust 1.92.0 MSVC, Bun 1.4.2, system FFmpeg N-118281-gb76053d8bf-20250111. Release builds, physical GPU only; no compiler or other render job ran during the measurements.
+
+All cases use the same Intro TSX with its 1280×720 scene scaled proportionally for larger outputs, five seconds of deterministic frames, H.264/yuv420p, CRF 18 and veryfast. Native encoding uses two FFmpeg threads. Each backend/size has one excluded full warmup and three measured exports. Every native output is checked by ffprobe inside the measured export. The **64 native exports** comprise 16 warmups and 48 measurements.
+
+The matching Remotion matrix uses the same scaled Intro, PNG/font assets and frame configuration. Remotion 4.0.536 runs under Bun with installed Chrome 155.0.8059.41, software ANGLE (`swangle`), three browser workers, PNG intermediate frames and its bundled encoder. Font readiness and browser errors are checked. All **16 Remotion exports** (four warmups plus twelve measurements) pass ffprobe.
+
+Median export wall time in seconds; full individual observations, phases, probe data and warmups are retained in [Windows raw results](windows-benchmark-results.json):
+
+| Size / rate | Frames | CPU | Compute (Vulkan) | Hybrid (Vulkan) | Auto (Vulkan Compute) | Remotion |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1280×720 / 30 | 150 | 1.238 | 1.823 | 1.756 | 1.789 | 14.935 |
+| 1920×1080 / 30 | 150 | 1.863 | 2.518 | 2.384 | 2.397 | 16.726 |
+| 1920×1080 / 60 | 300 | 3.290 | 4.353 | 4.045 | 4.223 | 31.451 |
+| 3840×2160 / 30 | 150 | 6.732 | 7.442 | 7.131 | 6.630 | 44.415 |
+
+CPU is faster than explicit GPU modes on this small scene. GPU initialization and synchronous RGBA readback can outweigh raster benefits. Auto still selects a hardware GPU according to policy; its 4K difference from explicit Compute reflects separate samples, cache/thermal/order effects, not another renderer. This is a small sequential sample, not a general speed ranking. Power and thermal state were not controlled.
+
+The native matrix times the `render()` API in a persistent Bun process, with warmed module imports; each export starts fresh Rust and FFmpeg processes. Remotion wall time covers `renderMedia`, including browser launch/render/encode, but excludes bundle preparation, composition selection, preview, warmup and final ffprobe. Native includes its probe. Remotion encoder threading is left at its default and its FFmpeg build differs from the system build. Matching CRF/preset does not establish identical quality. These are architecture-level export observations, not an isolated raster algorithm comparison or a universal speedup claim.
+
+A separate alternating 720p CLI comparison (without the scale wrapper) gives native CPU **1.176 / 1.191 / 1.342 s** versus Remotion **15.034 / 15.033 / 14.999 s**, with one warmup per implementation. Its bundling alone took **31.812 s**, excluded from render timing. The older Linux 3.60× result below is a separate host, browser and methodology and must not be substituted for these Windows observations.
+
+### Phase and resource observations
+
+720p30 native medians in milliseconds, with a fresh renderer per export:
+
+| Phase | CPU | Compute Vulkan | Hybrid Vulkan | Auto Vulkan |
+| --- | ---: | ---: | ---: | ---: |
+| React SSR | 55.70 | 59.72 | 51.13 | 47.67 |
+| Backend initialization | 0.43 | 229.43 | 148.73 | 210.76 |
+| DOM/style/layout/shaping/recording | 398.81 | 423.83 | 381.15 | 396.39 |
+| Raster / GPU command preparation | 228.02 | 141.87 | 188.49 | 133.35 |
+| Transfer + GPU completion | 0.00 | 326.32 | 288.72 | 354.03 |
+| Encoder pipe write/backpressure | 90.47 | 79.32 | 79.46 | 79.70 |
+| Encoder drain | 99.16 | 94.90 | 95.84 | 65.01 |
+
+For GPU, `raster_ms` is CPU preparation/submission and `transfer_ms` includes waiting for preceding raster work plus texture copy, mapping and unpacking. They are not GPU timestamp-query measurements and do not independently isolate GPU raster versus PCI/shared-memory copy time. CPU raster is actual software rasterization. Phase medians need not sum to wall time; orchestration, external processes and overlap remain outside the individual spans.
+
+Rust-process average CPU time normalized to one core is **134.0% / 52.3% / 49.9% / 49.5%** (CPU/Compute/Hybrid/Auto). Median peak Rust RSS is **21.5 / 590.7 / 320.1 / 591.1 MiB**. These measured process values exclude Bun, FFmpeg and browser children; they are not whole-system CPU/RAM utilization or VRAM. GPU utilization, GPU memory consumption and isolated GPU timestamps are **unmeasured**. Per-size output throughput and process observations are in the raw report.
+
+Isolated encoding of the exact generated 720p RGBA stream: excluded warmup **554.590 ms**, then **543.171 / 542.270 / 551.388 ms**, median **543.171 ms**. This includes FFmpeg startup, cached raw-file reads, conversion, x264 and muxing; it excludes rendering and final probe. All four outputs are verified. Pipe write/drain measurements above are not isolated encoding time.
+
+### Readback experiment and API choice
+
+DX12 baseline was measured before changing waits. Compute/Hybrid each have one excluded warmup and three measurements:
+
+| Metric (720p30) | Baseline | Single-wait experiment |
+| --- | ---: | ---: |
+| Compute wall median | 5236.932 ms | 4923.464 ms |
+| Compute raster + transfer median | 508.496 ms | 458.221 ms |
+| Hybrid wall median | 2224.285 ms | 2226.720 ms |
+| Hybrid raster + transfer median | 518.685 ms | 494.685 ms |
+
+Hybrid end-to-end did not improve in this sample. Compute startup also varied (baseline median 3676.659 ms versus 3378.889 ms), so the wall difference cannot all be attributed to the changed wait. The retained change waits once for ordered render+copy, checks map errors, bounds completion waits and reuses one staging buffer. The valid comparable phase is raster + transfer; its individual boundaries changed. No broad performance multiplier is claimed.
+
+Final Compute and Hybrid exports decode to exactly the same 150 frames and PTS as the baseline; the shared release fixture also has unchanged comparison metrics. The final implementation removes the experiment's redundant upstream staging allocation. Visual CPU/GPU tolerances and the higher local DX12 release difference are documented in [validation](validation.md).
+
+DX12 was evaluated first and remains the Windows default preference. Vulkan initialized much faster on this AMD/driver combination, so the full resolution matrix explicitly sets `WGPU_BACKEND=vulkan`. This is a host-specific observation, not a default preference change for every GPU.
+
+### Reproduce locally
+
+```powershell
+cargo build --locked --release --features gpu
+$env:WGPU_BACKEND = 'vulkan'
+bun benchmarks/native.ts
+$env:REMOTION_BROWSER = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+bun benchmarks/remotion-matrix.ts
+Remove-Item Env:WGPU_BACKEND
+bun run benchmark
+bun benchmarks/encode.ts
+bun benchmarks/summarize-windows.ts
+```
+
+Use an installed compatible Chrome path on your host. Raw source reports/MP4s remain under `artifacts/windows-benchmark`, `artifacts/remotion-matrix`, `artifacts/benchmark` and `artifacts/encoding`. The summarizer additionally expects the saved DX12 before/after and validation observations listed in its `sources` map. The engine baseline is commit `5f8446e`; use the current Bun benchmark harness and point `RENDRIX_ENGINE` at that separately built baseline executable. Do not run compilers or other render jobs concurrently with benchmarks. No GitHub Actions is used.
+
+Font files are now registered once per export, with native TTC rendering verified. A retained DOM, decoded-image identity cache and persistent GPU pipeline cache remain planned. The measured layout cost and DX12 initialization cost justify profiling those separately before adopting a custom reconciler or a larger asynchronous rendering pipeline.
+
+## Historical Linux result
+
+The following measurements and original reproduction notes refer to commit `b941b0d`; current scripts now include explicit warmups. They are retained as historical observations.
+
 Measured 2026-10-16T09:59:15.076Z on Debian 13 x86_64, AMD EPYC 9V74, 3 visible logical CPUs, 2 effective parallel workers (cgroup CPU quota 200000/100000), approximately 9.7 GiB RAM. Rust 1.99.1, Bun 1.4.3, FFmpeg 7.1.5, Remotion 4.0.536, Chrome Headless Shell 157.0.8080.0 using software ANGLE. Rendrix is a release build with the GPU feature compiled, explicitly selecting native CPU. No build/compiler or other render job ran during the final measurements.
 
 ## Same composition, actual MP4s
