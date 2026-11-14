@@ -64,6 +64,8 @@ export async function render(options: RenderOptions) {
   }) : undefined;
   const plugin_setup_ms = installedPlugins.length ? performance.now() - pluginSetupStarted : 0;
   // This guard covers native spawn failures as well as the regular render path.
+  let renderFailure: unknown;
+  let failed = false;
   try {
   // Snapshot current values explicitly: Bun on Windows can otherwise inherit the
   // startup environment instead of later process.env updates.
@@ -171,8 +173,21 @@ export async function render(options: RenderOptions) {
     for(const suffix of [`${child.pid}.partial.mp4`,`${child.pid}.mux.partial.mp4`,`${child.pid}.partial.audio.f32`])
       await rm(join(output.dir,`${output.name}.${suffix}`),{force:true});
   }
+  } catch (error) {
+    renderFailure = error;
+    failed = true;
+    throw error;
   } finally {
     // Plugins release external resources only after Rust and FFmpeg are reaped.
-    if (pipeline) await pipeline.close();
+    // Preserve BOTH causes if plugin cleanup fails after a render error.
+    if (pipeline) {
+      try {
+        await pipeline.close();
+      } catch (cleanupError) {
+        if (failed) throw new AggregateError([renderFailure, cleanupError],
+          "Rendrix render failed and plugin teardown also failed");
+        throw cleanupError;
+      }
+    }
   }
 }
