@@ -81,3 +81,13 @@ needed: large raw exports consume disk outside media cache budgets.
 Packaging remains local: Bun workspace package + release Rust binary + external
 FFmpeg and fonts. No npm/package publication or FFmpeg redistribution is prepared
 without a separate license review and explicit authorization.
+
+
+## External plugins
+
+Compose optional Bun-side `RendrixPlugin` objects with a `plugins` export
+from the TSX composition, or pass them to the programmatic render call. Hooks
+support one-time setup, ordered optional HTML/audio frame transformations and
+reverse-order teardown. Plugins cannot alter composition frame timestamps or
+native GPU implementation. See [plugin architecture](plugin-architecture.md)
+and `examples/plugin-overlay.tsx`. Do not load untrusted plugins.

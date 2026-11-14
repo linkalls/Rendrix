@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 export { VideoClip, AudioClip, type VideoClipProps, type AudioClipProps, type Rational, type AudioRequest } from "./media";
 import type { AudioRequest } from "./media";
 export { Series, Loop, Transition, Captions, parseSrt, type Subtitle } from "./timeline";
+export { preparePlugins, type RendrixPlugin, type PluginContext, type PluginFrame, type PluginFramePatch, type PluginFrameContent } from "./plugins";
 
 export type VideoConfig = { width: number; height: number; fps: number; durationInFrames: number };
 export type Renderer = "auto" | "cpu" | "gpu" | "hybrid";
