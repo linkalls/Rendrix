@@ -167,3 +167,19 @@ Results include JS, layout/command recording, rasterization, GPU transfer, encod
 See [backend design](docs/render-backends.md), [verified dependency decisions](docs/dependency-decisions.md), [dependency license metadata](docs/dependency-licenses.json), and [agent rules](AGENTS.md).
 
 No project open-source license has been selected. The repository visibility is unchanged. Upstream libraries retain their licenses. FFmpeg is external; Remotion is a development-only benchmark dependency with its own license terms. No Remotion implementation code is copied into Rendrix.
+
+
+## Optional plugins (experimental)
+
+Rendrix keeps the native CPU/GPU rasterization core independent of optional
+editing workflows. Compositions may export a `plugins` array of trusted
+`RendrixPlugin` objects; programmatic `render({ plugins })` also accepts
+plugins. Setup runs once, frame transforms are opt-in and teardown runs in
+reverse order after engine cleanup. Plugin time is reported separately as
+`plugin_setup_ms` and `plugin_ms`. When no frame transform is installed, no
+plugin callback is invoked per frame.
+
+See [plugin architecture and API](docs/plugin-architecture.md) and
+[working overlay example](examples/plugin-overlay.tsx). This is a Bun-side
+extension boundary, **not** an arbitrary Rust GPU shader ABI or a permissions
+sandbox. No new rendering-speed claim is made without a fresh benchmark.

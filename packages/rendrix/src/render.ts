@@ -3,11 +3,12 @@ import { readFile, rm } from "node:fs/promises";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { frameData, validateConfig, type Renderer, type VideoConfig } from "./index";
+import { preparePlugins, type RendrixPlugin } from "./plugins";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
 export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string;
   startFrame?: number; endFrame?: number; inputProps?: Record<string,unknown>; width?: number; height?: number; fps?: number; draftScale?: number;
-  overwrite?: boolean; signal?: AbortSignal; timeoutMs?: number;
+  overwrite?: boolean; plugins?: readonly RendrixPlugin[]; signal?: AbortSignal; timeoutMs?: number;
   onProgress?: (progress: { completedFrames:number; totalFrames:number; compositionFrame:number; elapsedMs:number; fps:number; enginePid:number; encoderPid:number }) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
@@ -49,6 +50,23 @@ export async function render(options: RenderOptions) {
     ...(options.fonts ?? []).map(font => font.startsWith("file:") ? fileURLToPath(font) : resolve(font))])];
   if (!["auto", "cpu", "gpu", "hybrid"].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
   const engine = await resolveEngine(options.engine);
+  // Composition plugins are intentionally opt-in. Programmatic plugins execute
+  // after composition plugins, so the application can add outer overlays.
+  const authoredPlugins: unknown = module.plugins ?? [];
+  if (!Array.isArray(authoredPlugins)) throw new Error("Composition plugins export must be an array");
+  if (options.plugins !== undefined && !Array.isArray(options.plugins))
+    throw new Error("RenderOptions.plugins must be an array");
+  const installedPlugins = [...authoredPlugins, ...(options.plugins ?? [])];
+  const pluginSetupStarted = performance.now();
+  const pipeline = installedPlugins.length ? await preparePlugins(installedPlugins, {
+    input, out, config: Object.freeze({ ...config }), inputProps: Object.freeze({ ...inputProps }),
+    startFrame, endFrame, renderer, signal: options.signal,
+  }) : undefined;
+  const plugin_setup_ms = installedPlugins.length ? performance.now() - pluginSetupStarted : 0;
+  // This guard covers native spawn failures as well as the regular render path.
+  let renderFailure: unknown;
+  let failed = false;
+  try {
   // Snapshot current values explicitly: Bun on Windows can otherwise inherit the
   // startup environment instead of later process.env updates.
   const child = Bun.spawn([engine], { env: { ...process.env }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
@@ -106,12 +124,24 @@ export async function render(options: RenderOptions) {
     const ready = await next();
     if (!ready.ready) throw new Error("Engine did not acknowledge configuration");
     let js_ms = 0;
+    let plugin_ms = 0;
     for (let frame = 0; frame < frames; frame++) {
       const t = performance.now();
       options.signal?.throwIfAborted();
-      const data = frameData(Component, config, startFrame+frame, inputProps);
+      let data = frameData(Component, config, startFrame+frame, inputProps);
       if(draftScale!==1)data.html=data.html.replace("</head>",`<style>body{transform:scale(${width/config.width},${height/config.height});transform-origin:0 0}</style></head>`);
       js_ms += performance.now() - t;
+      if (pipeline?.transformFrame) {
+        // Never dispatch a plugin hook for a render without frame transformers.
+        // Keep this time separate from React SSR in reproducible measurements.
+        const pluginStarted = performance.now();
+        const transformed = await pipeline.transformFrame({
+          compositionFrame: startFrame + frame, outputFrame: frame,
+          html: data.html, audio: data.audio,
+        });
+        data = { html: transformed.html, audio: [...transformed.audio] };
+        plugin_ms += performance.now() - pluginStarted;
+      }
       await send({ frame, html:data.html, ...(data.audio.length?{audio:data.audio}:{}) });
       if ((await next()).frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
       const elapsedMs=performance.now()-started;
@@ -125,7 +155,7 @@ export async function render(options: RenderOptions) {
     const engine_resources = usage ? { cpu_user_us: Number(usage.cpuTime.user),
       cpu_system_us: Number(usage.cpuTime.system), cpu_total_us: Number(usage.cpuTime.total),
       peak_rss_bytes: Number(usage.maxRSS) } : null;
-    return { ...result, js_ms, engine_resources, start_frame:startFrame, end_frame:endFrame, end_to_end_ms: performance.now() - started, out };
+    return { ...result, js_ms, plugin_ms, plugin_setup_ms, engine_resources, start_frame:startFrame, end_frame:endFrame, end_to_end_ms: performance.now() - started, out };
   } finally {
     // EOF lets Rust stop/reap FFmpeg and remove its pending output after JS errors.
     try { await child.stdin.end(); } catch { /* Pipe may already be closed. */ }
@@ -142,5 +172,22 @@ export async function render(options: RenderOptions) {
     const output=parse(out);
     for(const suffix of [`${child.pid}.partial.mp4`,`${child.pid}.mux.partial.mp4`,`${child.pid}.partial.audio.f32`])
       await rm(join(output.dir,`${output.name}.${suffix}`),{force:true});
+  }
+  } catch (error) {
+    renderFailure = error;
+    failed = true;
+    throw error;
+  } finally {
+    // Plugins release external resources only after Rust and FFmpeg are reaped.
+    // Preserve BOTH causes if plugin cleanup fails after a render error.
+    if (pipeline) {
+      try {
+        await pipeline.close();
+      } catch (cleanupError) {
+        if (failed) throw new AggregateError([renderFailure, cleanupError],
+          "Rendrix render failed and plugin teardown also failed");
+        throw cleanupError;
+      }
+    }
   }
 }
