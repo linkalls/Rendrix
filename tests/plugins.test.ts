@@ -1,4 +1,7 @@
 import { test, expect } from "bun:test";
+import { resolve } from "node:path";
+import { mkdir, rm } from "node:fs/promises";
+import { render } from "../packages/rendrix/src/render";
 import type { RendrixPlugin, PluginContext } from "../packages/rendrix/src/plugins";
 import { preparePlugins } from "../packages/rendrix/src/plugins";
 
@@ -109,4 +112,39 @@ test("plugins can replace audio declarations while preserving the rendered HTML"
   expect(result.html).toBe("<body>keep</body>");
   expect(result.audio).toHaveLength(1);
   await pipeline.close();
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("composition and API plugins integrate with the native CPU export", async () => {
+  const root = resolve(`artifacts/plugin-acceptance-${Date.now()}`);
+  await mkdir(root, { recursive: true });
+  let seen = 0;
+  let disposed = 0;
+  try {
+    const result = await render({
+      input: resolve("examples/plugin-overlay.tsx"),
+      out: resolve(root, "render.mp4"),
+      renderer: "cpu",
+      startFrame: 14,
+      endFrame: 16,
+      overwrite: false,
+      plugins: [{
+        name: "acceptance/final-overlay",
+        transformFrame(frame) {
+          expect(frame.html).toContain("Rendrix plugin overlay");
+          expect(frame.compositionFrame).toBe(14 + seen);
+          expect(frame.outputFrame).toBe(seen);
+          seen += 1;
+          return { html: frame.html.replace("</body>", "<b>API overlay</b></body>") };
+        },
+        teardown() { disposed += 1; },
+      }],
+    });
+    expect(result.frames).toBe(2);
+    expect(result.plugin_ms).toBeGreaterThanOrEqual(0);
+    expect(result.plugin_setup_ms).toBeGreaterThanOrEqual(0);
+    expect(seen).toBe(2);
+    expect(disposed).toBe(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
