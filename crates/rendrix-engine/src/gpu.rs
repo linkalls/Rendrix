@@ -113,6 +113,19 @@ pub fn adapters() -> Result<serde_json::Value> {
         }).collect()))
     })
 }
+/// Optional strict verification replays the exact immutable GPU recording.
+/// Never downgrade a pixel mismatch to a tolerance-based "success".
+fn verification_replays(value: Option<&str>) -> Result<usize> {
+    let Some(value) = value else {
+        return Ok(0);
+    };
+    let count: usize = value
+        .parse()
+        .context("RENDRIX_GPU_VERIFY_REPLAYS must be an integer from 0 to 8")?;
+    ensure!(count <= 8, "RENDRIX_GPU_VERIFY_REPLAYS must be <= 8");
+    Ok(count)
+}
+
 impl Gpu {
     pub fn name(&self) -> &str {
         &self.label
@@ -263,6 +276,55 @@ impl Gpu {
         })
     }
     pub fn render(&mut self, commands: Scene, pixels: &mut Vec<u8>) -> Result<RenderTiming> {
+        // The initialization smoke frame is excluded. Actual compositions are
+        // verified only when explicitly requested, to preserve default speed.
+        let repeats = if self.initialized {
+            verification_replays(std::env::var("RENDRIX_GPU_VERIFY_REPLAYS").ok().as_deref())?
+        } else {
+            0
+        };
+        if repeats == 0 {
+            return self.render_once(commands, pixels);
+        }
+        let immutable = commands.clone();
+        let mut timing = self.render_once(commands, pixels)?;
+        let reference = pixels.clone();
+        let first_profile = self.profile.clone();
+        let start = Instant::now();
+        for attempt in 0..repeats {
+            let mut replay = Vec::new();
+            let next_timing = self.render_once(immutable.clone(), &mut replay)?;
+            timing.raster_ms += next_timing.raster_ms;
+            timing.transfer_ms += next_timing.transfer_ms;
+            if replay != reference {
+                // An error ends the export and prevents publishing a misleading
+                // MP4. We cannot safely claim a driver/shader fix here.
+                let first = reference
+                    .iter()
+                    .zip(replay.iter())
+                    .position(|(a, b)| a != b);
+                let differing = reference
+                    .iter()
+                    .zip(replay.iter())
+                    .filter(|(a, b)| a != b)
+                    .count();
+                bail!(
+                    "GPU strict replay mismatch at attempt {}/{repeats}: first_byte={first:?}, differing_bytes={differing}, reference_len={}, replay_len={}; export aborted (GPU determinism is unverified)",
+                    attempt + 1,
+                    reference.len(),
+                    replay.len()
+                );
+            }
+        }
+        self.profile = first_profile;
+        self.profile.insert(
+            "strict_replay_validation_ms",
+            start.elapsed().as_secs_f64() * 1000.0,
+        );
+        Ok(timing)
+    }
+
+    fn render_once(&mut self, commands: Scene, pixels: &mut Vec<u8>) -> Result<RenderTiming> {
         guarded(|| {
             if self.initialized
                 && std::env::var("RENDRIX_TEST_GPU_FRAME_FAILURE").as_deref() == Ok("1")
@@ -508,5 +570,19 @@ impl Gpu {
                 transfer_ms: start.elapsed().as_secs_f64() * 1000.0,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod verification_tests {
+    use super::verification_replays;
+    #[test]
+    fn replay_count_is_bounded_and_explicit() {
+        assert_eq!(verification_replays(None).unwrap(), 0);
+        assert_eq!(verification_replays(Some("0")).unwrap(), 0);
+        assert_eq!(verification_replays(Some("3")).unwrap(), 3);
+        assert!(verification_replays(Some("9")).is_err());
+        assert!(verification_replays(Some("-1")).is_err());
+        assert!(verification_replays(Some("not-a-number")).is_err());
     }
 }

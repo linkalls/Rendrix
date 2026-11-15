@@ -1,0 +1,71 @@
+{
+  "scenario": "static scene, 640x360/30fps/120 frames, CPU, same build and H264 settings",
+  "samples_per_group": 3,
+  "baseline_median_ms": 1712.1302990000004,
+  "optimized_median_ms": 1433.5184739999995,
+  "baseline": [
+    {
+      "cache": false,
+      "end_to_end_ms": 1719.4518580000004,
+      "layout_ms": 140.09773699999997,
+      "raster_ms": 323.55455900000004,
+      "layout_hits": 0,
+      "raster_reuses": 0
+    },
+    {
+      "cache": false,
+      "end_to_end_ms": 1712.1302990000004,
+      "layout_ms": 138.834485,
+      "raster_ms": 309.276618,
+      "layout_hits": 0,
+      "raster_reuses": 0
+    },
+    {
+      "cache": false,
+      "end_to_end_ms": 1708.313118,
+      "layout_ms": 143.14385299999998,
+      "raster_ms": 313.86299900000006,
+      "layout_hits": 0,
+      "raster_reuses": 0
+    }
+  ],
+  "optimized": [
+    {
+      "cache": true,
+      "end_to_end_ms": 1433.5184739999995,
+      "layout_ms": 5.046166000000003,
+      "raster_ms": 2.536174,
+      "layout_hits": 119,
+      "raster_reuses": 119
+    },
+    {
+      "cache": true,
+      "end_to_end_ms": 1451.13202,
+      "layout_ms": 5.113870999999999,
+      "raster_ms": 2.470099,
+      "layout_hits": 119,
+      "raster_reuses": 119
+    },
+    {
+      "cache": true,
+      "end_to_end_ms": 1415.191956999999,
+      "layout_ms": 5.179832999999999,
+      "raster_ms": 3.377729,
+      "layout_hits": 119,
+      "raster_reuses": 119
+    }
+  ],
+  "limitations": "single CPU host, tiny static composition, not a general speedup or GPU claim",
+  "warmup_raw_rgba_sha256": "279d73037e839c432bd9edfbe67cbd26797dc7804f6509c8306e586e6d24fc49",
+  "measurement_date": "2026-11-15",
+  "environment": {
+    "cpu": "Intel Celeron J4125, 4 logical CPUs, x86_64",
+    "rust": "1.92.0",
+    "bun": "1.4.4",
+    "ffmpeg": "6.1.1-3ubuntu5",
+    "mode": "CPU release; libx264; same binary and input across baseline/optimized",
+    "engine_sha256": "ff9e8a561869341b0508a31059832e0915c965dfa1709e9d3862c785621272d0"
+  },
+  "end_to_end_reduction_percent": 16.2728,
+  "speedup_factor": 1.1944
+}

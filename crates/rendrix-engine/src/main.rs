@@ -272,6 +272,19 @@ fn run() -> Result<()> {
         let mut layout_ms = 0.0;
         let mut raster_ms = 0.0;
         let mut transfer_ms = 0.0;
+        // Only one previous static frame is retained. At 4K the extra RGBA
+        // allocation is deliberately skipped; rendering still works normally.
+        const MAX_RASTER_CACHE_BYTES: usize = 16 * 1024 * 1024;
+        let mut previous_static_rgba: Option<Vec<u8>> = None;
+        // Strict GPU diagnostics must actually replay identical recordings.
+        // Never let the RGBA fast path hide a nondeterministic GPU result.
+        let strict_gpu_diagnostic = backend.name() != "cpu"
+            && std::env::var("RENDRIX_GPU_VERIFY_REPLAYS")
+                .ok()
+                .is_some_and(|value| value != "0");
+        let mut raster_reuses = 0_u64;
+        let mut raster_cache_fills = 0_u64;
+        let mut raster_reuse_ms = 0.0;
         let mut gpu_phases = std::collections::BTreeMap::<&str, f64>::new();
         let mut encode_write_ms = 0.0;
         for expected in 0..config.frames {
@@ -284,15 +297,39 @@ fn run() -> Result<()> {
             );
             audio.frame(expected, config.fps, &frame.audio)?;
             let t = Instant::now();
-            let scene = layout.scene(&frame.html, expected as f64 / config.fps as f64)?;
+            let build =
+                layout.scene_with_cache(&frame.html, expected as f64 / config.fps as f64)?;
             layout_ms += t.elapsed().as_secs_f64() * 1000.0;
-            let timing = backend.render(scene, &mut pixels).with_context(|| {
-                format!(
-                    "Frame {expected}: renderer failed; mid-render GPU recovery is not implemented"
-                )
-            })?;
-            raster_ms += timing.raster_ms;
-            transfer_ms += timing.transfer_ms;
+            let cached_pixels = if build.cache_hit && !strict_gpu_diagnostic {
+                previous_static_rgba.as_ref()
+            } else {
+                None
+            };
+            if let Some(cached) = cached_pixels {
+                let reuse = Instant::now();
+                pixels.clone_from(cached);
+                raster_reuse_ms += reuse.elapsed().as_secs_f64() * 1000.0;
+                raster_reuses += 1;
+            } else {
+                let timing = backend.render(build.scene, &mut pixels).with_context(|| {
+                    format!(
+                        "Frame {expected}: renderer failed; mid-render GPU recovery is not implemented"
+                    )
+                })?;
+                raster_ms += timing.raster_ms;
+                transfer_ms += timing.transfer_ms;
+                // The scene cache and RGBA cache share the exact HTML identity.
+                // We only retain pixels after a successful native render.
+                previous_static_rgba = if !strict_gpu_diagnostic
+                    && build.cacheable
+                    && pixels.len() <= MAX_RASTER_CACHE_BYTES
+                {
+                    raster_cache_fills += 1;
+                    Some(pixels.clone())
+                } else {
+                    None
+                };
+            }
             for (name, ms) in backend.take_profile() {
                 *gpu_phases.entry(name).or_default() += ms;
             }
@@ -431,7 +468,7 @@ fn run() -> Result<()> {
             )
         })?;
         emit(
-            json!({"complete":true,"backend":backend.name(),"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"startup_profile":{"font_registration_ms":font_registration_ms,"tool_encoder_probe_ms":tool_probe_ms},"layout_profile":layout.profile(),"resource_cache":layout.cache_stats(),"media":layout.media_stats(),"audio":audio.stats(),"audio_mux_ms":audio_mux_ms,"raster_ms":raster_ms,"transfer_ms":transfer_ms,"gpu_profile":gpu_phases,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
+            json!({"complete":true,"backend":backend.name(),"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"startup_profile":{"font_registration_ms":font_registration_ms,"tool_encoder_probe_ms":tool_probe_ms},"layout_profile":layout.profile(),"resource_cache":layout.cache_stats(),"scene_cache":layout.scene_cache_stats(),"raster_cache":{"reuses":raster_reuses,"fills":raster_cache_fills,"strict_gpu_diagnostic":strict_gpu_diagnostic,"reuse_copy_ms":raster_reuse_ms,"retained_bytes":previous_static_rgba.as_ref().map_or(0,Vec::len),"max_bytes":MAX_RASTER_CACHE_BYTES},"media":layout.media_stats(),"audio":audio.stats(),"audio_mux_ms":audio_mux_ms,"raster_ms":raster_ms,"transfer_ms":transfer_ms,"gpu_profile":gpu_phases,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
         )?;
         Ok(())
     })();
