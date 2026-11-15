@@ -195,3 +195,26 @@ outputs byte-for-byte and aborts on mismatch. It does **not** fix the known
 hardware GPU nondeterminism by itself. See
 [native cache and GPU stability](docs/native-cache-gpu-stability.md) for limits,
 benchmarks and validation.
+
+## CPU-first stability policy (draft)
+
+The **default renderer is now `cpu`** in both the Bun CLI and the programmatic
+`render()` API. GPU, hybrid and auto remain explicit experimental opt-ins while
+hardware repeatability is investigated in the separate diagnostic draft PR.
+The Rust CPU-only release build has no GPU dependencies by default.
+
+Render options now accept `durationInFrames` to safely override composition
+length in addition to width, height and FPS. This is used by external JSON
+composition adapters. `--duration-in-frames` exposes the same override via CLI.
+Frame-range validation still enforces the final composed duration.
+
+On cancellation, Bun closes Rust stdin first so Rust can reap FFmpeg and clean
+up its own partial outputs. A 1.5-second fallback still kills the process tree
+if graceful cleanup stalls. Final MP4 files remain untouched until native
+completion, probe and atomic finalization.
+
+For adapters in independent repositories, the public package subpath
+`rendrix/render` now exposes `render()`, `RenderOptions` and `resolveEngine()`.
+The CPU-first JSON adapter consumes this API without importing the internal
+workspace-relative render source. The package is still private and is not yet
+published to npm; external users must install/link the workspace package.

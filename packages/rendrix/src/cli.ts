@@ -8,9 +8,9 @@ import type { Renderer } from "./index";
 try {
   const {positionals,values}=parseArgs({args:Bun.argv.slice(2),allowPositionals:true,strict:true,options:{
     font:{type:"string",multiple:true},encoder:{type:"string"},"raw-frames":{type:"string"},out:{type:"string"},
-    renderer:{type:"string",default:"auto"},engine:{type:"string"},stills:{type:"string"},frames:{type:"string"},
+    renderer:{type:"string",default:"cpu"},engine:{type:"string"},stills:{type:"string"},frames:{type:"string"},
     start:{type:"string"},end:{type:"string"},frame:{type:"string"},width:{type:"string"},height:{type:"string"},fps:{type:"string"},
-    draft:{type:"string"},props:{type:"string"},overwrite:{type:"boolean",default:false},quiet:{type:"boolean",default:false},"timeout-ms":{type:"string"}
+    draft:{type:"string"},"duration-in-frames":{type:"string"},props:{type:"string"},overwrite:{type:"boolean",default:false},quiet:{type:"boolean",default:false},"timeout-ms":{type:"string"}
   }});
   const number=(value:string|undefined)=>value===undefined?undefined:Number(value);
   const inputProps=values.props?await Bun.file(values.props).json():{};
@@ -29,7 +29,7 @@ try {
     let last=0;
     const options:RenderOptions={input:positionals[1],out:values.out,renderer:values.renderer as Renderer,encoder:values.encoder as Encoder|undefined,
       engine:values.engine,fonts:values.font,stills:values.stills,rawFrames:values["raw-frames"],frames:number(values.frames),
-      startFrame:number(values.start),endFrame:number(values.end),width:number(values.width),height:number(values.height),fps:number(values.fps),
+      startFrame:number(values.start),endFrame:number(values.end),width:number(values.width),height:number(values.height),fps:number(values.fps),durationInFrames:number(values["duration-in-frames"]),
       draftScale:number(values.draft),inputProps,overwrite:values.overwrite,signal:controller.signal,timeoutMs:number(values["timeout-ms"]),
       onProgress:values.quiet?undefined:p=>{if(p.elapsedMs-last>=500||p.completedFrames===p.totalFrames){
         console.error(`${p.completedFrames}/${p.totalFrames} frames | ${(p.elapsedMs/1000).toFixed(1)}s | ${p.fps.toFixed(1)} fps`);last=p.elapsedMs;}}
