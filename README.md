@@ -183,3 +183,15 @@ See [plugin architecture and API](docs/plugin-architecture.md) and
 [working overlay example](examples/plugin-overlay.tsx). This is a Bun-side
 extension boundary, **not** an arbitrary Rust GPU shader ABI or a permissions
 sandbox. No new rendering-speed claim is made without a fresh benchmark.
+
+## Native scene reuse and GPU replay verification (experimental)
+
+The Rust engine now offers a single-entry static HTML/scene cache and a bounded
+RGBA reuse fast path. Time-dependent styles and external resources bypass the
+cache. Disable locally using `RENDRIX_DISABLE_STATIC_CACHE=1`; inspect the
+`scene_cache` and `raster_cache` result fields. The explicit strict GPU replay
+validator `RENDRIX_GPU_VERIFY_REPLAYS=3` compares repeated immutable scene
+outputs byte-for-byte and aborts on mismatch. It does **not** fix the known
+hardware GPU nondeterminism by itself. See
+[native cache and GPU stability](docs/native-cache-gpu-stability.md) for limits,
+benchmarks and validation.

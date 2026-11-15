@@ -9,6 +9,7 @@ use blitz_traits::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    cell::{Cell, RefCell},
     sync::{Arc, Mutex},
     time::Instant,
 };
@@ -165,6 +166,72 @@ impl NetProvider for Assets {
     }
 }
 
+// A single, export-scoped static scene is intentionally retained. The full HTML
+// comparison prevents hash collisions; only resource- and time-independent
+// scenes qualify. A bound on HTML and commands keeps memory use predictable
+// without introducing a global cache or changing live asset invalidation.
+const MAX_STATIC_HTML_BYTES: usize = 256 * 1024;
+const MAX_STATIC_COMMANDS: usize = 4096;
+
+struct StaticScene {
+    html: String,
+    scene: Scene,
+}
+
+#[derive(Clone, Copy, Default, Serialize)]
+pub struct SceneCacheStats {
+    pub hits: u64,
+    pub misses: u64,
+    pub bypasses: u64,
+    pub evictions: u64,
+}
+
+/// Cache status is explicit so the caller can safely reuse the same RGBA pixels.
+pub struct SceneResult {
+    pub scene: Scene,
+    pub cache_hit: bool,
+    pub cacheable: bool,
+}
+
+/// Fail closed when content might depend on time, assets or external state.
+/// This filter may reject harmless scenes; false negatives cost speed only.
+fn static_html_is_cacheable(html: &str) -> bool {
+    if html.len() > MAX_STATIC_HTML_BYTES {
+        return false;
+    }
+    let lower = html.to_ascii_lowercase();
+    ![
+        "<img",
+        "<picture",
+        "<source",
+        "<link",
+        "<svg",
+        "<object",
+        "<embed",
+        "<video",
+        "<audio",
+        "<canvas",
+        "<iframe",
+        "<script",
+        "<input",
+        "<textarea",
+        "<select",
+        // Disallow any URL/ref notation, including unusual whitespace variants.
+        "src",
+        "href",
+        "url",
+        "image-set",
+        "@import",
+        "@font-face",
+        "animation",
+        "transition",
+        "view-timeline",
+        "scroll-timeline",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
 pub struct Layout {
     width: u32,
     height: u32,
@@ -173,6 +240,9 @@ pub struct Layout {
     profile: blitz_dom::profile::Profile,
     resources: Arc<blitz_dom::resources::Resources>,
     media: Arc<Mutex<media::Media>>,
+    static_scene: RefCell<Option<StaticScene>>,
+    static_stats: Cell<SceneCacheStats>,
+    static_cache_enabled: bool,
 }
 impl Layout {
     /// Register file bytes once per export; every frame clones this collection.
@@ -185,6 +255,12 @@ impl Layout {
             "No usable fonts in {}",
             path.display()
         );
+        // A font registration can change identical markup's glyph selection.
+        if self.static_scene.get_mut().take().is_some() {
+            let mut stats = self.static_stats.get();
+            stats.evictions += 1;
+            self.static_stats.set(stats);
+        }
         Ok(())
     }
     pub fn new(width: u32, height: u32, base_url: String) -> Result<Self> {
@@ -204,6 +280,10 @@ impl Layout {
             profile: Default::default(),
             resources: Arc::new(blitz_dom::resources::Resources::new(64 * 1024 * 1024)),
             media: Default::default(),
+            static_scene: RefCell::new(None),
+            static_stats: Cell::new(SceneCacheStats::default()),
+            static_cache_enabled: std::env::var("RENDRIX_DISABLE_STATIC_CACHE").as_deref()
+                != Ok("1"),
         })
     }
     pub fn profile(&self) -> blitz_dom::profile::Timings {
@@ -217,8 +297,69 @@ impl Layout {
         serde_json::json!({"image_bytes":self.resources.image_bytes(), "entries":entries,
             "hits":hits,"misses":misses,"limit_bytes":64*1024*1024,"limit_entries":128})
     }
+    /// An explicit toggle for A/B correctness and performance verification.
+    /// Configure before rendering; toggling invalidates the retained recording.
+    pub fn set_static_cache_enabled(&mut self, enabled: bool) {
+        self.static_cache_enabled = enabled;
+        self.static_scene.get_mut().take();
+    }
     pub fn scene(&self, html: &str, time: f64) -> Result<Scene> {
+        Ok(self.scene_with_cache(html, time)?.scene)
+    }
+    pub fn scene_cache_stats(&self) -> serde_json::Value {
+        let stats = self.static_stats.get();
+        serde_json::json!({
+            "hits":stats.hits,"misses":stats.misses,
+            "bypasses":stats.bypasses,"evictions":stats.evictions,
+            "enabled":self.static_cache_enabled,
+            "retained":self.static_scene.borrow().is_some(),
+            "max_html_bytes":MAX_STATIC_HTML_BYTES,"max_commands":MAX_STATIC_COMMANDS,
+        })
+    }
+    pub fn scene_with_cache(&self, html: &str, time: f64) -> Result<SceneResult> {
         let _profile = self.profile.enter();
+        if self.static_cache_enabled
+            && self
+                .static_scene
+                .borrow()
+                .as_ref()
+                .is_some_and(|entry| entry.html == html)
+        {
+            let mut stats = self.static_stats.get();
+            stats.hits += 1;
+            self.static_stats.set(stats);
+            return Ok(SceneResult {
+                scene: self.static_scene.borrow().as_ref().unwrap().scene.clone(),
+                cache_hit: true,
+                cacheable: true,
+            });
+        }
+        let eligible = self.static_cache_enabled && static_html_is_cacheable(html);
+        let mut stats = self.static_stats.get();
+        if eligible {
+            stats.misses += 1;
+        } else {
+            stats.bypasses += 1;
+        }
+        if self.static_scene.borrow_mut().take().is_some() {
+            stats.evictions += 1;
+        }
+        self.static_stats.set(stats);
+        let scene = self.build_scene(html, time)?;
+        let cacheable = eligible && scene.commands.len() <= MAX_STATIC_COMMANDS;
+        if cacheable {
+            *self.static_scene.borrow_mut() = Some(StaticScene {
+                html: html.to_owned(),
+                scene: scene.clone(),
+            });
+        }
+        Ok(SceneResult {
+            scene,
+            cache_hit: false,
+            cacheable,
+        })
+    }
+    fn build_scene(&self, html: &str, time: f64) -> Result<Scene> {
         let _resources = blitz_dom::resources::enter(self.resources.clone());
         let parse_span = blitz_dom::profile::Span::new("document_init_css_ms");
         let assets = Arc::new(Assets {
@@ -278,6 +419,79 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn static_layout_and_scene_cache_skips_unmodified_frames_without_pixel_drift() -> Result<()> {
+        let cached = Layout::new(160, 100, "file:///".into())?;
+        let mut uncached = Layout::new(160, 100, "file:///".into())?;
+        uncached.set_static_cache_enabled(false);
+        let mut cpu = Backend::new(Mode::Cpu, 160, 100)?;
+        let html = "<style>body{margin:0;background:#122233}div{padding:12px;font-family:Roboto;color:white}</style><div>Identical frame</div>";
+        let mut reference = Vec::new();
+        cpu.render(uncached.scene(html, 0.0)?, &mut reference)?;
+        for frame in 0..10 {
+            let build = cached.scene_with_cache(html, frame as f64 / 30.0)?;
+            assert!(build.cacheable);
+            assert_eq!(build.cache_hit, frame > 0);
+            let mut pixels = Vec::new();
+            cpu.render(build.scene, &mut pixels)?;
+            assert_eq!(pixels, reference, "cache changed native CPU RGBA pixels");
+        }
+        let stats = cached.scene_cache_stats();
+        assert_eq!(stats["hits"], 9);
+        assert_eq!(stats["misses"], 1);
+        assert_eq!(stats["evictions"], 0);
+        assert_eq!(uncached.scene_cache_stats()["hits"], 0);
+        assert_eq!(uncached.scene_cache_stats()["bypasses"], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn changed_html_invalidates_single_entry_cache_and_produces_new_pixels() -> Result<()> {
+        let layout = Layout::new(80, 80, "file:///".into())?;
+        let mut cpu = Backend::new(Mode::Cpu, 80, 80)?;
+        let red = "<style>body{margin:0;background:red}</style>";
+        let blue = "<style>body{margin:0;background:blue}</style>";
+        let first = layout.scene_with_cache(red, 0.0)?;
+        assert!(!first.cache_hit);
+        let mut first_pixels = Vec::new();
+        cpu.render(first.scene, &mut first_pixels)?;
+        let changed = layout.scene_with_cache(blue, 1.0)?;
+        assert!(!changed.cache_hit);
+        let mut changed_pixels = Vec::new();
+        cpu.render(changed.scene, &mut changed_pixels)?;
+        assert_ne!(first_pixels, changed_pixels);
+        assert!(!layout.scene_with_cache(red, 2.0)?.cache_hit);
+        assert_eq!(layout.scene_cache_stats()["evictions"], 2);
+        Ok(())
+    }
+
+    #[test]
+    fn time_dependent_and_external_asset_html_never_enters_static_cache() -> Result<()> {
+        for input in [
+            "<img src='data:image/png;base64,AAAA'>",
+            "<style>.a { background:url('asset.png') }</style>",
+            "<style>@keyframes spin{} .a{animation:spin 1s infinite}</style>",
+            "<link rel='stylesheet' href='file.css'>",
+            "<div style='transition:opacity 1s'>A</div>",
+            "<svg><rect width='10' height='10'/></svg>",
+        ] {
+            assert!(!static_html_is_cacheable(input), "unsafe reuse of {input}");
+        }
+        assert!(!static_html_is_cacheable(
+            &"A".repeat(MAX_STATIC_HTML_BYTES + 1)
+        ));
+        assert!(static_html_is_cacheable(
+            "<div style='opacity:.5'>static</div>"
+        ));
+        let layout = Layout::new(100, 100, "file:///".into())?;
+        let animated = "<style>@keyframes fade{to{opacity:0}}.a{animation:fade 1s}</style><div class=a>A</div>";
+        assert!(!layout.scene_with_cache(animated, 0.0)?.cacheable);
+        assert!(!layout.scene_with_cache(animated, 1.0)?.cache_hit);
+        assert_eq!(layout.scene_cache_stats()["bypasses"], 2);
+        Ok(())
+    }
+
     fn image_ids(scene: &Scene) -> Vec<u64> {
         scene
             .commands
