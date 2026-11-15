@@ -78,6 +78,10 @@ bun test tests
 bun benchmarks/static-scene-cache.ts
 ```
 
+[Paired CPU release results](native-cache-benchmark.md) record identical raw
+RGBA across the two warmup exports, with medians for three measured exports
+per variant.
+
 The new unit tests cover static hits, HTML invalidation, excluded time/asset
 scenes and native CPU decoded-pixel identity. The paired benchmark alternates
 cache-enabled/cache-disabled exports of the same static composition and

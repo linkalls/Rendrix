@@ -70,7 +70,7 @@ try {
   console.log(JSON.stringify({
     scenario: "static scene, 640x360/30fps/120 frames, CPU, same build and H264 settings",
     samples_per_group: 3,
-    warmup_frame_sha256: baseline.raw_hash,
+    warmup_raw_rgba_sha256: baseline.raw_hash,
     baseline_median_ms: median(without.map(row => row.end_to_end_ms)),
     optimized_median_ms: median(withCache.map(row => row.end_to_end_ms)),
     baseline: without, optimized: withCache,
