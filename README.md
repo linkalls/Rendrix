@@ -195,3 +195,12 @@ outputs byte-for-byte and aborts on mismatch. It does **not** fix the known
 hardware GPU nondeterminism by itself. See
 [native cache and GPU stability](docs/native-cache-gpu-stability.md) for limits,
 benchmarks and validation.
+
+### GPU pixel divergence diagnostics
+
+The [GPU stage-isolation harness](docs/gpu-stage-isolation.md) adds repeatable
+AMD DX12/Vulkan experiments on identical Vello input, with independent
+same-texture readbacks and compute encoding fingerprints. Run
+`./scripts/gpu-stage-amd.ps1` on the verified AMD hardware. These checks make
+intermittent 1-LSB mismatches attributable to a narrower stage; they **do not**
+constitute a verified driver/shader fix without physical GPU results.
