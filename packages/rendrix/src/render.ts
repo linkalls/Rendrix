@@ -7,7 +7,7 @@ import { preparePlugins, type RendrixPlugin } from "./plugins";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
 export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string;
-  startFrame?: number; endFrame?: number; inputProps?: Record<string,unknown>; width?: number; height?: number; fps?: number; draftScale?: number;
+  startFrame?: number; endFrame?: number; inputProps?: Record<string,unknown>; width?: number; height?: number; fps?: number; durationInFrames?: number; draftScale?: number;
   overwrite?: boolean; plugins?: readonly RendrixPlugin[]; signal?: AbortSignal; timeoutMs?: number;
   onProgress?: (progress: { completedFrames:number; totalFrames:number; compositionFrame:number; elapsedMs:number; fps:number; enginePid:number; encoderPid:number }) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
@@ -23,7 +23,7 @@ export async function render(options: RenderOptions) {
   const module = await import(pathToFileURL(input).href);
   const Component = module.default as ComponentType;
   if (typeof Component !== "function") throw new Error("Input must export a default React component");
-  const config: VideoConfig = { ...module.config, ...(options.width===undefined?{}:{width:options.width}), ...(options.height===undefined?{}:{height:options.height}), ...(options.fps===undefined?{}:{fps:options.fps}) };
+  const config: VideoConfig = { ...module.config, ...(options.width===undefined?{}:{width:options.width}), ...(options.height===undefined?{}:{height:options.height}), ...(options.fps===undefined?{}:{fps:options.fps}), ...(options.durationInFrames===undefined?{}:{durationInFrames:options.durationInFrames}) };
   for (const key of ["width", "height", "fps", "durationInFrames"] as const) {
     if (config[key] === undefined) throw new Error(`Input config is missing ${key}`);
   }
@@ -43,7 +43,8 @@ export async function render(options: RenderOptions) {
   if(options.overwrite===false&&await Bun.file(out).exists())throw new Error(`Output already exists: ${out}; use --overwrite`);
   options.signal?.throwIfAborted();
   const inputProps={...module.defaultProps,...options.inputProps};
-  const renderer = options.renderer ?? "auto";
+  // CPU is the production default. GPU/hybrid/auto are explicit developer opt-ins.
+  const renderer = options.renderer ?? "cpu";
   const authoredFonts: unknown = module.fonts ?? [];
   if (!Array.isArray(authoredFonts) || authoredFonts.some(font => typeof font !== "string")) throw new Error("Input fonts export must be an array of local paths");
   const fonts = [...new Set([...authoredFonts.map(font => font.startsWith("file:") ? fileURLToPath(font) : resolve(dirname(input), font)),
@@ -89,7 +90,19 @@ export async function render(options: RenderOptions) {
       if(child.exitCode===null)child.kill();
     })();
   }
-  const abort=()=>{void terminate();};
+  // Give Rust a chance to observe EOF, reap its FFmpeg child and delete
+  // staging outputs before escalating to a forced process-tree kill.
+  // Immediately killing both parent and encoder can orphan a zombie FFmpeg
+  // process on Linux, causing intermittent PID-based cancellation failures.
+  let abortGraceTimer: ReturnType<typeof setTimeout> | undefined;
+  const abort=()=>{
+    try { void Promise.resolve(child.stdin.end()).catch(()=>{ /* stdin may already be closed */ }); }
+    catch { /* Pipe may already be closed synchronously. */ }
+    abortGraceTimer=setTimeout(()=>{void terminate();},1500);
+    void child.exited.finally(()=>{
+      if(abortGraceTimer!==undefined)clearTimeout(abortGraceTimer);
+    });
+  };
   options.signal?.addEventListener("abort",abort,{once:true});
   async function* lines() {
     let pending = "";
@@ -167,6 +180,7 @@ export async function render(options: RenderOptions) {
     await child.exited;
     await termination;
     options.signal?.removeEventListener("abort",abort);
+    if(abortGraceTimer!==undefined)clearTimeout(abortGraceTimer);
     // Forced termination bypasses Rust Drop. Only remove this worker's exact
     // known pending files, after the process tree has exited; preserve finals.
     const output=parse(out);
