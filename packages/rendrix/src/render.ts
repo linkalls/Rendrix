@@ -1,12 +1,13 @@
 import { resolve, dirname, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
+import { withRemotionRoot } from "./remotion-entry";
 import { discoverRoot, selectRoot, type InputProps } from "./compositions";
 import { frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
 export type AudioTrackOptions = { path: string; startFrame?: number; durationFrames?: number; gain?: number };
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps };
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -15,19 +16,28 @@ export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target
   throw new Error(`Engine not found: ${engine}. Run cargo build --release (add --features gpu for GPU/hybrid).`);
 }
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
-export async function listCompositions(file: string) {
-  const module = await import(pathToFileURL(inputPath(file)).href);
+type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown };
+export async function listCompositions(file: string, options: { remotionEntry?: boolean } = {}) {
+  const input = inputPath(file);
+  const list = (root: ComponentType) => [...discoverRoot(root).values()].map(entry => entry.info);
+  if (options.remotionEntry) return withRemotionRoot(input, list);
+  const module = await import(pathToFileURL(input).href);
   if (typeof module.root !== "function") throw new Error("Project must export a named Rendrix root component");
-  return [...discoverRoot(module.root).values()].map(entry => entry.info);
+  return list(module.root);
 }
 export async function render(options: RenderOptions) {
-  const started = performance.now();
   const input = inputPath(options.input);
-  const module = await import(pathToFileURL(input).href);
+  const started = performance.now();
+  if (options.remotionEntry) {
+    return withRemotionRoot(input, root => renderInput(options, input, { root }, started));
+  }
+  return renderInput(options, input, await import(pathToFileURL(input).href), started);
+}
+async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number) {
   let Component: ComponentType<InputProps>, config: VideoConfig, props: InputProps = {};
   if (module.root !== undefined) {
     if (typeof module.root !== "function") throw new Error("Input root export must be a React component");
-    const entry = selectRoot(module.root, options.composition, options.inputProps);
+    const entry = selectRoot(module.root as ComponentType, options.composition, options.inputProps);
     const { width, height, fps, durationInFrames } = entry.info;
     config = { width, height, fps, durationInFrames };
     Component = entry.component;
@@ -38,7 +48,7 @@ export async function render(options: RenderOptions) {
     }
     Component = module.default as ComponentType<InputProps>;
     if (typeof Component !== "function") throw new Error("Input must export a default React component");
-    config = { ...module.config };
+    config = { ...module.config } as VideoConfig;
     for (const key of ["width", "height", "fps", "durationInFrames"] as const) {
       if (config[key] === undefined) throw new Error(`Input config is missing ${key}`);
     }
