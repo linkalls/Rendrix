@@ -1,6 +1,6 @@
 # Rendrix
 
-Current development version: **0.1.2**. See [version notes](CHANGELOG.md). No registry publication is implied.
+Current development version: **0.1.3**. See [version notes](CHANGELOG.md). No registry publication is implied.
 
 A browserless React/TSX → Bun → Rust → MP4 renderer. The initial MVP renders real HTML/CSS with Blitz, records AnyRender commands, and rasterizes with native Vello CPU, Vello compute GPU, or Vello hybrid. Chromium is not used by Rendrix.
 
@@ -76,7 +76,25 @@ Images use local relative files, file URLs and data URLs. Relative assets resolv
 
 ![Japanese rendered with native local font registration](docs/japanese-preview.png)
 
-This is a Blitz-supported HTML/CSS subset, not browser or Remotion API compatibility. Browser APIs, canvas, component-declared audio tracks, embedded video, client effects, asynchronous/Suspense content and general React application interactivity are outside this MVP. CSS filters and advanced blend/color behavior have not been validated across backends. Layout is rebuilt for each frame; retained DOM updates are planned.
+This is a Blitz-supported HTML/CSS subset, not general browser or full Remotion API compatibility. Browser APIs, canvas, component-declared audio tracks, embedded video, client effects, asynchronous/Suspense content and general React application interactivity are outside this MVP. CSS filters and advanced blend/color behavior have not been validated across backends. Layout is rebuilt for each frame; retained DOM updates are planned.
+
+## List and render compositions
+
+New Rendrix projects can export a named `root` React component containing `Composition` and nested `Folder` elements. Each `Composition` declares its own dimensions, frame rate, length and optional defaults. Choose a composition by ID when the root declares more than one. Input props override defaults by key.
+
+```bash
+bun run rendrix compositions tests/composition-fixture.tsx
+bun run render tests/composition-fixture.tsx --composition Detail --out artifacts/detail.mp4 --renderer cpu
+```
+
+For a simple Remotion project using `registerRoot` and `Composition`, use the original entry point with the explicit opt-in. The included fixture uses bare `remotion` imports and a separate root module:
+
+```bash
+bun run rendrix compositions tests/fixtures/remotion-scope/entry.jsx --remotion-entry
+bun run render tests/fixtures/remotion-scope/entry.jsx --remotion-entry --composition Intro --out artifacts/migrated.mp4 --renderer cpu
+```
+
+The programmatic equivalents are `listCompositions(file, { remotionEntry: true })` and `render({ input, out, remotionEntry: true, composition, inputProps })`. The compatibility path runs **project code** and should only be used with trusted local projects. It still renders through native Blitz, with no browser fallback. The supported bare imports are `registerRoot`, `Composition`, `Folder`, `AbsoluteFill`, `Sequence`, `useCurrentFrame`, `useVideoConfig`, `interpolate`, `Easing`, and `spring` within Rendrix's existing behavior. `staticFile`, imported CSS/media, dynamic metadata, Studio/Player and other Remotion packages are not supported by this mode.
 
 ## Optional soundtrack
 
