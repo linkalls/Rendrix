@@ -37,6 +37,7 @@ fn identity(path: &std::path::Path) -> Result<(u64, Option<SystemTime>)> {
 }
 pub struct Mixer {
     base: url::Url,
+    first_frame: u32,
     sources: Vec<Source>,
     bytes: usize,
     path: PathBuf,
@@ -48,10 +49,14 @@ pub struct Mixer {
 pub fn sample_boundary(frame: u32, fps: u32) -> u64 {
     u64::from(frame) * RATE / u64::from(fps)
 }
+fn timeline_boundary(frame: i64, fps: u32) -> i64 {
+    (frame * RATE as i64).div_euclid(i64::from(fps))
+}
 impl Mixer {
-    pub fn new(base: &str, path: PathBuf) -> Result<Self> {
+    pub fn new(base: &str, path: PathBuf, first_frame: u32) -> Result<Self> {
         Ok(Self {
             base: url::Url::parse(base)?,
+            first_frame,
             sources: Vec::new(),
             bytes: 0,
             path,
@@ -120,8 +125,11 @@ impl Mixer {
             "Audio decoder returned invalid stereo samples"
         );
         let samples: Vec<f32> = raw
-            .chunks_exact(4)
-            .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(f32::from_le_bytes)
             .collect();
         ensure!(
             samples.iter().all(|sample| sample.is_finite()),
@@ -145,8 +153,12 @@ impl Mixer {
         if requests.is_empty() && self.file.is_none() {
             return Ok(());
         }
-        let start = sample_boundary(frame, fps);
-        let end = sample_boundary(frame.checked_add(1).context("Audio frame overflow")?, fps);
+        let origin = i64::from(self.first_frame);
+        let absolute_frame = origin + i64::from(frame);
+        let absolute_sample = timeline_boundary(absolute_frame, fps);
+        let output_origin = timeline_boundary(origin, fps);
+        let start = (absolute_sample - output_origin) as u64;
+        let end = (timeline_boundary(absolute_frame + 1, fps) - output_origin) as u64;
         ensure!(
             end * 8 <= OUTPUT_LIMIT,
             "Audio output exceeds 512MiB PCM spool budget"
@@ -170,11 +182,20 @@ impl Mixer {
                 trim < source.len() as u64 / 2,
                 "Audio trim starts beyond source duration"
             );
-            let local_start = sample_boundary(request.frame, fps);
+            // Quantize the clip start and current frame on the same composition
+            // clock. At e.g. 59 fps, independently rounding the clip-local
+            // frame can repeat or drop a sample at an output frame boundary.
+            let clip_start = absolute_frame - i64::from(request.frame);
+            let clip_end = clip_start + i64::from(request.duration);
+            let clip_origin = timeline_boundary(clip_start, fps);
+            let clip_end_sample = timeline_boundary(clip_end, fps);
+            let local_start = (absolute_sample - clip_origin) as u64;
             let source_start = trim + local_start;
-            let duration = sample_boundary(request.duration, fps);
-            let fade_in = sample_boundary(request.fade_in, fps);
-            let fade_out = sample_boundary(request.fade_out, fps);
+            let duration = (clip_end_sample - clip_origin) as u64;
+            let fade_in_end = timeline_boundary(clip_start + i64::from(request.fade_in), fps);
+            let fade_out_start = timeline_boundary(clip_end - i64::from(request.fade_out), fps);
+            let fade_in = (fade_in_end - clip_origin) as u64;
+            let fade_out = (clip_end_sample - fade_out_start) as u64;
             let mix_start = std::time::Instant::now();
             for sample in 0..end - start {
                 let local = local_start + sample;
@@ -217,7 +238,10 @@ impl Mixer {
     }
     pub fn finish(&mut self, frames: u32, fps: u32) -> Result<Option<PathBuf>> {
         if let Some(mut file) = self.file.take() {
-            let size = sample_boundary(frames, fps) * 8;
+            let origin = i64::from(self.first_frame);
+            let samples =
+                timeline_boundary(origin + i64::from(frames), fps) - timeline_boundary(origin, fps);
+            let size = samples as u64 * 8;
             ensure!(
                 size <= OUTPUT_LIMIT,
                 "Audio output exceeds PCM spool budget"
@@ -253,13 +277,66 @@ mod tests {
         }
     }
     #[test]
+    fn off_grid_clip_and_partial_export_share_the_same_samples() {
+        let root = std::env::temp_dir().join(format!("rendrix-audio-phase-{}", std::process::id()));
+        let source_path = root.with_extension("source");
+        fs::write(&source_path, b"identity").unwrap();
+        let path = source_path.canonicalize().unwrap();
+        let src = url::Url::from_file_path(&path).unwrap().to_string();
+        let samples: Vec<f32> = (1..=8192)
+            .flat_map(|n| {
+                let sample = n as f32 / 16384.0;
+                [sample, -sample]
+            })
+            .collect();
+        let frames = 10;
+        let fps = 59;
+        let render = |first, total, extension| {
+            let output = root.with_extension(extension);
+            let mut mixer = Mixer::new("file:///", output.clone(), first).unwrap();
+            mixer.sources.push(Source {
+                identity: identity(&path).unwrap(),
+                path: path.clone(),
+                samples: samples.clone(),
+            });
+            for output_frame in 0..total {
+                let absolute_frame = first + output_frame;
+                let request = (1..7).contains(&absolute_frame).then(|| AudioRequest {
+                    src: src.clone(),
+                    frame: absolute_frame - 1,
+                    trim: Rational {
+                        numerator: 0,
+                        denominator: 1,
+                    },
+                    gain: 1.0,
+                    duration: 6,
+                    fade_in: 0,
+                    fade_out: 0,
+                });
+                mixer.frame(output_frame, fps, request.as_slice()).unwrap();
+            }
+            mixer.finish(total, fps).unwrap();
+            fs::read(&output).unwrap()
+        };
+        let full = render(0, frames, "full");
+        let slice = render(2, frames - 2, "slice");
+        let at = |frame| sample_boundary(frame, fps) as usize * 8;
+        assert_eq!(slice.as_slice(), &full[at(2)..]);
+        assert!(full[..at(1)].iter().all(|byte| *byte == 0));
+        for (index, sample) in full[at(1)..at(7)].as_chunks::<4>().0.iter().enumerate() {
+            assert_eq!(f32::from_le_bytes(*sample), samples[index]);
+        }
+        assert!(full[at(7)..].iter().all(|byte| *byte == 0));
+        fs::remove_file(source_path).unwrap();
+    }
+    #[test]
     fn mix_overlap_trim_fades_silence_and_peak_guard() {
         let root = std::env::temp_dir().join(format!("rendrix-audio-unit-{}", std::process::id()));
         let source_path = root.with_extension("source");
         let output = root.with_extension("f32");
         fs::write(&source_path, b"identity").unwrap();
         let path = source_path.canonicalize().unwrap();
-        let mut mixer = Mixer::new("file:///", output.clone()).unwrap();
+        let mut mixer = Mixer::new("file:///", output.clone(), 0).unwrap();
         let mut samples = Vec::new();
         for _ in 0..48001 {
             samples.extend([0.75, -0.25]);
@@ -288,8 +365,11 @@ mod tests {
         mixer.finish(4, 30).unwrap();
         let bytes = fs::read(&output).unwrap();
         let values: Vec<f32> = bytes
-            .chunks_exact(4)
-            .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(f32::from_le_bytes)
             .collect();
         assert_eq!(values.len(), 6400 * 2);
         assert!(values[..3200].iter().all(|sample| *sample == 0.0));

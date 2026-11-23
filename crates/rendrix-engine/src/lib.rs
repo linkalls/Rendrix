@@ -627,7 +627,13 @@ mod tests {
                     [18, 52, 86, 255]
                 };
                 assert_eq!(pixels.len(), 322 * 182 * 4);
-                assert!(pixels.chunks_exact(4).all(|pixel| pixel == expected));
+                assert!(
+                    pixels
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .all(|pixel| *pixel == expected)
+                );
             }
         }
         Ok(())

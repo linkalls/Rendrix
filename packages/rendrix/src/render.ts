@@ -34,6 +34,7 @@ export async function render(options: RenderOptions) {
   const frames=endFrame-startFrame;
   if(!Number.isSafeInteger(startFrame)||!Number.isSafeInteger(endFrame)||startFrame<0||endFrame>config.durationInFrames||frames<=0)
     throw new Error("Frame range must be integer [start,end) inside composition duration");
+  if (startFrame > 0xffffffff) throw new Error("startFrame must fit in the engine frame range");
   const draftScale=options.draftScale??1;
   if(!Number.isFinite(draftScale)||draftScale<=0||draftScale>1)throw new Error("draftScale must be >0 and <=1");
   const width=Math.max(2,Math.floor(config.width*draftScale/2)*2),height=Math.max(2,Math.floor(config.height*draftScale/2)*2);
@@ -130,7 +131,7 @@ export async function render(options: RenderOptions) {
   }
   async function send(value: unknown) { child.stdin.write(JSON.stringify(value) + "\n"); await child.stdin.flush(); }
   try {
-    await send({ width, height, fps: config.fps, frames, ...(options.overwrite===false?{overwrite:false}:{}),
+    await send({ width, height, fps: config.fps, frames, ...(startFrame ? { start_frame: startFrame } : {}), ...(options.overwrite===false?{overwrite:false}:{}),
       renderer, encoder: options.encoder ?? "libx264", ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,
       raw_frames: options.rawFrames ? resolve(options.rawFrames) : null,
       stills: options.stills ? resolve(options.stills) : null });
