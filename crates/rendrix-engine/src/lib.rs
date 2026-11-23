@@ -14,6 +14,7 @@ use std::{
 };
 
 pub mod audio_pcm;
+pub mod audio_wav;
 #[cfg(feature = "gpu")]
 mod gpu;
 #[cfg(feature = "gpu")]
