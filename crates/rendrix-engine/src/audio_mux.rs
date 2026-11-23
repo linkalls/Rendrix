@@ -50,7 +50,12 @@ pub(crate) fn mux(
         .spawn()
         .context("Could not start FFmpeg audio mux")?;
     let write = (|| -> Result<()> {
-        let mut pipe = BufWriter::new(child.stdin.take().context("FFmpeg audio stdin unavailable")?);
+        let mut pipe = BufWriter::new(
+            child
+                .stdin
+                .take()
+                .context("FFmpeg audio stdin unavailable")?,
+        );
         let mut bytes = Vec::new();
         for frame in 0..frames {
             let track = Track {
@@ -86,7 +91,9 @@ pub(crate) fn verify(stream: &serde_json::Value, expected_seconds: f64) -> Resul
     ensure!(
         stream["codec_type"] == "audio"
             && stream["codec_name"] == "aac"
-            && stream["sample_rate"].as_str().and_then(|s| s.parse::<u32>().ok())
+            && stream["sample_rate"]
+                .as_str()
+                .and_then(|s| s.parse::<u32>().ok())
                 == Some(SAMPLE_RATE)
             && stream["channels"] == 2,
         "Expected stereo 48 kHz AAC: {stream}"
