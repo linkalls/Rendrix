@@ -7,7 +7,7 @@ import { frameHtml, validateConfig, type Renderer, type VideoConfig } from "./in
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
 export type AudioTrackOptions = { path: string; startFrame?: number; durationFrames?: number; gain?: number };
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean };
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -17,10 +17,11 @@ export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target
 }
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown };
-export async function listCompositions(file: string, options: { remotionEntry?: boolean } = {}) {
+export async function listCompositions(file: string, options: { remotionEntry?: boolean; publicDir?: string } = {}) {
   const input = inputPath(file);
   const list = listRoot;
-  if (options.remotionEntry) return withRemotionRoot(input, list);
+  if (options.remotionEntry) return withRemotionRoot(input, list, options.publicDir);
+  if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   const module = await import(pathToFileURL(input).href);
   if (typeof module.root !== "function") throw new Error("Project must export a named Rendrix root component");
   return list(module.root);
@@ -29,8 +30,9 @@ export async function render(options: RenderOptions) {
   const input = inputPath(options.input);
   const started = performance.now();
   if (options.remotionEntry) {
-    return withRemotionRoot(input, root => renderInput(options, input, { root }, started));
+    return withRemotionRoot(input, root => renderInput(options, input, { root }, started), options.publicDir);
   }
+  if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   return renderInput(options, input, await import(pathToFileURL(input).href), started);
 }
 async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number) {
