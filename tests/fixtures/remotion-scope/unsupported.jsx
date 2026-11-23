@@ -1,2 +1,2 @@
-import { staticFile } from "remotion";
-export const relative = staticFile("not-supported.png");
+import { delayRender } from "remotion";
+export const relative = delayRender("unsupported browser lifecycle");
