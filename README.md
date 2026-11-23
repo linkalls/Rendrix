@@ -74,9 +74,13 @@ Images use local relative files, file URLs and data URLs. Relative assets resolv
 
 ![Japanese rendered with native local font registration](docs/japanese-preview.png)
 
-This is a Blitz-supported HTML/CSS subset, not browser or Remotion API compatibility. Browser APIs, canvas, audio, embedded video, client effects, asynchronous/Suspense content and general React application interactivity are outside this MVP. CSS filters and advanced blend/color behavior have not been validated across backends. Layout is rebuilt for each frame; retained DOM updates are planned.
+This is a Blitz-supported HTML/CSS subset, not browser or Remotion API compatibility. Browser APIs, canvas, timeline audio tracks, embedded video, client effects, asynchronous/Suspense content and general React application interactivity are outside this MVP. CSS filters and advanced blend/color behavior have not been validated across backends. Layout is rebuilt for each frame; retained DOM updates are planned.
 
-CLI options: `--renderer`, `--encoder`, repeatable `--font PATH`, `--engine PATH`, `--frames N`, `--stills DIR` (PNG for each frame), `--raw-frames FILE` (raw RGBA diagnostic stream). `RENDRIX_ENGINE` selects the Rust executable. `bunx rendrix` is not a published package command; use the local commands above.
+## Optional soundtrack
+
+Pass `--audio-wav ./music.wav` (or `audioWav` in programmatic render options) to mix one local 48 kHz stereo 16-bit PCM WAV file from composition frame zero. The current path pads short audio with silence and trims long audio to the rendered duration. It checks the final MP4 for H.264 video plus stereo AAC, then replaces the output. Omitting the option keeps video-only output. Compressed audio input, multiple tracks, scene-level volume/trim, and video clip audio are not implemented here.
+
+CLI options: `--renderer`, `--encoder`, repeatable `--font PATH`, `--engine PATH`, `--frames N`, `--stills DIR` (PNG for each frame), `--raw-frames FILE` (raw RGBA diagnostic stream), `--audio-wav PATH` (optional soundtrack). `RENDRIX_ENGINE` selects the Rust executable. `bunx rendrix` is not a published package command; use the local commands above.
 
 ## Verify
 
