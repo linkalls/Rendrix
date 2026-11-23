@@ -1,5 +1,11 @@
 # Rendrix version notes
 
+## 0.1.2 (development)
+
+- The native programmatic renderer mixes up to two local PCM16 WAV clips with frame-based placement, duration, and independent gain.
+- Native Linux and Windows integration tests decode the 29 fps MP4 and verify solo, overlap, and silence intervals. Invalid audio leaves prior output untouched.
+- The CLI's single-WAV option remains supported. GPU hardware execution is not implied.
+
 ## 0.1.1 (development)
 
 - Native MP4 export can include one local stereo 48 kHz PCM16 WAV from composition frame zero, encoded as AAC and verified before replacing the output.
