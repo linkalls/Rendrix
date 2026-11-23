@@ -1,5 +1,10 @@
 # Rendrix version notes
 
+## 0.1.3 (development)
+
+- List and render named compositions, folders and per-render input props without changing the legacy single-entry API.
+- Opt into a tested native subset for existing Remotion `registerRoot` entry files. Linux and Windows CPU tests validate independent project catalogs, explicit failures and frame/prop-dependent output pixels; this is not general Remotion or GPU hardware compatibility.
+
 ## 0.1.2 (development)
 
 - The native programmatic renderer mixes up to two local PCM16 WAV clips with frame-based placement, duration, and independent gain.
