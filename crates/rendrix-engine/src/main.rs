@@ -17,6 +17,8 @@ struct Config {
     height: u32,
     fps: u32,
     frames: u32,
+    #[serde(default)]
+    start_frame: u32,
     renderer: Mode,
     out: PathBuf,
     base_url: String,
@@ -218,8 +220,11 @@ fn run() -> Result<()> {
         .out
         .with_extension(format!("{}.mux.partial.mp4", std::process::id()));
     let _pending_mux = PendingOutput(muxed.clone());
-    let mut audio =
-        rendrix_engine::audio::Mixer::new(&config.base_url, temporary.with_extension("audio.f32"))?;
+    let mut audio = rendrix_engine::audio::Mixer::new(
+        &config.base_url,
+        temporary.with_extension("audio.f32"),
+        config.start_frame,
+    )?;
     let mut command = Command::new(executable("ffmpeg"));
     command.args([
         "-hide_banner",
