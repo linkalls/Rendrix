@@ -90,7 +90,9 @@ export function validateConfig(config: VideoConfig) {
   if (config.width > 8192 || config.height > 8192 || config.fps > 240) throw new Error("Dimensions <= 8192 and fps <= 240 required");
   if (config.width % 2 || config.height % 2) throw new Error("H.264 requires even width and height");
 }
-export function frameHtml(Component: ComponentType, config: VideoConfig, frame: number) {
-  const markup = renderToStaticMarkup(<FrameProvider {...config} frame={frame}><Component /></FrameProvider>);
+export function frameHtml<P extends object = Record<string, never>>(Component: ComponentType<P>, config: VideoConfig, frame: number, props = {} as P) {
+  const markup = renderToStaticMarkup(<FrameProvider {...config} frame={frame}><Component {...props} /></FrameProvider>);
   return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:${config.width}px;height:${config.height}px;overflow:hidden;background:#fff;font-family:Roboto}*{box-sizing:border-box}</style></head><body>${markup}</body></html>`;
 }
+
+export { Composition, Folder, type CompositionInfo, type InputProps } from "./compositions";

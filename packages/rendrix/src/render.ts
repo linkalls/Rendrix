@@ -1,11 +1,12 @@
 import { resolve, dirname, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
+import { discoverRoot, selectRoot, type InputProps } from "./compositions";
 import { frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
 export type AudioTrackOptions = { path: string; startFrame?: number; durationFrames?: number; gain?: number };
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[] };
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -13,17 +14,36 @@ export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target
   for (const candidate of candidates) if (await Bun.file(candidate).exists()) return candidate;
   throw new Error(`Engine not found: ${engine}. Run cargo build --release (add --features gpu for GPU/hybrid).`);
 }
+function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
+export async function listCompositions(file: string) {
+  const module = await import(pathToFileURL(inputPath(file)).href);
+  if (typeof module.root !== "function") throw new Error("Project must export a named Rendrix root component");
+  return [...discoverRoot(module.root).values()].map(entry => entry.info);
+}
 export async function render(options: RenderOptions) {
   const started = performance.now();
-  const input = resolve(options.input.startsWith("file:") ? fileURLToPath(options.input) : options.input);
+  const input = inputPath(options.input);
   const module = await import(pathToFileURL(input).href);
-  const Component = module.default as ComponentType;
-  if (typeof Component !== "function") throw new Error("Input must export a default React component");
-  const config: VideoConfig = { ...module.config };
-  for (const key of ["width", "height", "fps", "durationInFrames"] as const) {
-    if (config[key] === undefined) throw new Error(`Input config is missing ${key}`);
+  let Component: ComponentType<InputProps>, config: VideoConfig, props: InputProps = {};
+  if (module.root !== undefined) {
+    if (typeof module.root !== "function") throw new Error("Input root export must be a React component");
+    const entry = selectRoot(module.root, options.composition, options.inputProps);
+    const { width, height, fps, durationInFrames } = entry.info;
+    config = { width, height, fps, durationInFrames };
+    Component = entry.component;
+    props = entry.props;
+  } else {
+    if (options.composition !== undefined || options.inputProps !== undefined) {
+      throw new Error("composition and inputProps require a named Rendrix root export");
+    }
+    Component = module.default as ComponentType<InputProps>;
+    if (typeof Component !== "function") throw new Error("Input must export a default React component");
+    config = { ...module.config };
+    for (const key of ["width", "height", "fps", "durationInFrames"] as const) {
+      if (config[key] === undefined) throw new Error(`Input config is missing ${key}`);
+    }
+    validateConfig(config);
   }
-  validateConfig(config);
   const frames = options.frames ?? config.durationInFrames;
   if (!Number.isSafeInteger(frames) || frames <= 0 || frames > config.durationInFrames) {
     throw new Error("--frames must be between 1 and the composition durationInFrames");
@@ -88,7 +108,7 @@ export async function render(options: RenderOptions) {
     let js_ms = 0;
     for (let frame = 0; frame < frames; frame++) {
       const t = performance.now();
-      const html = frameHtml(Component, config, frame);
+      const html = frameHtml(Component, config, frame, props);
       js_ms += performance.now() - t;
       await send({ frame, html });
       if ((await next()).frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
