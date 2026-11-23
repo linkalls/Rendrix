@@ -1,3 +1,5 @@
+mod tool_probe;
+
 use anyhow::{Context, Result, ensure};
 use rendrix_engine::{Backend, Layout, Mode};
 use serde::Deserialize;
@@ -9,6 +11,7 @@ use std::{
     process::{Command, Stdio},
     time::Instant,
 };
+use tool_probe::short_probe;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,49 +41,39 @@ fn executable(name: &str) -> std::ffi::OsString {
 }
 
 fn check_tool(name: &str) -> Result<()> {
+    let env_name = format!("RENDRIX_{}", name.to_uppercase());
+    let result = short_probe(Command::new(executable(name)).arg("-version"))
+        .with_context(|| format!("check {name}; install it on PATH or set {env_name}"))?;
     ensure!(
-        Command::new(executable(name))
-            .arg("-version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .with_context(|| format!(
-                "{name} is required; install it on PATH or set RENDRIX_{}",
-                name.to_uppercase()
-            ))?
-            .success(),
-        "{name} -version failed"
+        result.status.success(),
+        "{name} -version failed: {}",
+        String::from_utf8_lossy(&result.stderr)
     );
     Ok(())
 }
 
 // A compiled encoder listing alone does not prove that its driver can encode.
 fn encoder_works(name: &str) -> Result<bool> {
-    Ok(Command::new(executable("ffmpeg"))
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=size=128x128:rate=30",
-            "-frames:v",
-            "1",
-            "-c:v",
-            name,
-            "-pix_fmt",
-            "yuv420p",
-            "-f",
-            "null",
-            "-",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?
-        .success())
+    let result = short_probe(Command::new(executable("ffmpeg")).args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=size=128x128:rate=30",
+        "-frames:v",
+        "1",
+        "-c:v",
+        name,
+        "-pix_fmt",
+        "yuv420p",
+        "-f",
+        "null",
+        "-",
+    ]))
+    .with_context(|| format!("probe H.264 encoder {name}"))?;
+    Ok(result.status.success())
 }
 
 fn choose_encoder(requested: &str) -> Result<String> {
@@ -153,9 +146,8 @@ fn run() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("doctor") {
         check_tool("ffmpeg")?;
         check_tool("ffprobe")?;
-        let encoders = Command::new(executable("ffmpeg"))
-            .args(["-hide_banner", "-encoders"])
-            .output()?;
+        let encoders =
+            short_probe(Command::new(executable("ffmpeg")).args(["-hide_banner", "-encoders"]))?;
         ensure!(
             encoders.status.success(),
             "FFmpeg encoder enumeration failed"
