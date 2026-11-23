@@ -14,10 +14,10 @@ test("lists two named compositions without evaluating scene or sharing catalog s
   expect(a).toEqual(b);
   expect(a.map(({id,folder}) => [id,folder])).toEqual([["Intro",[]],["Detail",["Examples","Nested"]]]);
   for (const entries of [discoverRoot(root), discoverRoot(root)]) expect(entries.size).toBe(2);
-  expect(() => selectRoot(root, undefined, {})).toThrow("Choose a composition");
-  expect(() => selectRoot(root, "Missing", {})).toThrow("Unknown composition");
-  const defaultEntry = selectRoot(root,"Detail",undefined);
-  const override = selectRoot(root,"Detail",{phrase:"override"});
+  await expect(selectRoot(root, undefined, {})).rejects.toThrow("Choose a composition");
+  await expect(selectRoot(root, "Missing", {})).rejects.toThrow("Unknown composition");
+  const defaultEntry = await selectRoot(root,"Detail",undefined);
+  const override = await selectRoot(root,"Detail",{phrase:"override"});
   const { width,height,fps,durationInFrames } = defaultEntry.info;
   const config = {width,height,fps,durationInFrames};
   expect(frameHtml(defaultEntry.component,config,1,defaultEntry.props)).toContain("default detail");
