@@ -480,8 +480,11 @@ impl Gpu {
                     .context("Timestamp map callback timeout")??;
                 let values = ts.read.slice(..).get_mapped_range()?;
                 let ticks: Vec<u64> = values
-                    .chunks_exact(8)
-                    .map(|v| u64::from_le_bytes(v.try_into().unwrap()))
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(u64::from_le_bytes)
                     .collect();
                 let period_ms = f64::from(buffer.queue().get_timestamp_period()) / 1_000_000.0;
                 phases.insert(
