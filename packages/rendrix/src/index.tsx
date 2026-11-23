@@ -95,4 +95,4 @@ export function frameHtml<P extends object = Record<string, never>>(Component: C
   return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:${config.width}px;height:${config.height}px;overflow:hidden;background:#fff;font-family:Roboto}*{box-sizing:border-box}</style></head><body>${markup}</body></html>`;
 }
 
-export { Composition, Folder, type CompositionInfo, type InputProps } from "./compositions";
+export { Composition, Folder, type CompositionInfo, type InputProps, type CalculateMetadata } from "./compositions";
