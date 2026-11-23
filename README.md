@@ -1,6 +1,6 @@
 # Rendrix
 
-Current development version: **0.1.1**. See [version notes](CHANGELOG.md). No registry publication is implied.
+Current development version: **0.1.2**. See [version notes](CHANGELOG.md). No registry publication is implied.
 
 A browserless React/TSX → Bun → Rust → MP4 renderer. The initial MVP renders real HTML/CSS with Blitz, records AnyRender commands, and rasterizes with native Vello CPU, Vello compute GPU, or Vello hybrid. Chromium is not used by Rendrix.
 
@@ -76,11 +76,28 @@ Images use local relative files, file URLs and data URLs. Relative assets resolv
 
 ![Japanese rendered with native local font registration](docs/japanese-preview.png)
 
-This is a Blitz-supported HTML/CSS subset, not browser or Remotion API compatibility. Browser APIs, canvas, timeline audio tracks, embedded video, client effects, asynchronous/Suspense content and general React application interactivity are outside this MVP. CSS filters and advanced blend/color behavior have not been validated across backends. Layout is rebuilt for each frame; retained DOM updates are planned.
+This is a Blitz-supported HTML/CSS subset, not browser or Remotion API compatibility. Browser APIs, canvas, component-declared audio tracks, embedded video, client effects, asynchronous/Suspense content and general React application interactivity are outside this MVP. CSS filters and advanced blend/color behavior have not been validated across backends. Layout is rebuilt for each frame; retained DOM updates are planned.
 
 ## Optional soundtrack
 
-Pass `--audio-wav ./music.wav` (or `audioWav` in programmatic render options) to mix one local 48 kHz stereo 16-bit PCM WAV file from composition frame zero. The current path pads short audio with silence and trims long audio to the rendered duration. It checks the final MP4 for H.264 video plus stereo AAC, then replaces the output. Omitting the option keeps video-only output. Compressed audio input, multiple tracks, scene-level volume/trim, and video clip audio are not implemented here.
+Pass `--audio-wav ./music.wav` (or `audioWav` in programmatic render options) to mix one local 48 kHz stereo 16-bit PCM WAV file from composition frame zero. The current path pads short audio with silence and trims long audio to the rendered duration. It checks the final MP4 for H.264 video plus stereo AAC, then replaces the output. Omitting both audio options keeps video-only output.
+
+With Bun from this repository, call the native renderer directly for up to two clips:
+
+```ts
+import { render } from "./packages/rendrix/src/render.ts";
+await render({
+  input: "examples/intro.tsx",
+  out: "artifacts/mixed.mp4",
+  renderer: "cpu",
+  audioTracks: [
+    { path: "./music.wav", gain: 0.4 },
+    { path: "./voice.wav", startFrame: 30, durationFrames: 60 },
+  ],
+});
+```
+
+Paths are local or `file:` URLs; relative paths resolve from the working directory. `startFrame` defaults to zero, `durationFrames` to the remaining authored composition, and `gain` to 1. `audioTracks` and `audioWav` are mutually exclusive. Both tracks use local 48 kHz stereo PCM16 WAV input. Compressed audio, source trim, fades, audio from video clips, and component-declared tracks are not supported yet.
 
 CLI options: `--renderer`, `--encoder`, repeatable `--font PATH`, `--engine PATH`, `--frames N`, `--stills DIR` (PNG for each frame), `--raw-frames FILE` (raw RGBA diagnostic stream), `--audio-wav PATH` (optional soundtrack). `RENDRIX_ENGINE` selects the Rust executable. `bunx rendrix` is not a published package command; use the local commands above.
 
