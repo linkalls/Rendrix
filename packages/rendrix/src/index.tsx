@@ -33,14 +33,17 @@ const fillStyle: CSSProperties = { position: "absolute", left: 0, top: 0, width:
 export function AbsoluteFill({ style, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div {...props} style={style ? { ...fillStyle, ...style } : fillStyle} />;
 }
-export function Sequence({ from = 0, durationInFrames, layout = "absolute-fill", children }: {
-  from?: number; durationInFrames?: number; layout?: "absolute-fill" | "none"; children?: ReactNode;
+export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = "absolute-fill", children }: {
+  from?: number; durationInFrames?: number; trimBefore?: number; layout?: "absolute-fill" | "none"; children?: ReactNode;
 }) {
   const context = useFrameContext();
   const duration = durationInFrames ?? Infinity;
   if (!Number.isSafeInteger(from) || (durationInFrames !== undefined && (!Number.isSafeInteger(duration) || duration <= 0))) throw new Error("Sequence requires integer from and positive integer duration");
-  const frame = context.frame - from;
-  if (frame < 0 || frame >= duration) return null;
+  if (!Number.isSafeInteger(trimBefore) || trimBefore < 0) throw new Error("Sequence trimBefore requires a nonnegative integer");
+  const relativeFrame = context.frame - from;
+  if (relativeFrame < 0 || relativeFrame >= duration) return null;
+  const frame = relativeFrame + trimBefore;
+  if (!Number.isSafeInteger(frame)) throw new Error("Sequence child frame exceeds the safe integer range");
   const content = <Context.Provider value={{ ...context, frame }}>{children}</Context.Provider>;
   return layout === "none" ? content : <AbsoluteFill>{content}</AbsoluteFill>;
 }
