@@ -4,7 +4,20 @@ import { validateConfig, type VideoConfig } from "./index";
 
 export type InputProps = Record<string, unknown>;
 export type CompositionInfo = VideoConfig & { id: string; folder: string[] };
-type Entry = { info: CompositionInfo; defaults: InputProps; component: ComponentType<InputProps> };
+type MetadataResult<P extends object> = Partial<VideoConfig> & { props?: P };
+export type CalculateMetadata<P extends object = InputProps> = (args: {
+  defaultProps: P;
+  props: P;
+  abortSignal: AbortSignal;
+  compositionId: string;
+  isRendering: boolean;
+}) => MetadataResult<P> | Promise<MetadataResult<P>>;
+type Entry = {
+  info: Partial<VideoConfig> & Pick<CompositionInfo, "id" | "folder">;
+  defaults: InputProps;
+  component: ComponentType<InputProps>;
+  calculateMetadata?: CalculateMetadata;
+};
 const Catalog = createContext<{ entries: Map<string, Entry>; folder: string[] } | null>(null);
 
 function useCatalog() {
@@ -20,17 +33,23 @@ function propsObject(value: unknown, name: string): InputProps {
   }
   return { ...value } as InputProps;
 }
-export function Composition<P extends object = InputProps>({ id, width, height, fps, durationInFrames, component, defaultProps, ...unsupported }: VideoConfig & {
-  id: string; component: ComponentType<P>; defaultProps?: P;
-}) {
+type CompositionProps<P extends object> = { id: string; component: ComponentType<P>; defaultProps?: P } &
+  ((VideoConfig & { calculateMetadata?: undefined }) | (Partial<VideoConfig> & { calculateMetadata: CalculateMetadata<P> }));
+
+export function Composition<P extends object = InputProps>({ id, width, height, fps, durationInFrames, component, defaultProps, calculateMetadata, ...unsupported }: CompositionProps<P>) {
   const { entries, folder } = useCatalog();
   if (Object.keys(unsupported).length) throw new Error("Unsupported composition fields: " + Object.keys(unsupported).join(", "));
   if (typeof id !== "string" || !/^[A-Za-z0-9-]+$/.test(id)) throw new Error("Composition id must contain only letters, digits, or hyphens");
   if (entries.has(id)) throw new Error("Duplicate composition id: " + id);
   if (typeof component !== "function") throw new Error("Composition " + id + " requires a React component");
   const info = { id, width, height, fps, durationInFrames, folder: [...folder] };
-  validateConfig({ width, height, fps, durationInFrames });
-  entries.set(id, { info, defaults: propsObject(defaultProps, "defaultProps"), component: component as unknown as ComponentType<InputProps> });
+  if (calculateMetadata !== undefined && typeof calculateMetadata !== "function") {
+    throw new Error("Composition " + id + " requires calculateMetadata to be a function");
+  }
+  if (!calculateMetadata) validateConfig({ width, height, fps, durationInFrames } as VideoConfig);
+  entries.set(id, { info, defaults: propsObject(defaultProps, "defaultProps"),
+    component: component as unknown as ComponentType<InputProps>,
+    calculateMetadata: calculateMetadata as unknown as CalculateMetadata | undefined });
   return null;
 }
 export function Folder({ name, children }: { name: string; children?: ReactNode }) {
@@ -44,9 +63,38 @@ export function discoverRoot(Root: ComponentType) {
   if (!entries.size) throw new Error("Rendrix root did not declare any compositions");
   return entries;
 }
-export function selectRoot(Root: ComponentType, id: string | undefined, inputProps: InputProps | undefined) {
+async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: InputProps) {
+  let props = { ...entry.defaults, ...propsObject(inputProps, "inputProps") };
+  let { id, folder, width, height, fps, durationInFrames } = entry.info;
+  if (entry.calculateMetadata) {
+    const result = await entry.calculateMetadata({ defaultProps: { ...entry.defaults },
+      props: { ...props }, compositionId: id, abortSignal: new AbortController().signal, isRendering });
+    if (result === undefined) throw new Error("calculateMetadata result must be a plain object");
+    const raw = propsObject(result, "calculateMetadata result");
+    const { width: w, height: h, fps: f, durationInFrames: d, props: newProps, ...unsupported } = raw;
+    if (Object.keys(unsupported).length) throw new Error("Unsupported calculateMetadata fields: " + Object.keys(unsupported).join(", "));
+    // Only undefined defers to the declaration. Null or wrong types fail in validateConfig.
+    if (w !== undefined) width = w as number;
+    if (h !== undefined) height = h as number;
+    if (f !== undefined) fps = f as number;
+    if (d !== undefined) durationInFrames = d as number;
+    if (newProps !== undefined) props = propsObject(newProps, "calculateMetadata props");
+  }
+  const config = { width, height, fps, durationInFrames } as VideoConfig;
+  validateConfig(config);
+  const info: CompositionInfo = { id, folder, ...config };
+  return { info, component: entry.component, props };
+}
+
+export async function listRoot(Root: ComponentType) {
+  const result: CompositionInfo[] = [];
+  for (const entry of discoverRoot(Root).values()) result.push((await resolveEntry(entry, false)).info);
+  return result;
+}
+
+export async function selectRoot(Root: ComponentType, id: string | undefined, inputProps: InputProps | undefined) {
   const entries = discoverRoot(Root);
   const entry = id === undefined && entries.size === 1 ? entries.values().next().value : id === undefined ? undefined : entries.get(id);
   if (!entry) throw new Error(id === undefined ? "Choose a composition: " + [...entries.keys()].join(", ") : "Unknown composition: " + id);
-  return { ...entry, props: { ...entry.defaults, ...propsObject(inputProps, "inputProps") } };
+  return resolveEntry(entry, true, inputProps);
 }
