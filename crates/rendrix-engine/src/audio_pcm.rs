@@ -59,7 +59,10 @@ impl CompositionClock {
     }
 
     pub fn mix_frame(&self, frame: u32, tracks: &[Track<'_>]) -> Result<MixedFrame> {
-        ensure!(tracks.len() <= MAX_TRACKS, "Too many simultaneous audio tracks");
+        ensure!(
+            tracks.len() <= MAX_TRACKS,
+            "Too many simultaneous audio tracks"
+        );
         let frame = i64::from(frame);
         let first_sample = self.signed_boundary(frame);
         let sample_count = (self.signed_boundary(frame + 1) - first_sample) as usize;
