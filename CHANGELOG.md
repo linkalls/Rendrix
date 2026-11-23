@@ -1,5 +1,11 @@
 # Rendrix version notes
 
+## 0.1.4 (development)
+
+- In explicit Remotion compatibility mode, async `calculateMetadata` can set render dimensions, FPS, duration and props. Native tests check output dimensions and all three decoded frames.
+- `staticFile` and a basic native `Img` can show local images from the nearest package's `public/` directory or an explicit public directory. Linux and Windows CPU tests decode the exported pixel, including an image with Japanese characters, spaces, `#`, and `%` in its filename.
+- Does not add Studio, Player, browser-loading behavior, or Remotion timeline video/audio support. Development metadata only; no registry publication.
+
 ## 0.1.3 (development)
 
 - List and render named compositions, folders and per-render input props without changing the legacy single-entry API.

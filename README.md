@@ -1,6 +1,6 @@
 # Rendrix
 
-Current development version: **0.1.3**. See [version notes](CHANGELOG.md). No registry publication is implied.
+Current development version: **0.1.4**. See [version notes](CHANGELOG.md). No registry publication is implied.
 
 A browserless React/TSX → Bun → Rust → MP4 renderer. The initial MVP renders real HTML/CSS with Blitz, records AnyRender commands, and rasterizes with native Vello CPU, Vello compute GPU, or Vello hybrid. Chromium is not used by Rendrix.
 
