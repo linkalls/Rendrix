@@ -1,3 +1,4 @@
+mod audio_mux;
 mod tool_probe;
 
 use anyhow::{Context, Result, ensure};
@@ -27,6 +28,8 @@ struct Config {
     stills: Option<PathBuf>,
     #[serde(default)]
     raw_frames: Option<PathBuf>,
+    #[serde(default)]
+    audio_wav: Option<PathBuf>,
     #[serde(default = "default_encoder")]
     encoder: String,
     #[serde(default)]
@@ -175,6 +178,19 @@ fn run() -> Result<()> {
         config.width.is_multiple_of(2) && config.height.is_multiple_of(2),
         "H.264 yuv420p requires even dimensions"
     );
+    let soundtrack = config
+        .audio_wav
+        .as_deref()
+        .map(|source| {
+            let original = fs::canonicalize(source).context("Audio WAV file unavailable")?;
+            for destination in std::iter::once(&config.out).chain(config.raw_frames.iter()) {
+                if let Ok(path) = fs::canonicalize(destination) {
+                    ensure!(path != original, "Output is the audio source");
+                }
+            }
+            rendrix_engine::audio_wav::decode_stereo_pcm16_wav(&original)
+        })
+        .transpose()?;
     let font_start = Instant::now();
     let mut layout = Layout::new(config.width, config.height, config.base_url)?;
     for font in &config.fonts {
@@ -300,19 +316,34 @@ fn run() -> Result<()> {
         let t = Instant::now();
         ensure!(encoder.wait()?.success(), "FFmpeg encoding failed");
         let encode_drain_ms = t.elapsed().as_secs_f64() * 1000.0;
+        let muxed = config
+            .out
+            .with_extension(format!("{}.partial.mux.mp4", std::process::id()));
+        let _pending_mux = PendingOutput(muxed.clone());
+        let final_stage = if let Some(source) = &soundtrack {
+            audio_mux::mux(
+                &executable("ffmpeg"),
+                &temporary,
+                &muxed,
+                source,
+                config.fps,
+                config.frames,
+            )?;
+            &muxed
+        } else {
+            &temporary
+        };
         let probe = Command::new(executable("ffprobe"))
             .args([
                 "-v",
                 "error",
                 "-count_frames",
-                "-select_streams",
-                "v:0",
                 "-show_entries",
-                "stream=codec_name,width,height,nb_read_frames,r_frame_rate,duration",
+                "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time",
                 "-of",
                 "json",
             ])
-            .arg(&temporary)
+            .arg(final_stage)
             .output()?;
         ensure!(
             probe.status.success(),
@@ -320,9 +351,20 @@ fn run() -> Result<()> {
             String::from_utf8_lossy(&probe.stderr)
         );
         let metadata: serde_json::Value = serde_json::from_slice(&probe.stdout)?;
-        let stream = &metadata["streams"][0];
+        let streams = metadata["streams"]
+            .as_array()
+            .context("ffprobe returned no stream list")?;
         ensure!(
-            stream["codec_name"] == "h264"
+            streams.len() == if soundtrack.is_some() { 2 } else { 1 },
+            "Unexpected stream count: {metadata}"
+        );
+        let stream = &streams[0];
+        if soundtrack.is_some() {
+            audio_mux::verify(&streams[1], config.frames as f64 / config.fps as f64)?;
+        }
+        ensure!(
+            stream["codec_type"] == "video"
+                && stream["codec_name"] == "h264"
                 && stream["width"] == config.width
                 && stream["height"] == config.height,
             "Unexpected output format: {metadata}"
@@ -346,7 +388,7 @@ fn run() -> Result<()> {
             (duration - config.frames as f64 / config.fps as f64).abs() < 0.001,
             "Incorrect duration: {duration}"
         );
-        fs::rename(&temporary, &config.out).with_context(|| {
+        fs::rename(final_stage, &config.out).with_context(|| {
             format!(
                 "Could not replace output {}; close programs holding it open",
                 config.out.display()
