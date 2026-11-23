@@ -193,7 +193,10 @@ fn run() -> Result<()> {
         config.audio_wav.is_none() || config.audio_tracks.is_empty(),
         "Choose either audio_wav or audio_tracks"
     );
-    ensure!(config.audio_tracks.len() <= 2, "At most two audio tracks are supported");
+    ensure!(
+        config.audio_tracks.len() <= 2,
+        "At most two audio tracks are supported"
+    );
     let legacy_track = config.audio_wav.as_ref().map(|path| AudioTrackConfig {
         path: path.clone(),
         start_frame: 0,
@@ -207,7 +210,10 @@ fn run() -> Result<()> {
         .map(|track| {
             ensure!(
                 track.duration_frames > 0
-                    && track.start_frame.checked_add(track.duration_frames).is_some()
+                    && track
+                        .start_frame
+                        .checked_add(track.duration_frames)
+                        .is_some()
                     && (0.0..=8.0).contains(&track.gain),
                 "Invalid audio track range or gain"
             );
