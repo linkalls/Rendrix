@@ -2,7 +2,7 @@ import { resolve, dirname, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { withRemotionRoot } from "./remotion-entry";
-import { discoverRoot, selectRoot, type InputProps } from "./compositions";
+import { listRoot, selectRoot, type InputProps } from "./compositions";
 import { frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
@@ -19,7 +19,7 @@ function inputPath(input: string) { return resolve(input.startsWith("file:") ? f
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown };
 export async function listCompositions(file: string, options: { remotionEntry?: boolean } = {}) {
   const input = inputPath(file);
-  const list = (root: ComponentType) => [...discoverRoot(root).values()].map(entry => entry.info);
+  const list = listRoot;
   if (options.remotionEntry) return withRemotionRoot(input, list);
   const module = await import(pathToFileURL(input).href);
   if (typeof module.root !== "function") throw new Error("Project must export a named Rendrix root component");
@@ -37,7 +37,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
   let Component: ComponentType<InputProps>, config: VideoConfig, props: InputProps = {};
   if (module.root !== undefined) {
     if (typeof module.root !== "function") throw new Error("Input root export must be a React component");
-    const entry = selectRoot(module.root as ComponentType, options.composition, options.inputProps);
+    const entry = await selectRoot(module.root as ComponentType, options.composition, options.inputProps);
     const { width, height, fps, durationInFrames } = entry.info;
     config = { width, height, fps, durationInFrames };
     Component = entry.component;
