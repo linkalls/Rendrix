@@ -18,7 +18,7 @@ test("scoped Remotion mode identifies duplicate, absent, and unsupported registr
   const load = (name: string) => listCompositions(fixture(name), {remotionEntry});
   await expect(load("twice")).rejects.toThrow("registerRoot more than once");
   await expect(load("missing")).rejects.toThrow("did not call registerRoot");
-  await expect(load("unsupported")).rejects.toThrow(/staticFile/);
+  await expect(load("unsupported")).rejects.toThrow(/delayRender/);
 });
 if (process.env.RENDRIX_ENGINE) test("unmodified Remotion-style entry renders CPU pixels and timing", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-remotion-test-"));

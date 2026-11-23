@@ -3,14 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ComponentType } from "react";
+import { remotionPublicDirectory } from "./remotion-assets";
 
 const facade = "rendrix-scoped-remotion-facade";
 const runtime = "rendrix-shared-entry-runtime";
+const assets = "rendrix-shared-remotion-assets";
 const reactPaths = /^(?:react(?:\/jsx(?:-dev)?-runtime)?|react-dom(?:\/server)?)$/;
 const outsideScope = /^(?:@remotion\/|.*\.(?:css|scss|sass|less|svg|png|jpe?g|webp|gif|mp[34]|wav|woff2?)(?:\?|$))/i;
 
 /** Evaluate an explicitly opted-in Remotion entry with a bundle-local catalog slot. */
-export async function withRemotionRoot<R>(entry: string, use: (root: ComponentType) => Promise<R> | R): Promise<R> {
+export async function withRemotionRoot<R>(entry: string, use: (root: ComponentType) => Promise<R> | R, publicDir?: string): Promise<R> {
+  const directory = remotionPublicDirectory(entry, publicDir);
   const dir = await mkdtemp(join(tmpdir(), "rendrix-remotion-entry-"));
   try {
     const wrapper = join(dir, "entry.ts");
@@ -32,6 +35,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^rendrix-shared-entry-runtime$/ }, () => ({
             path: import.meta.resolve("./index.tsx"), external: true,
           }));
+          build.onResolve({ filter: /^rendrix-shared-remotion-assets$/ }, () => ({
+            path: import.meta.resolve("./remotion-assets.ts"), external: true,
+          }));
           build.onResolve({ filter: reactPaths }, ({ path }) => ({
             path: import.meta.resolve(path), external: true,
           }));
@@ -43,6 +49,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
             contents: `
               export { AbsoluteFill, Composition, Folder, Sequence, useCurrentFrame,
                 useVideoConfig, interpolate, Easing, spring } from ${JSON.stringify(runtime)};
+              import { createRemotionStaticFile } from ${JSON.stringify(assets)};
+              export const staticFile = createRemotionStaticFile(${JSON.stringify(directory)});
+              export const Img = "img";
               let root: unknown;
               export function registerRoot(component: unknown) {
                 if (root) throw new Error("Remotion entry called registerRoot more than once");
