@@ -31,6 +31,31 @@ jobs:
         with:
           name: cpu-video
           path: artifacts/intro.mp4
+  windows-cpu:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Install FFmpeg and verify the executables
+        shell: pwsh
+        run: |
+          choco install ffmpeg --version=7.1.1 --yes --no-progress --allow-downgrade
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ffprobe -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - run: bun install --frozen-lockfile
+      - run: cargo build --locked
+      - name: Render and decode native CPU audio on Windows
+        shell: pwsh
+        run: |
+          $env:RENDRIX_ENGINE = (Resolve-Path 'target/debug/rendrix-engine.exe').Path
+          bun test tests/audio-mux.test.ts
   gpu-build:
     runs-on: ubuntu-latest
     steps:
