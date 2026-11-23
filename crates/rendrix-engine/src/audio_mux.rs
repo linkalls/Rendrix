@@ -7,13 +7,20 @@ use std::{
     process::{Command, Stdio},
 };
 
+pub(crate) struct SoundTrack {
+    pub source: StereoPcm,
+    pub start_frame: u32,
+    pub duration_frames: u32,
+    pub gain: f32,
+}
+
 /// Write an exact-length soundtrack alongside pre-encoded video, using a
 /// separate staged file. The caller validates and publishes that file.
 pub(crate) fn mux(
     ffmpeg: &OsStr,
     video: &Path,
     output: &Path,
-    source: &StereoPcm,
+    sources: &[SoundTrack],
     fps: u32,
     frames: u32,
 ) -> Result<()> {
@@ -57,17 +64,25 @@ pub(crate) fn mux(
                 .context("FFmpeg audio stdin unavailable")?,
         );
         let mut bytes = Vec::new();
+        let mut tracks = Vec::with_capacity(sources.len());
         for frame in 0..frames {
-            let track = Track {
-                source,
-                frame_in_clip: frame,
-                duration_frames: frames,
-                trim_samples: 0,
-                gain: 1.0,
-                fade_in_frames: 0,
-                fade_out_frames: 0,
-            };
-            let block = clock.mix_frame(frame, &[track])?;
+            tracks.clear();
+            for source in sources {
+                if let Some(frame_in_clip) = frame.checked_sub(source.start_frame)
+                    && frame_in_clip < source.duration_frames
+                {
+                    tracks.push(Track {
+                        source: &source.source,
+                        frame_in_clip,
+                        duration_frames: source.duration_frames,
+                        trim_samples: 0,
+                        gain: source.gain,
+                        fade_in_frames: 0,
+                        fade_out_frames: 0,
+                    });
+                }
+            }
+            let block = clock.mix_frame(frame, &tracks)?;
             bytes.clear();
             for [left, right] in block.samples {
                 bytes.extend_from_slice(&left.to_le_bytes());

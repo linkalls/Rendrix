@@ -4,7 +4,8 @@ import type { ComponentType } from "react";
 import { frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string; audioWav?: string };
+export type AudioTrackOptions = { path: string; startFrame?: number; durationFrames?: number; gain?: number };
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[] };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -35,6 +36,22 @@ export async function render(options: RenderOptions) {
   if (!["auto", "cpu", "gpu", "hybrid"].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
   const audioWav = options.audioWav === undefined ? undefined
     : options.audioWav.startsWith("file:") ? fileURLToPath(options.audioWav) : resolve(options.audioWav);
+  if (options.audioTracks !== undefined && options.audioWav !== undefined) {
+    throw new Error("Choose either audioWav or audioTracks");
+  }
+  if (options.audioTracks !== undefined && (!Array.isArray(options.audioTracks) || options.audioTracks.length > 2)) {
+    throw new Error("audioTracks must contain at most two tracks");
+  }
+  const audioTracks = options.audioTracks?.map(({ path, startFrame = 0, durationFrames, gain = 1 }) => {
+    const duration = durationFrames ?? config.durationInFrames - startFrame;
+    if (typeof path !== "string" || path.length === 0 || !Number.isSafeInteger(startFrame) || startFrame < 0
+      || !Number.isSafeInteger(duration) || duration < 1 || startFrame + duration > 0xffffffff
+      || !Number.isFinite(gain) || gain < 0 || gain > 8) {
+      throw new Error("Invalid audio track path, frame range, or gain");
+    }
+    return { path: path.startsWith("file:") ? fileURLToPath(path) : resolve(path),
+      start_frame: startFrame, duration_frames: duration, gain };
+  });
   const engine = await resolveEngine(options.engine);
   // Snapshot current values explicitly: Bun on Windows can otherwise inherit the
   // startup environment instead of later process.env updates.
@@ -63,6 +80,7 @@ export async function render(options: RenderOptions) {
     await send({ width: config.width, height: config.height, fps: config.fps, frames,
       renderer, encoder: options.encoder ?? "libx264", ...(fonts.length ? { fonts } : {}), out: resolve(options.out), base_url: pathToFileURL(dirname(input) + sep).href,
       ...(audioWav === undefined ? {} : { audio_wav: audioWav }),
+      ...(audioTracks === undefined ? {} : { audio_tracks: audioTracks }),
       raw_frames: options.rawFrames ? resolve(options.rawFrames) : null,
       stills: options.stills ? resolve(options.stills) : null });
     const ready = await next();

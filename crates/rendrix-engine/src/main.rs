@@ -30,11 +30,22 @@ struct Config {
     raw_frames: Option<PathBuf>,
     #[serde(default)]
     audio_wav: Option<PathBuf>,
+    #[serde(default)]
+    audio_tracks: Vec<AudioTrackConfig>,
     #[serde(default = "default_encoder")]
     encoder: String,
     #[serde(default)]
     fonts: Vec<PathBuf>,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AudioTrackConfig {
+    path: PathBuf,
+    start_frame: u32,
+    duration_frames: u32,
+    gain: f32,
+}
+
 fn default_encoder() -> String {
     "libx264".into()
 }
@@ -178,19 +189,42 @@ fn run() -> Result<()> {
         config.width.is_multiple_of(2) && config.height.is_multiple_of(2),
         "H.264 yuv420p requires even dimensions"
     );
+    ensure!(
+        config.audio_wav.is_none() || config.audio_tracks.is_empty(),
+        "Choose either audio_wav or audio_tracks"
+    );
+    ensure!(config.audio_tracks.len() <= 2, "At most two audio tracks are supported");
+    let legacy_track = config.audio_wav.as_ref().map(|path| AudioTrackConfig {
+        path: path.clone(),
+        start_frame: 0,
+        duration_frames: config.frames,
+        gain: 1.0,
+    });
     let soundtrack = config
-        .audio_wav
-        .as_deref()
-        .map(|source| {
-            let original = fs::canonicalize(source).context("Audio WAV file unavailable")?;
+        .audio_tracks
+        .iter()
+        .chain(legacy_track.iter())
+        .map(|track| {
+            ensure!(
+                track.duration_frames > 0
+                    && track.start_frame.checked_add(track.duration_frames).is_some()
+                    && (0.0..=8.0).contains(&track.gain),
+                "Invalid audio track range or gain"
+            );
+            let original = fs::canonicalize(&track.path).context("Audio WAV file unavailable")?;
             for destination in std::iter::once(&config.out).chain(config.raw_frames.iter()) {
                 if let Ok(path) = fs::canonicalize(destination) {
                     ensure!(path != original, "Output is the audio source");
                 }
             }
-            rendrix_engine::audio_wav::decode_stereo_pcm16_wav(&original)
+            Ok(audio_mux::SoundTrack {
+                source: rendrix_engine::audio_wav::decode_stereo_pcm16_wav(&original)?,
+                start_frame: track.start_frame,
+                duration_frames: track.duration_frames,
+                gain: track.gain,
+            })
         })
-        .transpose()?;
+        .collect::<Result<Vec<_>>>()?;
     let font_start = Instant::now();
     let mut layout = Layout::new(config.width, config.height, config.base_url)?;
     for font in &config.fonts {
@@ -320,12 +354,12 @@ fn run() -> Result<()> {
             .out
             .with_extension(format!("{}.partial.mux.mp4", std::process::id()));
         let _pending_mux = PendingOutput(muxed.clone());
-        let final_stage = if let Some(source) = &soundtrack {
+        let final_stage = if !soundtrack.is_empty() {
             audio_mux::mux(
                 &executable("ffmpeg"),
                 &temporary,
                 &muxed,
-                source,
+                &soundtrack,
                 config.fps,
                 config.frames,
             )?;
@@ -355,11 +389,11 @@ fn run() -> Result<()> {
             .as_array()
             .context("ffprobe returned no stream list")?;
         ensure!(
-            streams.len() == if soundtrack.is_some() { 2 } else { 1 },
+            streams.len() == if !soundtrack.is_empty() { 2 } else { 1 },
             "Unexpected stream count: {metadata}"
         );
         let stream = &streams[0];
-        if soundtrack.is_some() {
+        if !soundtrack.is_empty() {
             audio_mux::verify(&streams[1], config.frames as f64 / config.fps as f64)?;
         }
         ensure!(
