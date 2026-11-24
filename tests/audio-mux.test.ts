@@ -172,3 +172,33 @@ test.skipIf(!engine)("WAV source trim and timeline fades shape decoded MP4 audio
     await rm(dir, { recursive: true, force: true });
   }
 }, 60000);
+
+test.skipIf(!engine)("reusing one WAV with separate trims produces the same decoded audio as two copies", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-shared-wav-"));
+  try {
+    const original = join(dir, "声.wav"), copied = join(dir, "別.wav");
+    const source = toneInChannel(0, 970, 14000);
+    await Bun.write(original, source);
+    await Bun.write(copied, source);
+    const first = { path: original, startFrame: 1, durationFrames: 4, trimSamples: 512, gain: 0.7 };
+    const second = { path: original, startFrame: 3, durationFrames: 4, trimSamples: 3600, gain: 0.2 };
+    const base = { input: "tests/audio-timeline-fixture.tsx", renderer: "cpu" as const, engine };
+    const decode = async (out: string) => {
+      const p = Bun.spawn([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", out,
+        "-map", "0:a:0", "-f", "f32le", "-c:a", "pcm_f32le", "pipe:1"], { stdout: "pipe", stderr: "inherit" });
+      const bytes = await new Response(p.stdout).arrayBuffer();
+      expect(await p.exited).toBe(0);
+      expect(bytes.byteLength).toBeGreaterThan(48000);
+      return bytes;
+    };
+    const shared = join(dir, "shared.mp4"), independent = join(dir, "independent.mp4");
+    await render({ ...base, out: shared, audioTracks: [first, second] });
+    await render({ ...base, out: independent, audioTracks: [first, { ...second, path: copied }] });
+    expect(await decode(shared)).toEqual(await decode(independent));
+    const saved = await Bun.file(shared).arrayBuffer();
+    await expect(render({ ...base, out: shared, audioTracks: [first, { ...second, trimSamples: 14000 }] })).rejects.toThrow();
+    expect(await Bun.file(shared).arrayBuffer()).toEqual(saved);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60000);
