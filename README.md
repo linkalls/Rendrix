@@ -117,6 +117,14 @@ position, so a slower frame source can still display completed frames. Call its 
 when the host view is removed. These helpers do not include a UI, transport, audio
 synchronization, or a guarantee of full-rate playback.
 
+For a DOM widget, import `mountBrowserPlayer` from `rendrix/browser-player`.
+Pass a host element and `{ durationInFrames, fps, label, load, display }`.
+`load(frame, signal)` provides a renderable frame; `display(surface, value, frame)`
+paints it in the widget’s surface. Each mount has its own play/pause button and
+scrubber. Call `await player.dispose()` before releasing the host's frame resources.
+The browser module does not start a renderer or server, fetch frames itself,
+or synchronize audio. In particular it is not the Remotion Player API.
+
 ## Optional soundtrack
 
 Pass `--audio-wav ./music.wav` (or `audioWav` in programmatic render options) to mix one local 48 kHz stereo 16-bit PCM WAV file from composition frame zero. The current path pads short audio with silence and trims long audio to the rendered duration. It checks the final MP4 for H.264 video plus stereo AAC, then replaces the output. Omitting both audio options keeps video-only output.
