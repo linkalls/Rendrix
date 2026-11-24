@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { render, renderStill } from "../packages/rendrix/src/render";
+import { render, renderStill, withPreviewSession, type PreviewSession } from "../packages/rendrix/src/render";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGNk+M/wn4GBgYGJAQoAHhgCAu/QjeYAAAAASUVORK5CYII=", "base64");
@@ -57,3 +57,43 @@ if (process.env.RENDRIX_ENGINE) test("random-access PNG exactly matches its nati
     expect([...pic.subarray(middle,middle+4)]).toEqual([0,0,255,255]);
   } finally { await rm(dir,{recursive:true,force:true}); }
 },45000);
+
+if (process.env.RENDRIX_ENGINE) test("scoped Remotion preview seeks match standalone PNGs and close before bundle cleanup", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-api-"));
+  try {
+    const input = join(dir, "scene.jsx");
+    await mkdir(join(dir, "public"));
+    await writeFile(join(dir, "public", "badge.png"), png);
+    await writeFile(input, scene);
+    const args = { input, remotionEntry: true, renderer: "cpu" as const, inputProps: {color:"#0000ff"} };
+    const frames = [4, 0, 5, 4];
+    let escaped: PreviewSession | undefined;
+    const sessionResult = await withPreviewSession(args, async session => {
+      escaped = session;
+      expect(session.durationInFrames).toBe(6);
+      await expect(session.seek({frame:6,out:join(dir,"invalid.png")})).rejects.toThrow("Preview frame");
+      await expect(session.seek({frame:0,out:join(dir,"wrong.svg")})).rejects.toThrow(".png extension");
+      for (const [i,frame] of frames.entries()) {
+        const out = join(dir, `seek-${i}.png`);
+        expect(await session.seek({frame,out})).toEqual({frame,out,format:"png"});
+      }
+      return "scope result";
+    });
+    expect(sessionResult).toBe("scope result");
+    await expect(escaped!.seek({frame:0,out:join(dir,"after.png")})).rejects.toThrow("closed");
+    for (const [i,frame] of frames.entries()) {
+      const out = join(dir, `single-${i}.png`);
+      await renderStill({...args,out,frame});
+      expect((await readFile(out)).equals(await readFile(join(dir,`seek-${i}.png`)))).toBe(true);
+    }
+    expect((await readFile(join(dir,"seek-0.png"))).equals(await readFile(join(dir,"seek-1.png")))).toBe(false);
+    expect((await readdir(dir)).filter(x=>x.includes(".partial.") || /^(after|invalid)\.png$/.test(x))).toEqual([]);
+    const sentinel = new Error("callback cancelled");
+    let callerError;
+    try { await withPreviewSession(args, async () => { throw sentinel; }); }
+    catch (error) { callerError = error; }
+    expect(callerError).toBe(sentinel);
+  } finally {
+    await rm(dir,{recursive:true,force:true});
+  }
+}, 30000);
