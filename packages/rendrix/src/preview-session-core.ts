@@ -1,0 +1,101 @@
+export type PreviewConfig = {
+  width: number;
+  height: number;
+  fps: number;
+  duration_in_frames: number;
+};
+export type PreviewSeek = { frame: number; out: string };
+type Reply = Record<string, unknown>;
+type PreviewTransport = {
+  write(message: unknown): Promise<void>;
+  read(): Promise<Reply>;
+  end(): Promise<void>;
+  exit(): Promise<number>;
+  abort(): void;
+};
+type PrepareSeek = (target: PreviewSeek) => Promise<{ html: string; out: string }>;
+
+export async function withPreviewProtocol<T>(
+  transport: PreviewTransport,
+  config: PreviewConfig,
+  prepare: PrepareSeek,
+  use: (session: {
+    readonly durationInFrames: number;
+    seek(input: PreviewSeek): Promise<{ frame: number; format: "png"; out: string }>;
+  }) => Promise<T>,
+): Promise<T> {
+  let open = false;
+  let pending: Promise<{ frame: number; format: "png"; out: string }> | undefined;
+  let nextId = 1;
+  let failed = false;
+  const session = Object.freeze({
+    durationInFrames: config.duration_in_frames,
+    seek(input: PreviewSeek) {
+      if (!open || failed) return Promise.reject(new Error("Preview session is closed"));
+      if (pending) return Promise.reject(new Error("Preview seek is already pending"));
+      const { frame, out: requestedOut } = input;
+      if (!Number.isSafeInteger(frame) || frame < 0 || frame >= config.duration_in_frames) {
+        return Promise.reject(new Error("Preview frame must be between 0 and durationInFrames - 1"));
+      }
+      // Let preparation finish locally (e.g. stat checks) before counting a wire request.
+      const seek = (async () => {
+        const { html, out } = await prepare({ frame, out: requestedOut });
+        if (!open || failed) throw new Error("Preview session is closed");
+        const id = nextId++;
+        try {
+          await transport.write({ id, frame, html, out });
+          const reply = await transport.read();
+          if (reply.id !== id) throw new Error("Mismatched preview seek acknowledgement");
+          if (reply.complete === false && typeof reply.error === "string") {
+            return { error: reply.error } as const;
+          }
+          if (reply.complete !== true || reply.frame !== frame || reply.format !== "png") {
+            throw new Error("Invalid preview seek acknowledgement");
+          }
+          return { frame, format: "png" as const, out };
+        } catch (error) {
+          failed = true;
+          transport.abort();
+          throw error;
+        }
+      })().then(result => {
+        if ("error" in result) throw new Error(result.error);
+        return result;
+      });
+      const tracked = seek.finally(() => { pending = undefined; });
+      pending = tracked;
+      // Observe the rejection even if a buggy callback ignores the returned Promise.
+      // Awaiting it still propagates the original error to an ordinary caller.
+      void tracked.catch(() => undefined);
+      return tracked;
+    },
+  });
+
+  try {
+    await transport.write(config);
+    const ready = await transport.read();
+    if (ready.ready !== true || ready.width !== config.width || ready.height !== config.height) {
+      throw new Error("Invalid preview ready acknowledgement");
+    }
+    open = true;
+    const result = await use(session);
+    open = false;
+    if (pending) {
+      // An unawaited seek must not outlive the callback or its temporary bundle.
+      transport.abort();
+      await pending.catch(() => undefined);
+      throw new Error("Preview callback returned while a seek was pending");
+    }
+    if (failed) throw new Error("Preview session failed");
+    await transport.end();
+    const closed = await transport.read();
+    if (closed.closed !== true || await transport.exit() !== 0) throw new Error("Preview engine did not close cleanly");
+    return result;
+  } catch (error) {
+    open = false;
+    transport.abort();
+    if (pending) await pending.catch(() => undefined);
+    await transport.exit().catch(() => undefined);
+    throw error;
+  }
+}

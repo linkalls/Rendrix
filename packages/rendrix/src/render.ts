@@ -1,3 +1,5 @@
+import { withPreviewProtocol, type PreviewSeek } from "./preview-session-core.ts";
+import { launchPreviewTransport } from "./preview-transport.ts";
 import { stat } from "node:fs/promises";
 import { resolve, dirname, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -67,6 +69,73 @@ function renderFonts(options: Pick<RenderOptions, "fonts">, input: string, modul
     ...(options.fonts ?? []).map(font => font.startsWith("file:") ? fileURLToPath(font) : resolve(font))])];
 }
 
+async function resolveStillDestination(path: string, protectedPaths: string[]): Promise<string> {
+  const out = resolve(path);
+  if (!out.toLowerCase().endsWith(".png")) throw new Error("Still output must use a .png extension");
+  const existing = await stat(out).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (existing) {
+    for (const path of protectedPaths) {
+      const source = await stat(path);
+      if (source.ino !== 0 && source.dev === existing.dev && source.ino === existing.ino) {
+        throw new Error("Still output must not replace the composition input or a font");
+      }
+    }
+  }
+  return out;
+}
+
+function previewRenderer(requested: Renderer | undefined): Renderer {
+  const renderer = requested ?? "auto";
+  if (!["auto", "cpu", "gpu", "hybrid"].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
+  return renderer;
+}
+
+export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame">;
+export type PreviewFrame = { readonly frame: number; readonly format: "png"; readonly out: string };
+export type PreviewSession = {
+  readonly durationInFrames: number;
+  seek(input: PreviewSeek): Promise<PreviewFrame>;
+};
+
+/** Opens a local engine for serial PNG seeks. Do not retain the handle after use completes. */
+export async function withPreviewSession<T>(
+  options: PreviewSessionOptions,
+  use: (session: PreviewSession) => Promise<T>,
+): Promise<T> {
+  const input = inputPath(options.input);
+  if (options.remotionEntry) {
+    return withRemotionRoot(input, root => previewInput(options, input, { root }, use), options.publicDir);
+  }
+  if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
+  return previewInput(options, input, await import(pathToFileURL(input).href), use);
+}
+
+async function previewInput<T>(
+  options: PreviewSessionOptions, input: string, module: InputModule,
+  use: (session: PreviewSession) => Promise<T>,
+): Promise<T> {
+  const { Component, config, props } = await selectRenderScene(options, module);
+  const duration = config.durationInFrames;
+  if (!Number.isSafeInteger(duration) || duration < 1 || duration > 0xffffffff) {
+    throw new Error("Preview durationInFrames must fit the native engine");
+  }
+  const renderer = previewRenderer(options.renderer);
+  const fonts = renderFonts(options, input, module);
+  const engine = await resolveEngine(options.engine);
+  const request = {
+    width: config.width, height: config.height, fps: config.fps,
+    duration_in_frames: duration, renderer, fonts,
+    base_url: pathToFileURL(dirname(input) + sep).href,
+  };
+  return withPreviewProtocol(launchPreviewTransport(engine, ["preview"]), request, async ({frame, out}) => ({
+    out: await resolveStillDestination(out, [input, ...fonts]),
+    html: frameHtml(Component, config, frame, props),
+  }), use);
+}
+
 export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir"> & { frame: number };
 export async function renderStill(options: RenderStillOptions) {
   const input = inputPath(options.input);
@@ -82,23 +151,9 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
   if (!Number.isSafeInteger(frame) || frame < 0 || frame >= config.durationInFrames || frame > 0xffffffff) {
     throw new Error("Still frame must be between 0 and durationInFrames - 1");
   }
-  const out = resolve(options.out);
-  if (!out.toLowerCase().endsWith(".png")) throw new Error("Still output must use a .png extension");
-  const renderer = options.renderer ?? "auto";
-  if (!["auto", "cpu", "gpu", "hybrid"].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
   const fonts = renderFonts(options, input, module);
-  const existing = await stat(out).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-  if (existing) {
-    for (const path of [input, ...fonts]) {
-      const source = await stat(path);
-      if (source.ino !== 0 && source.dev === existing.dev && source.ino === existing.ino) {
-        throw new Error("Still output must not replace the composition input or a font");
-      }
-    }
-  }
+  const out = await resolveStillDestination(options.out, [input, ...fonts]);
+  const renderer = previewRenderer(options.renderer);
   const request = {
     width: config.width, height: config.height, fps: config.fps, frame,
     html: frameHtml(Component, config, frame, props), renderer, fonts, out,
