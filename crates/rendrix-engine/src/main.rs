@@ -8,7 +8,7 @@ use serde_json::json;
 use std::{
     fs,
     io::{self, BufRead, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Instant,
 };
@@ -173,8 +173,6 @@ struct StillRequest {
 }
 
 fn run_still() -> Result<()> {
-    use image::ImageEncoder;
-
     let mut lines = io::stdin().lock().lines();
     let request: StillRequest = serde_json::from_str(
         &lines
@@ -207,12 +205,26 @@ fn run_still() -> Result<()> {
         "Invalid RGBA frame length"
     );
 
-    if let Some(parent) = request.out.parent().filter(|p| !p.as_os_str().is_empty()) {
+    write_still_png(&request.out, &pixels, request.width, request.height)?;
+    emit(json!({
+        "complete": true, "frame": request.frame, "format": "png",
+        "width": request.width, "height": request.height, "backend": backend.name()
+    }))
+}
+
+fn write_still_png(out: &Path, pixels: &[u8], width: u32, height: u32) -> Result<()> {
+    use image::ImageEncoder;
+
+    ensure!(
+        out.extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|x| x.eq_ignore_ascii_case("png")),
+        "Still output must use a .png extension"
+    );
+    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
-    let temp = request
-        .out
-        .with_extension(format!("{}.partial.png", std::process::id()));
+    let temp = out.with_extension(format!("{}.partial.png", std::process::id()));
     let file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -221,22 +233,95 @@ fn run_still() -> Result<()> {
     // Close the file before the guard attempts cleanup, including after errors on Windows.
     let mut file = file;
     image::codecs::png::PngEncoder::new(&mut file).write_image(
-        &pixels,
-        request.width,
-        request.height,
+        pixels,
+        width,
+        height,
         image::ColorType::Rgba8.into(),
     )?;
     file.sync_all()?;
     drop(file);
-    fs::rename(temp, &request.out)
-        .with_context(|| format!("Could not replace still output {}", request.out.display()))?;
-    emit(json!({
-        "complete": true, "frame": request.frame, "format": "png",
-        "width": request.width, "height": request.height, "backend": backend.name()
-    }))
+    fs::rename(temp, out)
+        .with_context(|| format!("Could not replace still output {}", out.display()))?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewConfig {
+    width: u32,
+    height: u32,
+    fps: u32,
+    duration_in_frames: u32,
+    renderer: Mode,
+    base_url: String,
+    #[serde(default)]
+    fonts: Vec<PathBuf>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewSeek {
+    id: u32,
+    frame: i64,
+    html: String,
+    out: PathBuf,
+}
+
+fn run_preview() -> Result<()> {
+    let mut lines = io::stdin().lock().lines();
+    let header = lines.next().context("Expected preview configuration")??;
+    let config: PreviewConfig = serde_json::from_str(&header)?;
+    ensure!((1..=240).contains(&config.fps), "fps must be 1..240");
+    ensure!(
+        config.duration_in_frames > 0,
+        "Preview must have at least one frame"
+    );
+
+    let mut layout = Layout::new(config.width, config.height, config.base_url)?;
+    for font in &config.fonts {
+        layout.add_font(font)?;
+    }
+    let mut backend = Backend::new(config.renderer, config.width, config.height)?;
+    let mut pixels = Vec::new();
+    emit(
+        json!({"ready":true, "backend": backend.name(), "width":config.width, "height":config.height}),
+    )?;
+    for line in lines {
+        let req: PreviewSeek = match serde_json::from_str(&line?) {
+            Ok(value) => value,
+            Err(error) => {
+                emit(json!({"complete":false, "id":null, "error":error.to_string()}))?;
+                continue;
+            }
+        };
+        let rendered = (|| -> Result<()> {
+            ensure!(
+                (0..i64::from(config.duration_in_frames)).contains(&req.frame),
+                "Preview frame is outside the composition duration"
+            );
+            pixels.clear();
+            let scene = layout.scene(&req.html, req.frame as f64 / f64::from(config.fps))?;
+            backend.render(scene, &mut pixels)?;
+            ensure!(
+                pixels.len() == config.width as usize * config.height as usize * 4,
+                "Invalid RGBA frame length"
+            );
+            write_still_png(&req.out, &pixels, config.width, config.height)
+        })();
+        match rendered {
+            Ok(()) => emit(json!({"complete":true, "id":req.id,"frame":req.frame,"format":"png"}))?,
+            Err(error) => {
+                emit(json!({"complete":false, "id":req.id,"error":format!("{error:#}")}))?
+            }
+        }
+    }
+    emit(json!({"closed":true}))
 }
 
 fn run() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("preview") {
+        return run_preview();
+    }
     if std::env::args().nth(1).as_deref() == Some("still") {
         return run_still();
     }
