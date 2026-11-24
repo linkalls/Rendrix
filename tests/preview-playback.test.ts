@@ -87,3 +87,12 @@ test("a failed frame stops playback and a disposed clock ignores late frames", a
   expect(callbacks.size).toBe(0);
   expect(p.getSnapshot()).toEqual({ mode: "disposed", frame: 3 });
 });
+
+test("a subscriber can pause synchronously during play without starting a load", () => {
+  const { p, sent, callbacks } = fixture();
+  p.subscribe(() => { if (p.getSnapshot().mode === "playing") p.pause(); });
+  p.play();
+  expect(p.getSnapshot().mode).toBe("paused");
+  expect(sent).toHaveLength(0);
+  expect(callbacks.size).toBe(0);
+});

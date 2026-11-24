@@ -36,6 +36,7 @@ export function createPreviewPlayback<T>(
   let ticket: number | undefined;
   let pending: { frame: number } | undefined;
   let delivered: number | undefined;
+  const isPlaying = () => state.mode === "playing";
   const listeners = new Set<() => void>();
 
   const publish = (next: PlaybackSnapshot) => {
@@ -111,7 +112,7 @@ export function createPreviewPlayback<T>(
       originTime = clock.now();
       originFrame = state.mode === "ended" ? 0 : state.frame;
       publish({ mode: "playing", frame: originFrame });
-      if (state.mode === "playing" && !pending && delivered !== originFrame) void load(originFrame);
+      if (isPlaying() && !pending && delivered !== originFrame) void load(originFrame);
       schedule();
     },
     pause() {
