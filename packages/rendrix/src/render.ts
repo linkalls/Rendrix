@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { resolve, dirname, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
@@ -35,7 +36,8 @@ export async function render(options: RenderOptions) {
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   return renderInput(options, input, await import(pathToFileURL(input).href), started);
 }
-async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number) {
+type SceneOptions = Pick<RenderOptions, "composition" | "inputProps">;
+async function selectRenderScene(options: SceneOptions, module: InputModule) {
   let Component: ComponentType<InputProps>, config: VideoConfig, props: InputProps = {};
   if (module.root !== undefined) {
     if (typeof module.root !== "function") throw new Error("Input root export must be a React component");
@@ -56,15 +58,89 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     }
     validateConfig(config);
   }
+  return { Component, config, props };
+}
+function renderFonts(options: Pick<RenderOptions, "fonts">, input: string, module: InputModule) {
+  const authoredFonts: unknown = module.fonts ?? [];
+  if (!Array.isArray(authoredFonts) || authoredFonts.some(font => typeof font !== "string")) throw new Error("Input fonts export must be an array of local paths");
+  return [...new Set([...authoredFonts.map(font => font.startsWith("file:") ? fileURLToPath(font) : resolve(dirname(input), font)),
+    ...(options.fonts ?? []).map(font => font.startsWith("file:") ? fileURLToPath(font) : resolve(font))])];
+}
+
+export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir"> & { frame: number };
+export async function renderStill(options: RenderStillOptions) {
+  const input = inputPath(options.input);
+  if (options.remotionEntry) {
+    return withRemotionRoot(input, root => renderStillInput(options, input, { root }), options.publicDir);
+  }
+  if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
+  return renderStillInput(options, input, await import(pathToFileURL(input).href));
+}
+async function renderStillInput(options: RenderStillOptions, input: string, module: InputModule) {
+  const { Component, config, props } = await selectRenderScene(options, module);
+  const frame = options.frame;
+  if (!Number.isSafeInteger(frame) || frame < 0 || frame >= config.durationInFrames || frame > 0xffffffff) {
+    throw new Error("Still frame must be between 0 and durationInFrames - 1");
+  }
+  const out = resolve(options.out);
+  if (!out.toLowerCase().endsWith(".png")) throw new Error("Still output must use a .png extension");
+  const renderer = options.renderer ?? "auto";
+  if (!["auto", "cpu", "gpu", "hybrid"].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
+  const fonts = renderFonts(options, input, module);
+  const existing = await stat(out).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (existing) {
+    for (const path of [input, ...fonts]) {
+      const source = await stat(path);
+      if (source.ino !== 0 && source.dev === existing.dev && source.ino === existing.ino) {
+        throw new Error("Still output must not replace the composition input or a font");
+      }
+    }
+  }
+  const request = {
+    width: config.width, height: config.height, fps: config.fps, frame,
+    html: frameHtml(Component, config, frame, props), renderer, fonts, out,
+    base_url: pathToFileURL(dirname(input) + sep).href,
+  };
+  const engine = await resolveEngine(options.engine);
+  const child = Bun.spawn([engine, "still"], {
+    env: { ...process.env }, stdin: "pipe",
+    stdout: "pipe", stderr: "inherit",
+  });
+  const read = new Response(child.stdout).text();
+  const write = (async () => {
+    try {
+      child.stdin.write(JSON.stringify(request) + "\n");
+      await child.stdin.flush();
+    } finally {
+      await child.stdin.end();
+    }
+  })();
+  let content: string, exitCode: number;
+  try {
+    [content, exitCode] = await Promise.all([read, child.exited, write]);
+  } catch (error) {
+    await child.exited;
+    throw error;
+  }
+  if (exitCode !== 0) throw new Error(`Still render failed (exit ${exitCode}); see diagnostics above`);
+  const result = JSON.parse(content);
+  if (!result?.complete || result.format !== "png" || result.frame !== frame || result.width !== config.width || result.height !== config.height) {
+    throw new Error("Invalid still-render acknowledgement");
+  }
+  return { ...result, out };
+}
+
+async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number) {
+  const { Component, config, props } = await selectRenderScene(options, module);
   const frames = options.frames ?? config.durationInFrames;
   if (!Number.isSafeInteger(frames) || frames <= 0 || frames > config.durationInFrames) {
     throw new Error("--frames must be between 1 and the composition durationInFrames");
   }
   const renderer = options.renderer ?? "auto";
-  const authoredFonts: unknown = module.fonts ?? [];
-  if (!Array.isArray(authoredFonts) || authoredFonts.some(font => typeof font !== "string")) throw new Error("Input fonts export must be an array of local paths");
-  const fonts = [...new Set([...authoredFonts.map(font => font.startsWith("file:") ? fileURLToPath(font) : resolve(dirname(input), font)),
-    ...(options.fonts ?? []).map(font => font.startsWith("file:") ? fileURLToPath(font) : resolve(font))])];
+  const fonts = renderFonts(options, input, module);
   if (!["auto", "cpu", "gpu", "hybrid"].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
   const audioWav = options.audioWav === undefined ? undefined
     : options.audioWav.startsWith("file:") ? fileURLToPath(options.audioWav) : resolve(options.audioWav);
