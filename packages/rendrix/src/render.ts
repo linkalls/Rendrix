@@ -97,6 +97,7 @@ export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame">;
 export type PreviewFrame = { readonly frame: number; readonly format: "png"; readonly out: string };
 export type PreviewSession = {
   readonly durationInFrames: number;
+  readonly fps: number;
   seek(input: PreviewSeek): Promise<PreviewFrame>;
 };
 

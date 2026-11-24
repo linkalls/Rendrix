@@ -1,5 +1,11 @@
 # Rendrix version notes
 
+## 0.1.5 (development)
+
+- Add a native PNG scrub session and a scoped host API with resolved composition timing.
+- Export browser-safe playback state from `rendrix/preview`. Its scheduler allows a slow frame to finish, coalesces subsequent clock positions, and holds the last frame until the end of the timeline.
+- No packaged Player UI, transport, or media/audio synchronization. Development metadata only; no registry publication.
+
 ## 0.1.4 (development)
 
 - In explicit Remotion compatibility mode, async `calculateMetadata` can set render dimensions, FPS, duration and props. Native tests check output dimensions and all three decoded frames.

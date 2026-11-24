@@ -1,6 +1,6 @@
 # Rendrix
 
-Current development version: **0.1.4**. See [version notes](CHANGELOG.md). No registry publication is implied.
+Current development version: **0.1.5**. See [version notes](CHANGELOG.md). No registry publication is implied.
 
 A browserless React/TSX → Bun → Rust → MP4 renderer. The initial MVP renders real HTML/CSS with Blitz, records AnyRender commands, and rasterizes with native Vello CPU, Vello compute GPU, or Vello hybrid. Chromium is not used by Rendrix.
 
@@ -106,7 +106,16 @@ bun run rendrix still tests/composition-fixture.tsx --composition Detail --frame
 
 Use `import { renderStill } from "rendrix/render"` within the workspace for the programmatic equivalent. This is a native frame preview, not Studio, a Player, an audio preview, or a browser compatibility renderer.
 
-For a host application that needs to scrub a trusted local composition, `withPreviewPlayer(options, async player => ...)` from `rendrix/player` reuses one native engine and returns PNG bytes from `player.request(frame)`. Rapid requests coalesce to the latest pending frame; `subscribe` and `getSnapshot` expose loading and frame state without clearing the last good image. The handle closes when the callback returns. This is a headless host API, not an in-browser React player or a real-time playback clock.
+For a host application that needs to scrub a trusted local composition, `withPreviewPlayer(options, async player => ...)` from `rendrix/player` reuses one native engine and returns PNG bytes from `player.request(frame)`. Rapid requests coalesce to the latest pending frame; `subscribe` and `getSnapshot` expose loading and frame state without clearing the last good image. The handle closes when the callback returns. This is a headless host API and does not run the native renderer inside a browser.
+
+Apps can import the browser-safe state and timeline helpers from `rendrix/preview`.
+`createPreviewPlayback(source, fps, clock)` takes a frame source and a monotonic animation clock
+(for a browser, use `performance.now()`, `requestAnimationFrame()`, and `cancelAnimationFrame()`).
+The native session/player exposes the resolved `fps` and duration on its handle. The timeline
+offers play, pause and seek, and lets an in-flight frame finish before asking for the current
+position, so a slower frame source can still display completed frames. Call its `dispose()`
+when the host view is removed. These helpers do not include a UI, transport, audio
+synchronization, or a guarantee of full-rate playback.
 
 ## Optional soundtrack
 
