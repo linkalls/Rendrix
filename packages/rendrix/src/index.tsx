@@ -48,6 +48,22 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
   return layout === "none" ? content : <AbsoluteFill>{content}</AbsoluteFill>;
 }
 
+/** Hold a visual subtree on a local frame without inserting a layout box. */
+export function Freeze({ frame, active = true, children }: {
+  frame: number; active?: boolean | ((currentFrame: number) => boolean); children?: ReactNode;
+}) {
+  const context = useFrameContext();
+  if (!Number.isSafeInteger(frame) || frame < 0) {
+    throw new Error("Freeze frame requires a nonnegative safe integer");
+  }
+  if (typeof active !== "boolean" && typeof active !== "function") {
+    throw new Error("Freeze active requires a boolean or a frame predicate");
+  }
+  const enabled = typeof active === "function" ? active(context.frame) : active;
+  if (typeof enabled !== "boolean") throw new Error("Freeze frame predicate must return a boolean");
+  return enabled ? <Context.Provider value={{ ...context, frame }}>{children}</Context.Provider> : <>{children}</>;
+}
+
 type Ease = (t: number) => number;
 export const Easing = {
   linear: (t: number) => t,

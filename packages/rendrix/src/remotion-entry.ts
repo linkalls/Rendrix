@@ -47,7 +47,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onLoad({ filter: /.*/, namespace: "rendrix-remotion" }, () => ({
             loader: "ts",
             contents: `
-              export { AbsoluteFill, Composition, Folder, Sequence, useCurrentFrame,
+              export { AbsoluteFill, Composition, Folder, Freeze, Sequence, useCurrentFrame,
                 useVideoConfig, interpolate, Easing, spring } from ${JSON.stringify(runtime)};
               import { createRemotionStaticFile } from ${JSON.stringify(assets)};
               export const staticFile = createRemotionStaticFile(${JSON.stringify(directory)});
