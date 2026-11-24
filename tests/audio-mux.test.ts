@@ -63,8 +63,7 @@ test.skipIf(!engine)("native CPU MP4 contains nonzero audio at the authored time
   }
 }, 60000);
 
-function toneInChannel(channel: 0 | 1, frequency: number) {
-  const frames = 11000;
+function toneInChannel(channel: 0 | 1, frequency: number, frames = 11000) {
   const header = waveform().subarray(0, 44);
   const wav = Buffer.alloc(44 + frames * 4);
   header.copy(wav);
@@ -120,6 +119,55 @@ test.skipIf(!engine)("overlapping PCM tracks mix on one 29 fps clock with indepe
     await expect(render({ input, out, renderer: "cpu", engine, audioWav: left, audioTracks })).rejects.toThrow("Choose either");
     expect(await Bun.file(out).arrayBuffer()).toEqual(prior);
     expect((await readdir(dir)).sort()).toEqual(["merged.mp4", "右.wav", "左.wav"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60000);
+
+test.skipIf(!engine)("WAV source trim and timeline fades shape decoded MP4 audio without shifting the clip", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-clip-envelope-"));
+  try {
+    const wav = join(dir, "clip.wav");
+    const out = join(dir, "clip.mp4");
+    const source = toneInChannel(0, 970, 14000);
+    const trimSamples = 2200;
+    // Give the skipped interval a different channel; testing silence on this
+    // channel distinguishes source trimming from merely delaying playback.
+    for (let i = 0; i < trimSamples; i++) {
+      const slot = 44 + i * 4;
+      source.writeInt16LE(source.readInt16LE(slot), slot + 2);
+      source.writeInt16LE(0, slot);
+    }
+    await Bun.write(wav, source);
+    const options = { input: "tests/audio-timeline-fixture.tsx", out, renderer: "cpu" as const, engine };
+    const track = { path: wav, startFrame: 2, durationFrames: 6, trimSamples, fadeInFrames: 2, fadeOutFrames: 2 };
+    await render({ ...options, audioTracks: [track] });
+    const decoder = Bun.spawn([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", out,
+      "-map", "0:a:0", "-f", "f32le", "-c:a", "pcm_f32le", "pipe:1"], { stdout: "pipe", stderr: "inherit" });
+    const pcm = new DataView(await new Response(decoder.stdout).arrayBuffer());
+    expect(await decoder.exited).toBe(0);
+    const sample = (frame: number) => Math.floor(frame * 48000 / 29);
+    const power = (from: number, to: number, channel: number) => {
+      let sum = 0;
+      const first = sample(from), last = sample(to);
+      for (let i = first; i < last; i++) sum += pcm.getFloat32(i * 8 + channel * 4, true) ** 2;
+      return sum / (last - first);
+    };
+    expect(power(0.3, 1.7, 0)).toBeLessThan(0.001);
+    expect(power(8.3, 9.7, 0)).toBeLessThan(0.001);
+    expect(power(2.1, 4.0, 1)).toBeLessThan(0.001);
+    const plateau = power(4.2, 5.8, 0);
+    expect(plateau).toBeGreaterThan(0.055);
+    expect(power(2.2, 2.7, 0)).toBeLessThan(plateau * 0.20);
+    expect(power(3.0, 3.5, 0)).toBeGreaterThan(plateau * 0.20);
+    expect(power(6.5, 7.0, 0)).toBeGreaterThan(plateau * 0.20);
+    expect(power(7.3, 7.8, 0)).toBeLessThan(plateau * 0.20);
+    const prior = await Bun.file(out).arrayBuffer();
+    for (const invalid of [{ trimSamples: 14000 }, { trimSamples: 1.25 }, { fadeInFrames: 7 }, { fadeOutFrames: -1 }]) {
+      await expect(render({ ...options, audioTracks: [{ ...track, ...invalid }] })).rejects.toThrow();
+      expect(await Bun.file(out).arrayBuffer()).toEqual(prior);
+    }
+    expect((await readdir(dir)).sort()).toEqual(["clip.mp4", "clip.wav"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

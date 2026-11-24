@@ -1,5 +1,9 @@
 # Rendrix version notes
 
+## 0.1.7 (development)
+
+- Added optional WAV source trim and linear clip fades to programmatic MP4 audio tracks. Native Linux/Windows tests inspect decoded AAC output and preserve prior output on invalid input.
+
 ## 0.1.6 (development)
 
 - Add a browser DOM player with host-supplied frame loading and drawing, native play/pause, a scrubber, and independent disposal. Cover canvas pixel updates and seek behavior in Chromium; audio and frame transport remain out of scope.

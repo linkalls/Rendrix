@@ -1,6 +1,6 @@
 # Rendrix
 
-Current development version: **0.1.6**. See [version notes](CHANGELOG.md). No registry publication is implied.
+Current development version: **0.1.7**. See [version notes](CHANGELOG.md). No registry publication is implied.
 
 A browserless React/TSX → Bun → Rust → MP4 renderer. The initial MVP renders real HTML/CSS with Blitz, records AnyRender commands, and rasterizes with native Vello CPU, Vello compute GPU, or Vello hybrid. Chromium is not used by Rendrix.
 
@@ -144,7 +144,7 @@ await render({
 });
 ```
 
-Paths are local or `file:` URLs; relative paths resolve from the working directory. `startFrame` defaults to zero, `durationFrames` to the remaining authored composition, and `gain` to 1. `audioTracks` and `audioWav` are mutually exclusive. Both tracks use local 48 kHz stereo PCM16 WAV input. Compressed audio, source trim, fades, audio from video clips, and component-declared tracks are not supported yet.
+Paths are local or `file:` URLs; relative paths resolve from the working directory. `startFrame` defaults to zero, `durationFrames` to the remaining authored composition, and `gain` to 1. `audioTracks` and `audioWav` are mutually exclusive. Both tracks use local 48 kHz stereo PCM16 WAV input. `trimSamples` skips samples from the start of the 48 kHz source, independently of `startFrame`. `fadeInFrames` and `fadeOutFrames` set linear fades at the clip boundaries; each defaults to zero and cannot exceed `durationFrames`. Where fades overlap their gains multiply. A trim at or beyond the source length is rejected. Compressed audio, audio from video clips, and component-declared tracks are not supported yet.
 
 CLI options: `--renderer`, `--encoder`, repeatable `--font PATH`, `--engine PATH`, `--frames N`, `--stills DIR` (PNG for each frame), `--raw-frames FILE` (raw RGBA diagnostic stream), `--audio-wav PATH` (optional soundtrack). `RENDRIX_ENGINE` selects the Rust executable. `bunx rendrix` is not a published package command; use the local commands above.
 
