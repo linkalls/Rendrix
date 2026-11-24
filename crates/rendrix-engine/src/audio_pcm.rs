@@ -23,6 +23,12 @@ impl StereoPcm {
         );
         Ok(Self(samples))
     }
+
+    pub fn validate_trim(&self, trim_samples: u32) -> Result<usize> {
+        let trim = usize::try_from(trim_samples)?;
+        ensure!(trim < self.0.len(), "Audio trim is past the source");
+        Ok(trim)
+    }
 }
 
 pub struct Track<'a> {
@@ -75,8 +81,7 @@ impl CompositionClock {
                     && (0.0..=8.0).contains(&track.gain),
                 "Invalid audio track timeline or gain"
             );
-            let trim = usize::try_from(track.trim_samples)?;
-            ensure!(trim < track.source.0.len(), "Audio trim is past the source");
+            let trim = track.source.validate_trim(track.trim_samples)?;
             // Quantize the clip and frame on a single signed composition clock.
             // Rounding clip-local frames independently repeats or skips samples
             // for frame rates that do not divide 48 kHz, including 59 fps.

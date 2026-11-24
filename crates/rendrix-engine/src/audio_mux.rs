@@ -12,6 +12,9 @@ pub(crate) struct SoundTrack {
     pub start_frame: u32,
     pub duration_frames: u32,
     pub gain: f32,
+    pub trim_samples: u32,
+    pub fade_in_frames: u32,
+    pub fade_out_frames: u32,
 }
 
 /// Write an exact-length soundtrack alongside pre-encoded video, using a
@@ -75,10 +78,10 @@ pub(crate) fn mux(
                         source: &source.source,
                         frame_in_clip,
                         duration_frames: source.duration_frames,
-                        trim_samples: 0,
+                        trim_samples: source.trim_samples,
                         gain: source.gain,
-                        fade_in_frames: 0,
-                        fade_out_frames: 0,
+                        fade_in_frames: source.fade_in_frames,
+                        fade_out_frames: source.fade_out_frames,
                     });
                 }
             }

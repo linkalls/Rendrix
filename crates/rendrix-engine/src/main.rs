@@ -44,6 +44,12 @@ struct AudioTrackConfig {
     start_frame: u32,
     duration_frames: u32,
     gain: f32,
+    #[serde(default)]
+    trim_samples: u32,
+    #[serde(default)]
+    fade_in_frames: u32,
+    #[serde(default)]
+    fade_out_frames: u32,
 }
 
 fn default_encoder() -> String {
@@ -370,6 +376,9 @@ fn run() -> Result<()> {
         start_frame: 0,
         duration_frames: config.frames,
         gain: 1.0,
+        trim_samples: 0,
+        fade_in_frames: 0,
+        fade_out_frames: 0,
     });
     let soundtrack = config
         .audio_tracks
@@ -382,8 +391,10 @@ fn run() -> Result<()> {
                         .start_frame
                         .checked_add(track.duration_frames)
                         .is_some()
-                    && (0.0..=8.0).contains(&track.gain),
-                "Invalid audio track range or gain"
+                    && (0.0..=8.0).contains(&track.gain)
+                    && track.fade_in_frames <= track.duration_frames
+                    && track.fade_out_frames <= track.duration_frames,
+                "Invalid audio track range, gain, or fades"
             );
             let original = fs::canonicalize(&track.path).context("Audio WAV file unavailable")?;
             for destination in std::iter::once(&config.out).chain(config.raw_frames.iter()) {
@@ -391,11 +402,16 @@ fn run() -> Result<()> {
                     ensure!(path != original, "Output is the audio source");
                 }
             }
+            let source = rendrix_engine::audio_wav::decode_stereo_pcm16_wav(&original)?;
+            source.validate_trim(track.trim_samples)?;
             Ok(audio_mux::SoundTrack {
-                source: rendrix_engine::audio_wav::decode_stereo_pcm16_wav(&original)?,
+                source,
                 start_frame: track.start_frame,
                 duration_frames: track.duration_frames,
                 gain: track.gain,
+                trim_samples: track.trim_samples,
+                fade_in_frames: track.fade_in_frames,
+                fade_out_frames: track.fade_out_frames,
             })
         })
         .collect::<Result<Vec<_>>>()?;

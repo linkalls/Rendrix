@@ -9,7 +9,16 @@ import { listRoot, selectRoot, type InputProps } from "./compositions";
 import { frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
-export type AudioTrackOptions = { path: string; startFrame?: number; durationFrames?: number; gain?: number };
+export type AudioTrackOptions = {
+  path: string;
+  startFrame?: number;
+  durationFrames?: number;
+  gain?: number;
+  /** Samples to skip from the beginning of the 48 kHz stereo WAV. */
+  trimSamples?: number;
+  fadeInFrames?: number;
+  fadeOutFrames?: number;
+};
 export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
@@ -206,15 +215,23 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
   if (options.audioTracks !== undefined && (!Array.isArray(options.audioTracks) || options.audioTracks.length > 2)) {
     throw new Error("audioTracks must contain at most two tracks");
   }
-  const audioTracks = options.audioTracks?.map(({ path, startFrame = 0, durationFrames, gain = 1 }) => {
+  const audioTracks = options.audioTracks?.map(({
+    path, startFrame = 0, durationFrames, gain = 1, trimSamples = 0, fadeInFrames = 0, fadeOutFrames = 0,
+  }) => {
     const duration = durationFrames ?? config.durationInFrames - startFrame;
     if (typeof path !== "string" || path.length === 0 || !Number.isSafeInteger(startFrame) || startFrame < 0
       || !Number.isSafeInteger(duration) || duration < 1 || startFrame + duration > 0xffffffff
       || !Number.isFinite(gain) || gain < 0 || gain > 8) {
       throw new Error("Invalid audio track path, frame range, or gain");
     }
+    if (!Number.isInteger(trimSamples) || trimSamples < 0 || trimSamples > 0xffffffff
+      || !Number.isInteger(fadeInFrames) || fadeInFrames < 0 || fadeInFrames > duration
+      || !Number.isInteger(fadeOutFrames) || fadeOutFrames < 0 || fadeOutFrames > duration) {
+      throw new Error("Invalid audio source trim or timeline fades");
+    }
     return { path: path.startsWith("file:") ? fileURLToPath(path) : resolve(path),
-      start_frame: startFrame, duration_frames: duration, gain };
+      start_frame: startFrame, duration_frames: duration, gain,
+      trim_samples: trimSamples, fade_in_frames: fadeInFrames, fade_out_frames: fadeOutFrames };
   });
   const engine = await resolveEngine(options.engine);
   // Snapshot current values explicitly: Bun on Windows can otherwise inherit the
