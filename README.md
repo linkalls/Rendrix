@@ -1,6 +1,6 @@
 # Rendrix
 
-Current development version: **0.1.5**. See [version notes](CHANGELOG.md). No registry publication is implied.
+Current development version: **0.1.6**. See [version notes](CHANGELOG.md). No registry publication is implied.
 
 A browserless React/TSX → Bun → Rust → MP4 renderer. The initial MVP renders real HTML/CSS with Blitz, records AnyRender commands, and rasterizes with native Vello CPU, Vello compute GPU, or Vello hybrid. Chromium is not used by Rendrix.
 
@@ -116,6 +116,14 @@ offers play, pause and seek, and lets an in-flight frame finish before asking fo
 position, so a slower frame source can still display completed frames. Call its `dispose()`
 when the host view is removed. These helpers do not include a UI, transport, audio
 synchronization, or a guarantee of full-rate playback.
+
+For a DOM widget, import `mountBrowserPlayer` from `rendrix/browser-player`.
+Pass a host element and `{ durationInFrames, fps, label, load, display }`.
+`load(frame, signal)` provides a renderable frame; `display(surface, value, frame)`
+paints it in the widget’s surface. Each mount has its own play/pause button and
+scrubber. Call `await player.dispose()` before releasing the host's frame resources.
+The browser module does not start a renderer or server, fetch frames itself,
+or synchronize audio. In particular it is not the Remotion Player API.
 
 ## Optional soundtrack
 
