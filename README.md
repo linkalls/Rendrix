@@ -96,6 +96,16 @@ bun run render tests/fixtures/remotion-scope/entry.jsx --remotion-entry --compos
 
 The programmatic equivalents are `listCompositions(file, { remotionEntry: true })` and `render({ input, out, remotionEntry: true, composition, inputProps })`. The compatibility path runs **project code** and should only be used with trusted local projects. It still renders through native Blitz, with no browser fallback. The supported bare imports are `registerRoot`, `Composition`, `Folder`, `AbsoluteFill`, `Sequence`, `useCurrentFrame`, `useVideoConfig`, `interpolate`, `Easing`, and `spring` within Rendrix's existing behavior. A composition may use a sync or async `calculateMetadata` callback to return `width`, `height`, `fps`, `durationInFrames`, or replacement `props`. The default catalog uses default props with `isRendering: false`; a render merges input props over defaults and resolves the selected composition once before launching the engine with `isRendering: true`. The resolved values still follow the native renderer’s bounds. Other Remotion metadata fields and render-cancellation integration are not supported. Use bare `staticFile('image.png')` with `Img` for native local images. The default public directory is next to the nearest ancestor `package.json` (or next to the entry if no package exists); override it with `--public-dir PATH` or `publicDir` in Remotion entry mode. Paths are file names in that directory rather than internet URLs. `Img` uses ordinary HTML image behavior in the native renderer, not the browser preload lifecycle. Imported CSS/media, video/audio components, Studio/Player and other Remotion packages remain unsupported.
 
+## Preview one frame
+
+`bun run rendrix still INPUT --frame N --out frame.png` renders one native PNG without starting FFmpeg or rendering earlier frames. The frame number is absolute and zero-based, from 0 through the resolved composition duration minus 1. The same composition, props, metadata, local assets, fonts and renderer selection apply as in video export, including `--remotion-entry` for supported projects.
+
+```bash
+bun run rendrix still tests/composition-fixture.tsx --composition Detail --frame 4 --out artifacts/detail.png --renderer cpu
+```
+
+Use `import { renderStill } from "rendrix/render"` within the workspace for the programmatic equivalent. This is a native frame preview, not Studio, a Player, an audio preview, or a browser compatibility renderer.
+
 ## Optional soundtrack
 
 Pass `--audio-wav ./music.wav` (or `audioWav` in programmatic render options) to mix one local 48 kHz stereo 16-bit PCM WAV file from composition frame zero. The current path pads short audio with silence and trims long audio to the rendered duration. It checks the final MP4 for H.264 video plus stereo AAC, then replaces the output. Omitting both audio options keeps video-only output.

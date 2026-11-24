@@ -1,16 +1,28 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
-import { listCompositions, render, resolveEngine, type Encoder } from "./render";
+import { listCompositions, render, renderStill, resolveEngine, type Encoder } from "./render";
 import type { Renderer } from "./index";
 try {
   const { positionals, values } = parseArgs({ args: Bun.argv.slice(2), allowPositionals: true, strict: true,
-    options: { "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" } } });
+    options: { "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, frame: { type: "string" } } });
   if (positionals[0] === "doctor" && positionals.length === 1) {
     const child = Bun.spawn([await resolveEngine(values.engine), "doctor"], { stdout: "inherit", stderr: "inherit" });
     process.exitCode = await child.exited;
   } else if (positionals[0] === "compositions" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer" || key === "remotion-entry" || key === "public-dir")) {
     console.log(JSON.stringify(await listCompositions(positionals[1]!, { remotionEntry: values["remotion-entry"], publicDir: values["public-dir"] }), null, 2));
+  } else if (positionals[0] === "still") {
+    const { frame, out } = values;
+    const allowed = ["frame", "out", "renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props"];
+    if (positionals.length !== 2 || !out || frame === undefined || !/^\d+$/.test(frame) || Object.keys(values).some(key => !allowed.includes(key))) {
+      throw new Error("Usage: rendrix still INPUT --out FILE.png --frame N [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON] [--remotion-entry] [--public-dir PATH]");
+    }
+    console.log(JSON.stringify(await renderStill({ input: positionals[1]!, out, frame: Number(frame),
+      renderer: values.renderer as Renderer, remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
+      composition: values.composition, inputProps: values.props === undefined ? undefined : JSON.parse(values.props),
+      fonts: values.font, engine: values.engine,
+    }), null, 2));
   } else {
+  if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still; use --frames with rendrix render");
   if (positionals[0] !== "render" || positionals.length !== 2 || !values.out) throw new Error("Usage: bun run render INPUT.tsx --out FILE.mp4 [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv] [--font PATH] [--stills DIR] [--frames N] [--audio-wav PATH] [--composition ID] [--props JSON] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
   const result = await render({ input: positionals[1], out: values.out, renderer: values.renderer as Renderer,
     remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition: values.composition, inputProps: values.props === undefined ? undefined : JSON.parse(values.props),

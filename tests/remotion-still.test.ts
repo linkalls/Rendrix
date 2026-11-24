@@ -1,0 +1,59 @@
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { render, renderStill } from "../packages/rendrix/src/render";
+
+const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGNk+M/wn4GBgYGJAQoAHhgCAu/QjeYAAAAASUVORK5CYII=", "base64");
+const scene = `
+import React from "react";
+import { AbsoluteFill, Composition, Img, Sequence, registerRoot, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+function Content({color}) {
+  const f = useCurrentFrame();
+  const {width} = useVideoConfig();
+  return <AbsoluteFill style={{backgroundColor: f === 2 && width === 80 ? color : "#ff00ff"}}>
+    <Img src={staticFile("badge.png")} width={8} height={8} style={{display:"block"}}/>
+  </AbsoluteFill>;
+}
+function Video(props) { return <AbsoluteFill style={{backgroundColor:"#000000"}}>
+  <Sequence from={2} durationInFrames={3} layout="none"><Content {...props}/></Sequence>
+</AbsoluteFill>; }
+registerRoot(() => <Composition id="Preview" component={Video} width={64} height={48} fps={12}
+  durationInFrames={7} defaultProps={{color:"#ff0000"}}
+  calculateMetadata={async({props})=>({width:80,durationInFrames:6,props})} />);`;
+
+if (process.env.RENDRIX_ENGINE) test("random-access PNG exactly matches its native MP4 render frame without FFmpeg", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-still-"));
+  try {
+    const input = join(dir, "scene.jsx"), out = join(dir, "まだ.png");
+    await mkdir(join(dir, "public"));
+    await writeFile(join(dir, "public", "badge.png"), png);
+    await writeFile(input, scene);
+    const args = { input, remotionEntry: true, renderer: "cpu" as const, inputProps:{color:"#0000ff"} };
+    const rawFrames=join(dir,"mp4.rgba");
+    await render({...args, out:join(dir,"result.mp4"), rawFrames});
+    await writeFile(out, "previous PNG bytes");
+    await expect(renderStill({...args, out, frame:6})).rejects.toThrow("Still frame must be");
+    expect(await readFile(out,"utf8")).toBe("previous PNG bytes");
+    const bad = join(dir, "ffmpeg-must-not-exist");
+    const p = Bun.spawn([process.execPath, cli, "still", input, "--renderer", "cpu", "--remotion-entry",
+      "--frame", "4", "--out", out, "--props", JSON.stringify(args.inputProps)],
+      {env:{...process.env,RENDRIX_FFMPEG:bad,RENDRIX_FFPROBE:bad},stdout:"pipe",stderr:"pipe"});
+    const [stdout,stderr,exit]=await Promise.all([new Response(p.stdout).text(),new Response(p.stderr).text(),p.exited]);
+    if(exit!==0)throw new Error(stderr);
+    expect(JSON.parse(stdout)).toMatchObject({complete:true,frame:4,format:"png",width:80,height:48});
+    expect((await readdir(dir)).filter(x=>x.includes(".partial."))).toEqual([]);
+    const decoder = Bun.spawn([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-hide_banner", "-loglevel", "error",
+      "-i", out, "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"], {stdout:"pipe",stderr:"inherit"});
+    const [rgba,status] = await Promise.all([new Response(decoder.stdout).arrayBuffer(),decoder.exited]);
+    expect(status).toBe(0);
+    const raw=await readFile(rawFrames), stride=80*48*4, pic=Buffer.from(rgba);
+    expect(raw.length).toBe(stride*6);
+    expect(pic.equals(raw.subarray(stride*4,stride*5))).toBe(true);
+    expect([...pic.subarray(0,4)]).toEqual([0,255,0,255]);
+    const middle=(80*24+40)*4;
+    expect([...pic.subarray(middle,middle+4)]).toEqual([0,0,255,255]);
+  } finally { await rm(dir,{recursive:true,force:true}); }
+},45000);

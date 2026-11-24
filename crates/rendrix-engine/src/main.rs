@@ -156,7 +156,90 @@ fn main() {
         std::process::exit(1);
     }
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StillRequest {
+    width: u32,
+    height: u32,
+    fps: u32,
+    frame: u32,
+    html: String,
+    renderer: Mode,
+    out: PathBuf,
+    base_url: String,
+    #[serde(default)]
+    fonts: Vec<PathBuf>,
+}
+
+fn run_still() -> Result<()> {
+    use image::ImageEncoder;
+
+    let mut lines = io::stdin().lock().lines();
+    let request: StillRequest = serde_json::from_str(
+        &lines
+            .next()
+            .context("Expected a still request JSON line")??,
+    )?;
+    ensure!(lines.next().is_none(), "Expected exactly one still request");
+    ensure!((1..=240).contains(&request.fps), "fps must be 1..240");
+    ensure!(
+        request
+            .out
+            .extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|x| x.eq_ignore_ascii_case("png")),
+        "Still output must use a .png extension"
+    );
+    let mut layout = Layout::new(request.width, request.height, request.base_url)?;
+    for font in &request.fonts {
+        layout.add_font(font)?;
+    }
+    let mut backend = Backend::new(request.renderer, request.width, request.height)?;
+    let scene = layout.scene(
+        &request.html,
+        f64::from(request.frame) / f64::from(request.fps),
+    )?;
+    let mut pixels = Vec::new();
+    backend.render(scene, &mut pixels)?;
+    ensure!(
+        pixels.len() == request.width as usize * request.height as usize * 4,
+        "Invalid RGBA frame length"
+    );
+
+    if let Some(parent) = request.out.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    let temp = request
+        .out
+        .with_extension(format!("{}.partial.png", std::process::id()));
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    let _pending = PendingOutput(temp.clone());
+    // Close the file before the guard attempts cleanup, including after errors on Windows.
+    let mut file = file;
+    image::codecs::png::PngEncoder::new(&mut file).write_image(
+        &pixels,
+        request.width,
+        request.height,
+        image::ColorType::Rgba8.into(),
+    )?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(temp, &request.out)
+        .with_context(|| format!("Could not replace still output {}", request.out.display()))?;
+    emit(json!({
+        "complete": true, "frame": request.frame, "format": "png",
+        "width": request.width, "height": request.height, "backend": backend.name()
+    }))
+}
+
 fn run() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("still") {
+        return run_still();
+    }
     if std::env::args().nth(1).as_deref() == Some("doctor") {
         check_tool("ffmpeg")?;
         check_tool("ffprobe")?;
