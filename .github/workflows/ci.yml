@@ -55,7 +55,7 @@ jobs:
         shell: pwsh
         run: |
           $env:RENDRIX_ENGINE = (Resolve-Path 'target/debug/rendrix-engine.exe').Path
-          bun test tests/audio-mux.test.ts tests/composition.test.tsx tests/remotion-entry.test.ts tests/remotion-metadata.test.ts tests/remotion-assets.test.ts
+          bun test tests/audio-mux.test.ts tests/composition.test.tsx tests/remotion-entry.test.ts tests/remotion-metadata.test.ts tests/remotion-assets.test.ts tests/remotion-sequence.test.ts
   gpu-build:
     runs-on: ubuntu-latest
     steps:
