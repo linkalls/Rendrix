@@ -10,7 +10,7 @@ import {verifyVisualMarkers} from "./verify-video.mjs";
 const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
 const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
 
-function toneWav(durationSamples, channel, frequency, amplitude) {
+function toneWav(durationSamples, channel, frequency, amplitude, active = () => true) {
   const out = Buffer.alloc(44 + durationSamples * 4);
   out.write("RIFF", 0);
   out.writeUInt32LE(out.length - 8, 4);
@@ -25,6 +25,7 @@ function toneWav(durationSamples, channel, frequency, amplitude) {
   out.write("data", 36);
   out.writeUInt32LE(durationSamples * 4, 40);
   for (let i = 0; i < durationSamples; i++) {
+    if (!active(i)) continue;
     const value = Math.round(amplitude * 32767 * Math.sin((2 * Math.PI * frequency * i) / sampleRate));
     out.writeInt16LE(value, 44 + i * 4 + channel * 2);
   }
@@ -44,11 +45,15 @@ const dir = await mkdtemp(join(tmpdir(), "rendrix-同期-"));
 try {
   const bed = join(dir, "背景.wav"), pulse = join(dir, "合図.wav"), out = join(dir, "日本語字幕.mp4");
   await Bun.write(bed, toneWav(videoFrames * sampleRate / fps, 0, 330, 0.08));
-  await Bun.write(pulse, toneWav(sampleRate / 10, 1, 940, 0.65));
+  // The public mixer supports two tracks. Put all distinct cues in a single
+  // source stem, while the continuous background stays on a separate track.
+  const cueStarts = cueFrames.map(f => Math.round(f * sampleRate / fps));
+  await Bun.write(pulse, toneWav(videoFrames * sampleRate / fps, 1, 940, 0.65,
+    sample => cueStarts.some(n => sample >= n && sample < n + sampleRate / 10)));
   const input = fileURLToPath(new URL("./jp-sync-fixture.tsx", import.meta.url));
   await render({input, out, renderer:"cpu", encoder:"libx264", audioTracks:[
     {path:bed, startFrame:0, durationFrames:videoFrames},
-    ...cueFrames.map(startFrame=>({path:pulse,startFrame,durationFrames:3})),
+    {path:pulse, startFrame:0, durationFrames:videoFrames},
   ]});
   const metadata = JSON.parse(new TextDecoder().decode(await checked([
     ffprobe,"-v","error","-count_frames","-show_streams","-of","json",out,
