@@ -173,7 +173,9 @@ mod tests {
             .load_with(file.clone(), |_| StereoPcm::new(vec![[0.2, 0.2]; 8]))
             .unwrap();
         let b = first_render
-            .load_with(file.clone(), |_| panic!("shared path must not decode again"))
+            .load_with(file.clone(), |_| {
+                panic!("shared path must not decode again")
+            })
             .unwrap();
         let c = first_render
             .load_with(PathBuf::from("different.wav"), |_| {
