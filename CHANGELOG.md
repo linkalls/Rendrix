@@ -1,5 +1,9 @@
 # Rendrix version notes
 
+## 0.1.6 (development)
+
+- Add a browser DOM player with host-supplied frame loading and drawing, native play/pause, a scrubber, and independent disposal. Cover canvas pixel updates and seek behavior in Chromium; audio and frame transport remain out of scope.
+
 ## 0.1.5 (development)
 
 - Add a native PNG scrub session and a scoped host API with resolved composition timing.

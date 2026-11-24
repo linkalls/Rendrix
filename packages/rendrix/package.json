@@ -1,5 +1,5 @@
 {
-  "name": "rendrix", "version": "0.1.5", "private": true, "type": "module",
+  "name": "rendrix", "version": "0.1.6", "private": true, "type": "module",
   "exports": { ".": "./src/index.tsx", "./render": "./src/render.ts", "./player": "./src/player.ts", "./preview": "./src/preview.ts", "./browser-player": "./src/browser-player.ts" },
   "bin": { "rendrix": "./src/cli.ts" },
   "dependencies": { "react": "19.2.4", "react-dom": "19.2.4" }
