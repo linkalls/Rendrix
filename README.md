@@ -106,6 +106,8 @@ bun run rendrix still tests/composition-fixture.tsx --composition Detail --frame
 
 Use `import { renderStill } from "rendrix/render"` within the workspace for the programmatic equivalent. This is a native frame preview, not Studio, a Player, an audio preview, or a browser compatibility renderer.
 
+For a host application that needs to scrub a trusted local composition, `withPreviewPlayer(options, async player => ...)` from `rendrix/player` reuses one native engine and returns PNG bytes from `player.request(frame)`. Rapid requests coalesce to the latest pending frame; `subscribe` and `getSnapshot` expose loading and frame state without clearing the last good image. The handle closes when the callback returns. This is a headless host API, not an in-browser React player or a real-time playback clock.
+
 ## Optional soundtrack
 
 Pass `--audio-wav ./music.wav` (or `audioWav` in programmatic render options) to mix one local 48 kHz stereo 16-bit PCM WAV file from composition frame zero. The current path pads short audio with silence and trims long audio to the rendered duration. It checks the final MP4 for H.264 video plus stereo AAC, then replaces the output. Omitting both audio options keeps video-only output.

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { render, renderStill, withPreviewSession, type PreviewSession } from "../packages/rendrix/src/render";
+import { withPreviewPlayer, type PreviewPlayer } from "../packages/rendrix/src/player";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGNk+M/wn4GBgYGJAQoAHhgCAu/QjeYAAAAASUVORK5CYII=", "base64");
@@ -95,5 +96,45 @@ if (process.env.RENDRIX_ENGINE) test("scoped Remotion preview seeks match standa
     expect(callerError).toBe(sentinel);
   } finally {
     await rm(dir,{recursive:true,force:true});
+  }
+}, 30000);
+
+if (process.env.RENDRIX_ENGINE) test("host preview player coalesces seeks and returns native PNG bytes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-player-test-"));
+  let escaped: PreviewPlayer | undefined;
+  try {
+    const input = join(dir, "scene.jsx");
+    await mkdir(join(dir, "public"));
+    await writeFile(join(dir, "public", "badge.png"), png);
+    await writeFile(input, scene);
+    const args = { input, remotionEntry: true, renderer: "cpu" as const, inputProps: { color: "#0000ff" } };
+    const frames = await withPreviewPlayer(args, async player => {
+      escaped = player;
+      expect(player.durationInFrames).toBe(6);
+      const a = player.request(0);
+      const b = player.request(3);
+      const c = player.request(4);
+      expect(await a).toEqual({ status: "superseded" });
+      expect(await b).toEqual({ status: "superseded" });
+      const first = await c;
+      const second = await player.request(5);
+      if (first.status !== "ready" || second.status !== "ready") throw new Error("Expected two native PNG frames");
+      expect(player.getSnapshot()).toMatchObject({ status: "ready", requested: 5, displayed: { frame: 5 } });
+      // Leave a running request without awaiting the result. The scoped adapter
+      // must drain it before closing the engine and removing temporary files.
+      const pending = player.request(1);
+      await Promise.resolve();
+      return { first, second, pending };
+    });
+    expect(await frames.pending).toEqual({ status: "closed" });
+    expect(await escaped!.request(1)).toEqual({ status: "closed" });
+    for (const result of [frames.first, frames.second]) {
+      const out = join(dir, `single-${result.frame}.png`);
+      await renderStill({ ...args, out, frame: result.frame });
+      expect(Buffer.from(result.value).equals(await readFile(out))).toBe(true);
+    }
+    expect(Buffer.from(frames.first.value).equals(Buffer.from(frames.second.value))).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 }, 30000);
