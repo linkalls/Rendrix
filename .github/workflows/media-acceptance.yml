@@ -1,0 +1,65 @@
+name: Native media acceptance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/media-acceptance.yml'
+      - 'tests/media-acceptance/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync-fixture:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Install FFmpeg on Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install FFmpeg on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install ffmpeg --version=7.1.1 --yes --no-progress --allow-downgrade
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fetch the exact Japanese font fixture
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'NotoSansCJKjp-Regular.otf'
+          $url = 'https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTF/Japanese/NotoSansCJKjp-Regular.otf'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $path
+          $blob = git hash-object --no-filters $path
+          if ($LASTEXITCODE -ne 0 -or $blob -ne 'f56224957fb13a81b4c14bac34f2f058a017f9fb') {
+            throw 'Unexpected Japanese font bytes'
+          }
+          "RENDRIX_JAPANESE_FONT=$path" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - run: bun install --frozen-lockfile
+      - run: cargo build --release --locked
+      - name: Prove the analyzer detects deliberately desynchronized input
+        run: node --test tests/media-acceptance/verify-pcm-selftest.mjs tests/media-acceptance/verify-video-selftest.mjs
+      - name: Render and decode a 60-second Japanese-captioned composition
+        env:
+          RENDRIX_CAPTION_DIAGNOSTICS: ${{ runner.temp }}/rendrix-caption-diagnostics
+        run: bun tests/media-acceptance/jp-sync-ci.mjs
+      - name: Preserve synthetic caption failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: caption-diagnostics-${{ matrix.os }}
+          path: ${{ runner.temp }}/rendrix-caption-diagnostics
+          if-no-files-found: ignore
+          retention-days: 2
