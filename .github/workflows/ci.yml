@@ -25,6 +25,11 @@ jobs:
         env:
           RENDRIX_ENGINE: target/debug/rendrix-engine
           VK_DRIVER_FILES: /nonexistent/no-gpu.json
+      - name: Compare browser preview pixels with the native renderer output
+        run: bun tests/browser/native-browser-ci.ts
+        env:
+          RENDRIX_ENGINE: target/debug/rendrix-engine
+          VK_DRIVER_FILES: /nonexistent/no-gpu.json
       - run: cargo build --release --locked
       - run: bun run render examples/intro.tsx --renderer cpu --out artifacts/intro.mp4
       - uses: actions/upload-artifact@v4
