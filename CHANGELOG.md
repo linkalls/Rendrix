@@ -1,5 +1,9 @@
 # Rendrix version notes
 
+## 0.1.8 (development)
+
+- Decode a reused WAV only once per native MP4 render, without sharing decoded data between renders. Separate tracks still keep independent trims and timing; Linux and Windows integration tests compare the decoded AAC against rendering two copies of the WAV.
+
 ## 0.1.7 (development)
 
 - Added optional WAV source trim and linear clip fades to programmatic MP4 audio tracks. Native Linux/Windows tests inspect decoded AAC output and preserve prior output on invalid input.
