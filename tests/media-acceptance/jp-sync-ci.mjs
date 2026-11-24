@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import {mkdtemp, rm} from "node:fs/promises";
+import {mkdir, mkdtemp, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
-import {render} from "../../packages/rendrix/src/render.ts";
+import {render, renderStill} from "../../packages/rendrix/src/render.ts";
 import {cueFrames, fps, sampleRate, videoFrames, verifyPcm} from "./verify-pcm.mjs";
 import {verifyVisualMarkers} from "./verify-video.mjs";
 
@@ -81,6 +81,7 @@ try {
     "-f","f32le","-c:a","pcm_f32le","pipe:1",
   ]);
   const timing = verifyPcm(pcm, Number(audio.start_time));
+  console.log(JSON.stringify({platform:process.platform,fps,videoFrames,markers,...timing}));
   const select = cueFrames.map(n=>`eq(n\\,${n})`).join("+");
   const width=450,height=90;
   const caption = await checked([
@@ -92,13 +93,22 @@ try {
   assert.equal(caption.length,3*frameBytes,"Expected three decoded caption crops");
   const regions=Array.from({length:3},(_,i)=>caption.slice(i*frameBytes,(i+1)*frameBytes));
   const masks=regions.map(r=>r.map(p=>Number(p>160)));
-  for(const mask of masks) {
-    const lit=mask.reduce((a,b)=>a+b,0);
-    assert.ok(lit>120&&lit<4000,`Visible text-like Japanese caption area: ${lit} bright pixels`);
+  const lit = masks.map(r=>r.reduce((sum,p)=>sum+p,0));
+  const changes = masks.slice(1).map((r,i)=>r.reduce((n,p,j)=>n+Number(p!==masks[i][j]),0));
+  const captionStats = {cueFrames, lit, changes};
+  console.log(JSON.stringify(captionStats));
+  if (!(lit.every(n=>n>120&&n<4000)&&changes.every(n=>n>80))) {
+    const diagnostic = process.env.RENDRIX_CAPTION_DIAGNOSTICS;
+    if(diagnostic) {
+      await mkdir(diagnostic,{recursive:true});
+      for(const [i,frame] of cueFrames.entries()) {
+        const gray = Buffer.concat([Buffer.from(`P5\n${width} ${height}\n255\n`),regions[i]]);
+        await Bun.write(join(diagnostic,`encoded-${frame}.pgm`),gray);
+        await renderStill({input,out:join(diagnostic,`native-${frame}.png`),frame,renderer:"cpu"});
+      }
+    }
+    assert.fail(`Caption contrast and frame-to-frame change required: ${JSON.stringify(captionStats)}`);
   }
-  assert.ok(masks.every((r,i)=>i===0||r.reduce((n,p,j)=>n+Number(p!==masks[i-1][j]),0)>80),
-    "Caption crops should visibly change across the authored timeline");
-  console.log(JSON.stringify({platform:process.platform,fps,videoFrames,markers,...timing}));
   console.log("PASS: decoded 60-second Japanese caption fixture and audio cues remain synchronized");
 } finally {
   await rm(dir,{recursive:true,force:true});

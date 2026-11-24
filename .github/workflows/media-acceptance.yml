@@ -52,4 +52,14 @@ jobs:
       - name: Prove the analyzer detects deliberately desynchronized input
         run: node --test tests/media-acceptance/verify-pcm-selftest.mjs tests/media-acceptance/verify-video-selftest.mjs
       - name: Render and decode a 60-second Japanese-captioned composition
+        env:
+          RENDRIX_CAPTION_DIAGNOSTICS: ${{ runner.temp }}/rendrix-caption-diagnostics
         run: bun tests/media-acceptance/jp-sync-ci.mjs
+      - name: Preserve synthetic caption failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: caption-diagnostics-${{ matrix.os }}
+          path: ${{ runner.temp }}/rendrix-caption-diagnostics
+          if-no-files-found: ignore
+          retention-days: 2

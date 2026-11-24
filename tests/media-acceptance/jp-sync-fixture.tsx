@@ -13,6 +13,6 @@ export default function JapaneseSyncFixture() {
   const segment = frame < marks[1] ? 0 : frame < marks[2] ? 1 : 2;
   return <AbsoluteFill style={{ backgroundColor: "#101c32", color: "#ffffff", fontSize: 36 }}>
     <div style={{ position: "absolute", left: 0, top: 0, width: 48, height: 48, backgroundColor: cue >= 0 ? "#f0d030" : "#14284c" }} />
-    <div style={{ position: "absolute", left: 120, top: 135, width: 460, height: 90 }}>{captions[segment]}</div>
+    <div style={{ position: "absolute", left: 120, top: 135, width: 460, height: 90, fontFamily: '"Noto Sans CJK JP", sans-serif' }}>{captions[segment]}</div>
   </AbsoluteFill>;
 }
