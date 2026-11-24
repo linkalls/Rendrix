@@ -7,7 +7,7 @@ export function launchPreviewTransport(executable: string, args: string[], timeo
     throw new Error("Invalid preview timeout");
   }
   const child = spawn(executable, args, { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
-  const reader = makePreviewReplyReader(Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>);
+  const reader = makePreviewReplyReader(Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>);
   const exited = new Promise<number>((resolve, reject) => {
     child.once("error", reject);
     child.once("close", code => resolve(code ?? -1));
