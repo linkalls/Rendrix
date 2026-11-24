@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { render, renderStill, withPreviewSession, type PreviewSession } from "../packages/rendrix/src/render";
 import { withPreviewPlayer, type PreviewPlayer } from "../packages/rendrix/src/player";
+import { createPreviewPlayback, type FrameClock } from "../packages/rendrix/src/preview";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGNk+M/wn4GBgYGJAQoAHhgCAu/QjeYAAAAASUVORK5CYII=", "base64");
@@ -137,4 +138,53 @@ if (process.env.RENDRIX_ENGINE) test("host preview player coalesces seeks and re
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}, 30000);
+
+if (process.env.RENDRIX_ENGINE) test("preview playback uses resolved timing and waits for the real final native frame", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-playback-"));
+  try {
+    const input = join(dir, "scene.jsx");
+    await mkdir(join(dir, "public"));
+    await writeFile(join(dir, "public", "badge.png"), png);
+    await writeFile(input, scene);
+    await withPreviewPlayer({ input, remotionEntry: true, renderer: "cpu" }, async player => {
+      expect(player.fps).toBe(12);
+      expect(player.durationInFrames).toBe(6);
+      let now = 0;
+      let handle = 0;
+      const callbacks = new Map<number, (time: number) => void>();
+      const clock: FrameClock = {
+        now: () => now,
+        request(callback) { callbacks.set(++handle, callback); return handle; },
+        cancel(id) { callbacks.delete(id); },
+      };
+      const advance = (time: number) => {
+        now = time;
+        const due = [...callbacks.values()];
+        callbacks.clear();
+        for (const callback of due) callback(time);
+      };
+      const playback = createPreviewPlayback(player, player.fps, clock);
+      const waitFor = (test: () => boolean, subscribe: (cb: () => void) => () => void) =>
+        new Promise<void>(resolve => {
+          if (test()) { resolve(); return; }
+          const unsubscribe = subscribe(() => {
+            if (test()) { unsubscribe(); resolve(); }
+          });
+        });
+      try {
+        const first = waitFor(() => player.getSnapshot().displayed?.frame === 0, player.subscribe);
+        playback.play();
+        await first;
+        await Promise.resolve();
+        const ended = waitFor(() => playback.getSnapshot().mode === "ended", playback.subscribe);
+        advance(1000);
+        // Let native final frame complete; clock may have queued a future tick.
+        await ended;
+        expect(playback.getSnapshot().frame).toBe(5);
+        expect(player.getSnapshot().displayed?.frame).toBe(5);
+        expect(callbacks.size).toBe(0);
+      } finally { playback.dispose(); }
+    });
+  } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30000);

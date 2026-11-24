@@ -21,6 +21,7 @@ export async function withPreviewProtocol<T>(
   prepare: PrepareSeek,
   use: (session: {
     readonly durationInFrames: number;
+    readonly fps: number;
     seek(input: PreviewSeek): Promise<{ frame: number; format: "png"; out: string }>;
   }) => Promise<T>,
 ): Promise<T> {
@@ -30,6 +31,7 @@ export async function withPreviewProtocol<T>(
   let failed = false;
   const session = Object.freeze({
     durationInFrames: config.duration_in_frames,
+    fps: config.fps,
     seek(input: PreviewSeek) {
       if (!open || failed) return Promise.reject(new Error("Preview session is closed"));
       if (pending) return Promise.reject(new Error("Preview seek is already pending"));

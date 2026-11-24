@@ -8,6 +8,7 @@ export { createPreviewController, type PreviewOutcome, type PreviewSnapshot } fr
 
 export type PreviewPlayer = ReturnType<typeof createPreviewController<Uint8Array>> & {
   readonly durationInFrames: number;
+  readonly fps: number;
 };
 
 /**
@@ -30,7 +31,7 @@ export async function withPreviewPlayer<T>(
         return readFile(path, { signal });
       });
       try {
-        return await use(Object.freeze({ ...controller, durationInFrames: session.durationInFrames }));
+        return await use(Object.freeze({ ...controller, durationInFrames: session.durationInFrames, fps: session.fps }));
       } finally {
         await controller.dispose();
       }
