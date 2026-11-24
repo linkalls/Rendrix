@@ -176,8 +176,11 @@ fn run_still() -> Result<()> {
     use image::ImageEncoder;
 
     let mut lines = io::stdin().lock().lines();
-    let request: StillRequest =
-        serde_json::from_str(&lines.next().context("Expected a still request JSON line")??)?;
+    let request: StillRequest = serde_json::from_str(
+        &lines
+            .next()
+            .context("Expected a still request JSON line")??,
+    )?;
     ensure!(lines.next().is_none(), "Expected exactly one still request");
     ensure!((1..=240).contains(&request.fps), "fps must be 1..240");
     ensure!(
@@ -193,7 +196,10 @@ fn run_still() -> Result<()> {
         layout.add_font(font)?;
     }
     let mut backend = Backend::new(request.renderer, request.width, request.height)?;
-    let scene = layout.scene(&request.html, f64::from(request.frame) / f64::from(request.fps))?;
+    let scene = layout.scene(
+        &request.html,
+        f64::from(request.frame) / f64::from(request.fps),
+    )?;
     let mut pixels = Vec::new();
     backend.render(scene, &mut pixels)?;
     ensure!(
@@ -204,7 +210,9 @@ fn run_still() -> Result<()> {
     if let Some(parent) = request.out.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
-    let temp = request.out.with_extension(format!("{}.partial.png", std::process::id()));
+    let temp = request
+        .out
+        .with_extension(format!("{}.partial.png", std::process::id()));
     let file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
