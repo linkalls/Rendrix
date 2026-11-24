@@ -380,6 +380,7 @@ fn run() -> Result<()> {
         fade_in_frames: 0,
         fade_out_frames: 0,
     });
+    let mut decoded_sources = audio_mux::DecodedSources::default();
     let soundtrack = config
         .audio_tracks
         .iter()
@@ -402,7 +403,7 @@ fn run() -> Result<()> {
                     ensure!(path != original, "Output is the audio source");
                 }
             }
-            let source = rendrix_engine::audio_wav::decode_stereo_pcm16_wav(&original)?;
+            let source = decoded_sources.load(original)?;
             source.validate_trim(track.trim_samples)?;
             Ok(audio_mux::SoundTrack {
                 source,
@@ -415,6 +416,7 @@ fn run() -> Result<()> {
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    drop(decoded_sources);
     let font_start = Instant::now();
     let mut layout = Layout::new(config.width, config.height, config.base_url)?;
     for font in &config.fonts {

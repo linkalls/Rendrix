@@ -1,14 +1,41 @@
 use anyhow::{Context, Result, ensure};
 use rendrix_engine::audio_pcm::{CompositionClock, SAMPLE_RATE, StereoPcm, Track};
+use rendrix_engine::audio_wav::decode_stereo_pcm16_wav;
 use std::{
+    collections::{HashMap, hash_map::Entry},
     ffi::OsStr,
     io::{BufWriter, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::Arc,
 };
 
+/// A render-scoped snapshot keyed by an already canonicalized source path.
+#[derive(Default)]
+pub(crate) struct DecodedSources(HashMap<PathBuf, Arc<StereoPcm>>);
+
+impl DecodedSources {
+    pub(crate) fn load(&mut self, canonical_path: PathBuf) -> Result<Arc<StereoPcm>> {
+        self.load_with(canonical_path, decode_stereo_pcm16_wav)
+    }
+
+    fn load_with(
+        &mut self,
+        canonical_path: PathBuf,
+        decode: impl FnOnce(&Path) -> Result<StereoPcm>,
+    ) -> Result<Arc<StereoPcm>> {
+        match self.0.entry(canonical_path) {
+            Entry::Occupied(entry) => Ok(Arc::clone(entry.get())),
+            Entry::Vacant(entry) => {
+                let source = Arc::new(decode(entry.key())?);
+                Ok(Arc::clone(entry.insert(source)))
+            }
+        }
+    }
+}
+
 pub(crate) struct SoundTrack {
-    pub source: StereoPcm,
+    pub source: Arc<StereoPcm>,
     pub start_frame: u32,
     pub duration_frames: u32,
     pub gain: f32,
@@ -75,7 +102,7 @@ pub(crate) fn mux(
                     && frame_in_clip < source.duration_frames
                 {
                     tracks.push(Track {
-                        source: &source.source,
+                        source: source.source.as_ref(),
                         frame_in_clip,
                         duration_frames: source.duration_frames,
                         trim_samples: source.trim_samples,
@@ -132,4 +159,36 @@ pub(crate) fn verify(stream: &serde_json::Value, expected_seconds: f64) -> Resul
         "Incorrect soundtrack timing: start {start}, duration {duration}, expected {expected_seconds}"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_wav_is_decoded_once_per_canonical_path_and_render() {
+        let mut first_render = DecodedSources::default();
+        let file = PathBuf::from("sound.wav");
+        let a = first_render
+            .load_with(file.clone(), |_| StereoPcm::new(vec![[0.2, 0.2]; 8]))
+            .unwrap();
+        let b = first_render
+            .load_with(file.clone(), |_| panic!("shared path must not decode again"))
+            .unwrap();
+        let c = first_render
+            .load_with(PathBuf::from("different.wav"), |_| {
+                StereoPcm::new(vec![[0.2, 0.2]; 8])
+            })
+            .unwrap();
+        assert!(Arc::ptr_eq(&a, &b));
+        assert!(!Arc::ptr_eq(&a, &c));
+        assert!(b.validate_trim(8).is_err());
+
+        let mut next_render = DecodedSources::default();
+        let changed = next_render
+            .load_with(file, |_| StereoPcm::new(vec![[0.4, 0.4]; 2]))
+            .unwrap();
+        assert!(!Arc::ptr_eq(&a, &changed));
+        assert!(changed.validate_trim(2).is_err());
+    }
 }
