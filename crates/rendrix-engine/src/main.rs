@@ -272,7 +272,10 @@ fn run_preview() -> Result<()> {
     let header = lines.next().context("Expected preview configuration")??;
     let config: PreviewConfig = serde_json::from_str(&header)?;
     ensure!((1..=240).contains(&config.fps), "fps must be 1..240");
-    ensure!(config.duration_in_frames > 0, "Preview must have at least one frame");
+    ensure!(
+        config.duration_in_frames > 0,
+        "Preview must have at least one frame"
+    );
 
     let mut layout = Layout::new(config.width, config.height, config.base_url)?;
     for font in &config.fonts {
@@ -280,7 +283,9 @@ fn run_preview() -> Result<()> {
     }
     let mut backend = Backend::new(config.renderer, config.width, config.height)?;
     let mut pixels = Vec::new();
-    emit(json!({"ready":true, "backend": backend.name(), "width":config.width, "height":config.height}))?;
+    emit(
+        json!({"ready":true, "backend": backend.name(), "width":config.width, "height":config.height}),
+    )?;
     for line in lines {
         let req: PreviewSeek = match serde_json::from_str(&line?) {
             Ok(value) => value,
@@ -305,7 +310,9 @@ fn run_preview() -> Result<()> {
         })();
         match rendered {
             Ok(()) => emit(json!({"complete":true, "id":req.id,"frame":req.frame,"format":"png"}))?,
-            Err(error) => emit(json!({"complete":false, "id":req.id,"error":format!("{error:#}")}))?,
+            Err(error) => {
+                emit(json!({"complete":false, "id":req.id,"error":format!("{error:#}")}))?
+            }
         }
     }
     emit(json!({"closed":true}))
