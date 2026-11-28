@@ -1,7 +1,7 @@
 mod audio_mux;
-mod tool_probe;
 
 use anyhow::{Context, Result, ensure};
+use rendrix_engine::tool_probe::{executable, short_probe};
 use rendrix_engine::{Backend, Layout, Mode};
 use serde::Deserialize;
 use serde_json::json;
@@ -12,7 +12,6 @@ use std::{
     process::{Command, Stdio},
     time::Instant,
 };
-use tool_probe::short_probe;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,10 +55,6 @@ struct AudioTrackConfig {
 
 fn default_encoder() -> String {
     "libx264".into()
-}
-
-fn executable(name: &str) -> std::ffi::OsString {
-    std::env::var_os(format!("RENDRIX_{}", name.to_uppercase())).unwrap_or_else(|| name.into())
 }
 
 fn check_tool(name: &str) -> Result<()> {
@@ -630,7 +625,7 @@ fn run() -> Result<()> {
             )
         })?;
         emit(
-            json!({"complete":true,"backend":backend.name(),"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"startup_profile":{"font_registration_ms":font_registration_ms,"tool_encoder_probe_ms":tool_probe_ms},"layout_profile":layout.profile(),"resource_cache":layout.cache_stats(),"raster_ms":raster_ms,"transfer_ms":transfer_ms,"gpu_profile":gpu_phases,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
+            json!({"complete":true,"backend":backend.name(),"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"startup_profile":{"font_registration_ms":font_registration_ms,"tool_encoder_probe_ms":tool_probe_ms},"layout_profile":layout.profile(),"resource_cache":layout.cache_stats(),"media":layout.media_stats(),"raster_ms":raster_ms,"transfer_ms":transfer_ms,"gpu_profile":gpu_phases,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
         )?;
         Ok(())
     })();

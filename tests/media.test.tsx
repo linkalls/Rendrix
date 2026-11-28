@@ -1,0 +1,72 @@
+import { test, expect } from "bun:test";
+import { mkdir, rm } from "node:fs/promises";
+import { resolve } from "node:path";
+import { frameHtml, VideoClip } from "../packages/rendrix/src/index";
+import { render } from "../packages/rendrix/src/render";
+
+test("VideoClip declares explicit rational time and never emits HTML5 playback", () => {
+  const config = { width:64, height:48, fps:30, durationInFrames:30 };
+  const Component = () => <VideoClip src="動画 space.mkv" from={2} durationInFrames={10} playbackRate={{numerator:3,denominator:2}} />;
+  expect(frameHtml(Component,config,1)).not.toContain("rendrix-video:");
+  const html=frameHtml(Component,config,2);
+  expect(html).toContain("rendrix-video:");
+  expect(html).not.toContain("<video");
+  expect(()=>frameHtml(()=> <VideoClip src="a.mp4" durationInFrames={2} playbackRate={{numerator:1,denominator:0}}/>,config,0)).toThrow();
+});
+
+const integration = test.skipIf(!process.env.RENDRIX_ENGINE);
+async function command(args:string[], stdin?:Uint8Array) {
+  const child=Bun.spawn(args,{stdin:stdin?"pipe":"ignore",stdout:"pipe",stderr:"pipe"});
+  const out=new Response(child.stdout).arrayBuffer(), error=new Response(child.stderr).text();
+  if(stdin) { child.stdin!.write(stdin); await child.stdin!.end(); }
+  const code=await child.exited;
+  const diagnostics=await error;
+  if(code!==0) throw new Error(diagnostics);
+  return new Uint8Array(await out);
+}
+integration("VFR video: exact PTS selection, overlap, out-of-order seeks, Unicode and failure cleanup", async()=>{
+  const root=resolve(`artifacts/media-test-日本語 space-${Date.now()}`);
+  await mkdir(root,{recursive:true});
+  const ffmpeg=process.env.RENDRIX_FFMPEG??"ffmpeg";
+  try {
+    const colors=[[255,0,0],[0,255,0],[0,0,255],[255,255,0]];
+    const raw=new Uint8Array(32*24*4*5);
+    [...colors,colors[3]].forEach((rgb,f)=>{ for(let p=0;p<32*24;p++) raw.set([...rgb,255],(f*32*24+p)*4); });
+    const source=resolve(root,"色 patterns.mp4");
+    await command([ffmpeg,"-v","error","-y","-f","rawvideo","-pixel_format","rgba","-video_size","32x24","-framerate","4","-i","pipe:0",
+      "-vf","settb=1/1000,setpts='if(eq(N,0),0,if(eq(N,1),40,if(eq(N,2),110,if(eq(N,3),250,500))))'","-fps_mode","passthrough","-enc_time_base","1:1000","-video_track_timescale","1000","-c:v","libx264rgb","-crf","0","-bf","0",source],raw);
+    const entry=resolve(root,"entry.tsx"), pixels=resolve(root,"frames.rgba");
+    await Bun.write(entry,`import {VideoClip} from "rendrix";
+      export const config={width:64,height:48,fps:30,durationInFrames:9};
+      export default function Scene(){return <div style={{width:64,height:48,background:"black"}}>
+        <VideoClip src="色 patterns.mp4" durationInFrames={9} style={{position:"absolute",left:0,top:0,width:32,height:24}}/>
+        <VideoClip src="色 patterns.mp4" from={3} durationInFrames={6} trimStart={{numerator:11,denominator:100}} style={{position:"absolute",left:32,top:0,width:32,height:24}}/>
+      </div>}`);
+    const result=await render({input:entry,out:resolve(root,"result.mp4"),renderer:"cpu",rawFrames:pixels});
+    expect(result.media.decoder_starts).toBeGreaterThan(0);
+    expect(result.media.decoder_starts).toBeLessThan(9);
+    const frames=new Uint8Array(await Bun.file(pixels).arrayBuffer());
+    const pixel=(frame:number,x:number)=>[...frames.slice((frame*64*48+8*64+x)*4,(frame*64*48+8*64+x)*4+3)];
+    for(const [f,index] of [0,0,1,1,2,2,2,2,3].entries()) expect(pixel(f,8)).toEqual(colors[index]);
+    expect(pixel(2,40)).toEqual([0,0,0]);
+    expect(pixel(3,40)).toEqual(colors[2]);
+    // A fresh output sequence requests media frames in reverse, not just CFR order.
+    await Bun.write(resolve(root,"reverse.tsx"),`import {VideoClip,useCurrentFrame} from "rendrix";
+      export const config={width:64,height:48,fps:30,durationInFrames:4};
+      export default function Scene(){const f=useCurrentFrame();return <VideoClip src="色 patterns.mp4" durationInFrames={1} from={f} trimStart={{numerator:[25,11,4,0][f],denominator:100}} style={{width:64,height:48}}/>}`);
+    const reverse=await render({input:resolve(root,"reverse.tsx"),out:resolve(root,"reverse.mp4"),renderer:"cpu",rawFrames:pixels});
+    expect(reverse.media.decoder_starts).toBe(4);
+    const reversed=new Uint8Array(await Bun.file(pixels).arrayBuffer());
+    for(let f=0;f<4;f++) expect([...reversed.slice(f*64*48*4,f*64*48*4+3)]).toEqual(colors[3-f]);
+    const protectedOut=resolve(root,"protected.mp4");
+    await Bun.write(protectedOut,"sentinel");
+    for(const src of ["missing.mp4","corrupt.mp4"]) {
+      await Bun.write(resolve(root,"corrupt.mp4"),"invalid video");
+      const bad=resolve(root,`${src}.tsx`);
+      await Bun.write(bad,`import {VideoClip} from "rendrix"; export const config={width:64,height:48,fps:30,durationInFrames:1}; export default function Scene(){return <VideoClip src=${JSON.stringify(src)} durationInFrames={1}/>}`);
+      await expect(render({input:bad,out:protectedOut,renderer:"cpu"})).rejects.toThrow();
+      expect(await Bun.file(protectedOut).text()).toBe("sentinel");
+    }
+    expect(await Array.fromAsync(new Bun.Glob("*.partial.mp4").scan(root))).toEqual([]);
+  } finally { await rm(root,{recursive:true,force:true}); }
+},60000);
