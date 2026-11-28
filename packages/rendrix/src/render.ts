@@ -19,7 +19,7 @@ export type AudioTrackOptions = {
   fadeInFrames?: number;
   fadeOutFrames?: number;
 };
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string };
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -200,10 +200,17 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
 
 async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number) {
   const { Component, config, props } = await selectRenderScene(options, module);
-  const frames = options.frames ?? config.durationInFrames;
-  if (!Number.isSafeInteger(frames) || frames <= 0 || frames > config.durationInFrames) {
-    throw new Error("--frames must be between 1 and the composition durationInFrames");
+  const startFrame = options.startFrame ?? 0;
+  if (options.frames !== undefined && options.endFrame !== undefined) {
+    throw new Error("Choose either frames or endFrame");
   }
+  const endFrame = options.endFrame ?? (options.frames === undefined
+    ? config.durationInFrames : startFrame + options.frames);
+  if (!Number.isSafeInteger(startFrame) || !Number.isSafeInteger(endFrame)
+    || startFrame < 0 || endFrame <= startFrame || endFrame > config.durationInFrames || endFrame > 0xffffffff) {
+    throw new Error("Render range must be nonempty and inside the composition durationInFrames");
+  }
+  const frames = endFrame - startFrame;
   const renderer = options.renderer ?? "auto";
   const fonts = renderFonts(options, input, module);
   if (!["auto", "cpu", "gpu", "hybrid"].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
@@ -258,7 +265,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
   }
   async function send(value: unknown) { child.stdin.write(JSON.stringify(value) + "\n"); await child.stdin.flush(); }
   try {
-    await send({ width: config.width, height: config.height, fps: config.fps, frames,
+    await send({ width: config.width, height: config.height, fps: config.fps, frames, ...(startFrame ? { start_frame: startFrame } : {}),
       renderer, encoder: options.encoder ?? "libx264", ...(fonts.length ? { fonts } : {}), out: resolve(options.out), base_url: pathToFileURL(dirname(input) + sep).href,
       ...(audioWav === undefined ? {} : { audio_wav: audioWav }),
       ...(audioTracks === undefined ? {} : { audio_tracks: audioTracks }),
@@ -269,7 +276,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     let js_ms = 0;
     for (let frame = 0; frame < frames; frame++) {
       const t = performance.now();
-      const html = frameHtml(Component, config, frame, props);
+      const html = frameHtml(Component, config, startFrame + frame, props);
       js_ms += performance.now() - t;
       await send({ frame, html });
       if ((await next()).frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);

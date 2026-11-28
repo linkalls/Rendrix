@@ -21,6 +21,8 @@ struct Config {
     height: u32,
     fps: u32,
     frames: u32,
+    #[serde(default)]
+    start_frame: u32,
     renderer: Mode,
     out: PathBuf,
     base_url: String,
@@ -371,10 +373,14 @@ fn run() -> Result<()> {
         config.audio_tracks.len() <= 2,
         "At most two audio tracks are supported"
     );
+    let end_frame = config
+        .start_frame
+        .checked_add(config.frames)
+        .context("Render frame range exceeds the native timeline")?;
     let legacy_track = config.audio_wav.as_ref().map(|path| AudioTrackConfig {
         path: path.clone(),
         start_frame: 0,
-        duration_frames: config.frames,
+        duration_frames: end_frame,
         gain: 1.0,
         trim_samples: 0,
         fade_in_frames: 0,
@@ -502,7 +508,10 @@ fn run() -> Result<()> {
                 frame.frame
             );
             let t = Instant::now();
-            let scene = layout.scene(&frame.html, expected as f64 / config.fps as f64)?;
+            let scene = layout.scene(
+                &frame.html,
+                f64::from(config.start_frame + expected) / f64::from(config.fps),
+            )?;
             layout_ms += t.elapsed().as_secs_f64() * 1000.0;
             let timing = backend.render(scene, &mut pixels).with_context(|| {
                 format!(
@@ -553,7 +562,7 @@ fn run() -> Result<()> {
                 &muxed,
                 &soundtrack,
                 config.fps,
-                config.frames,
+                config.start_frame..end_frame,
             )?;
             &muxed
         } else {

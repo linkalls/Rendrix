@@ -52,7 +52,7 @@ pub(crate) fn mux(
     output: &Path,
     sources: &[SoundTrack],
     fps: u32,
-    frames: u32,
+    frames: std::ops::Range<u32>,
 ) -> Result<()> {
     let clock = CompositionClock::new(fps)?;
     let mut child = Command::new(ffmpeg)
@@ -95,7 +95,7 @@ pub(crate) fn mux(
         );
         let mut bytes = Vec::new();
         let mut tracks = Vec::with_capacity(sources.len());
-        for frame in 0..frames {
+        for frame in frames {
             tracks.clear();
             for source in sources {
                 if let Some(frame_in_clip) = frame.checked_sub(source.start_frame)
