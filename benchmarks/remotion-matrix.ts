@@ -20,7 +20,7 @@ const bundle_ms = performance.now() - bundleStart;
 const chromiumOptions = { gl: "swangle" as const };
 const selected = await selectComposition({ serveUrl, id: workload, browserExecutable: browser, chromiumOptions });
 const results: Record<string, unknown>[] = [];
-const report = { date: new Date().toISOString(), remotion: "4.0.536", bun: Bun.version, browser, bundle_ms,
+const report = { date: new Date().toISOString(), remotion: "4.0.547", bun: Bun.version, browser, bundle_ms,
   workload, concurrency: 3, encoder_threads: 2, crf: 18, preset: "veryfast", pixel_format: "yuv420p", gl: "swangle", results,
   boundary: "renderMedia wall time; excludes bundling, previews, warmup and final ffprobe" };
 for (const [width, height, fps] of (process.env.RENDRIX_BENCH_QUICK === "1" ? [[1280, 720, 30]] : [[1280, 720, 30], [1920, 1080, 30], [1920, 1080, 60], [3840, 2160, 30]])) {

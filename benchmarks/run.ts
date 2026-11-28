@@ -56,7 +56,7 @@ for (const [index, name] of order.entries()) {
   }
   console.error(`${name} run completed: ${(performance.now()-t).toFixed(1)} ms`);
 }
-const report = {date:new Date().toISOString(),bun:Bun.version,remotion:"4.0.536",browser:browser.path,
+const report = {date:new Date().toISOString(),bun:Bun.version,remotion:"4.0.547",browser:browser.path,
   hardware:{cpu:cpus()[0]?.model,logical_cpus:cpus().length,available_parallelism:availableParallelism(),mem_bytes:totalmem(),cpu_quota:await Bun.file("/sys/fs/cgroup/cpu.max").text().catch(()=>"unknown"),platform:platform(),arch:arch()},
   config:{width:1280,height:720,fps:30,frames:150,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency},
   bundle_ms:bundleMs,warmups:{rendrix: warmupMetrics, remotion:"one full export excluded"},results};
