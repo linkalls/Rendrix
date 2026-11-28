@@ -27,9 +27,18 @@ try {
   for (const value of [values.frames, values.start, values.end]) {
     if (value !== undefined && !/^\d+$/.test(value)) throw new Error("Frame range options require nonnegative integers");
   }
-  const result = await render({ input: positionals[1], out: values.out, renderer: values.renderer as Renderer,
-    remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition: values.composition, inputProps: values.props === undefined ? undefined : JSON.parse(values.props),
-    audioWav: values["audio-wav"], encoder: values.encoder as Encoder | undefined, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, startFrame: values.start === undefined ? undefined : Number(values.start), endFrame: values.end === undefined ? undefined : Number(values.end), frames: values.frames === undefined ? undefined : Number(values.frames) });
-  console.log(JSON.stringify(result, null, 2));
+  const controller = new AbortController();
+  const cancel = () => controller.abort(new Error("Render cancelled"));
+  process.on("SIGINT", cancel);
+  process.on("SIGTERM", cancel);
+  try {
+    const result = await render({ input: positionals[1], out: values.out, signal: controller.signal, renderer: values.renderer as Renderer,
+      remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition: values.composition, inputProps: values.props === undefined ? undefined : JSON.parse(values.props),
+      audioWav: values["audio-wav"], encoder: values.encoder as Encoder | undefined, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, startFrame: values.start === undefined ? undefined : Number(values.start), endFrame: values.end === undefined ? undefined : Number(values.end), frames: values.frames === undefined ? undefined : Number(values.frames) });
+    console.log(JSON.stringify(result, null, 2));
+  } finally {
+    process.off("SIGINT", cancel);
+    process.off("SIGTERM", cancel);
+  }
   }
 } catch (error) { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; }
