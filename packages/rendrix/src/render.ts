@@ -19,7 +19,7 @@ export type AudioTrackOptions = {
   fadeInFrames?: number;
   fadeOutFrames?: number;
 };
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string };
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -39,6 +39,7 @@ export async function listCompositions(file: string, options: { remotionEntry?: 
   return list(module.root);
 }
 export async function render(options: RenderOptions) {
+  options.signal?.throwIfAborted();
   const input = inputPath(options.input);
   const started = performance.now();
   if (options.remotionEntry) {
@@ -241,6 +242,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       trim_samples: trimSamples, fade_in_frames: fadeInFrames, fade_out_frames: fadeOutFrames };
   });
   const engine = await resolveEngine(options.engine);
+  options.signal?.throwIfAborted();
   // Snapshot current values explicitly: Bun on Windows can otherwise inherit the
   // startup environment instead of later process.env updates.
   const child = Bun.spawn([engine], { env: { ...process.env }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
@@ -275,12 +277,14 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     if (!ready.ready) throw new Error("Engine did not acknowledge configuration");
     let js_ms = 0;
     for (let frame = 0; frame < frames; frame++) {
+      options.signal?.throwIfAborted();
       const t = performance.now();
       const html = frameHtml(Component, config, startFrame + frame, props);
       js_ms += performance.now() - t;
       await send({ frame, html });
       if ((await next()).frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
     }
+    options.signal?.throwIfAborted();
     await child.stdin.end();
     const result = await next();
     if (!result.complete || await child.exited !== 0) throw new Error("Render did not complete successfully");
@@ -290,6 +294,11 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       cpu_system_us: Number(usage.cpuTime.system), cpu_total_us: Number(usage.cpuTime.total),
       peak_rss_bytes: Number(usage.maxRSS) } : null;
     return { ...result, js_ms, engine_resources, end_to_end_ms: performance.now() - started, out: resolve(options.out) };
+  } catch (error) {
+    // If the last frame was already acknowledged, bare EOF would publish the
+    // video. An extra record makes the engine reject the unfinished export.
+    try { await send({ abort: true }); } catch { /* Pipe may already be closed. */ }
+    throw error;
   } finally {
     // EOF lets Rust stop/reap FFmpeg and remove its pending output after JS errors.
     try { await child.stdin.end(); } catch { /* Pipe may already be closed. */ }
