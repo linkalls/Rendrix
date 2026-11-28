@@ -1,0 +1,77 @@
+import { Children, isValidElement, type ReactNode, type CSSProperties } from "react";
+import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from "./index";
+
+export function Series({ children }: { children: ReactNode }) {
+  let from = 0;
+  return <>{Children.map(children, child => {
+    if (!isValidElement<{ durationInFrames: number }>(child) || child.type !== SeriesItem)
+      throw new Error("Series accepts only Series.Item children");
+    const duration = child.props.durationInFrames;
+    if (!Number.isSafeInteger(duration) || duration <= 0) throw new Error("Series.Item requires positive durationInFrames");
+    const offset = from; from += duration;
+    return <Sequence from={offset} durationInFrames={duration}>{child}</Sequence>;
+  })}</>;
+}
+function SeriesItem({ children }: { durationInFrames: number; children?: ReactNode }) { return <>{children}</>; }
+Series.Item = SeriesItem;
+
+export function Loop({ durationInFrames, times, children }: { durationInFrames: number; times?: number; children?: ReactNode }) {
+  const frame = useCurrentFrame();
+  if (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0 || (times !== undefined && (!Number.isSafeInteger(times) || times <= 0)))
+    throw new Error("Loop requires positive integer durationInFrames/times");
+  if (times !== undefined && frame >= times*durationInFrames) return null;
+  return <Sequence from={Math.floor(frame/durationInFrames)*durationInFrames} durationInFrames={durationInFrames}>{children}</Sequence>;
+}
+
+/** Wrap overlapping Sequences for crossfade; no implicit duration changes. */
+export function Transition({ children, durationInFrames, inFrames = 0, outFrames = 0, effect = "fade", style }: {
+  children?: ReactNode; durationInFrames: number; inFrames?: number; outFrames?: number;
+  effect?: "fade" | "slide" | "wipe" | "scale"; style?: CSSProperties;
+}) {
+  const frame = useCurrentFrame();
+  const { width } = useVideoConfig();
+  if (![durationInFrames,inFrames,outFrames].every(Number.isSafeInteger) || durationInFrames <= 0 || inFrames < 0 || outFrames < 0 ||
+      !["fade","slide","wipe","scale"].includes(effect)) throw new Error("Invalid Transition timeline/effect");
+  if (frame < 0 || frame >= durationInFrames) return null;
+  const enter = inFrames ? Math.min(1,frame/inFrames) : 1;
+  const exit = outFrames ? Math.min(1,(durationInFrames-1-frame)/outFrames) : 1;
+  const progress = Math.min(enter,exit);
+  const outer: CSSProperties = effect === "wipe" ? { overflow:"hidden", width:width*progress } : {};
+  const animation: CSSProperties = effect === "fade" ? { opacity:progress } :
+    effect === "slide" ? { transform:`translateX(${(1-progress)*width}px)` } :
+    effect === "scale" ? { transform:`scale(${0.85+0.15*progress})`,opacity:progress } : {};
+  return <AbsoluteFill style={{...style,...outer,...animation}}><AbsoluteFill style={{width}}>{children}</AbsoluteFill></AbsoluteFill>;
+}
+
+export type Subtitle = { startMs: number; endMs: number; text: string };
+export function parseSrt(input: string): Subtitle[] {
+  const text = input.replace(/^\uFEFF/,"").replace(/\r\n?/g,"\n").trim();
+  if (!text) return [];
+  function time(value:string) {
+    const match=/^(\d{2,}):([0-5]\d):([0-5]\d),(\d{3})$/.exec(value);
+    if (!match) throw new Error(`Invalid SRT timestamp: ${value}`);
+    const ms=((Number(match[1])*60+Number(match[2]))*60+Number(match[3]))*1000+Number(match[4]);
+    if (!Number.isSafeInteger(ms)) throw new Error("SRT timestamp exceeds exact integer range");
+    return ms;
+  }
+  return text.split(/\n[\t ]*\n/).map((block,index)=>{
+    const lines=block.split("\n");
+    if (/^\d+$/.test(lines[0])) lines.shift();
+    const match=/^(\S+) --> (\S+)$/.exec(lines.shift()??"");
+    if (!match || !lines.length) throw new Error(`Invalid SRT cue ${index+1}`);
+    const startMs=time(match[1]),endMs=time(match[2]);
+    if(endMs<=startMs)throw new Error(`SRT cue ${index+1} must end after start`);
+    // Render as literal React text, never executable HTML from subtitle files.
+    return {startMs,endMs,text:lines.join("\n")};
+  });
+}
+export function Captions({ cues, style, animate = false }: { cues: readonly Subtitle[]; style?: CSSProperties; animate?: boolean }) {
+  const frame=useCurrentFrame(),{fps}=useVideoConfig();
+  for(const cue of cues) if(!Number.isSafeInteger(cue.startMs)||!Number.isSafeInteger(cue.endMs)||cue.startMs<0||cue.endMs<=cue.startMs||
+      !Number.isSafeInteger(cue.endMs*fps)) throw new Error("Invalid caption timing");
+  const active=cues.filter(cue=>frame*1000>=cue.startMs*fps&&frame*1000<cue.endMs*fps);
+  if(!active.length)return null;
+  const age=frame-active[0].startMs*fps/1000;
+  return <div style={{position:"absolute",left:"5%",bottom:"8%",width:"90%",whiteSpace:"pre-wrap",textAlign:"center",fontSize:48,lineHeight:1.35,color:"white",background:"#102030",padding:16,
+    ...(animate?{opacity:Math.min(1,(age+1)/4),transform:`translateY(${Math.max(0,4-age)*3}px)`}:{}),...style}}>{active.map(cue=>cue.text).join("\n")}</div>;
+}

@@ -117,3 +117,4 @@ export function frameHtml<P extends object = Record<string, never>>(Component: C
 export { Composition, Folder, type CompositionInfo, type InputProps, type CalculateMetadata } from "./compositions";
 
 export type { RendrixPlugin, PluginContext, PluginFrame, PluginFramePatch } from "./plugins";
+export { Series, Loop, Transition, Captions, parseSrt, type Subtitle } from "./timeline";
