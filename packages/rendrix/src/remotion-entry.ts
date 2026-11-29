@@ -7,6 +7,7 @@ import { remotionPublicDirectory } from "./remotion-assets";
 
 const facade = "rendrix-scoped-remotion-facade";
 const runtime = "rendrix-shared-entry-runtime";
+const audio = "rendrix-shared-remotion-audio";
 const assets = "rendrix-shared-remotion-assets";
 const reactPaths = /^(?:react(?:\/jsx(?:-dev)?-runtime)?|react-dom(?:\/server)?)$/;
 const outsideScope = /^(?:@remotion\/|.*\.(?:css|scss|sass|less|svg|png|jpe?g|webp|gif|mp[34]|wav|woff2?)(?:\?|$))/i;
@@ -38,6 +39,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^rendrix-shared-remotion-assets$/ }, () => ({
             path: import.meta.resolve("./remotion-assets.ts"), external: true,
           }));
+          build.onResolve({ filter: /^rendrix-shared-remotion-audio$/ }, () => ({
+            path: import.meta.resolve("./remotion-audio.tsx"), external: true,
+          }));
           build.onResolve({ filter: reactPaths }, ({ path }) => ({
             path: import.meta.resolve(path), external: true,
           }));
@@ -52,6 +56,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               import { createRemotionStaticFile } from ${JSON.stringify(assets)};
               export const staticFile = createRemotionStaticFile(${JSON.stringify(directory)});
               export const Img = "img";
+              export { RemotionAudio as Audio } from ${JSON.stringify(audio)};
               let root: unknown;
               export function registerRoot(component: unknown) {
                 if (root) throw new Error("Remotion entry called registerRoot more than once");

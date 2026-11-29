@@ -5,12 +5,11 @@ import ts from "typescript";
 // Keep this list aligned with the scoped facade in remotion-entry.ts.
 const mapped = new Set([
   "AbsoluteFill", "Composition", "Folder", "Freeze", "Sequence", "useCurrentFrame",
-  "useVideoConfig", "interpolate", "spring", "Easing", "staticFile", "Img", "registerRoot",
+  "useVideoConfig", "Audio", "interpolate", "spring", "Easing", "staticFile", "Img", "registerRoot",
 ]);
 const migration: Record<string, string> = {
   Video: "Use Rendrix VideoClip for silent local video, and verify source timing and trim.",
   OffthreadVideo: "Use Rendrix VideoClip for silent local video, and verify source timing and trim.",
-  Audio: "Use render({audioTracks}) with PCM16 WAV or opt-in FFmpeg normalization.",
   Loop: "Import Rendrix Loop and check its layout and iteration semantics.",
   Series: "Use Rendrix Series with Series.Item children.",
   "@remotion/media": "Use Rendrix VideoClip for silent local video and programmatic audioTracks for sound.",
@@ -41,7 +40,7 @@ async function scan(directory: string) {
         if (!names?.length) report(node, specifier, "Inspect dynamic, side-effect or namespace imports manually.");
         for (const name of names ?? []) {
           if (!mapped.has(name)) report(node, name, migration[name] ?? "Use the compatibility matrix to replace this export.");
-          else if (["interpolate", "spring", "Easing", "Sequence", "staticFile", "Img"].includes(name)) {
+          else if (["interpolate", "spring", "Easing", "Sequence", "staticFile", "Img", "Audio"].includes(name)) {
             report(node, name, "Review supported props, options and asset restrictions in the compatibility matrix.");
           }
         }

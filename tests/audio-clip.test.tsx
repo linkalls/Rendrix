@@ -66,3 +66,38 @@ test.skipIf(!engine)("AudioClip mixes with a static bed on a cropped timeline an
     await rm(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test.skipIf(!engine)("scoped Remotion Audio resolves staticFile, trim, and sequence timing", async () => {
+  await mkdir("artifacts", { recursive: true });
+  const dir = await mkdtemp(resolve("artifacts/rendrix-remotion-audio-"));
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  try {
+    const assets = join(dir, "public");
+    await mkdir(assets);
+    const child = Bun.spawn([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+      "sine=frequency=900:sample_rate=48000:duration=1", "-af", "volume=4", join(assets, "cue.wav")],
+    { stdout: "ignore", stderr: "inherit" });
+    expect(await child.exited).toBe(0);
+    const input = join(dir, "entry.tsx");
+    await Bun.write(input, `import {Audio, Composition, Sequence, registerRoot, staticFile} from "remotion";
+      const Scene = () => <Sequence from={3}><Audio src={staticFile("cue.wav")} trimBefore={2} trimAfter={5}/></Sequence>;
+      registerRoot(() => <Composition id="Sound" component={Scene} {...${JSON.stringify(config)}} />);`);
+    const out = join(dir, "audio.mp4");
+    const result = await render({ input, out, engine, renderer: "cpu", remotionEntry: true, publicDir: assets });
+    expect(result.probe.streams[1].codec_name).toBe("aac");
+    const decoder = Bun.spawn([ffmpeg, "-v", "error", "-i", out, "-map", "0:a:0", "-f", "f32le", "pipe:1"],
+      { stdout: "pipe", stderr: "inherit" });
+    const pcm = new DataView(await new Response(decoder.stdout).arrayBuffer());
+    expect(await decoder.exited).toBe(0);
+    const peak = (from: number, to: number) => {
+      let value = 0;
+      for (let i = from; i < to; i++) value = Math.max(value, Math.abs(pcm.getFloat32(i * 8, true)));
+      return value;
+    };
+    expect(peak(800, 4000)).toBeLessThan(0.01);
+    expect(peak(6000, 9000)).toBeGreaterThan(0.2);
+    expect(peak(11000, 14000)).toBeLessThan(0.01);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
