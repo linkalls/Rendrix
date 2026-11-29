@@ -17,8 +17,11 @@ The comparison executes both engines in Bun, with Chrome Headless Shell 158.0.81
 | Workload | Frames | Rendrix CPU median | Remotion median | Decoded SSIM | Video PTS |
 | --- | ---: | ---: | ---: | ---: | --- |
 | Intro, 720p30 | 150 | 2.306 s | 10.838 s | 0.997308 | Matched |
+| Gallery, 1080p60 | 300 | 12.049 s | 107.683 s | 0.990653 | Matched |
 
 All six measured Intro renders completed. Native wall samples were 2.579, 2.306 and 2.028 s. Remotion wall samples were 11.112, 10.838 and 10.316 s. Native engine peak RSS estimates were 141–150 MiB. The Remotion driver reported a 1,202 MiB process-lifetime peak, and its CPU measurements cover the Bun driver. These resource boundaries differ. Matched process-tree CPU and memory comparisons remain pending. [Comparison data](../artifacts/benchmark/results.json), [decoded visual metrics](../artifacts/performance/visual/integration-intro/metrics.json), [Rendrix PTS](../artifacts/integration/rendrix-0.pts), [Remotion PTS](../artifacts/integration/remotion-1.pts)
+
+All six measured Gallery renders completed. Native wall samples were 11.548, 12.049 and 12.077 s. Remotion wall samples were 109.088, 104.989 and 107.683 s. [Gallery comparison data](../artifacts/benchmark/gallery-1920x1080@60/results.json), [decoded visual metrics](../artifacts/performance/visual/integration-gallery/metrics.json)
 
 Run `bun run benchmark` with `RENDRIX_ENGINE` set to a release engine and `REMOTION_BROWSER` set to the comparison Chrome executable. For visual workload selection, set `RENDRIX_WORKLOAD` to `Intro`, `typography`, `gallery`, or `dashboard`, with `RENDRIX_BENCH_SIZE` such as `1920x1080@60`. The measured cases are silent. A matched video-source, Japanese audio and long-duration performance matrix remains pending.
 
