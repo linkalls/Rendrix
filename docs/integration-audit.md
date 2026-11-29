@@ -53,7 +53,7 @@ The Linux Cargo metadata inventory lists the pinned CPU/GPU dependency licenses 
 | Windows x86_64 | PowerShell harness. Historical main/old branch acceptance is documented separately. | Rerun new decoder and cancellation cases, DX12/AMD isolation and forced CPU on a GPU-equipped host. |
 | macOS and ARM64 | Pending | Build and test CPU export, codecs, local font shaping and Metal where applicable. |
 
-SwiftShader's FFmpeg probe listed NVENC and QSV but only libx264 passed the short encode test on this host. The probe separates encoders listed by the installed binary from encoders that initialize. The current video decoder indexes the source before streaming frames. A 30-second indexing/decode deadline and bounded caches limit resource use, and long or unusually expensive inputs can exceed those limits. TSX, plugins and media paths are trusted-input interfaces.
+The FFmpeg runtime probe in the test environment listed NVENC and QSV but only libx264 passed the short encode test on this host. The probe separates encoders listed by the installed binary from encoders that initialize. The current video decoder indexes the source before streaming frames. A 30-second indexing/decode deadline and bounded caches limit resource use, and long or unusually expensive inputs can exceed those limits. TSX, plugins and media paths are trusted-input interfaces.
 
 ## Performance investigations
 
