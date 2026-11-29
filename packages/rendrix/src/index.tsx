@@ -85,6 +85,18 @@ export const Easing = {
   exp: (t: number) => t === 0 ? 0 : 2 ** (10 * (t - 1)),
   poly: (degree: number): Ease => t => t ** degree,
   back: (overshoot = 1.70158): Ease => t => t * t * ((overshoot + 1) * t - overshoot),
+  elastic: (bounciness = 1): Ease => t => {
+    const envelope = Math.cos(t * Math.PI / 2) ** 3;
+    return 1 - envelope * Math.cos(t * bounciness * Math.PI);
+  },
+  bounce: (t: number) => {
+    if (t <= 0 || t >= 1) return Math.max(0, Math.min(1, t));
+    const height = (offset: number) => ((11 * t - offset) / 4) ** 2;
+    if (t < 4 / 11) return height(0);
+    if (t < 8 / 11) return 0.75 + height(6);
+    if (t < 10 / 11) return 0.9375 + height(9);
+    return 0.984375 + height(10.5);
+  },
   quad: (t: number) => t * t,
   cubic: (t: number) => t * t * t,
   in: (ease: Ease): Ease => ease,
