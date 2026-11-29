@@ -23,6 +23,8 @@ struct Config {
     frames: u32,
     #[serde(default)]
     start_frame: u32,
+    #[serde(default)]
+    no_overwrite: bool,
     renderer: Mode,
     out: PathBuf,
     base_url: String,
@@ -392,6 +394,13 @@ fn run() -> Result<()> {
         config.audio_tracks.len() <= 2,
         "At most two audio tracks are supported"
     );
+    if config.no_overwrite {
+        match fs::symlink_metadata(&config.out) {
+            Ok(_) => anyhow::bail!("Output already exists: {}", config.out.display()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).context("Could not inspect MP4 destination"),
+        }
+    }
     let end_frame = config
         .start_frame
         .checked_add(config.frames)
@@ -747,12 +756,21 @@ fn run() -> Result<()> {
         if let Some((staging, destination)) = raw_guard.as_ref().zip(config.raw_frames.as_ref()) {
             fs::rename(&staging.0, destination).context("Could not publish raw frames")?;
         }
-        fs::rename(final_stage, &config.out).with_context(|| {
-            format!(
-                "Could not replace output {}; close programs holding it open",
-                config.out.display()
-            )
-        })?;
+        if config.no_overwrite {
+            fs::hard_link(final_stage, &config.out).with_context(|| {
+                format!(
+                    "Could not publish {} without overwriting",
+                    config.out.display()
+                )
+            })?;
+        } else {
+            fs::rename(final_stage, &config.out).with_context(|| {
+                format!(
+                    "Could not replace output {}; close programs holding it open",
+                    config.out.display()
+                )
+            })?;
+        }
         emit(
             json!({"complete":true,"backend":backend.name(),"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"startup_profile":{"font_registration_ms":font_registration_ms,"tool_encoder_probe_ms":tool_probe_ms},"layout_profile":layout.profile(),"resource_cache":layout.cache_stats(),"media":layout.media_stats(),"raster_ms":raster_ms,"transfer_ms":transfer_ms,"gpu_profile":gpu_phases,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
         )?;

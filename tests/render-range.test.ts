@@ -51,3 +51,41 @@ test.skipIf(!engine)("cancellation preserves an existing output and reaps the st
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test.skipIf(!engine)("concurrent no-overwrite exports publish only one MP4", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-no-overwrite-"));
+  try {
+    const out = join(dir, "output.mp4");
+    const options = { input, out, engine, renderer: "cpu" as const, frames: 1, overwrite: false };
+    const results = await Promise.allSettled([render(options), render(options)]);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(await readdir(dir)).toEqual(["output.mp4"]);
+    const previous = await Bun.file(out).arrayBuffer();
+    await expect(render(options)).rejects.toThrow();
+    expect(await Bun.file(out).arrayBuffer()).toEqual(previous);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test.skipIf(!engine)("progress counts acknowledged frames and cancellation at the final acknowledgement preserves output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-progress-"));
+  try {
+    const out = join(dir, "output.mp4");
+    await Bun.write(out, "previous output");
+    const controller = new AbortController();
+    const snapshots: number[][] = [];
+    await expect(render({
+      input, out, engine, renderer: "cpu", startFrame: 1, endFrame: 3, signal: controller.signal,
+      onProgress(event) {
+        snapshots.push([event.completedFrames, event.totalFrames, event.compositionFrame]);
+        if (event.completedFrames === event.totalFrames) controller.abort(new Error("stop after final acknowledgement"));
+      },
+    })).rejects.toThrow("stop after final acknowledgement");
+    expect(snapshots).toEqual([[1, 2, 1], [2, 2, 2]]);
+    expect(await Bun.file(out).text()).toBe("previous output");
+    expect(await readdir(dir)).toEqual(["output.mp4"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);

@@ -22,7 +22,14 @@ export type AudioTrackOptions = {
   fadeInFrames?: number;
   fadeOutFrames?: number;
 };
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[] };
+export type RenderProgress = Readonly<{
+  completedFrames: number;
+  totalFrames: number;
+  compositionFrame: number;
+  elapsedMs: number;
+  fps: number;
+}>;
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -296,6 +303,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         renderer, encoder: options.encoder ?? "libx264", ...(fonts.length ? { fonts } : {}), out: resolve(options.out), base_url: pathToFileURL(dirname(input) + sep).href,
         ...(audioWav === undefined ? {} : { audio_wav: audioWav }),
         ...(audioTracks === undefined ? {} : { audio_tracks: audioTracks }),
+        ...(options.overwrite === false ? { no_overwrite: true } : {}),
         raw_frames: options.rawFrames ? resolve(options.rawFrames) : null,
         stills: options.stills ? resolve(options.stills) : null });
       const ready = await next();
@@ -319,6 +327,13 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         });
         await send({ frame, html, ...(clips.length ? { audio: clips } : {}) });
         if ((await next()).frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
+        if (options.onProgress) {
+          const elapsedMs = performance.now() - started;
+          options.onProgress({
+            completedFrames: frame + 1, totalFrames: frames, compositionFrame, elapsedMs,
+            fps: (frame + 1) * 1000 / Math.max(elapsedMs, 1),
+          });
+        }
       }
       options.signal?.throwIfAborted();
       await child.stdin.end();
