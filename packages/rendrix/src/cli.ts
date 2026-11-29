@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
 import { listCompositions, render, renderStill, resolveEngine, type Encoder } from "./render";
+import { withPreviewServer } from "./player";
 import type { Renderer } from "./index";
 try {
   const { positionals, values } = parseArgs({ args: Bun.argv.slice(2), allowPositionals: true, strict: true,
@@ -10,6 +11,28 @@ try {
     process.exitCode = await child.exited;
   } else if (positionals[0] === "compositions" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer" || key === "remotion-entry" || key === "public-dir")) {
     console.log(JSON.stringify(await listCompositions(positionals[1]!, { remotionEntry: values["remotion-entry"], publicDir: values["public-dir"] }), null, 2));
+  } else if (positionals[0] === "preview") {
+    const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props"];
+    if (positionals.length !== 2 || Object.keys(values).some(key => !allowed.includes(key))) {
+      throw new Error("Usage: rendrix preview INPUT [--composition ID] [--props JSON] [--remotion-entry] [--public-dir PATH]");
+    }
+    const stop = new AbortController();
+    const cancel = () => stop.abort();
+    process.on("SIGINT", cancel);
+    process.on("SIGTERM", cancel);
+    try {
+      await withPreviewServer({
+        input: positionals[1]!, engine: values.engine, fonts: values.font, renderer: values.renderer as Renderer,
+        remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
+        composition: values.composition, inputProps: values.props === undefined ? undefined : JSON.parse(values.props),
+      }, async ({ url }) => {
+        console.log(url.href);
+        if (!stop.signal.aborted) await new Promise<void>(resolve => stop.signal.addEventListener("abort", () => resolve(), { once: true }));
+      });
+    } finally {
+      process.off("SIGINT", cancel);
+      process.off("SIGTERM", cancel);
+    }
   } else if (positionals[0] === "still") {
     const { frame, out } = values;
     const allowed = ["frame", "out", "renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props"];

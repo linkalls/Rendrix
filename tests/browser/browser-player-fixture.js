@@ -36,6 +36,14 @@ void (async () => {
   fail=false;btn.click();await settle();good(red()===150 && btn.textContent==="Play","retry");
   btn.click();step(110);await settle();good(red()===225 && btn.textContent==="Pause","last held");
   step(210);await settle();good(btn.textContent==="Replay","ends only afterwards");
+  const events = [];
+  q.addEventListener("frameupdate", event => events.push(event.detail.frame));
+  q.addEventListener("play", () => events.push("play"));
+  q.addEventListener("pause", () => events.push("pause"));
+  await q.seekTo(1);
+  good(q.getCurrentFrame()===1,"API seek");
+  q.play(); good(q.isPlaying(),"API play");
+  q.pause(); good(!q.isPlaying() && events.join(",")==="1,play,pause","API events");
   await p.dispose();good(a.innerHTML==="<i>host</i>" && q.root.isConnected,"independent teardown");await q.dispose();
   document.body.dataset.result="PASS";
   document.querySelector("#status").textContent="PASS";

@@ -73,3 +73,11 @@ The scoped VFR fixture verified simultaneous 1.5× and 0.5× clips using the mod
 ### Trimmed video loops
 
 A real VFR clip at 1.5× wrapped a five-source-frame interval without rounding the loop period to a whole output frame. The first frame after the wrap selected the expected source PTS. Backward and repeated native preview seeks matched export RGBA. Rust tests also covered exact wrap boundaries, a high frame index and a trim end outside the source. [Rust test](../artifacts/video-loop/cargo-test_--locked.log), [Bun suite](../artifacts/video-loop/bun.log)
+
+## Scoped compatibility expansion
+
+Native tests verified timeline offsets and repeats, independent caption parsing, serialization and pagination, interpolation modes and analytic spring options. Native exports verified fade, slide and wipe pixels, local CSS imports, SVG assets and a Tailwind v4 project through its Bun build plugin. URL aliases were resolved to explicitly mapped local files. An unsupported canvas produced a native error and preserved the previous still. [Targeted tests](../artifacts/compatibility/targeted-final.log), [Tailwind native output test](../artifacts/compatibility/tailwind-pixels.log)
+
+The local preview site served real native PNG frames and shut down with its callback. The browser fixture checked imperative seek, play and pause plus event delivery alongside the pre-existing pixel and stale-seek cases. [Browser fixture](../artifacts/compatibility/browser-player.log), [Bun suite](../artifacts/compatibility/final-bun.log)
+
+Linux CPU and GPU-feature Cargo checks, Clippy and tests passed, as did the release build and Bun typecheck. The final Bun suite had 81 passes, three skips and zero failures. Release acceptance passed the Japanese caption and audio fixture and the browser canvas parity checks. [Cargo status](../artifacts/compatibility/final-cargo-status.tsv), [release acceptance](../artifacts/compatibility/acceptance.log)

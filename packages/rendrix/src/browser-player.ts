@@ -73,7 +73,19 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
     }
     update();
   });
-  const offPlayback = playback.subscribe(update);
+  let previous = playback.getSnapshot();
+  const offPlayback = playback.subscribe(() => {
+    const next = playback.getSnapshot();
+    const before = previous;
+    previous = next;
+    update();
+    const emit = (name: string, detail = { frame: next.frame }) =>
+      root.dispatchEvent(new CustomEvent(name, { detail }));
+    if (next.frame !== before.frame) emit("frameupdate");
+    if (next.mode !== before.mode && next.mode !== "disposed") {
+      emit(next.mode === "playing" ? "play" : next.mode === "ended" ? "ended" : "pause");
+    }
+  });
   const onToggle = () => {
     if (playback.getSnapshot().mode === "playing") playback.pause();
     else if (displayFailed || loadFailed()) {
@@ -91,6 +103,13 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
 
   return Object.freeze({
     root,
+    play: playback.play,
+    pause: playback.pause,
+    seekTo: playback.seek,
+    getCurrentFrame: () => playback.getSnapshot().frame,
+    isPlaying: () => playback.getSnapshot().mode === "playing",
+    addEventListener: root.addEventListener.bind(root),
+    removeEventListener: root.removeEventListener.bind(root),
     dispose(): Promise<void> {
       if (teardown) return teardown;
       disposed = true;

@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Expand scoped Remotion timeline, media, captions, transitions, CSS, Tailwind and native SVG support. Add a loopback native preview Player.
+
 - Loop explicit local-video trim ranges on the exact native source clock.
 
 - Honor fractional playback rates and exclusive trim endpoints in scoped Remotion video.

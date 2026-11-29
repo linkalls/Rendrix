@@ -84,3 +84,16 @@ Native inputs may export `plugins`. Programmatic `render({ plugins })` works for
 Set `RENDRIX_STATIC_CACHE=1` for CPU exports whose repeated HTML has stable visual output. The engine can reuse the preceding pixels when the HTML matches byte for byte. It retains at most 256 KiB of eligible markup and uses the existing pixel buffer. Markup with potential media, asset or time dependencies bypasses reuse. The MP4 still receives every video frame, and audio continues on the composition clock. The render result reports reuse counts in `static_cache`.
 
 The opt-in covers CPU MP4 exports, including jobs where auto selects CPU. GPU, hybrid, still and persistent preview paths render each requested frame.
+
+
+## Scoped styles and remote references
+
+Local CSS side-effect imports and bundled image, SVG, font and media files are resolved by Bun. CSS is applied to the selected Composition for export, stills and preview. Renderer support follows native CSS and SVG capabilities. To compile Tailwind v4 sources at bundle time, install `tailwindcss` and `bun-plugin-tailwind` in the entry project and run with `RENDRIX_TAILWIND=1`.
+
+Set `RENDRIX_ASSET_MAP` to the path of a JSON object for scoped `Img`, `Audio` and `Video` HTTP(S) references. Each key is the complete URL, including any query, and each value is a local file path relative to the manifest. Resolve or download the asset before invoking Rendrix. The renderer opens the mapped local file.
+
+## Local preview Player
+
+Run `bun run rendrix preview project.tsx --renderer cpu` and open its printed loopback URL. The server keeps a native preview session for one player and stops on SIGINT or SIGTERM. Use `--remotion-entry` to preview a scoped composition. The browser displays PNG frames from the native engine and offers play, pause and seek.
+
+Programmatic hosts can use `withPreviewServer` from `rendrix/player`. Its URL works until the callback completes. The `rendrix/browser-player` handle also exposes `play`, `pause`, `seekTo`, `getCurrentFrame`, `isPlaying` and DOM listener methods for `frameupdate`, `play`, `pause` and `ended`.
