@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Add scoped Remotion Video and OffthreadVideo adapters for muted local video and frame-based trims.
+
 - Add opt-in native export deadlines and interrupt pending acknowledgements on cancellation.
 
 - Add opt-in CPU static-frame reuse with unchanged frame order and audio timing.

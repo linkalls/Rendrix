@@ -2,6 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { frameHtml, VideoClip } from "../packages/rendrix/src/index";
+import { RemotionVideo } from "../packages/rendrix/src/remotion-video";
 import { render, withPreviewSession } from "../packages/rendrix/src/render";
 
 test("VideoClip declares explicit rational time and never emits HTML5 playback", () => {
@@ -12,6 +13,13 @@ test("VideoClip declares explicit rational time and never emits HTML5 playback",
   expect(html).toContain("rendrix-video:");
   expect(html).not.toContain("<video");
   expect(()=>frameHtml(()=> <VideoClip src="a.mp4" durationInFrames={2} playbackRate={{numerator:1,denominator:0}}/>,config,0)).toThrow();
+});
+
+test("Remotion video explicitly rejects sound and unsupported playback options", () => {
+  const config = { width: 64, height: 48, fps: 30, durationInFrames: 4 };
+  expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" />, config, 0)).toThrow("muted");
+  expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted playbackRate={2} />, config, 0)).toThrow("playbackRate");
+  expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted trimBefore={3} trimAfter={3} />, config, 0)).toThrow("end after");
 });
 
 const integration = test.skipIf(!process.env.RENDRIX_ENGINE);
@@ -60,6 +68,29 @@ integration("VFR video: exact PTS selection, overlap, out-of-order seeks, Unicod
         expect(rgba).toEqual(frames.slice(frame * stride, (frame + 1) * stride));
       }
     });
+    const remotionEntry = resolve(root, "remotion.tsx");
+    await Bun.write(remotionEntry, `import {Video, OffthreadVideo, Composition, Sequence, registerRoot, staticFile} from "remotion";
+      const style = (left) => ({position:"absolute",left,top:0,width:32,height:24});
+      function Scene() {
+        const src = staticFile("色 patterns.mp4");
+        return <div style={{width:64,height:48,background:"black"}}><Sequence from={1}>
+          <Video muted src={src} trimBefore={3} trimAfter={5} style={style(0)} />
+          <OffthreadVideo muted src={src} startFrom={3} endAt={5} style={style(32)} />
+        </Sequence></div>;
+      }
+      registerRoot(() => <Composition id="Video" component={Scene} width={64} height={48} fps={30} durationInFrames={4}/>);
+    `);
+    const compat = await render({input: remotionEntry, out:resolve(root,"compat.mp4"), renderer:"cpu",
+      rawFrames:pixels, remotionEntry:true, publicDir:root});
+    expect(compat.probe.streams).toHaveLength(1);
+    expect(compat.media.sources).toBe(1);
+    const compatible = new Uint8Array(await Bun.file(pixels).arrayBuffer());
+    for (const [frame, expected] of [[0,[0,0,0]], [1,colors[1]], [2,colors[2]], [3,[0,0,0]]] as const) {
+      for (const x of [8,40]) {
+        const offset=(frame*64*48+8*64+x)*4;
+        expect([...compatible.slice(offset,offset+3)]).toEqual([...expected]);
+      }
+    }
     // A fresh output sequence requests media frames in reverse, not just CFR order.
     await Bun.write(resolve(root,"reverse.tsx"),`import {VideoClip,useCurrentFrame} from "rendrix";
       export const config={width:64,height:48,fps:30,durationInFrames:4};

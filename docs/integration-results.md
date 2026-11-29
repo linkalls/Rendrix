@@ -59,3 +59,9 @@ A Linux export with a 2,000 ms finalization deadline interrupted an intentionall
 CPU and GPU-feature Cargo checks, Clippy and tests passed on Linux. The release build and Bun typecheck passed, and the Bun suite counted 72 passes, three skips and zero failures. This round exercised Linux recovery. The Windows process-tree path and physical GPU tests remain unverified. [Bun suite](../artifacts/render-timeout/bun.log), [Cargo status](../artifacts/render-timeout/cargo-status.tsv)
 
 The release acceptance run also passed the Japanese-caption/audio fixture and the browser canvas parity checks. [Release acceptance](../artifacts/render-timeout/acceptance.log)
+
+## Scoped Remotion video
+
+The native CPU acceptance fixture imported both `Video` and `OffthreadVideo` from the scoped facade. It used one Unicode-named VFR MP4 through `staticFile`, applied a Sequence offset and modern and legacy trim names, and verified the expected pixels on both sides before, during and after the clip. Both instances shared one native source. Unsupported audio and speed options are rejected explicitly. [Targeted video tests](../artifacts/remotion-video/targeted.log)
+
+Linux CPU and GPU-feature Rust checks, Clippy and tests passed, as did the release build and Bun typecheck. The full Bun suite counted 73 passes, three skips and zero failures. [Cargo status](../artifacts/remotion-video/cargo-status.tsv), [Bun suite](../artifacts/remotion-video/bun.log)

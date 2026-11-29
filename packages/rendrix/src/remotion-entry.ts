@@ -7,6 +7,7 @@ import { remotionPublicDirectory } from "./remotion-assets";
 
 const facade = "rendrix-scoped-remotion-facade";
 const runtime = "rendrix-shared-entry-runtime";
+const video = "rendrix-shared-remotion-video";
 const audio = "rendrix-shared-remotion-audio";
 const assets = "rendrix-shared-remotion-assets";
 const reactPaths = /^(?:react(?:\/jsx(?:-dev)?-runtime)?|react-dom(?:\/server)?)$/;
@@ -42,6 +43,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^rendrix-shared-remotion-audio$/ }, () => ({
             path: import.meta.resolve("./remotion-audio.tsx"), external: true,
           }));
+          build.onResolve({ filter: /^rendrix-shared-remotion-video$/ }, () => ({
+            path: import.meta.resolve("./remotion-video.tsx"), external: true,
+          }));
           build.onResolve({ filter: reactPaths }, ({ path }) => ({
             path: import.meta.resolve(path), external: true,
           }));
@@ -57,6 +61,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               export const staticFile = createRemotionStaticFile(${JSON.stringify(directory)});
               export const Img = "img";
               export { RemotionAudio as Audio } from ${JSON.stringify(audio)};
+              export { RemotionVideo as Video, RemotionVideo as OffthreadVideo } from ${JSON.stringify(video)};
               let root: unknown;
               export function registerRoot(component: unknown) {
                 if (root) throw new Error("Remotion entry called registerRoot more than once");
