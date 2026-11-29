@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Loop explicit local-video trim ranges on the exact native source clock.
+
 - Honor fractional playback rates and exclusive trim endpoints in scoped Remotion video.
 
 - Add scoped Remotion Video and OffthreadVideo adapters for muted local video and frame-based trims.

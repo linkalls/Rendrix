@@ -63,6 +63,8 @@ pub struct VideoRequest {
     pub speed: Rational,
     pub trim: Rational,
     pub end: Option<Rational>,
+    #[serde(default)]
+    pub repeat_trim: bool,
 }
 
 /// Compare exact normalized PTS ticks to a requested rational time in seconds.
@@ -87,16 +89,33 @@ pub fn frame_index(
         request.fps > 0 && request.fps <= 240,
         "Invalid media output FPS"
     );
-    let denominator = i128::from(request.trim.denominator)
+    let mut denominator = i128::from(request.trim.denominator)
         * i128::from(request.fps)
         * i128::from(request.speed.denominator);
-    let numerator = i128::from(request.trim.numerator)
+    let trim_start = i128::from(request.trim.numerator)
         * i128::from(request.fps)
-        * i128::from(request.speed.denominator)
-        + i128::from(request.frame)
-            * i128::from(request.speed.numerator)
-            * i128::from(request.trim.denominator);
-    if let Some(trim_end) = request.end {
+        * i128::from(request.speed.denominator);
+    let elapsed = i128::from(request.frame)
+        * i128::from(request.speed.numerator)
+        * i128::from(request.trim.denominator);
+    let mut numerator = trim_start + elapsed;
+    if request.repeat_trim {
+        let trim_end = request
+            .end
+            .context("Video loop requires an explicit trim end")?;
+        trim_end.validate(false)?;
+        let scale = i128::from(trim_end.denominator);
+        let upper = i128::from(trim_end.numerator) * denominator;
+        let lower = trim_start * scale;
+        denominator *= scale;
+        ensure!(upper > lower, "Video loop trim end must exceed trim start");
+        ensure!(
+            upper * i128::from(time_base.1)
+                <= i128::from(end) * i128::from(time_base.0) * denominator,
+            "Video loop trim end exceeds source duration"
+        );
+        numerator = lower + (elapsed * scale) % (upper - lower);
+    } else if let Some(trim_end) = request.end {
         trim_end.validate(false)?;
         ensure!(
             numerator * i128::from(trim_end.denominator)
@@ -451,6 +470,7 @@ mod tests {
                 denominator: 1,
             },
             end: None,
+            repeat_trim: false,
         };
         let pts = [0, 40, 110, 145, 250];
         for (frame, index) in [(0, 0), (1, 0), (2, 1), (3, 1), (4, 2), (8, 4)] {
@@ -473,6 +493,15 @@ mod tests {
             numerator: 3,
             denominator: 20,
         });
+        assert!(frame_index(&pts, (1, 1000), &request, 300).is_err());
+        request.repeat_trim = true;
+        // Each output step is exactly the loop length. Every sample wraps to 100 ms.
+        for frame in [0, 1, 2, u32::MAX] {
+            request.frame = frame;
+            assert_eq!(frame_index(&pts, (1, 1000), &request, 300).unwrap(), 1);
+        }
+        assert!(frame_index(&pts, (1, 1000), &request, 140).is_err());
+        request.end = None;
         assert!(frame_index(&pts, (1, 1000), &request, 300).is_err());
     }
 }

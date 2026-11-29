@@ -20,7 +20,7 @@ test("Remotion video explicitly rejects sound and unsupported playback options",
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" />, config, 0)).toThrow("muted");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted playbackRate={0} />, config, 0)).toThrow("playbackRate");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted playbackRate={1e-7} />, config, 0)).toThrow("rational range");
-  expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted loop />, config, 0)).toThrow("loop=false");
+  expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted loop />, config, 0)).toThrow("explicit trimAfter");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted trimBefore={3} trimAfter={3} />, config, 0)).toThrow("end after");
 });
 
@@ -76,7 +76,7 @@ integration("VFR video: exact PTS selection, overlap, out-of-order seeks, Unicod
       function Scene() {
         const src = staticFile("色 patterns.mp4");
         return <div style={{width:64,height:48,background:"black"}}><Sequence from={1}>
-          <Video muted src={src} trimBefore={3} trimAfter={8} playbackRate={1.5} style={style(0)} />
+          <Video muted src={src} trimBefore={3} trimAfter={8} playbackRate={1.5} loop style={style(0)} />
           <OffthreadVideo muted src={src} startFrom={3} endAt={5} playbackRate={0.5} style={style(32)} />
         </Sequence></div>;
       }
@@ -90,13 +90,23 @@ integration("VFR video: exact PTS selection, overlap, out-of-order seeks, Unicod
     const black = [0,0,0];
     for (const [frame, [left, right]] of [
       [black, black], [colors[1], colors[1]], [colors[2], colors[2]],
-      [colors[2], colors[2]], [colors[3], colors[2]], [black, black],
+      [colors[2], colors[2]], [colors[3], colors[2]], [colors[2], black],
     ].entries()) {
       for (const [x, expected] of [[8,left], [40,right]] as const) {
         const offset=(frame*64*48+8*64+x)*4;
         expect([...compatible.slice(offset,offset+3)]).toEqual(expected);
       }
     }
+    await withPreviewSession({ input: remotionEntry, renderer: "cpu", remotionEntry: true, publicDir: root }, async session => {
+      const stride = 64 * 48 * 4;
+      for (const frame of [5, 1, 5]) {
+        const out = resolve(root, `loop-preview-${frame}.png`);
+        await session.seek({ frame, out });
+        const rgba = await command([ffmpeg, "-v", "error", "-i", out, "-f", "rawvideo",
+          "-pix_fmt", "rgba", "-threads", "1", "pipe:1"]);
+        expect(rgba).toEqual(compatible.slice(frame * stride, (frame + 1) * stride));
+      }
+    });
     // A fresh output sequence requests media frames in reverse, not just CFR order.
     await Bun.write(resolve(root,"reverse.tsx"),`import {VideoClip,useCurrentFrame} from "rendrix";
       export const config={width:64,height:48,fps:30,durationInFrames:4};

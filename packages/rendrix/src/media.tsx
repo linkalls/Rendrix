@@ -9,6 +9,7 @@ export type VideoClipProps = {
   durationInFrames: number;
   trimStart?: Rational;
   trimEnd?: Rational;
+  loop?: boolean;
   playbackRate?: Rational;
   style?: CSSProperties;
 };
@@ -20,19 +21,20 @@ export function validateRational(value: Rational, allowZero = false) {
     throw new Error("Media rational requires integer numerator/denominator <=1000000 and positive denominator");
 }
 /** Silent local video. CSS on the img supports position/size/crop/transform/opacity. */
-export function VideoClip({ src, from = 0, durationInFrames, trimStart = zero, trimEnd, playbackRate = one, style }: VideoClipProps) {
+export function VideoClip({ src, from = 0, durationInFrames, trimStart = zero, trimEnd, loop = false, playbackRate = one, style }: VideoClipProps) {
   const frame = useCurrentFrame() - from;
   const { fps } = useVideoConfig();
   if (!src || !Number.isSafeInteger(from) || !Number.isSafeInteger(durationInFrames) || durationInFrames <= 0)
     throw new Error("VideoClip requires src, integer from and positive durationInFrames");
   validateRational(trimStart, true); validateRational(playbackRate);
+  if (loop && !trimEnd) throw new Error("VideoClip loop requires an explicit trimEnd");
   if (trimEnd) {
     validateRational(trimEnd);
     if (BigInt(trimEnd.numerator) * BigInt(trimStart.denominator) <= BigInt(trimStart.numerator) * BigInt(trimEnd.denominator))
       throw new Error("VideoClip trimEnd must exceed trimStart");
   }
   if (frame < 0 || frame >= durationInFrames) return null;
-  const query = new URLSearchParams({ request: JSON.stringify({ src, frame, fps, speed: playbackRate, trim: trimStart, end: trimEnd ?? null }) });
+  const query = new URLSearchParams({ request: JSON.stringify({ src, frame, fps, speed: playbackRate, trim: trimStart, end: trimEnd ?? null, ...(loop ? { repeat_trim: true } : {}) }) });
   return <img alt="" src={`rendrix-video:frame?${query}`} style={style} />;
 }
 
