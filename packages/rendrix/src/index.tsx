@@ -18,31 +18,7 @@ export function useVideoConfig(): VideoConfig {
   const { width, height, fps, durationInFrames } = useFrameContext();
   return { width, height, fps, durationInFrames };
 }
-type Extrapolation = "extend" | "clamp" | "identity";
-type InterpolationOptions = {
-  easing?: (t: number) => number;
-  extrapolateLeft?: Extrapolation;
-  extrapolateRight?: Extrapolation;
-  extrapolate?: Extrapolation;
-};
-export function interpolate(frame: number, input: readonly number[], output: readonly number[], options: InterpolationOptions = {}) {
-  if (!Number.isFinite(frame) || input.length < 2 || input.length !== output.length ||
-    input.some((x, i) => !Number.isFinite(x) || (i > 0 && x <= input[i - 1])) ||
-    output.some(x => !Number.isFinite(x))) throw new Error("Interpolation requires finite, matching ranges and increasing input");
-  const left = options.extrapolateLeft ?? options.extrapolate ?? "clamp";
-  const right = options.extrapolateRight ?? options.extrapolate ?? "clamp";
-  if (![left, right].every(mode => ["clamp", "extend", "identity"].includes(mode)))
-    throw new Error("Invalid interpolation extrapolation mode");
-  const last = input.length - 1;
-  if (frame < input[0] && left !== "extend") return left === "identity" ? frame : output[0];
-  if (frame > input[last] && right !== "extend") return right === "identity" ? frame : output[last];
-  if (frame === input[0]) return output[0];
-  if (frame === input[last]) return output[last];
-  let index = 0;
-  while (index < last - 1 && frame > input[index + 1]) index++;
-  const t = (frame - input[index]) / (input[index + 1] - input[index]);
-  return output[index] + (output[index + 1] - output[index]) * (options.easing?.(t) ?? t);
-}
+export { interpolate } from "./interpolation";
 
 const fillStyle: CSSProperties = { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", display: "flex", flexDirection: "column" };
 export function AbsoluteFill({ style, ...props }: HTMLAttributes<HTMLDivElement>) {

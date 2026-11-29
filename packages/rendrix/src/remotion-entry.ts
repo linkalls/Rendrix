@@ -59,6 +59,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^rendrix-shared-entry-runtime$/ }, () => ({
             path: import.meta.resolve("./index.tsx"), external: true,
           }));
+          build.onResolve({ filter: /^rendrix-shared-remotion-interpolation$/ }, () => ({
+            path: import.meta.resolve("./interpolation.ts"), external: true,
+          }));
           build.onResolve({ filter: /^rendrix-shared-remotion-motion$/ }, () => ({
             path: import.meta.resolve("./remotion-spring.ts"), external: true,
           }));
@@ -94,7 +97,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
             loader: "ts",
             contents: `
               import { createElement, Fragment } from "react";
-              import { Composition as NativeComposition, interpolate as nativeInterpolate } from ${JSON.stringify(runtime)};
+              import { Composition as NativeComposition } from ${JSON.stringify(runtime)};
               let stylesheets = "";
               let assetMap = new Map();
               export function configure(css, sources) {
@@ -121,16 +124,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
                 }
                 return createElement(NativeComposition, { ...props, component: StyledScene });
               }
-              export function interpolate(frame, input, output, options) {
-                const { posterize, ...interpolation } = options ?? {};
-                if (posterize !== undefined) {
-                  if (!Number.isFinite(posterize) || posterize <= 0) {
-                    throw new Error("posterize must be a positive finite number");
-                  }
-                  frame = Math.floor(frame / posterize) * posterize;
-                }
-                return nativeInterpolate(frame, input, output, { extrapolate: "extend", ...interpolation });
-              }
+              export { remotionInterpolate as interpolate } from "rendrix-shared-remotion-interpolation";
               export { AbsoluteFill, Folder, Freeze, Sequence, Series, Loop, useCurrentFrame,
                 useVideoConfig, Easing } from ${JSON.stringify(runtime)};
               export { spring, measureSpring } from ${JSON.stringify(motion)};

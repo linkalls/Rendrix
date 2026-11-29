@@ -3,6 +3,7 @@ import { interpolate as referenceInterpolate } from "remotion";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { remotionInterpolate } from "../packages/rendrix/src/interpolation";
 import { selectRoot } from "../packages/rendrix/src/compositions";
 import { Easing, frameData, interpolate } from "../packages/rendrix/src/index";
 import { withRemotionRoot } from "../packages/rendrix/src/remotion-entry";
@@ -25,6 +26,23 @@ test("animation adapters support endpoint modes and cubic Bezier easing", () => 
   expect(spring({ ...props, frame: 24, reverse: true })).toBe(3);
   expect(measureSpring({ fps: 30, threshold: 0.001 })).toBeGreaterThan(measureSpring({ fps: 30 }));
   expect(() => measureSpring({ fps: 30, config: { damping: 0 } })).toThrow();
+});
+
+test("scoped interpolation applies custom easing at exact and clamped endpoints", () => {
+  const easing = (t: number) => 0.25 + t * 0.5;
+  const input = [0, 10, 20];
+  const output = [10, 20, 40];
+  for (const sample of [-2, 0, 5, 10, 20, 25]) {
+    for (const mode of ["identity", "clamp", "extend"] as const) {
+      const options = { easing, extrapolateLeft: mode, extrapolateRight: mode };
+      expect(remotionInterpolate(sample, input, output, options)).toBeCloseTo(
+        referenceInterpolate(sample, input, output, options), 10,
+      );
+    }
+  }
+  expect(remotionInterpolate(1, [0, 2], [7, 7], { easing: () => NaN })).toBe(7);
+  expect(interpolate(0, input, output, { easing })).toBe(10);
+  expect(interpolate(25, input, output, { easing })).toBe(40);
 });
 
 test("scoped interpolate posterizes before range selection and extrapolation", async () => {
