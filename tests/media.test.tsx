@@ -18,7 +18,9 @@ test("VideoClip declares explicit rational time and never emits HTML5 playback",
 test("Remotion video explicitly rejects sound and unsupported playback options", () => {
   const config = { width: 64, height: 48, fps: 30, durationInFrames: 4 };
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" />, config, 0)).toThrow("muted");
-  expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted playbackRate={2} />, config, 0)).toThrow("playbackRate");
+  expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted playbackRate={0} />, config, 0)).toThrow("playbackRate");
+  expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted playbackRate={1e-7} />, config, 0)).toThrow("rational range");
+  expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted loop />, config, 0)).toThrow("loop=false");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted trimBefore={3} trimAfter={3} />, config, 0)).toThrow("end after");
 });
 
@@ -74,21 +76,25 @@ integration("VFR video: exact PTS selection, overlap, out-of-order seeks, Unicod
       function Scene() {
         const src = staticFile("色 patterns.mp4");
         return <div style={{width:64,height:48,background:"black"}}><Sequence from={1}>
-          <Video muted src={src} trimBefore={3} trimAfter={5} style={style(0)} />
-          <OffthreadVideo muted src={src} startFrom={3} endAt={5} style={style(32)} />
+          <Video muted src={src} trimBefore={3} trimAfter={8} playbackRate={1.5} style={style(0)} />
+          <OffthreadVideo muted src={src} startFrom={3} endAt={5} playbackRate={0.5} style={style(32)} />
         </Sequence></div>;
       }
-      registerRoot(() => <Composition id="Video" component={Scene} width={64} height={48} fps={30} durationInFrames={4}/>);
+      registerRoot(() => <Composition id="Video" component={Scene} width={64} height={48} fps={30} durationInFrames={6}/>);
     `);
     const compat = await render({input: remotionEntry, out:resolve(root,"compat.mp4"), renderer:"cpu",
       rawFrames:pixels, remotionEntry:true, publicDir:root});
     expect(compat.probe.streams).toHaveLength(1);
     expect(compat.media.sources).toBe(1);
     const compatible = new Uint8Array(await Bun.file(pixels).arrayBuffer());
-    for (const [frame, expected] of [[0,[0,0,0]], [1,colors[1]], [2,colors[2]], [3,[0,0,0]]] as const) {
-      for (const x of [8,40]) {
+    const black = [0,0,0];
+    for (const [frame, [left, right]] of [
+      [black, black], [colors[1], colors[1]], [colors[2], colors[2]],
+      [colors[2], colors[2]], [colors[3], colors[2]], [black, black],
+    ].entries()) {
+      for (const [x, expected] of [[8,left], [40,right]] as const) {
         const offset=(frame*64*48+8*64+x)*4;
-        expect([...compatible.slice(offset,offset+3)]).toEqual([...expected]);
+        expect([...compatible.slice(offset,offset+3)]).toEqual(expected);
       }
     }
     // A fresh output sequence requests media frames in reverse, not just CFR order.

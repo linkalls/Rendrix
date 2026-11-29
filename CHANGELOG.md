@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Honor fractional playback rates and exclusive trim endpoints in scoped Remotion video.
+
 - Add scoped Remotion Video and OffthreadVideo adapters for muted local video and frame-based trims.
 
 - Add opt-in native export deadlines and interrupt pending acknowledgements on cancellation.

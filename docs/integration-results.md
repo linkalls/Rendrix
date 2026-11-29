@@ -65,3 +65,7 @@ The release acceptance run also passed the Japanese-caption/audio fixture and th
 The native CPU acceptance fixture imported both `Video` and `OffthreadVideo` from the scoped facade. It used one Unicode-named VFR MP4 through `staticFile`, applied a Sequence offset and modern and legacy trim names, and verified the expected pixels on both sides before, during and after the clip. Both instances shared one native source. Unsupported audio and speed options are rejected explicitly. [Targeted video tests](../artifacts/remotion-video/targeted.log)
 
 Linux CPU and GPU-feature Rust checks, Clippy and tests passed, as did the release build and Bun typecheck. The full Bun suite counted 73 passes, three skips and zero failures. [Cargo status](../artifacts/remotion-video/cargo-status.tsv), [Bun suite](../artifacts/remotion-video/bun.log)
+
+### Fractional playback rates
+
+The scoped VFR fixture verified simultaneous 1.5× and 0.5× clips using the modern and legacy trim names, including selection at the exclusive endpoint and absence outside the clip. The adapter converts the authored decimal to a reduced native rational and calculates the output length on the same timebase. Invalid rates and looping still report explicit errors. The Linux CPU and GPU-feature Cargo checks, Clippy, tests, release build and Bun typecheck passed. The full Bun suite counted 73 passes, three skips and zero failures. [VFR tests](../artifacts/video-speed/targeted.log), [Bun suite](../artifacts/video-speed/bun.log), [Cargo status](../artifacts/video-speed/cargo-status.tsv)
