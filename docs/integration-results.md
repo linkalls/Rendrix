@@ -105,3 +105,7 @@ The native CPU fixture exported a trimmed 900 Hz cue at 0.5× and 2× via scoped
 ### Scoped iris and clock wipe
 
 Raw RGB from the native CPU export verified the iris center and hidden corners, the visible right and hidden left sides of the clockwise half turn, and the states before and after the cut. A separate fixture verified the explicit diagnostic for a scoped flip import. Bun typecheck and frozen install passed. The Bun suite counted 86 passes, three GPU integration skips and zero failures. [Targeted tests](../artifacts/transition-shapes/targeted-final.log), [Bun suite](../artifacts/transition-shapes/bun-final.log)
+
+### Component preview host
+
+The Bun host accepted a React component and input props, returned the dimensions and timing expected by the browser adapter, and served a native H.264 snapshot. The test decoded all three frames and verified the prop-driven first frame and the frame-hook-driven color change. It also verified that the URL closed when the callback returned. The existing audio snapshot fixture verified synchronized AAC and byte ranges. Bun typecheck passed and the suite counted 87 passes, three GPU integration skips and zero failures. [Targeted tests](../artifacts/component-preview/targeted.log), [Bun suite](../artifacts/component-preview/bun.log)

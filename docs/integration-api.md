@@ -103,6 +103,7 @@ For audio playback, run `bun run rendrix preview project.tsx --renderer cpu --au
 
 The browser React package entry `rendrix/preview-player` exports `Player` and `PlayerRef`. Pass the native MP4 URL, `fps` and `durationInFrames`. The ref supports play, pause, seek, mute, volume and media events. It uses the browser's media clock, with `frameupdate` notifications based on media time updates and completed seeks.
 
+On a Bun host, call `withComponentPreview` from `rendrix/player` with a React component, its `inputProps`, `compositionWidth`, `compositionHeight`, `durationInFrames`, `fps`, and an `input` path to anchor relative assets. The callback receives a loopback URL and serializable `playerProps` to pass to the browser adapter. Keep the callback open for the browser session. Changing component props requires a new snapshot. Import the browser adapter from `rendrix/preview-player`.
 
 ## Transition series
 

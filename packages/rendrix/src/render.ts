@@ -59,6 +59,16 @@ export async function render(options: RenderOptions) {
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   return renderInput(options, input, await import(pathToFileURL(input).href), started);
 }
+/** Render an already loaded scene, using input as its local asset base. */
+export async function renderLoadedComponent(
+  options: Omit<RenderOptions, "composition" | "inputProps" | "remotionEntry" | "publicDir">,
+  component: ComponentType,
+  config: VideoConfig,
+) {
+  options.signal?.throwIfAborted();
+  return renderInput(options, inputPath(options.input), { default: component, config }, performance.now());
+}
+
 type SceneOptions = Pick<RenderOptions, "composition" | "inputProps">;
 async function selectRenderScene(options: SceneOptions, module: InputModule) {
   let Component: ComponentType<InputProps>, config: VideoConfig, props: InputProps = {};

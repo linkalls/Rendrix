@@ -1,9 +1,11 @@
+import { createElement, type ComponentType } from "react";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { PlayerProps } from "./preview-player";
 import { createPreviewController } from "./preview-controller";
-import { render, withPreviewSession, type PreviewSessionOptions, type RenderOptions } from "./render";
+import { render, renderLoadedComponent, withPreviewSession, type PreviewSessionOptions, type RenderOptions } from "./render";
 
 export { createPreviewController, type PreviewOutcome, type PreviewSnapshot } from "./preview-controller";
 
@@ -99,13 +101,16 @@ function serveMp4(file: Bun.BunFile, request: Request) {
   return new Response(file.slice(start, end + 1, "video/mp4"), { status: 206, headers });
 }
 
-async function withAudioPreview<T>(options: PreviewServerOptions, use: (preview: PreviewSite) => Promise<T>): Promise<T> {
+async function withPreviewSnapshot<T>(
+  build: (out: string) => Promise<unknown>,
+  use: (preview: PreviewSite) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
   const scratch = await mkdtemp(join(tmpdir(), "rendrix-audio-preview-"));
   try {
     const out = join(scratch, "preview.mp4");
-    // The export engine supplies one shared clock for native pixels and mixed AAC.
-    await render({ ...options, out });
-    options.signal?.throwIfAborted();
+    await build(out);
+    signal?.throwIfAborted();
     const file = Bun.file(out);
     return await withLoopbackSite((route, request) => {
       if (!route && request.method === "GET") {
@@ -119,12 +124,37 @@ async function withAudioPreview<T>(options: PreviewServerOptions, use: (preview:
   }
 }
 
+type ComponentPlayerProps = Required<Pick<PlayerProps,
+  "src" | "fps" | "durationInFrames" | "compositionWidth" | "compositionHeight">>;
+
+export type ComponentPreviewOptions<Props extends object> =
+  Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "signal" | "timeoutMs"> &
+  Omit<ComponentPlayerProps, "src"> & { component: ComponentType<Props>; inputProps: Props };
+
+/** Render a component on the Bun host and serve a synchronized video snapshot. */
+export function withComponentPreview<Props extends object, Result>(
+  options: ComponentPreviewOptions<Props>,
+  use: (preview: PreviewSite & {
+    playerProps: ComponentPlayerProps;
+  }) => Promise<Result>,
+): Promise<Result> {
+  const { component, inputProps, fps, durationInFrames, compositionWidth, compositionHeight, ...renderOptions } = options;
+  const Scene = () => createElement(component, inputProps);
+  const config = { fps, durationInFrames, width: compositionWidth, height: compositionHeight };
+  return withPreviewSnapshot(
+    out => renderLoadedComponent({ ...renderOptions, out }, Scene, config),
+    ({ url }) => use({ url, playerProps: { src: new URL("preview.mp4", url).href, fps, durationInFrames,
+      compositionWidth, compositionHeight } }),
+    renderOptions.signal,
+  );
+}
+
 /** Runs a one-player loopback preview site for the lifetime of the callback. */
 export async function withPreviewServer<T>(
   options: PreviewServerOptions,
   use: (preview: PreviewSite) => Promise<T>,
 ): Promise<T> {
-  if (options.audio) return withAudioPreview(options, use);
+  if (options.audio) return withPreviewSnapshot(out => render({ ...options, out }), use, options.signal);
   if (options.audioWav !== undefined || options.audioTracks !== undefined)
     throw new Error("Audio tracks require preview audio mode");
   const bundle = await Bun.build({
