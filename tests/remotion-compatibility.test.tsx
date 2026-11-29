@@ -53,6 +53,34 @@ test("scoped spring matches Remotion at delayed forward and reverse boundaries",
   }
 });
 
+test("scoped spring measures the last unsettled frame of typical oscillations", () => {
+  for (const fps of [24, 30, 59, 60]) {
+    for (const config of [{}, { damping: 5 }, { damping: 15 }, { overshootClamping: true }]) {
+      for (const threshold of [0.001, 0.005, 0.02]) {
+        expect(measureSpring({ fps, config, threshold })).toBe(referenceMeasureSpring({ fps, config, threshold }));
+      }
+    }
+    for (const frame of [4, 5, 10, 23, 24, 25]) {
+      const options = { frame, fps, delay: 4, durationInFrames: 20, from: 3, to: 9 };
+      expect(spring(options)).toBeCloseTo(referenceSpring(options), 12);
+    }
+  }
+});
+
+test("scoped spring accounts for late oscillations that leave the rest threshold again", () => {
+  const options = { fps: 120, config: { damping: 2 }, threshold: 0.02 };
+  expect(referenceMeasureSpring(options)).toBe(428);
+  expect(measureSpring(options)).toBe(461);
+  expect(Math.abs(1 - spring({ ...options, frame: 460 }))).toBeGreaterThan(options.threshold);
+});
+
+test("scoped spring uses a bounded conservative rest estimate for very slow oscillations", () => {
+  const config = { damping: 0.0002, stiffness: 0.000001 };
+  const duration = measureSpring({ fps: 240, config });
+  expect(duration).toBeGreaterThan(1_000_000);
+  expect(Math.abs(1 - spring({ frame: duration, fps: 240, config }))).toBeLessThanOrEqual(0.005);
+});
+
 test("bounce and elastic easing match Remotion across segment boundaries", () => {
   for (const progress of [-0.25, 0, 0.2, 4 / 11, 6 / 11, 8 / 11, 10 / 11, 0.99, 1, 1.25]) {
     expect(Easing.bounce(progress)).toBeCloseTo(referenceEasing.bounce(progress), 12);

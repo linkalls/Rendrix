@@ -65,10 +65,14 @@ Scoped spring and measureSpring use the reference critical response when damping
 
 At the exact authored duration, scoped spring evaluates the oscillator. Beyond that duration it uses the endpoint. Reverse playback reflects elapsed time before applying the boundary, including when no duration was authored. Differential tests cover delayed forward and reverse playback, exact and fractional boundary samples, and descending output ranges.
 
+## Follow-up: sampled spring rest duration
+
+The scoped oscillator now finds the last integer frame outside tolerance using a bounded scan from the previous conservative envelope. The default 30 fps rest frame is 28, matching Remotion 4.0.547 in the pinned comparison. Typical damping and threshold inputs agree at 24, 30, 59 and 60 fps. The scan checks at most 256 frames per call and falls back to the envelope when it cannot locate the last violation. The low-damping 120 fps case still differs from Remotion (461 versus 428) because the oscillator crosses the 0.02 threshold again at frame 460.
+
 ## Next work
 
 - Use the GPU stage reports on AMD DX12 and Vulkan, then compare the same raw RGBA through software and hardware encoders and inspect decoded pixels and PTS.
-- Support standalone Audio tempo loops without an explicit trim end. Compare oscillating spring rest duration with the pinned reference.
+- Support standalone Audio tempo loops without an explicit trim end. Investigate reference rest detection for low damping at high FPS.
 - Profile animated and video-heavy compositions before changing DOM or AnyRender caching. Check byte-exact RGBA, output PTS and cache invalidation across preview seeks.
 - Continue the optional Studio from the existing native preview and composition discovery. Props editing, reload, live audio, and render job recovery need acceptance cases.
 - Evaluate native graphics through constrained plugins or prepared assets. Canvas, GPU APIs, Three.js/R3F and Lottie integrations still need a scoped prototype.

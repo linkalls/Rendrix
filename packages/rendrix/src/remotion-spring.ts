@@ -12,7 +12,10 @@ function scopedConfig(config: SpringConfig): SpringConfig {
     : config;
 }
 
-/** Conservative rest bound for the native oscillator, expressed in output frames. */
+// Keep per-frame calls bounded for unusually slow or sparsely sampled oscillations.
+const MAX_REST_SCAN_FRAMES = 256;
+
+/** Measure the rest frame, falling back to a conservative envelope for long scans. */
 export function measureSpring({ fps, config, threshold = 0.005 }: {
   fps: number; config?: SpringConfig; threshold?: number;
 }): number {
@@ -48,6 +51,14 @@ export function measureSpring({ fps, config, threshold = 0.005 }: {
   }
   const frames = Math.max(1, Math.ceil(seconds * fps));
   if (!Number.isSafeInteger(frames)) throw new Error("Spring duration exceeds the frame range");
+  if (discriminant > 1e-10 * omega * omega) {
+    const oscillator = { ...config, overshootClamping: false };
+    const stop = Math.max(0, frames - MAX_REST_SCAN_FRAMES);
+    for (let frame = frames - 1; frame >= stop; frame--) {
+      // The envelope proves all frames beyond the starting point have settled.
+      if (Math.abs(1 - nativeSpring({ frame, fps, config: oscillator })) > threshold) return frame + 1;
+    }
+  }
   return frames;
 }
 
