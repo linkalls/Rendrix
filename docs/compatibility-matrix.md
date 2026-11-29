@@ -14,7 +14,7 @@ Reference target is the public Remotion 4.0.547 release. Rendrix's scoped Bun fa
 | @remotion/transitions | Migrate to overlapping Sequences and native Transition wrappers. [Transitions](https://www.remotion.dev/docs/transitions) |
 | @remotion/captions | Use native parseSrt and Captions for simple timed text. Remotion caption objects and pagination require adaptation. [Captions](https://www.remotion.dev/docs/captions) |
 | @remotion/player | Persistent native PNG preview and optional browser canvas player under Rendrix APIs. Media playback, controls and events need integration. [Player](https://www.remotion.dev/docs/player/player) |
-| CSS imports, Tailwind, SVG | Native layout accepts supported CSS in authored markup. CSS bundling and Tailwind are outside the facade. SVG feature coverage needs pixel validation. [CSS](https://www.remotion.dev/docs/css), [Tailwind](https://www.remotion.dev/docs/tailwind) |
+| CSS imports, Tailwind, SVG | Native layout accepts supported CSS in authored markup. CSS bundling and Tailwind are outside the facade. SVG feature coverage needs pixel validation. [Tailwind](https://www.remotion.dev/docs/tailwind) |
 | Canvas, WebGL and browser APIs | Use precalculated assets or CSS/SVG features supported by native rasterization. Browser canvas may display preview PNGs. [Canvas](https://www.remotion.dev/docs/three-canvas) |
 
 The existing scoped façade lives in `packages/rendrix/src/remotion-entry.ts`. Its integration tests cover entry selection, metadata, local asset resolution, supported timing wrappers and still/preview parity. An independent compatibility package remains planned.

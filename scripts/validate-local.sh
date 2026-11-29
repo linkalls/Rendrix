@@ -23,3 +23,9 @@ cargo test --locked --features gpu
 if [[ ${RENDRIX_HARDWARE_GPU:-0} == 1 ]]; then
   cargo test --locked --features gpu gpu_padded_readback -- --ignored
 fi
+cargo build --locked --features gpu
+export RENDRIX_GPU_ENGINE="$(realpath "${CARGO_TARGET_DIR:-target}/debug/rendrix-engine")"
+bun test tests/backend-policy.test.ts
+if [[ ${RENDRIX_HARDWARE_GPU:-0} == 1 ]]; then
+  bun test tests/gpu.test.ts --test-name-pattern 'hardware GPU'
+fi
