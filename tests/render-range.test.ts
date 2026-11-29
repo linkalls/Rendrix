@@ -110,3 +110,28 @@ test.skipIf(!engine)("render CLI no-overwrite creates a new MP4 and preserves an
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test.skipIf(!engine)("CLI progress emits acknowledgements on stderr and retains final JSON on stdout", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-progress-"));
+  try {
+    const out = join(dir, "output.mp4");
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const command = [process.execPath, cli, "render", input, "--out", out,
+      "--engine", engine!, "--renderer", "cpu", "--start", "1", "--end", "3"];
+    const tracked = Bun.spawnSync([...command, "--progress"]);
+    if (tracked.exitCode !== 0) throw new Error(tracked.stderr.toString());
+    expect(JSON.parse(tracked.stdout.toString()).probe.streams[0].nb_read_frames).toBe("2");
+    const prefix = "Rendrix progress ";
+    const progress = tracked.stderr.toString().split("\n").filter(line => line.startsWith(prefix))
+      .map(line => JSON.parse(line.slice(prefix.length)));
+    expect(progress.map(event => [event.completedFrames, event.totalFrames, event.compositionFrame]))
+      .toEqual([[1, 2, 1], [2, 2, 2]]);
+    expect(progress.every(event => Number.isFinite(event.elapsedMs) && Number.isFinite(event.fps))).toBe(true);
+
+    const untracked = Bun.spawnSync(command);
+    if (untracked.exitCode !== 0) throw new Error(untracked.stderr.toString());
+    expect(untracked.stderr.toString()).not.toContain(prefix);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

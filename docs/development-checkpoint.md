@@ -69,6 +69,10 @@ At the exact authored duration, scoped spring evaluates the oscillator. Beyond t
 
 The scoped oscillator now finds the last integer frame outside tolerance using a bounded scan from the previous conservative envelope. The default 30 fps rest frame is 28, matching Remotion 4.0.547 in the pinned comparison. Typical damping and threshold inputs agree at 24, 30, 59 and 60 fps. The scan checks at most 256 frames per call and falls back to the envelope when it cannot locate the last violation. The low-damping 120 fps case still differs from Remotion (461 versus 428) because the oscillator crosses the 0.02 threshold again at frame 460.
 
+## Follow-up: CLI render progress
+
+`rendrix render --progress` exposes frame acknowledgements on stderr with a JSON payload and stable line prefix. The native integration tests covered the frame range counters, final stdout JSON, opt-in behavior, cancellation, and worker cleanup. The related Bun suite passed eight tests.
+
 ## Next work
 
 - Use the GPU stage reports on AMD DX12 and Vulkan, then compare the same raw RGBA through software and hardware encoders and inspect decoded pixels and PTS.
