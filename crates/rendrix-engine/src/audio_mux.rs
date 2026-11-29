@@ -1,14 +1,124 @@
 use anyhow::{Context, Result, ensure};
 use rendrix_engine::audio_pcm::{CompositionClock, SAMPLE_RATE, StereoPcm, Track};
+use rendrix_engine::audio_wav::decode_stereo_pcm16_wav;
+use rendrix_engine::tool_probe::{capture, executable};
 use std::{
+    collections::{HashMap, hash_map::Entry},
     ffi::OsStr,
     io::{BufWriter, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::Arc,
+    time::Duration,
 };
 
+/// A render-scoped snapshot keyed by an already canonicalized source path.
+#[derive(Default)]
+pub(crate) struct DecodedSources {
+    entries: HashMap<(PathBuf, bool), Arc<StereoPcm>>,
+    decoded_bytes: usize,
+}
+
+impl DecodedSources {
+    pub(crate) fn load(
+        &mut self,
+        canonical_path: PathBuf,
+        normalize: bool,
+    ) -> Result<Arc<StereoPcm>> {
+        let decode = if normalize {
+            decode_with_ffmpeg
+        } else {
+            decode_stereo_pcm16_wav
+        };
+        self.load_with(canonical_path, normalize, decode)
+    }
+
+    fn load_with(
+        &mut self,
+        canonical_path: PathBuf,
+        normalize: bool,
+        decode: impl FnOnce(&Path) -> Result<StereoPcm>,
+    ) -> Result<Arc<StereoPcm>> {
+        let count = self.entries.len();
+        match self.entries.entry((canonical_path, normalize)) {
+            Entry::Occupied(entry) => Ok(Arc::clone(entry.get())),
+            Entry::Vacant(entry) => {
+                ensure!(count < 16, "Audio export exceeds 16 decoded sources");
+                let source = Arc::new(decode(&entry.key().0)?);
+                let bytes = self.decoded_bytes + source.decoded_bytes();
+                ensure!(
+                    bytes <= 128 * 1024 * 1024,
+                    "Audio export exceeds 128 MiB of decoded PCM"
+                );
+                self.decoded_bytes = bytes;
+                Ok(Arc::clone(entry.insert(source)))
+            }
+        }
+    }
+}
+
+fn decode_with_ffmpeg(path: &Path) -> Result<StereoPcm> {
+    ensure!(
+        path.metadata()?.is_file(),
+        "Audio input must be a regular file"
+    );
+    let mut command = Command::new(executable("ffmpeg"));
+    command
+        .args([
+            "-v",
+            "error",
+            "-xerror",
+            "-nostdin",
+            "-threads",
+            "1",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-i",
+        ])
+        .arg(path)
+        .args([
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-sn",
+            "-dn",
+            "-ac",
+            "2",
+            "-ar",
+            "48000",
+            "-c:a",
+            "pcm_f32le",
+            "-f",
+            "f32le",
+            "pipe:1",
+        ]);
+    let output = capture(&mut command, Duration::from_secs(30), 64 * 1024 * 1024)
+        .with_context(|| format!("Could not decode audio {}", path.display()))?;
+    ensure!(
+        output.status.success(),
+        "Could not decode audio {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let (frames, remainder) = output.stdout.as_chunks::<8>();
+    ensure!(
+        remainder.is_empty(),
+        "Audio decoder returned incomplete stereo PCM"
+    );
+    let samples = frames
+        .iter()
+        .map(|&[a, b, c, d, e, f, g, h]| {
+            [
+                f32::from_le_bytes([a, b, c, d]),
+                f32::from_le_bytes([e, f, g, h]),
+            ]
+        })
+        .collect();
+    StereoPcm::new(samples)
+}
+
 pub(crate) struct SoundTrack {
-    pub source: StereoPcm,
+    pub source: Arc<StereoPcm>,
     pub start_frame: u32,
     pub duration_frames: u32,
     pub gain: f32,
@@ -25,9 +135,57 @@ pub(crate) fn mux(
     output: &Path,
     sources: &[SoundTrack],
     fps: u32,
-    frames: u32,
+    frames: std::ops::Range<u32>,
 ) -> Result<()> {
     let clock = CompositionClock::new(fps)?;
+    mux_pcm(ffmpeg, video, output, |pipe| {
+        for frame in frames {
+            write_frame(pipe, &clock, frame, sources, &[])?;
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn write_frame(
+    output: &mut impl Write,
+    clock: &CompositionClock,
+    frame: u32,
+    sources: &[SoundTrack],
+    clips: &[Track<'_>],
+) -> Result<()> {
+    let mut tracks = Vec::with_capacity(sources.len() + clips.len());
+    for source in sources {
+        if let Some(frame_in_clip) = frame.checked_sub(source.start_frame)
+            && frame_in_clip < source.duration_frames
+        {
+            tracks.push(Track {
+                source: source.source.as_ref(),
+                frame_in_clip,
+                duration_frames: source.duration_frames,
+                trim_samples: source.trim_samples,
+                gain: source.gain,
+                fade_in_frames: source.fade_in_frames,
+                fade_out_frames: source.fade_out_frames,
+            });
+        }
+    }
+    tracks.extend_from_slice(clips);
+    let block = clock.mix_frame(frame, &tracks)?;
+    let mut bytes = Vec::with_capacity(block.samples.len() * 8);
+    for [left, right] in block.samples {
+        bytes.extend_from_slice(&left.to_le_bytes());
+        bytes.extend_from_slice(&right.to_le_bytes());
+    }
+    output.write_all(&bytes)?;
+    Ok(())
+}
+
+pub(crate) fn mux_pcm(
+    ffmpeg: &OsStr,
+    video: &Path,
+    output: &Path,
+    feed: impl FnOnce(&mut BufWriter<std::process::ChildStdin>) -> Result<()>,
+) -> Result<()> {
     let mut child = Command::new(ffmpeg)
         .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
         .arg(video)
@@ -66,33 +224,7 @@ pub(crate) fn mux(
                 .take()
                 .context("FFmpeg audio stdin unavailable")?,
         );
-        let mut bytes = Vec::new();
-        let mut tracks = Vec::with_capacity(sources.len());
-        for frame in 0..frames {
-            tracks.clear();
-            for source in sources {
-                if let Some(frame_in_clip) = frame.checked_sub(source.start_frame)
-                    && frame_in_clip < source.duration_frames
-                {
-                    tracks.push(Track {
-                        source: &source.source,
-                        frame_in_clip,
-                        duration_frames: source.duration_frames,
-                        trim_samples: source.trim_samples,
-                        gain: source.gain,
-                        fade_in_frames: source.fade_in_frames,
-                        fade_out_frames: source.fade_out_frames,
-                    });
-                }
-            }
-            let block = clock.mix_frame(frame, &tracks)?;
-            bytes.clear();
-            for [left, right] in block.samples {
-                bytes.extend_from_slice(&left.to_le_bytes());
-                bytes.extend_from_slice(&right.to_le_bytes());
-            }
-            pipe.write_all(&bytes)?;
-        }
+        feed(&mut pipe)?;
         pipe.flush()?;
         Ok(())
     })();
@@ -132,4 +264,38 @@ pub(crate) fn verify(stream: &serde_json::Value, expected_seconds: f64) -> Resul
         "Incorrect soundtrack timing: start {start}, duration {duration}, expected {expected_seconds}"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_wav_is_decoded_once_per_canonical_path_and_render() {
+        let mut first_render = DecodedSources::default();
+        let file = PathBuf::from("sound.wav");
+        let a = first_render
+            .load_with(file.clone(), false, |_| StereoPcm::new(vec![[0.2, 0.2]; 8]))
+            .unwrap();
+        let b = first_render
+            .load_with(file.clone(), false, |_| {
+                panic!("shared path must not decode again")
+            })
+            .unwrap();
+        let c = first_render
+            .load_with(PathBuf::from("different.wav"), false, |_| {
+                StereoPcm::new(vec![[0.2, 0.2]; 8])
+            })
+            .unwrap();
+        assert!(Arc::ptr_eq(&a, &b));
+        assert!(!Arc::ptr_eq(&a, &c));
+        assert!(b.validate_trim(8).is_err());
+
+        let mut next_render = DecodedSources::default();
+        let changed = next_render
+            .load_with(file, false, |_| StereoPcm::new(vec![[0.4, 0.4]; 2]))
+            .unwrap();
+        assert!(!Arc::ptr_eq(&a, &changed));
+        assert!(changed.validate_trim(2).is_err());
+    }
 }

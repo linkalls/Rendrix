@@ -1,0 +1,71 @@
+# Local integration verification
+
+Linux x86_64, Bun 1.4.5, Rust 1.100.1, FFmpeg 7.1.5. The container CPU quota is two cores. See [environment.log](../artifacts/integration/environment.log). The work stayed on a local branch. No GitHub Actions workflow was triggered.
+
+- `bun install --frozen-lockfile`, TypeScript typecheck, Rust formatting, CPU check/Clippy/tests, release build, and GPU-feature check/Clippy/tests passed. The CPU dependency graph excludes the GPU APIs. Rust counted 20 passed and one ignored on CPU, and 20 passed and two ignored with GPU enabled. [Cargo status](../artifacts/integration/cargo-status.tsv), [CPU tests](../artifacts/integration/final-cargo-test.log), [GPU tests](../artifacts/integration/cargo-test_--locked_--features_gpu.log), [release build](../artifacts/integration/build-release.log)
+- The full Bun suite against the CPU binary counted 64 passed, three skipped and zero failed. The GPU-feature binary passed the forced-CPU and simulated initialization fallback check. Two four-frame exports selected `gpu-software-test` with the SwiftShader Vulkan adapter and produced identical RGBA bytes. [Bun tests](../artifacts/integration/final-bun-tests.log), [backend policy](../artifacts/integration/gpu-policy.log), [software GPU repeats](../artifacts/integration/software-gpu-repeat.log)
+- The 60-second Japanese-caption fixture rendered 1,740 frames at 29 fps with two audio tracks. The three decoded audio cue offsets were −1.21, −4.48 and −1.90 ms, with −0.69 ms first-to-last drift. The captions passed the contrast and frame-change checks. The native pipeline emitted ICU4X Japanese segmentation warnings, so further Japanese line-breaking validation remains open. [Release acceptance log](../artifacts/integration/acceptance-release.log)
+- The distro Chromium build timed out. Google Chrome for Testing Headless Shell 158.0.8127.88 passed the browser player fixture and native canvas/pre-encode RGBA comparison for seeks 0→4→0→5→4. [Player log](../artifacts/integration/browser-player-retry.log), [parity log](../artifacts/integration/browser-parity-retry.log)
+- The VFR fixture checked exact MP4 PTS choices and reverse PNG seeks against export RGBA. Additional MOV and WebM sources decoded correctly. MP3, AAC and FLAC audio decoded from 32 kHz mono to 48 kHz stereo and produced audible signal in the native AAC output. Cancellation and invalid sources preserved the previous output. [Video formats/preview](../artifacts/integration/video-formats.log), [audio formats](../artifacts/integration/audio-formats.log), [range and cancellation](../artifacts/integration/regressions.log), [AAC cue](../artifacts/integration/audio-range.log)
+- A static checker fixture reported the expected findings for Video, interpolation options, `@remotion/media`, a CSS import and browser canvas. [Checker output](../artifacts/integration/compatibility-smoke.jsonl)
+- Physical GPU, Windows, macOS and ARM64 verification require their respective environments. PowerShell is unavailable in this container.
+
+## Remotion 4.0.547
+
+The comparison executes both engines in Bun, with Chrome Headless Shell 158.0.8127.88 for the Remotion path. One complete warmup per engine is excluded. Three measured runs alternate order. Both use the same authored scene and assets per case and target H.264, yuv420p, CRF 18, x264 veryfast and two encoder threads. FFmpeg builds and frame transport differ. The Remotion bundle and diagnostic first still are outside the timed exports.
+
+| Workload | Frames | Rendrix CPU median | Remotion median | Decoded SSIM | Video PTS |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Intro, 720p30 | 150 | 2.306 s | 10.838 s | 0.997308 | Matched |
+| Gallery, 1080p60 | 300 | 12.049 s | 107.683 s | 0.990653 | Matched |
+| Typography, 4K30 | 60 | 8.592 s | 44.258 s | 0.998410 | Matched |
+
+All six measured Intro renders completed. Native wall samples were 2.579, 2.306 and 2.028 s. Remotion wall samples were 11.112, 10.838 and 10.316 s. Native engine peak RSS estimates were 141–150 MiB. The Remotion driver reported a 1,202 MiB process-lifetime peak, and its CPU measurements cover the Bun driver. These resource boundaries differ. Matched process-tree CPU and memory comparisons remain pending. [Comparison data](../artifacts/benchmark/results.json), [decoded visual metrics](../artifacts/performance/visual/integration-intro/metrics.json), [Rendrix PTS](../artifacts/integration/rendrix-0.pts), [Remotion PTS](../artifacts/integration/remotion-1.pts)
+
+All six measured Gallery renders completed. Native wall samples were 11.548, 12.049 and 12.077 s. Remotion wall samples were 109.088, 104.989 and 107.683 s. [Gallery comparison data](../artifacts/benchmark/gallery-1920x1080@60/results.json), [decoded visual metrics](../artifacts/performance/visual/integration-gallery/metrics.json)
+
+All six measured 4K renders completed. The two-second case limited compute time. Native wall samples were 8.592, 8.300 and 8.843 s. Remotion wall samples were 44.184, 44.258 and 45.039 s. Comparison of the first measured pair in each case used exact rational PTS and found all timestamps equal. [4K comparison data](../artifacts/benchmark/typography-3840x2160@30-60f/results.json), [decoded visual metrics](../artifacts/performance/visual/integration-4k/metrics.json), [machine-readable summary](../artifacts/integration/benchmark-summary.json)
+
+Run `bun run benchmark` with `RENDRIX_ENGINE` set to a release engine and `REMOTION_BROWSER` set to the comparison Chrome executable. For visual workload selection, set `RENDRIX_WORKLOAD` to `Intro`, `typography`, `gallery`, or `dashboard`, with `RENDRIX_BENCH_SIZE` such as `1920x1080@60`. Set `RENDRIX_BENCH_FRAMES=60` to reproduce the bounded 4K case. The measured cases are silent. Matched dashboard, video-source, Japanese audio and long-duration performance measurements remain pending.
+
+Raw logs and generated files are under `artifacts/integration`, `artifacts/local-validation` and `artifacts/benchmark`. These directories are ignored by Git.
+
+[Download the raw logs and machine-readable results](../artifacts/integration-evidence.tar.gz).
+
+## Audio and adapter continuation
+
+Linux CPU and GPU-feature Cargo check, Clippy and test commands passed again, along with the release build and Bun typecheck. The full CPU Bun suite had 69 passes, three skips and zero failures. The release acceptance script passed the Japanese 60-second and browser canvas checks. [Cargo status](../artifacts/continuation/cargo-status.tsv), [Bun suite](../artifacts/continuation/bun-tests-final.log), [release acceptance](../artifacts/continuation/acceptance.log)
+
+The new AudioClip acceptance test decodes a 29 fps partial export and checks the active clip against an independent static music bed. It also verifies cleanup and preservation of a previous MP4 and its audio source when a raw-frame destination aliases that source. The scoped Remotion Audio test checks local `staticFile`, trim and Sequence timing from the decoded AAC. Render progress tests verify the acknowledged frame counter and abort at the last acknowledgement. Concurrent no-overwrite tests prove that a second job cannot replace the successful MP4. [Audio tests](../artifacts/continuation/remotion-audio-tests.log), [progress and no-overwrite](../artifacts/continuation/progress.log)
+
+The local JSON adapter patch passed its five tests against the current Rendrix engine. The tests include an AAC soundtrack and MP4 no-overwrite. Its 210-frame example also rendered successfully. [JSON adapter patch](../artifacts/continuation/json-adapter.patch), [adapter log](../artifacts/continuation/json-adapter.log)
+
+A fresh 720p30 Intro comparison after the audio changes measured 2.261 s for Rendrix CPU and 10.431 s for Remotion 4.0.547, the medians of three runs after warmup. Rendrix's 150 decoded RGBA frame hashes and timestamps matched the previous integration checkpoint. [New benchmark samples](../artifacts/continuation/intro-benchmark/results.json), [previous hashes](../artifacts/continuation/before.framemd5), [new hashes](../artifacts/continuation/after.framemd5)
+
+[Download the continuation logs, hashes, benchmark results and adapter patch](../artifacts/continuation-evidence.tar.gz).
+
+## Opt-in static CPU frame reuse
+
+With `RENDRIX_STATIC_CACHE=1`, the release engine reused 119 of 120 frames in a 640×360, 30 fps static clip. The same binary and H.264 settings yielded median end-to-end times of 869.901 ms with reuse off and 646.992 ms with reuse on, from three alternating samples per mode after warmup. The warmup pair matched by pre-encode RGBA SHA-256. This measurement covers one static workload. [Benchmark samples](../artifacts/static-cache/benchmark.json)
+
+A separate 29 fps test compared pre-encode RGBA, decoded video PTS and decoded AAC across static blocks, scene changes and repeated asset-backed HTML. The cache bypassed the asset-backed blocks, and all outputs matched. SwiftShader rendered three frames with reuse disabled even when the environment flag requested it. Physical GPU and Windows validation remain pending. [A/B regression](../artifacts/static-cache/tests.log), [software GPU result](../artifacts/static-cache/software-gpu.json)
+
+Linux CPU and GPU-feature check, Clippy and tests passed. The CPU Bun suite had 70 passes, three skips and zero failures. Release acceptance passed the Japanese-caption and browser preview checks. [Cargo status](../artifacts/static-cache/cargo-status.tsv), [Bun suite](../artifacts/static-cache/full-bun.log), [acceptance log](../artifacts/static-cache/acceptance.log)
+
+## Export deadlines and worker cleanup
+
+A Linux export with a 2,000 ms finalization deadline interrupted an intentionally stalled ffprobe. Both native PIDs were gone when the call returned. The prior MP4 and RGBA bytes remained intact, and temporary outputs were removed. A separate test aborted a worker waiting at startup, verified forced shutdown, and checked staged-file cleanup. [Targeted tests](../artifacts/render-timeout/targeted.log)
+
+CPU and GPU-feature Cargo checks, Clippy and tests passed on Linux. The release build and Bun typecheck passed, and the Bun suite counted 72 passes, three skips and zero failures. This round exercised Linux recovery. The Windows process-tree path and physical GPU tests remain unverified. [Bun suite](../artifacts/render-timeout/bun.log), [Cargo status](../artifacts/render-timeout/cargo-status.tsv)
+
+The release acceptance run also passed the Japanese-caption/audio fixture and the browser canvas parity checks. [Release acceptance](../artifacts/render-timeout/acceptance.log)
+
+## Scoped Remotion video
+
+The native CPU acceptance fixture imported both `Video` and `OffthreadVideo` from the scoped facade. It used one Unicode-named VFR MP4 through `staticFile`, applied a Sequence offset and modern and legacy trim names, and verified the expected pixels on both sides before, during and after the clip. Both instances shared one native source. Unsupported audio and speed options are rejected explicitly. [Targeted video tests](../artifacts/remotion-video/targeted.log)
+
+Linux CPU and GPU-feature Rust checks, Clippy and tests passed, as did the release build and Bun typecheck. The full Bun suite counted 73 passes, three skips and zero failures. [Cargo status](../artifacts/remotion-video/cargo-status.tsv), [Bun suite](../artifacts/remotion-video/bun.log)
+
+### Fractional playback rates
+
+The scoped VFR fixture verified simultaneous 1.5× and 0.5× clips using the modern and legacy trim names, including selection at the exclusive endpoint and absence outside the clip. The adapter converts the authored decimal to a reduced native rational and calculates the output length on the same timebase. Invalid rates and looping still report explicit errors. The Linux CPU and GPU-feature Cargo checks, Clippy, tests, release build and Bun typecheck passed. The full Bun suite counted 73 passes, three skips and zero failures. [VFR tests](../artifacts/video-speed/targeted.log), [Bun suite](../artifacts/video-speed/bun.log), [Cargo status](../artifacts/video-speed/cargo-status.tsv)

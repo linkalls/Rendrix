@@ -24,6 +24,10 @@ impl StereoPcm {
         Ok(Self(samples))
     }
 
+    pub fn decoded_bytes(&self) -> usize {
+        self.0.len() * size_of::<[f32; 2]>()
+    }
+
     pub fn validate_trim(&self, trim_samples: u32) -> Result<usize> {
         let trim = usize::try_from(trim_samples)?;
         ensure!(trim < self.0.len(), "Audio trim is past the source");
@@ -31,6 +35,7 @@ impl StereoPcm {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Track<'a> {
     pub source: &'a StereoPcm,
     pub frame_in_clip: u32,

@@ -4,7 +4,7 @@ import { listCompositions, render, renderStill, resolveEngine, type Encoder } fr
 import type { Renderer } from "./index";
 try {
   const { positionals, values } = parseArgs({ args: Bun.argv.slice(2), allowPositionals: true, strict: true,
-    options: { "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, frame: { type: "string" } } });
+    options: { "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
   if (positionals[0] === "doctor" && positionals.length === 1) {
     const child = Bun.spawn([await resolveEngine(values.engine), "doctor"], { stdout: "inherit", stderr: "inherit" });
     process.exitCode = await child.exited;
@@ -23,10 +23,22 @@ try {
     }), null, 2));
   } else {
   if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still; use --frames with rendrix render");
-  if (positionals[0] !== "render" || positionals.length !== 2 || !values.out) throw new Error("Usage: bun run render INPUT.tsx --out FILE.mp4 [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv] [--font PATH] [--stills DIR] [--frames N] [--audio-wav PATH] [--composition ID] [--props JSON] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
-  const result = await render({ input: positionals[1], out: values.out, renderer: values.renderer as Renderer,
-    remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition: values.composition, inputProps: values.props === undefined ? undefined : JSON.parse(values.props),
-    audioWav: values["audio-wav"], encoder: values.encoder as Encoder | undefined, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, frames: values.frames === undefined ? undefined : Number(values.frames) });
-  console.log(JSON.stringify(result, null, 2));
+  if (positionals[0] !== "render" || positionals.length !== 2 || !values.out) throw new Error("Usage: bun run render INPUT.tsx --out FILE.mp4 [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv] [--font PATH] [--stills DIR] [--start N] [--end N | --frames N] [--timeout-ms N] [--audio-wav PATH] [--composition ID] [--props JSON] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
+  for (const value of [values.frames, values.start, values.end]) {
+    if (value !== undefined && !/^\d+$/.test(value)) throw new Error("Frame range options require nonnegative integers");
+  }
+  const controller = new AbortController();
+  const cancel = () => controller.abort(new Error("Render cancelled"));
+  process.on("SIGINT", cancel);
+  process.on("SIGTERM", cancel);
+  try {
+    const result = await render({ input: positionals[1], out: values.out, signal: controller.signal, timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), renderer: values.renderer as Renderer,
+      remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition: values.composition, inputProps: values.props === undefined ? undefined : JSON.parse(values.props),
+      audioWav: values["audio-wav"], encoder: values.encoder as Encoder | undefined, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, startFrame: values.start === undefined ? undefined : Number(values.start), endFrame: values.end === undefined ? undefined : Number(values.end), frames: values.frames === undefined ? undefined : Number(values.frames) });
+    console.log(JSON.stringify(result, null, 2));
+  } finally {
+    process.off("SIGINT", cancel);
+    process.off("SIGTERM", cancel);
+  }
   }
 } catch (error) { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; }

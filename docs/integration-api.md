@@ -1,0 +1,86 @@
+# Native authoring and export API
+
+## Export a slice
+
+```ts
+import { render } from "rendrix/render";
+
+const controller = new AbortController();
+await render({
+  input: "project.tsx",
+  composition: "Main",
+  out: "artifacts/slice.mp4",
+  renderer: "cpu",
+  startFrame: 60,
+  endFrame: 120,
+  signal: controller.signal,
+});
+```
+
+`startFrame` is inclusive and defaults to zero. `endFrame` is exclusive and defaults to the composition duration. Alternatively, set `frames` to a positive count from `startFrame`. The CLI equivalents are `--start`, `--end` and `--frames`.
+
+Composition hooks, CSS time and soundtrack positions use the authored frame number. The output video begins at zero, including raw frame and still indexing. Audio samples use the existing 48 kHz composition clock before the MP4 is rebased. A WAV passed as `audioWav` is anchored at composition frame zero. `audioTracks` accepts up to two 48 kHz stereo PCM16 WAV inputs and keeps their trims, gains, fades and timing independent. Canonical paths share one decoded source per export and decoding mode. Use `normalize: true` on an audio track to have FFmpeg decode its first audio stream and resample it to 48 kHz stereo. Normalized PCM is bounded to 64 MiB per source with a 30-second decode deadline. Trim offsets use the resampled 48 kHz clock.
+
+The AbortSignal can interrupt a pending native acknowledgement, write or engine wait before finalization. The CLI passes SIGINT and SIGTERM through the same path. Synchronous authoring and plugin hooks can delay cancellation. Once finalization starts, the worker verifies and publishes the staged MP4, without listening for cancellation.
+
+Set `timeoutMs` or CLI `--timeout-ms N` to bound each native write, acknowledgement, finalization wait and worker exit. Without this option the export has no Bun-side operation deadline. The deadline applies to the native protocol; it does not limit authoring or plugin hooks. Cleanup allows a short grace period for Rust to exit, then escalates to its process group on Unix or the Windows process-tree command. A timeout before publication preserves the previous MP4. If publication has already happened by the time the client notices a timeout, the new MP4 can be present. Raw frames are staged before publication. PNG stills are written incrementally.
+
+Set `overwrite: false` to publish the MP4 via a same-directory hard link and reject an existing destination, including a concurrent winner. The output filesystem must support hard links. The synchronous `onProgress` callback reports acknowledged frames, including a one-based count and the absolute composition frame. The last callback runs before audio muxing and output publication.
+
+### AudioClip
+
+Use `<AudioClip src="./voice.mp3" durationInFrames={90} />` inside a composition or a Sequence. Sources can use local paths and file URLs. The audio component takes an optional `from`, rational `trimStart` in seconds, volume or a frame-based volume callback, mute, and fade lengths in frames. It renders sound in MP4 exports. Still and preview frames use visual markup.
+
+AudioClips mix with programmatic tracks on the same 48 kHz composition clock. Native exports retain up to 16 decoded sources and 128 MiB of decoded PCM. Exports containing AudioClips spool up to 512 MiB of interleaved PCM before AAC encoding. Scoped Remotion entry mode also supports a subset of `Audio` with local sources, volume, mute and trim. Use normal playback speed and put repeated audio in authored timeline segments.
+
+## Compose media and captions
+
+```tsx
+import { Captions, Loop, Series, Transition, VideoClip, parseSrt } from "rendrix";
+
+const captions = parseSrt("1\\n00:00:00,000 --> 00:00:02,000\\nこんにちは");
+export function Scene() {
+  return <>
+    <Series>
+      <Series.Item durationInFrames={60}>
+        <Transition durationInFrames={60} inFrames={8}>
+          <Loop durationInFrames={30} times={2}>
+            <VideoClip src="./clip.mp4" durationInFrames={30}
+              trimStart={{ numerator: 3, denominator: 2 }}
+              style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          </Loop>
+        </Transition>
+      </Series.Item>
+    </Series>
+    <Captions cues={captions} />
+  </>;
+}
+```
+
+`VideoClip` decodes silent local video through FFmpeg and selects frames by exact presentation timestamps. `trimStart` and `trimEnd` are rational seconds, and `playbackRate` is a positive rational multiplier. Inputs require a known endpoint and strictly increasing presentation timestamps. Normalize rotated inputs first. The decoder limits an export to four inputs, 1,000,000 frame timestamps per input, a 64 MiB raw image per frame and a separate 64 MiB PNG cache. Add AudioClips or programmatic audio tracks for sound.
+
+Scoped Remotion entry mode exposes `Video` and `OffthreadVideo` for local sources using the same PTS selection. Set `muted={true}` explicitly. These components accept inline `style`, `trimBefore` and `trimAfter` in composition frames, including the legacy `startFrom` and `endAt` names. `playbackRate` accepts a positive finite number whose reduced decimal numerator and denominator each fit in 1,000,000. Source time is the trim start plus the local frame multiplied by the rate. The trim end is exclusive, so slow playback extends the visible interval and fast playback shortens it. Keep looping disabled. Use a Sequence or trim end to keep coverage within the source duration. Format support depends on the installed FFmpeg and source metadata.
+
+`Series.Item` places clips consecutively. `Loop` restarts local frame numbering and accepts an optional repeat count. `Transition` offers `fade`, `slide`, `wipe` and `scale`; overlap sequences explicitly for crossfades. `parseSrt` handles BOMs, CRLF and multiline cues. `Captions` treats cue content as literal text and displays cues on a half-open timeline. `parseWebVtt` accepts timestamped plain-text cues, optional cue IDs and NOTE blocks. Cue positioning, regions and style blocks return errors.
+
+## Add an export plugin
+
+```ts
+import type { RendrixPlugin } from "rendrix";
+
+export const plugins: RendrixPlugin[] = [{
+  name: "example/overlay",
+  transformFrame({ html, compositionFrame }) {
+    return { html: html.replace("</body>", `<aside>${compositionFrame}</aside></body>`) };
+  },
+}];
+```
+
+Native inputs may export `plugins`. Programmatic `render({ plugins })` works for native and scoped Remotion entries. Setup follows declaration order (module first, then API), frame patches compose in that order and teardown runs in reverse. The export context contains the config, props, range, paths, renderer and optional signal. Each frame carries its composition and output indices. Hooks can transform HTML. The preview API uses the underlying composition without export hooks. Load only trusted plugins because hooks execute with the Bun process's permissions.
+
+
+## Reuse static CPU frames
+
+Set `RENDRIX_STATIC_CACHE=1` for CPU exports whose repeated HTML has stable visual output. The engine can reuse the preceding pixels when the HTML matches byte for byte. It retains at most 256 KiB of eligible markup and uses the existing pixel buffer. Markup with potential media, asset or time dependencies bypasses reuse. The MP4 still receives every video frame, and audio continues on the composition clock. The render result reports reuse counts in `static_cache`.
+
+The opt-in covers CPU MP4 exports, including jobs where auto selects CPU. GPU, hybrid, still and persistent preview paths render each requested frame.

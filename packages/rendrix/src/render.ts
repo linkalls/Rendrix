@@ -1,16 +1,20 @@
+import { stopRenderWorker, waitForRenderOperation } from "./render-process.ts";
+import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
 import { withPreviewProtocol, type PreviewSeek } from "./preview-session-core.ts";
 import { launchPreviewTransport } from "./preview-transport.ts";
 import { stat } from "node:fs/promises";
-import { resolve, dirname, sep } from "node:path";
+import { resolve, dirname, isAbsolute, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { withRemotionRoot } from "./remotion-entry";
 import { listRoot, selectRoot, type InputProps } from "./compositions";
-import { frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
+import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
 export type AudioTrackOptions = {
   path: string;
+  /** Use FFmpeg to decode the first audio stream to 48 kHz stereo PCM. */
+  normalize?: boolean;
   startFrame?: number;
   durationFrames?: number;
   gain?: number;
@@ -19,7 +23,14 @@ export type AudioTrackOptions = {
   fadeInFrames?: number;
   fadeOutFrames?: number;
 };
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string };
+export type RenderProgress = Readonly<{
+  completedFrames: number;
+  totalFrames: number;
+  compositionFrame: number;
+  elapsedMs: number;
+  fps: number;
+}>;
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -28,7 +39,7 @@ export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target
   throw new Error(`Engine not found: ${engine}. Run cargo build --release (add --features gpu for GPU/hybrid).`);
 }
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
-type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown };
+type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
 export async function listCompositions(file: string, options: { remotionEntry?: boolean; publicDir?: string } = {}) {
   const input = inputPath(file);
   const list = listRoot;
@@ -39,6 +50,7 @@ export async function listCompositions(file: string, options: { remotionEntry?: 
   return list(module.root);
 }
 export async function render(options: RenderOptions) {
+  options.signal?.throwIfAborted();
   const input = inputPath(options.input);
   const started = performance.now();
   if (options.remotionEntry) {
@@ -200,10 +212,17 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
 
 async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number) {
   const { Component, config, props } = await selectRenderScene(options, module);
-  const frames = options.frames ?? config.durationInFrames;
-  if (!Number.isSafeInteger(frames) || frames <= 0 || frames > config.durationInFrames) {
-    throw new Error("--frames must be between 1 and the composition durationInFrames");
+  const startFrame = options.startFrame ?? 0;
+  if (options.frames !== undefined && options.endFrame !== undefined) {
+    throw new Error("Choose either frames or endFrame");
   }
+  const endFrame = options.endFrame ?? (options.frames === undefined
+    ? config.durationInFrames : startFrame + options.frames);
+  if (!Number.isSafeInteger(startFrame) || !Number.isSafeInteger(endFrame)
+    || startFrame < 0 || endFrame <= startFrame || endFrame > config.durationInFrames || endFrame > 0xffffffff) {
+    throw new Error("Render range must be nonempty and inside the composition durationInFrames");
+  }
+  const frames = endFrame - startFrame;
   const renderer = options.renderer ?? "auto";
   const fonts = renderFonts(options, input, module);
   if (!["auto", "cpu", "gpu", "hybrid"].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
@@ -216,10 +235,10 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     throw new Error("audioTracks must contain at most two tracks");
   }
   const audioTracks = options.audioTracks?.map(({
-    path, startFrame = 0, durationFrames, gain = 1, trimSamples = 0, fadeInFrames = 0, fadeOutFrames = 0,
+    path, normalize = false, startFrame = 0, durationFrames, gain = 1, trimSamples = 0, fadeInFrames = 0, fadeOutFrames = 0,
   }) => {
     const duration = durationFrames ?? config.durationInFrames - startFrame;
-    if (typeof path !== "string" || path.length === 0 || !Number.isSafeInteger(startFrame) || startFrame < 0
+    if (typeof path !== "string" || path.length === 0 || typeof normalize !== "boolean" || !Number.isSafeInteger(startFrame) || startFrame < 0
       || !Number.isSafeInteger(duration) || duration < 1 || startFrame + duration > 0xffffffff
       || !Number.isFinite(gain) || gain < 0 || gain > 8) {
       throw new Error("Invalid audio track path, frame range, or gain");
@@ -230,67 +249,132 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       throw new Error("Invalid audio source trim or timeline fades");
     }
     return { path: path.startsWith("file:") ? fileURLToPath(path) : resolve(path),
-      start_frame: startFrame, duration_frames: duration, gain,
+      ...(normalize ? { normalize: true } : {}), start_frame: startFrame, duration_frames: duration, gain,
       trim_samples: trimSamples, fade_in_frames: fadeInFrames, fade_out_frames: fadeOutFrames };
   });
   const engine = await resolveEngine(options.engine);
-  // Snapshot current values explicitly: Bun on Windows can otherwise inherit the
-  // startup environment instead of later process.env updates.
-  const child = Bun.spawn([engine], { env: { ...process.env }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
-  async function* lines() {
-    let pending = "";
-    const decoder = new TextDecoder();
-    for await (const chunk of child.stdout) {
-      pending += decoder.decode(chunk, { stream: true });
-      let end: number;
-      while ((end = pending.indexOf("\n")) >= 0) {
-        const line = pending.slice(0, end); pending = pending.slice(end + 1);
-        yield JSON.parse(line);
-      }
-    }
-    if (pending.trim()) throw new Error("Incomplete engine response");
+  options.signal?.throwIfAborted();
+  if (module.plugins !== undefined && !Array.isArray(module.plugins)) {
+    throw new Error("Input plugins export must be an array");
   }
-  const responses = lines();
-  async function next() {
-    const { value, done } = await responses.next();
-    if (done) throw new Error(`Engine exited before completing render (exit ${await child.exited}); see diagnostics above`);
-    return value;
-  }
-  async function send(value: unknown) { child.stdin.write(JSON.stringify(value) + "\n"); await child.stdin.flush(); }
+  const plugins = [...(module.plugins ?? []), ...(options.plugins ?? [])];
+  const pipeline = plugins.length ? await preparePlugins(plugins, Object.freeze({
+    input, out: resolve(options.out), config: Object.freeze({ ...config }),
+    inputProps: Object.freeze({ ...props }), startFrame, endFrame, renderer, signal: options.signal,
+  })) : undefined;
   try {
-    await send({ width: config.width, height: config.height, fps: config.fps, frames,
-      renderer, encoder: options.encoder ?? "libx264", ...(fonts.length ? { fonts } : {}), out: resolve(options.out), base_url: pathToFileURL(dirname(input) + sep).href,
-      ...(audioWav === undefined ? {} : { audio_wav: audioWav }),
-      ...(audioTracks === undefined ? {} : { audio_tracks: audioTracks }),
-      raw_frames: options.rawFrames ? resolve(options.rawFrames) : null,
-      stills: options.stills ? resolve(options.stills) : null });
-    const ready = await next();
-    if (!ready.ready) throw new Error("Engine did not acknowledge configuration");
-    let js_ms = 0;
-    for (let frame = 0; frame < frames; frame++) {
-      const t = performance.now();
-      const html = frameHtml(Component, config, frame, props);
-      js_ms += performance.now() - t;
-      await send({ frame, html });
-      if ((await next()).frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
+    const result = await renderNative();
+    await pipeline?.close();
+    return result;
+  } catch (error) {
+    try {
+      await pipeline?.close();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "Rendrix render and plugin teardown failed");
     }
-    await child.stdin.end();
-    const result = await next();
-    if (!result.complete || await child.exited !== 0) throw new Error("Render did not complete successfully");
-    const usage = child.resourceUsage();
-    // Bun's Windows implementation returns bigint CPU times despite its typings.
-    const engine_resources = usage ? { cpu_user_us: Number(usage.cpuTime.user),
-      cpu_system_us: Number(usage.cpuTime.system), cpu_total_us: Number(usage.cpuTime.total),
-      peak_rss_bytes: Number(usage.maxRSS) } : null;
-    return { ...result, js_ms, engine_resources, end_to_end_ms: performance.now() - started, out: resolve(options.out) };
-  } finally {
-    // EOF lets Rust stop/reap FFmpeg and remove its pending output after JS errors.
-    try { await child.stdin.end(); } catch { /* Pipe may already be closed. */ }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([child.exited, new Promise<void>(resolve => {
-      timer = setTimeout(() => { child.kill(); resolve(); }, 5000);
-    })]);
-    clearTimeout(timer);
-    await child.exited;
+    throw error;
+  }
+
+  async function renderNative() {
+    // Snapshot current values explicitly: Bun on Windows can otherwise inherit the
+    // startup environment instead of later process.env updates.
+    const timeout = options.timeoutMs;
+    if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2_147_483_647)) {
+      throw new Error("Invalid render timeoutMs");
+    }
+    const out = resolve(options.out);
+    const rawFrames = options.rawFrames ? resolve(options.rawFrames) : undefined;
+    const child = Bun.spawn([engine], { detached: process.platform !== "win32", env: { ...process.env }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    async function* lines() {
+      let pending = "";
+      const decoder = new TextDecoder();
+      for await (const chunk of child.stdout) {
+        pending += decoder.decode(chunk, { stream: true });
+        let end: number;
+        while ((end = pending.indexOf("\n")) >= 0) {
+          const line = pending.slice(0, end); pending = pending.slice(end + 1);
+          yield JSON.parse(line);
+        }
+      }
+      if (pending.trim()) throw new Error("Incomplete engine response");
+    }
+    const responses = lines();
+    let finalizing = false;
+    const wait = <T>(work: () => Promise<T>, description: string) =>
+      waitForRenderOperation(work, timeout, description, finalizing ? undefined : options.signal);
+    async function next(description: string) {
+      const { value, done } = await wait(() => responses.next(), description);
+      if (done) throw new Error(`Engine exited before completing render (exit ${await wait(() => child.exited, "engine exit")}); see diagnostics above`);
+      return value;
+    }
+    async function send(value: unknown) {
+      await wait(async () => {
+        child.stdin.write(JSON.stringify(value) + "\n");
+        await child.stdin.flush();
+      }, "engine input");
+    }
+    try {
+      await send({ width: config.width, height: config.height, fps: config.fps, frames, ...(startFrame ? { start_frame: startFrame } : {}),
+        renderer, encoder: options.encoder ?? "libx264", ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,
+        ...(audioWav === undefined ? {} : { audio_wav: audioWav }),
+        ...(audioTracks === undefined ? {} : { audio_tracks: audioTracks }),
+        ...(options.overwrite === false ? { no_overwrite: true } : {}),
+        raw_frames: rawFrames ?? null,
+        stills: options.stills ? resolve(options.stills) : null });
+      const ready = await next("engine configuration");
+      if (!ready.ready) throw new Error("Engine did not acknowledge configuration");
+      let js_ms = 0;
+      for (let frame = 0; frame < frames; frame++) {
+        options.signal?.throwIfAborted();
+        const t = performance.now();
+        const compositionFrame = startFrame + frame;
+        let { html, audio } = frameData(Component, config, compositionFrame, props);
+        js_ms += performance.now() - t;
+        if (pipeline?.transformFrame) {
+          ({ html } = await pipeline.transformFrame({ html, compositionFrame, outputFrame: frame }));
+          options.signal?.throwIfAborted();
+        }
+        const clips = audio.map(({ src, ...clip }) => {
+          if (!isAbsolute(src) && /^[a-z][a-z0-9+.-]*:/i.test(src) && !src.startsWith("file:")) {
+            throw new Error("AudioClip supports local paths and file URLs");
+          }
+          return { ...clip, path: src.startsWith("file:") ? fileURLToPath(src) : resolve(dirname(input), src) };
+        });
+        await send({ frame, html, ...(clips.length ? { audio: clips } : {}) });
+        if ((await next(`frame ${compositionFrame} acknowledgement`)).frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
+        if (options.onProgress) {
+          const elapsedMs = performance.now() - started;
+          options.onProgress({
+            completedFrames: frame + 1, totalFrames: frames, compositionFrame, elapsedMs,
+            fps: (frame + 1) * 1000 / Math.max(elapsedMs, 1),
+          });
+        }
+      }
+      options.signal?.throwIfAborted();
+      finalizing = true;
+      await wait(async () => { await child.stdin.end(); }, "engine input close");
+      const result = await next("MP4 finalization");
+      if (!result.complete || await wait(() => child.exited, "engine exit") !== 0) throw new Error("Render did not complete successfully");
+      const usage = child.resourceUsage();
+      // Bun's Windows implementation returns bigint CPU times despite its typings.
+      const engine_resources = usage ? { cpu_user_us: Number(usage.cpuTime.user),
+        cpu_system_us: Number(usage.cpuTime.system), cpu_total_us: Number(usage.cpuTime.total),
+        peak_rss_bytes: Number(usage.maxRSS) } : null;
+      return { ...result, js_ms, engine_resources, end_to_end_ms: performance.now() - started, out: resolve(options.out) };
+    } catch (error) {
+      if (!finalizing && child.exitCode === null) {
+        // Queue an invalid record before EOF so a fully submitted export is discarded.
+        try {
+          child.stdin.write('{"abort":true}\n');
+          void Promise.resolve(child.stdin.end()).catch(() => undefined);
+        } catch { /* Pipe may already be closed. */ }
+      }
+      try {
+        await stopRenderWorker(child, out, rawFrames);
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], `Render failed and worker cleanup failed: ${String(error)}`);
+      }
+      throw error;
+    }
   }
 }

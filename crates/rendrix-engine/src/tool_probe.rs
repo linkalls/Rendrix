@@ -8,12 +8,16 @@ use std::{
 
 pub(crate) const SHORT_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 const STDOUT_LIMIT: usize = 1024 * 1024;
+pub fn executable(name: &str) -> std::ffi::OsString {
+    std::env::var_os(format!("RENDRIX_{}", name.to_uppercase())).unwrap_or_else(|| name.into())
+}
+
 const STDERR_LIMIT: usize = 16 * 1024;
 
-pub(crate) struct ProbeOutput {
-    pub(crate) status: ExitStatus,
-    pub(crate) stdout: Vec<u8>,
-    pub(crate) stderr: Vec<u8>,
+pub struct ProbeOutput {
+    pub status: ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
 }
 
 // Continue draining after the retained byte limit so a loud tool cannot block
@@ -33,11 +37,15 @@ fn drain(mut pipe: impl Read, limit: usize) -> io::Result<(Vec<u8>, bool)> {
     }
 }
 
-pub(crate) fn short_probe(command: &mut Command) -> Result<ProbeOutput> {
+pub fn short_probe(command: &mut Command) -> Result<ProbeOutput> {
     capture(command, SHORT_PROBE_TIMEOUT, STDOUT_LIMIT)
 }
 
-fn capture(command: &mut Command, timeout: Duration, stdout_limit: usize) -> Result<ProbeOutput> {
+pub fn capture(
+    command: &mut Command,
+    timeout: Duration,
+    stdout_limit: usize,
+) -> Result<ProbeOutput> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

@@ -1,5 +1,22 @@
 # Rendrix version notes
 
+## Unreleased integration branch
+
+- Honor fractional playback rates and exclusive trim endpoints in scoped Remotion video.
+
+- Add scoped Remotion Video and OffthreadVideo adapters for muted local video and frame-based trims.
+
+- Add opt-in native export deadlines and interrupt pending acknowledgements on cancellation.
+
+- Add opt-in CPU static-frame reuse with unchanged frame order and audio timing.
+
+- Reuse decoded WAV data within one native export while keeping per-track trims, gain and fades.
+- Export a composition frame range with a shared sound clock and cooperative cancellation.
+- Add render-scoped HTML plugins and restore Series, Loop, Transition, SRT/WebVTT captions and local VFR VideoClip.
+- Mix authored AudioClips and a scoped Remotion Audio subset on the native PCM clock. Add export progress and MP4 no-overwrite.
+- Add opt-in FFmpeg decoding and resampling for local programmatic audio tracks.
+- Add local acceptance scripts and a static Remotion migration checker. Pin the benchmark reference to Remotion 4.0.547.
+
 ## 0.1.7 (development)
 
 - Added optional WAV source trim and linear clip fades to programmatic MP4 audio tracks. Native Linux/Windows tests inspect decoded AAC output and preserve prior output on invalid input.

@@ -172,3 +172,97 @@ test.skipIf(!engine)("WAV source trim and timeline fades shape decoded MP4 audio
     await rm(dir, { recursive: true, force: true });
   }
 }, 60000);
+
+test.skipIf(!engine)("reusing one WAV with separate trims produces the same decoded audio as two copies", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-shared-wav-"));
+  try {
+    const original = join(dir, "声.wav"), copied = join(dir, "別.wav");
+    const source = toneInChannel(0, 970, 14000);
+    await Bun.write(original, source);
+    await Bun.write(copied, source);
+    const first = { path: original, startFrame: 1, durationFrames: 4, trimSamples: 512, gain: 0.7 };
+    const second = { path: original, startFrame: 3, durationFrames: 4, trimSamples: 3600, gain: 0.2 };
+    const base = { input: "tests/audio-timeline-fixture.tsx", renderer: "cpu" as const, engine };
+    const decode = async (out: string) => {
+      const p = Bun.spawn([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", out,
+        "-map", "0:a:0", "-f", "f32le", "-c:a", "pcm_f32le", "pipe:1"], { stdout: "pipe", stderr: "inherit" });
+      const bytes = await new Response(p.stdout).arrayBuffer();
+      expect(await p.exited).toBe(0);
+      expect(bytes.byteLength).toBeGreaterThan(48000);
+      return bytes;
+    };
+    const shared = join(dir, "shared.mp4"), independent = join(dir, "independent.mp4");
+    await render({ ...base, out: shared, audioTracks: [first, second] });
+    await render({ ...base, out: independent, audioTracks: [first, { ...second, path: copied }] });
+    expect(await decode(shared)).toEqual(await decode(independent));
+    const saved = await Bun.file(shared).arrayBuffer();
+    await expect(render({ ...base, out: shared, audioTracks: [first, { ...second, trimSamples: 14000 }] })).rejects.toThrow();
+    expect(await Bun.file(shared).arrayBuffer()).toEqual(saved);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60000);
+
+test.skipIf(!engine)("selected MP4 range uses composition-absolute AAC cue positions", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-audio-range-"));
+  try {
+    const path = join(dir, "cue.wav");
+    const out = join(dir, "range.mp4");
+    await Bun.write(path, toneInChannel(0, 880, 11000));
+    const result = await render({
+      input: "tests/audio-timeline-fixture.tsx", out, renderer: "cpu", engine,
+      startFrame: 2, endFrame: 9,
+      audioTracks: [{ path, startFrame: 5, durationFrames: 3 }],
+    });
+    const [video, audio] = result.probe.streams;
+    expect(video.nb_read_frames).toBe("7");
+    expect(Number(video.start_time)).toBe(0);
+    expect(Number(audio.start_time)).toBe(0);
+    const process = Bun.spawn([Bun.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", out,
+      "-map", "0:a:0", "-f", "f32le", "pipe:1"], { stdout: "pipe", stderr: "inherit" });
+    const pcm = new DataView(await new Response(process.stdout).arrayBuffer());
+    expect(await process.exited).toBe(0);
+    const power = (from: number, to: number) => {
+      let sum = 0;
+      for (let i = from; i < to; i++) sum += pcm.getFloat32(i * 8, true) ** 2;
+      return sum / (to - from);
+    };
+    expect(power(600, 2400)).toBeLessThan(0.001);
+    expect(power(5700, 7900)).toBeGreaterThan(0.04);
+    expect(power(10800, 11400)).toBeLessThan(0.001);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test.skipIf(!engine)("normalize decodes local FLAC, AAC and MP3 through FFmpeg", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-audio-formats-"));
+  const wav = join(dir, "源.wav");
+  const ffmpeg = Bun.env.RENDRIX_FFMPEG || "ffmpeg";
+  try {
+    await Bun.write(wav, toneInChannel(0, 880, 14000));
+    for (const [extension, codec] of [["flac", "flac"], ["m4a", "aac"], ["mp3", "libmp3lame"]]) {
+      const path = join(dir, `源.${extension}`);
+      const out = join(dir, `${extension}.mp4`);
+      const fixture = Bun.spawn([ffmpeg, "-v", "error", "-i", wav, "-ar", "32000", "-ac", "1", "-c:a", codec, path],
+        { stdout: "ignore", stderr: "inherit" });
+      expect(await fixture.exited).toBe(0);
+      const result = await render({
+        input: "tests/audio-timeline-fixture.tsx", out, renderer: "cpu", engine,
+        audioTracks: [{ path, normalize: true }],
+      });
+      const [, audio] = result.probe.streams;
+      expect(audio.sample_rate).toBe("48000");
+      expect(audio.channels).toBe(2);
+      const decoder = Bun.spawn([ffmpeg, "-v", "error", "-i", out, "-map", "0:a:0", "-f", "f32le", "pipe:1"],
+        { stdout: "pipe", stderr: "inherit" });
+      const pcm = new DataView(await new Response(decoder.stdout).arrayBuffer());
+      expect(await decoder.exited).toBe(0);
+      let power = 0;
+      for (let i = 2000; i < 4000; i++) power += pcm.getFloat32(i * 8, true) ** 2;
+      expect(power / 2000).toBeGreaterThan(0.005);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
