@@ -122,7 +122,14 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
                 return createElement(NativeComposition, { ...props, component: StyledScene });
               }
               export function interpolate(frame, input, output, options) {
-                return nativeInterpolate(frame, input, output, { extrapolate: "extend", ...options });
+                const { posterize, ...interpolation } = options ?? {};
+                if (posterize !== undefined) {
+                  if (!Number.isFinite(posterize) || posterize <= 0) {
+                    throw new Error("posterize must be a positive finite number");
+                  }
+                  frame = Math.floor(frame / posterize) * posterize;
+                }
+                return nativeInterpolate(frame, input, output, { extrapolate: "extend", ...interpolation });
               }
               export { AbsoluteFill, Folder, Freeze, Sequence, Series, Loop, useCurrentFrame,
                 useVideoConfig, Easing } from ${JSON.stringify(runtime)};

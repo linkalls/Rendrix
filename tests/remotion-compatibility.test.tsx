@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { interpolate as referenceInterpolate } from "remotion";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +25,35 @@ test("animation adapters support endpoint modes and cubic Bezier easing", () => 
   expect(spring({ ...props, frame: 24, reverse: true })).toBe(3);
   expect(measureSpring({ fps: 30, threshold: 0.001 })).toBeGreaterThan(measureSpring({ fps: 30 }));
   expect(() => measureSpring({ fps: 30, config: { damping: 0 } })).toThrow();
+});
+
+test("scoped interpolate posterizes before range selection and extrapolation", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-posterize-"));
+  try {
+    const input = join(dir, "entry.jsx");
+    await Bun.write(input, `import {Composition, registerRoot, interpolate} from "remotion";
+      const Scene = ({sample, posterize, mode}) => <span data-value={interpolate(
+        sample, [0, 5, 9], [10, 20, 50], {posterize, extrapolateLeft: mode, extrapolateRight: mode}
+      )}/>;
+      registerRoot(() => <Composition id="Posterize" component={Scene} width={32} height={32} fps={30} durationInFrames={1}/>);`);
+    await withRemotionRoot(input, async root => {
+      for (const posterize of [0.5, 2, 3]) {
+        for (const mode of ["identity", "clamp", "extend"] as const) {
+          for (const sample of [-3, 1.75, 5, 9, 13]) {
+            const scene = await selectRoot(root, "Posterize", { sample, posterize, mode });
+            const expected = referenceInterpolate(sample, [0, 5, 9], [10, 20, 50], {
+              posterize, extrapolateLeft: mode, extrapolateRight: mode,
+            });
+            expect(frameData(scene.component, scene.info, 0, scene.props).html).toContain(`data-value="${expected}"`);
+          }
+        }
+      }
+      const invalid = await selectRoot(root, "Posterize", { sample: 1, posterize: 0 });
+      expect(() => frameData(invalid.component, invalid.info, 0, invalid.props)).toThrow("posterize");
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("caption adapters preserve SRT, VTT, whitespace, and forced page breaks", () => {
