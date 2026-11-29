@@ -16,10 +16,12 @@ const match = /^(1280x720|1920x1080|3840x2160)@(30|60)$/.exec(size);
 if (!match) throw new Error("Use RENDRIX_BENCH_SIZE=1280x720@30, 1920x1080@60, etc.");
 const [width, height] = match[1].split("x").map(Number);
 const fps = Number(match[2]);
-const frames = fps * (workload === "dashboard" ? 15 : 5);
-const legacyIntro = workload === "Intro" && size === "1280x720@30";
+const defaultFrames = fps * (workload === "dashboard" ? 15 : 5);
+const frames = Number(process.env.RENDRIX_BENCH_FRAMES ?? defaultFrames);
+if (!Number.isSafeInteger(frames) || frames < 1) throw new Error("Invalid RENDRIX_BENCH_FRAMES");
+const legacyIntro = workload === "Intro" && size === "1280x720@30" && frames === defaultFrames;
 const output = resolve(process.env.RENDRIX_BENCH_DIR ?? (legacyIntro
-  ? "artifacts/benchmark" : `artifacts/benchmark/${workload}-${size}`));
+  ? "artifacts/benchmark" : `artifacts/benchmark/${workload}-${size}${frames === defaultFrames ? "" : `-${frames}f`}`));
 await mkdir(`${output}/public`, {recursive:true});
 await copyFile("assets/Roboto.ttf",`${output}/public/Roboto.ttf`);
 await copyFile("examples/mark.png",`${output}/public/mark.png`);
