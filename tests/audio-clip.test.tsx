@@ -77,7 +77,7 @@ test.skipIf(!engine)("AudioClip mixes with a static bed on a cropped timeline an
   }
 }, 60_000);
 
-test.skipIf(!engine)("scoped Remotion Audio resolves staticFile, trim, and loop volume curves", async () => {
+test.skipIf(!engine)("scoped Remotion Audio supports trim, loop volume curves, and pitch-preserving tempo", async () => {
   await mkdir("artifacts", { recursive: true });
   const dir = await mkdtemp(resolve("artifacts/rendrix-remotion-audio-"));
   const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
@@ -124,6 +124,25 @@ test.skipIf(!engine)("scoped Remotion Audio resolves staticFile, trim, and loop 
     pcm = await decode();
     expect(peak(6000, 9000)).toBeGreaterThan(0.2);
     expect(peak(11000, 14000)).toBeLessThan(0.01);
+    for (const rate of [0.5, 2]) {
+      await Bun.write(input, `import {Composition, Sequence, registerRoot, staticFile} from "remotion";
+        import {Audio} from "@remotion/media";
+        const Scene = () => <Sequence from={3}><Audio src={staticFile("cue.wav")}
+          trimBefore={2} trimAfter={8} playbackRate={${rate}}/></Sequence>;
+        registerRoot(() => <Composition id="Sound" component={Scene} {...${JSON.stringify(config)}} />);`);
+      await render(options);
+      pcm = await decode();
+      expect(peak(800, 4000)).toBeLessThan(0.01);
+      expect(peak(6200, 8600)).toBeGreaterThan(0.2);
+      let risingCrossings = 0;
+      for (let i = 6201; i < 8600; i++) {
+        if (pcm.getFloat32((i - 1) * 8, true) <= 0 && pcm.getFloat32(i * 8, true) > 0) risingCrossings++;
+      }
+      expect(risingCrossings).toBeGreaterThanOrEqual(43);
+      expect(risingCrossings).toBeLessThanOrEqual(47);
+      if (rate === 2) expect(peak(11500, 14000)).toBeLessThan(0.01);
+      else expect(peak(11500, 14000)).toBeGreaterThan(0.2);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

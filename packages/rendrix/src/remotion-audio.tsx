@@ -21,7 +21,10 @@ export function RemotionAudio({
   const { fps, durationInFrames } = useVideoConfig();
   const keys = Object.keys(unsupported);
   if (keys.length) throw new Error(`Unsupported Remotion Audio props: ${keys.join(", ")}`);
-  if (playbackRate !== 1) throw new Error("Remotion Audio requires playbackRate=1");
+  if (!Number.isFinite(playbackRate) || playbackRate < 0.5 || playbackRate > 2) {
+    throw new Error("Remotion Audio playbackRate must be between 0.5 and 2");
+  }
+  if (loop && playbackRate !== 1) throw new Error("Remotion Audio cannot combine looping and playbackRate changes");
   if ((trimBefore !== undefined && startFrom !== undefined) || (trimAfter !== undefined && endAt !== undefined)) {
     throw new Error("Remotion Audio trim bounds can each be specified once");
   }
@@ -42,8 +45,9 @@ export function RemotionAudio({
     const loopFrames = end - start;
     nativeVolume = (frame) => volume(frame % loopFrames);
   }
-  const length = loop || end === undefined ? durationInFrames : Math.min(durationInFrames, end - start);
+  const length = loop || end === undefined ? durationInFrames : Math.min(durationInFrames, Math.ceil((end - start) / playbackRate));
   return <AudioClip src={src} durationInFrames={length} trimStart={{ numerator: start, denominator: fps }}
     loop={loop ? { end: end === undefined ? undefined : { numerator: end, denominator: fps } } : undefined}
+    tempo={playbackRate === 1 ? undefined : { rate: playbackRate, end: end === undefined ? undefined : { numerator: end, denominator: fps } }}
     volume={nativeVolume} muted={muted} />;
 }

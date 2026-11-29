@@ -153,10 +153,18 @@ struct AudioClipRequest {
     frame: u32,
     trim: AudioTrim,
     repeat: Option<AudioRepeat>,
+    tempo: Option<AudioTempo>,
     gain: f32,
     duration: u32,
     fade_in: u32,
     fade_out: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AudioTempo {
+    rate: f64,
+    end: Option<AudioTrim>,
 }
 
 #[derive(Deserialize)]
@@ -170,6 +178,16 @@ struct AudioRepeat {
 struct AudioTrim {
     numerator: u32,
     denominator: u32,
+}
+
+impl AudioTrim {
+    fn samples(&self) -> Result<u32> {
+        ensure!(self.denominator > 0, "Invalid AudioClip trim denominator");
+        u32::try_from(
+            u64::from(self.numerator) * u64::from(SAMPLE_RATE) / u64::from(self.denominator),
+        )
+        .context("AudioClip trim exceeds sample range")
+    }
 }
 
 struct PendingOutput(PathBuf);
@@ -643,7 +661,22 @@ fn run() -> Result<()> {
                                 ensure!(destination != path, "Output is the audio source");
                             }
                         }
-                        decoded_sources.load(path, true)
+                        let tempo = clip
+                            .tempo
+                            .as_ref()
+                            .map(|tempo| {
+                                ensure!(
+                                    clip.repeat.is_none(),
+                                    "Audio cannot combine tempo and looping"
+                                );
+                                audio_mux::Tempo::new(
+                                    tempo.rate,
+                                    clip.trim.samples()?,
+                                    tempo.end.as_ref().map(AudioTrim::samples).transpose()?,
+                                )
+                            })
+                            .transpose()?;
+                        decoded_sources.load_normalized(path, tempo)
                     })
                     .collect::<Result<Vec<_>>>()?;
                 let clips = frame
@@ -651,14 +684,6 @@ fn run() -> Result<()> {
                     .iter()
                     .zip(&sources)
                     .map(|(clip, source)| {
-                        let samples = |bound: &AudioTrim| -> Result<u32> {
-                            ensure!(bound.denominator > 0, "Invalid AudioClip trim denominator");
-                            u32::try_from(
-                                u64::from(bound.numerator) * u64::from(SAMPLE_RATE)
-                                    / u64::from(bound.denominator),
-                            )
-                            .context("AudioClip trim exceeds sample range")
-                        };
                         let repeat_end = clip
                             .repeat
                             .as_ref()
@@ -666,14 +691,18 @@ fn run() -> Result<()> {
                                 repeat
                                     .end
                                     .as_ref()
-                                    .map_or_else(|| Ok(source.sample_count()), samples)
+                                    .map_or_else(|| Ok(source.sample_count()), AudioTrim::samples)
                             })
                             .transpose()?;
                         Ok(Track {
                             source,
                             frame_in_clip: clip.frame,
                             duration_frames: clip.duration,
-                            trim_samples: samples(&clip.trim)?,
+                            trim_samples: if clip.tempo.is_some() {
+                                0
+                            } else {
+                                clip.trim.samples()?
+                            },
                             repeat_end,
                             gain: clip.gain,
                             fade_in_frames: clip.fade_in,

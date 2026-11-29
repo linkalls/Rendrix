@@ -12,10 +12,41 @@ use std::{
     time::Duration,
 };
 
-/// A render-scoped snapshot keyed by an already canonicalized source path.
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+pub(crate) struct Tempo {
+    rate_bits: u64,
+    start: u32,
+    end: Option<u32>,
+}
+
+impl Tempo {
+    pub(crate) fn new(rate: f64, start: u32, end: Option<u32>) -> Result<Self> {
+        ensure!(
+            (0.5..=2.0).contains(&rate),
+            "Audio playback rate must be 0.5..=2"
+        );
+        ensure!(
+            end.is_none_or(|end| end > start),
+            "Audio tempo trim end must follow the start"
+        );
+        Ok(Self {
+            rate_bits: rate.to_bits(),
+            start,
+            end,
+        })
+    }
+}
+
+#[derive(Eq, Hash, PartialEq)]
+enum Decode {
+    Wav,
+    Normalized(Option<Tempo>),
+}
+
+/// A render-scoped snapshot keyed by canonical source and decoding options.
 #[derive(Default)]
 pub(crate) struct DecodedSources {
-    entries: HashMap<(PathBuf, bool), Arc<StereoPcm>>,
+    entries: HashMap<(PathBuf, Decode), Arc<StereoPcm>>,
     decoded_bytes: usize,
 }
 
@@ -25,22 +56,31 @@ impl DecodedSources {
         canonical_path: PathBuf,
         normalize: bool,
     ) -> Result<Arc<StereoPcm>> {
-        let decode = if normalize {
-            decode_with_ffmpeg
+        if normalize {
+            self.load_normalized(canonical_path, None)
         } else {
-            decode_stereo_pcm16_wav
-        };
-        self.load_with(canonical_path, normalize, decode)
+            self.load_with(canonical_path, Decode::Wav, decode_stereo_pcm16_wav)
+        }
+    }
+
+    pub(crate) fn load_normalized(
+        &mut self,
+        path: PathBuf,
+        tempo: Option<Tempo>,
+    ) -> Result<Arc<StereoPcm>> {
+        self.load_with(path, Decode::Normalized(tempo), |path| {
+            decode_with_ffmpeg(path, tempo)
+        })
     }
 
     fn load_with(
         &mut self,
         canonical_path: PathBuf,
-        normalize: bool,
+        options: Decode,
         decode: impl FnOnce(&Path) -> Result<StereoPcm>,
     ) -> Result<Arc<StereoPcm>> {
         let count = self.entries.len();
-        match self.entries.entry((canonical_path, normalize)) {
+        match self.entries.entry((canonical_path, options)) {
             Entry::Occupied(entry) => Ok(Arc::clone(entry.get())),
             Entry::Vacant(entry) => {
                 ensure!(count < 16, "Audio export exceeds 16 decoded sources");
@@ -57,7 +97,7 @@ impl DecodedSources {
     }
 }
 
-fn decode_with_ffmpeg(path: &Path) -> Result<StereoPcm> {
+fn decode_with_ffmpeg(path: &Path, tempo: Option<Tempo>) -> Result<StereoPcm> {
     ensure!(
         path.metadata()?.is_file(),
         "Audio input must be a regular file"
@@ -75,23 +115,34 @@ fn decode_with_ffmpeg(path: &Path) -> Result<StereoPcm> {
             "file,pipe",
             "-i",
         ])
-        .arg(path)
-        .args([
-            "-map",
-            "0:a:0",
-            "-vn",
-            "-sn",
-            "-dn",
-            "-ac",
-            "2",
-            "-ar",
-            "48000",
-            "-c:a",
-            "pcm_f32le",
-            "-f",
-            "f32le",
-            "pipe:1",
-        ]);
+        .arg(path);
+    if let Some(tempo) = tempo {
+        let mut filter = format!("aresample={SAMPLE_RATE},atrim=start_sample={}", tempo.start);
+        if let Some(end) = tempo.end {
+            filter.push_str(&format!(":end_sample={end}"));
+        }
+        filter.push_str(&format!(
+            ",asetpts=N/SR/TB,atempo={}",
+            f64::from_bits(tempo.rate_bits)
+        ));
+        command.args(["-af", &filter]);
+    }
+    command.args([
+        "-map",
+        "0:a:0",
+        "-vn",
+        "-sn",
+        "-dn",
+        "-ac",
+        "2",
+        "-ar",
+        "48000",
+        "-c:a",
+        "pcm_f32le",
+        "-f",
+        "f32le",
+        "pipe:1",
+    ]);
     let output = capture(&mut command, Duration::from_secs(30), 64 * 1024 * 1024)
         .with_context(|| format!("Could not decode audio {}", path.display()))?;
     ensure!(
@@ -276,15 +327,17 @@ mod tests {
         let mut first_render = DecodedSources::default();
         let file = PathBuf::from("sound.wav");
         let a = first_render
-            .load_with(file.clone(), false, |_| StereoPcm::new(vec![[0.2, 0.2]; 8]))
+            .load_with(file.clone(), Decode::Wav, |_| {
+                StereoPcm::new(vec![[0.2, 0.2]; 8])
+            })
             .unwrap();
         let b = first_render
-            .load_with(file.clone(), false, |_| {
+            .load_with(file.clone(), Decode::Wav, |_| {
                 panic!("shared path must not decode again")
             })
             .unwrap();
         let c = first_render
-            .load_with(PathBuf::from("different.wav"), false, |_| {
+            .load_with(PathBuf::from("different.wav"), Decode::Wav, |_| {
                 StereoPcm::new(vec![[0.2, 0.2]; 8])
             })
             .unwrap();
@@ -294,7 +347,7 @@ mod tests {
 
         let mut next_render = DecodedSources::default();
         let changed = next_render
-            .load_with(file, false, |_| StereoPcm::new(vec![[0.4, 0.4]; 2]))
+            .load_with(file, Decode::Wav, |_| StereoPcm::new(vec![[0.4, 0.4]; 2]))
             .unwrap();
         assert!(!Arc::ptr_eq(&a, &changed));
         assert!(changed.validate_trim(2).is_err());

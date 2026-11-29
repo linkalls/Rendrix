@@ -4,6 +4,7 @@
 
 - Loop scoped audio at sample boundaries on the native PCM clock.
 - Support repeating and extended volume curves for scoped audio loops with authored trim endpoints.
+- Add scoped pitch-preserving audio playback rates for non-looped clips.
 
 - Add scoped TransitionSeries overlays, bookend transitions and the none presentation.
 

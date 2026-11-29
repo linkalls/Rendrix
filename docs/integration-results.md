@@ -97,3 +97,7 @@ The CPU export fixture decoded AAC from `@remotion/media` with a sequence offset
 ### Scoped loop volume curves
 
 A frame-data assertion verified the default repeating callback, including its reset at the authored trim boundary, and the diagnostic when a repeating callback lacks that boundary. Native AAC decoding verified audible output on the next iteration for `repeat` and silence at the same position for an `extend` curve that falls to zero. Bun typecheck passed and the suite counted 85 passes, three GPU integration skips and zero failures. [Targeted tests](../artifacts/audio-volume/targeted-final.log), [Bun suite](../artifacts/audio-volume/bun-final.log)
+
+### Scoped pitch-preserving tempo
+
+The native CPU fixture exported a trimmed 900 Hz cue at 0.5× and 2× via scoped `@remotion/media`. Decoded AAC preserved sequence onset and the expected range of rising zero crossings at both rates. The faster clip was silent past the configured cutoff while the slower clip remained audible there. The final Bun suite counted 85 passes, three GPU integration skips and zero failures. Frozen install, typecheck, release build, formatting, and locked Cargo checks, Clippy and tests with default and GPU features passed. [Audio exports](../artifacts/audio-tempo/targeted.log), [Bun suite](../artifacts/audio-tempo/bun.log), [Cargo status](../artifacts/audio-tempo/status.tsv)
