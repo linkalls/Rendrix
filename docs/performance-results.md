@@ -253,3 +253,16 @@ Linux x86_64, two CPU cores of quota, Bun 1.4.5, Rust 1.100.1, FFmpeg 7.1.5. Bot
 | MP4 size | 305,668 B | 305,668 B |
 
 The warmups produced identical raw RGBA SHA-256 digests (`b238d025a702c7a2668f3c71d7cd11ddb8f9a42f1c610ebe5fd0eee8f430d30d`). The first measured pair had SSIM 1.000000 and exact agreement on all 120 decoded video timestamps. The fixture is silent. The decode/lookup phase includes decoding, PNG creation and cache lookup. This small sample is specific to repeated source frames.
+
+### Paired Remotion reference
+
+The same source and 720p/60 fps/120-frame composition were also rendered through an identical scoped `OffthreadVideo muted` entry on Rendrix and Remotion 4.0.547. Both used software H.264, two encoder threads, CRF 18, the veryfast preset and yuv420p. Remotion used Chromium 156 with software rendering, PNG capture and concurrency two. One warmup per engine was excluded and three pairs were measured in alternating order. The Rendrix time includes the scoped entry build. Remotion's initial webpack bundle and composition selection are outside the timed samples.
+
+| Median | Rendrix CPU | Remotion 4.0.547 |
+| --- | ---: | ---: |
+| Render wall time | 1,988 ms | 15,597 ms |
+| Output throughput | 60.4 fps | 7.7 fps |
+| Sampled process-tree peak RSS | 533,073,920 B | 1,484,431,360 B |
+| MP4 size | 305,668 B | 308,303 B |
+
+The first measured pair agreed on all 120 decoded timestamps. Decoded SSIM was 0.978291. This comparison uses a silent local video fixture and provides no A/V synchronization measurement. In the Rendrix samples, rasterization was the largest profiled stage (median 539 ms), followed by native layout (465 ms) and encoder pipe writes (416 ms). The video lookup timer (270 ms) is part of layout. JS frame preparation was 98 ms. Future work should repeat this comparison for animated DOM, graphics and audio-heavy workloads.

@@ -1,0 +1,49 @@
+# Development checkpoint, 2026-11-29
+
+The starting main revision for this pass was `2abcdbb`. The remote listed 37 branch heads and six open PRs. The branch review checked reachability, patch equivalence, and the change subjects on branches whose commits were no longer reachable after squash merges. The older release and documentation branches, the composition/preview branches and the two media acceptance branches have matching capabilities on main through PRs #16–#33. Keep the old branches as reference for their historical evidence.
+
+| Source | Main status and remaining work |
+| --- | --- |
+| `codex/production-ready-rendrix` | PR #35 took the VFR decoder (`6e59bf7`), timeline authoring (`f9db81c`), and audio (`2b5707e`). The current architecture supplies the entry, preview and render lifecycle. |
+| [PR #3](https://github.com/linkalls/Rendrix/pull/3) | `2fca0d7` ported opt-in plugin setup, ordered HTML transforms and reverse teardown. Gated overlay export passed in the CPU Bun suite. Broader media/plugin extension contracts remain open. |
+| [PR #4](https://github.com/linkalls/Rendrix/pull/4) | `4c1cc61` ported the opt-in consecutive CPU RGBA cache. Current tests cover pixel, PTS and decoded audio parity. Cross-frame recorded AnyRender scene reuse for GPU and a production replay guard are open. The fixed-scene diagnostic exercises replay separately. |
+| [PR #5](https://github.com/linkalls/Rendrix/pull/5) | `292cccc` ports stage isolation with a current gallery capture. Compute and hybrid passed the software Vulkan matrix. Physical AMD Vulkan and DX12 runs, and encoder isolation on the reproducing machine, are pending. [Reproduction and results](gpu-stage-isolation.md) |
+| [PR #6](https://github.com/linkalls/Rendrix/pull/6) | `a0c4bde`, `3e6a844`, `d15d402` and `7af7f9f` cover cooperative abort, CLI signals, progress, output protection and timeout worker cleanup. `ebd4618` exposes existing-output protection in the CLI. Windows process-tree and prolonged recovery tests remain open. |
+| [PR #8](https://github.com/linkalls/Rendrix/pull/8) | `300867e` anchors partial export to the shared 48 kHz clock while rebasing video. `f32ba75` adds decoded AAC cue verification. Native PCM ramp, cropped MP4 and 60-second synchronization tests passed locally. |
+| [PR #34](https://github.com/linkalls/Rendrix/pull/34) | `a17522a` supplies render-scoped canonical-path WAV caching. The native cache unit test and decoded mixed-audio equality with two separate inputs both passed locally. |
+| `codex/profile-layout-performance` | The branch head is an ancestor of main. Existing per-stage timing and scoped immutable stylesheet/decoded-image caches are already available. `38dbca1` adds sampled Linux process-tree RSS, output FPS and bytes. `cc7ecb2` adds decoded PTS equality before SSIM. |
+| [PR #35](https://github.com/linkalls/Rendrix/pull/35) | Merged at `42fbe6a`. Later main revisions added timed video looping, expanded Timeline and Transitions, tempo/volume/loop audio, browser previews and audio snapshots, React Player hosting, scope checking, and Tailwind/native pixels. This pass added three differential-tested animation compatibility increments. [Current matrix](compatibility-matrix.md) |
+
+PR numbers above remain available for historical discussion and stacked branch comparisons. The working changes were ported as small commits directly to main. The workflow trigger review found ordinary `push` and `pull_request` CI, and a separate path-filtered `pull_request` and manual media workflow. This pass used only `[skip ci]` commits and direct fast-forward pushes.
+
+## Native performance
+
+`bc1c7e7` shares the immutable encoded frame allocation already used by Blitz's asset delivery. On the repeated-source fixture, median native time was 2,058 ms before and 1,943 ms after, with identical pre-encode RGBA, decoded PTS, SSIM 1.000000, and the same output size. This A/B measures the selected workload on one Linux host. [Measurements and fixture](performance-results.md)
+
+## Local verification
+
+- Bun frozen install and typecheck passed. The release-native Bun suite passed 95 tests with three GPU-gated skips. The separate GPU-feature backend-policy run passed forced CPU isolation and fallback, with its hardware runtime failure case skipped.
+- Rust formatting, locked CPU/GPU checks, Clippy with warnings denied, CPU/GPU tests, and the locked CPU release build passed. CPU Rust tests passed 22 with one ignored custom-font test. GPU Rust tests passed 25 with the physical-GPU padded-readback and custom-font tests ignored. The CPU dependency tree did not contain GPU APIs.
+- Software Vulkan compute and hybrid stage isolation ran on the latest renderer. Adapter absence also produced a failing exit with a JSON error.
+- The 1280×720 CPU Intro export contained 150 H.264 frames at 30 fps. The separate 60-second Japanese-caption MP4 contained 1,740 frames at 29 fps. The three decoded audio cue offsets were −1.207, −4.483 and −1.897 ms and measured drift was −0.690 ms.
+- The browser fixtures passed playback, error/retry, teardown and exact native preview pixel checks. The environment's Chromium blocks file-URL navigation. Local acceptance served the unchanged fixture HTML on loopback and used Chromium's debugging protocol to capture the DOM. Chromium was used only for browser validation and the Remotion benchmark.
+- Physical AMD, hardware encoders, Windows, macOS and ARM64 were outside local verification. [Performance measurements](performance-results.md)
+
+## JSON Video
+
+The historical adapter patch referenced by the previous audit was absent from the available JSON repository refs. The migration was reconstructed with the same public interfaces. Local-only `codex/current-rendrix-api` commit `1291f4d` in the separate repository uses a named Composition, dynamic metadata, bounded music fades, and the existing CPU render API. Bun typecheck and all five tests passed, including a seven-frame MP4 with AAC, frame progress and unchanged bytes after a repeated export. The repositories remain independent. No plugin branch or package was published.
+
+## Next work
+
+- Use the GPU stage reports on AMD DX12 and Vulkan, then compare the same raw RGBA through software and hardware encoders and inspect decoded pixels and PTS.
+- Extend supported local media to source-video audio, then test pitch-preserving speed with trim and loop on the same PCM clock. Compare spring behavior at the pinned reference's endpoints and duration boundaries.
+- Profile animated and video-heavy compositions before changing DOM or AnyRender caching. Check byte-exact RGBA, output PTS and cache invalidation across preview seeks.
+- Continue the optional Studio from the existing native preview and composition discovery. Props editing, reload, live audio, and render job recovery need acceptance cases.
+- Evaluate native graphics through constrained plugins or prepared assets. Canvas, GPU APIs, Three.js/R3F and Lottie integrations still need a scoped prototype.
+- Extend output codecs, alpha and image sequences with independent MP4/WebM/PNG verification. Production job management and packaging need Windows, macOS and ARM64 coverage. Use process and OS-level resource isolation when designing support for untrusted TSX. Current render and plugin execution assumes trusted author code.
+
+## Production isolation design
+
+Put each untrusted job in a separate OS sandbox with an unprivileged identity, read-only runtime and inputs, a writable per-job work directory, and networking and host credentials excluded. Supervise the Bun authoring process, Rust renderer and FFmpeg as a single job. Enforce wall time, CPU, memory, process count and temporary-storage quotas at the OS boundary. Validate the finished media in the supervisor before atomically publishing it to a destination controlled by the host. A failed job should leave only discardable work files.
+
+For Linux, prototype a container with namespaces, a syscall policy, cgroup v2 and a bounded work volume. For Windows, pair a restrictive execution identity and filesystem/network boundaries with a Job Object for tree termination and resource accounting. On macOS, use a separate VM for the first untrusted deployment. Test shutdown with a blocked renderer and with grandchildren holding pipes or work files. Treat the current in-process TSX loader and loopback preview as trusted-code tools until those controls are implemented and exercised.
