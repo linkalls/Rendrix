@@ -8,12 +8,12 @@ const mapped = new Set([
   "useVideoConfig", "interpolate", "spring", "Easing", "staticFile", "Img", "registerRoot",
 ]);
 const migration: Record<string, string> = {
-  Video: "Preprocess video to image frames before native rendering.",
-  OffthreadVideo: "Preprocess video to image frames before native rendering.",
-  Audio: "Use render({audioTracks}) with local 48 kHz stereo PCM16 WAV.",
+  Video: "Use Rendrix VideoClip for silent local video, and verify source timing and trim.",
+  OffthreadVideo: "Use Rendrix VideoClip for silent local video, and verify source timing and trim.",
+  Audio: "Use render({audioTracks}) with PCM16 WAV or opt-in FFmpeg normalization.",
   Loop: "Import Rendrix Loop and check its layout and iteration semantics.",
   Series: "Use Rendrix Series with Series.Item children.",
-  "@remotion/media": "Convert sound to WAV and video to image frames before authoring.",
+  "@remotion/media": "Use Rendrix VideoClip for silent local video and programmatic audioTracks for sound.",
   "@remotion/transitions": "Compose overlapping Rendrix Sequences with Transition.",
   "@remotion/captions": "Adapt SRT to Rendrix parseSrt and Captions.",
   "@remotion/player": "Use rendrix/preview and rendrix/browser-player with native PNG frames.",
@@ -59,11 +59,9 @@ async function scan(directory: string) {
           const bindings = ts.isImportDeclaration(node) ? clause?.namedBindings : node.exportClause;
           const named = bindings && (ts.isNamedImports(bindings) || ts.isNamedExports(bindings));
           const names = named ? bindings.elements.filter(item => !item.isTypeOnly)
-            .map(item => (item.propertyName ?? item.name).text) : undefined;
-          if (clause?.name) (names ?? []).push("default");
-          if (clause?.name || !named || names?.length) {
-            inspectImport(node, node.moduleSpecifier.text, names ?? (clause?.name ? ["default"] : undefined));
-          }
+            .map(item => (item.propertyName ?? item.name).text) : [];
+          if (clause?.name) names.unshift("default");
+          if (!named || names.length) inspectImport(node, node.moduleSpecifier.text, names);
         }
       }
       if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword
