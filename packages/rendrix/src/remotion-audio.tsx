@@ -1,5 +1,5 @@
 import { useVideoConfig } from "./index";
-import { AudioClip, type AudioClipProps } from "./media";
+import { AudioClip, rationalPlaybackRate, type AudioClipProps } from "./media";
 
 type RemotionAudioProps = {
   src: string;
@@ -24,7 +24,6 @@ export function RemotionAudio({
   if (!Number.isFinite(playbackRate) || playbackRate < 0.5 || playbackRate > 2) {
     throw new Error("Remotion Audio playbackRate must be between 0.5 and 2");
   }
-  if (loop && playbackRate !== 1) throw new Error("Remotion Audio cannot combine looping and playbackRate changes");
   if ((trimBefore !== undefined && startFrom !== undefined) || (trimAfter !== undefined && endAt !== undefined)) {
     throw new Error("Remotion Audio trim bounds can each be specified once");
   }
@@ -37,17 +36,27 @@ export function RemotionAudio({
   if (loopVolumeCurveBehavior !== "repeat" && loopVolumeCurveBehavior !== "extend") {
     throw new Error("Remotion Audio loopVolumeCurveBehavior must be repeat or extend");
   }
+  const trimEnd = end === undefined ? undefined : { numerator: end, denominator: fps };
+  const loopRate = loop && playbackRate !== 1 ? rationalPlaybackRate(playbackRate) : undefined;
+  if (loopRate && end === undefined) throw new Error("Remotion Audio requires trimAfter or endAt when looping at a changed speed");
   let nativeVolume = volume;
   if (!muted && loop && loopVolumeCurveBehavior === "repeat" && typeof volume === "function") {
     if (end === undefined) {
       throw new Error('Remotion Audio needs trimAfter or endAt for a repeating volume callback; set loopVolumeCurveBehavior="extend" to use clip time');
     }
     const loopFrames = end - start;
-    nativeVolume = (frame) => volume(frame % loopFrames);
+    if (loopRate) {
+      const speed = BigInt(loopRate.numerator);
+      const scale = BigInt(loopRate.denominator);
+      const cycle = BigInt(loopFrames) * scale;
+      nativeVolume = (frame) => volume(Number((BigInt(frame) * speed % cycle) / speed));
+    } else {
+      nativeVolume = (frame) => volume(frame % loopFrames);
+    }
   }
   const length = loop || end === undefined ? durationInFrames : Math.min(durationInFrames, Math.ceil((end - start) / playbackRate));
   return <AudioClip src={src} durationInFrames={length} trimStart={{ numerator: start, denominator: fps }}
-    loop={loop ? { end: end === undefined ? undefined : { numerator: end, denominator: fps } } : undefined}
-    tempo={playbackRate === 1 ? undefined : { rate: playbackRate, end: end === undefined ? undefined : { numerator: end, denominator: fps } }}
+    loop={loop ? { end: trimEnd, rate: loopRate } : undefined}
+    tempo={playbackRate === 1 ? undefined : { rate: playbackRate, end: trimEnd }}
     volume={nativeVolume} muted={muted} />;
 }

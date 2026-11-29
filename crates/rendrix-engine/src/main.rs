@@ -644,8 +644,10 @@ fn run() -> Result<()> {
                         .as_ref()
                         .map(|tempo| {
                             ensure!(
-                                clip.repeat.is_none() || clip.video_audio,
-                                "Audio cannot combine tempo and looping"
+                                clip.repeat
+                                    .as_ref()
+                                    .is_none_or(|repeat| repeat.rate.is_some()),
+                                "Audio tempo loops require a rational playback rate"
                             );
                             audio_mux::Tempo::new(
                                 tempo.rate,
@@ -694,16 +696,16 @@ fn run() -> Result<()> {
                         let mut repeat_frames = None;
                         let mut repeat_end = None;
                         if let Some(repeat) = &clip.repeat {
-                            if clip.video_audio {
+                            if clip.video_audio || repeat.rate.is_some() {
                                 let end = repeat
                                     .end
                                     .as_ref()
-                                    .context("Video audio loop requires a trim end")?;
+                                    .context("Frame-based audio loop requires a trim end")?;
                                 ensure!(
                                     end.denominator == config.fps
                                         && clip.trim.denominator == config.fps
                                         && end.numerator > clip.trim.numerator,
-                                    "Video audio loop requires trim bounds in composition frames"
+                                    "Frame-based audio loop requires trim bounds in composition frames"
                                 );
                                 let frames = u64::from(end.numerator - clip.trim.numerator);
                                 let duration = if let Some(rate) = &repeat.rate {
@@ -714,11 +716,11 @@ fn run() -> Result<()> {
                                                 tempo.rate == f64::from(rate.numerator) / f64::from(rate.denominator)
                                                 && tempo.end.as_ref().is_some_and(|bound|
                                                     bound.numerator == end.numerator && bound.denominator == end.denominator)),
-                                        "Video audio loop and tempo must share speed and trim bounds"
+                                        "Audio loop and tempo must share speed and trim bounds"
                                     );
                                     (frames * u64::from(rate.denominator), rate.numerator)
                                 } else {
-                                    ensure!(clip.tempo.is_none(), "Video audio loop is missing its playback rate");
+                                    ensure!(clip.tempo.is_none(), "Audio loop is missing its playback rate");
                                     (frames, 1)
                                 };
                                 repeat_frames = Some(duration);

@@ -27,6 +27,16 @@ test("scoped Audio resets a default loop callback at the authored bound", () => 
   expect(() => frameData(noTrim, config, 3)).toThrow("needs trimAfter or endAt");
 });
 
+test("scoped Audio repeats the volume callback on the fractional output timeline", () => {
+  const scene = () => <RemotionAudio src="cue.wav" trimBefore={2} trimAfter={7} loop playbackRate={1.5}
+    volume={frame => frame / 4} />;
+  expect(frameData(scene, config, 3).audio[0]?.gain).toBe(0.75);
+  expect(frameData(scene, config, 4).audio[0]?.gain).toBe(0);
+  expect(frameData(scene, config, 7).audio[0]?.gain).toBe(0);
+  const noTrimEnd = () => <RemotionAudio src="cue.wav" loop playbackRate={1.5} />;
+  expect(() => frameData(noTrimEnd, config, 3)).toThrow("requires trimAfter or endAt");
+});
+
 test.skipIf(!engine)("AudioClip mixes with a static bed on a cropped timeline and preserves previous outputs on failure", async () => {
   await mkdir("artifacts", { recursive: true });
   const dir = await mkdtemp(resolve("artifacts/rendrix-audio-clip-"));
@@ -142,6 +152,23 @@ test.skipIf(!engine)("scoped Remotion Audio supports trim, loop volume curves, a
       expect(risingCrossings).toBeLessThanOrEqual(47);
       if (rate === 2) expect(peak(11500, 14000)).toBeLessThan(0.01);
       else expect(peak(11500, 14000)).toBeGreaterThan(0.2);
+    }
+    await Bun.write(input, `import {Composition, Sequence, registerRoot, staticFile} from "remotion";
+      import {Audio} from "@remotion/media";
+      const Scene = () => <Sequence from={3}><Audio src={staticFile("cue.wav")}
+        trimBefore={2} trimAfter={7} playbackRate={1.5} loop/></Sequence>;
+      registerRoot(() => <Composition id="Sound" component={Scene} {...${JSON.stringify(config)}} durationInFrames={18} />);`);
+    await render({ ...options, startFrame: 2 });
+    pcm = await decode();
+    expect(peak(100, 1100)).toBeLessThan(0.01);
+    for (const start of [2400, 7900, 13400]) {
+      expect(peak(start, start + 2400)).toBeGreaterThan(0.2);
+      let crossings = 0;
+      for (let i = start + 1; i < start + 2400; i++) {
+        if (pcm.getFloat32((i - 1) * 8, true) <= 0 && pcm.getFloat32(i * 8, true) > 0) crossings++;
+      }
+      expect(crossings).toBeGreaterThanOrEqual(43);
+      expect(crossings).toBeLessThanOrEqual(47);
     }
   } finally {
     await rm(dir, { recursive: true, force: true });

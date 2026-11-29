@@ -13,6 +13,26 @@ export type VideoClipProps = {
   playbackRate?: Rational;
   style?: CSSProperties;
 };
+export function rationalPlaybackRate(value: number): Rational {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error("Media playbackRate must be finite and positive");
+  }
+  // Interpret the authored decimal rather than introducing binary rounding at PTS boundaries.
+  const [decimal, exponent = "0"] = value.toString().split("e");
+  const [whole, fraction = ""] = decimal.split(".");
+  const scale = Number(exponent) - fraction.length;
+  let numerator = BigInt(whole + fraction) * 10n ** BigInt(Math.max(0, scale));
+  let denominator = 10n ** BigInt(Math.max(0, -scale));
+  let a = numerator, b = denominator;
+  while (b !== 0n) [a, b] = [b, a % b];
+  numerator /= a;
+  denominator /= a;
+  if (numerator > 1_000_000n || denominator > 1_000_000n) {
+    throw new Error("Media playbackRate exceeds the native rational range");
+  }
+  return { numerator: Number(numerator), denominator: Number(denominator) };
+}
+
 const zero = { numerator: 0, denominator: 1 };
 const one = { numerator: 1, denominator: 1 };
 export function validateRational(value: Rational, allowZero = false) {
@@ -42,7 +62,7 @@ export type AudioClipProps = {
   src: string; from?: number; durationInFrames: number; trimStart?: Rational;
   volume?: number | ((localFrame: number) => number); muted?: boolean;
   fadeInFrames?: number; fadeOutFrames?: number;
-  loop?: { end?: Rational };
+  loop?: AudioLoop;
   tempo?: { rate: number; end?: Rational };
 };
 type AudioLoop = { end?: Rational; rate?: Rational };
@@ -54,11 +74,11 @@ export function AudioClip(props: AudioClipProps) {
   return useAudioDeclaration(props, false);
 }
 
-export function VideoAudio(props: AudioClipProps & { loop?: AudioLoop }) {
+export function VideoAudio(props: AudioClipProps) {
   return useAudioDeclaration(props, true);
 }
 
-function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero, volume = 1, muted = false, fadeInFrames = 0, fadeOutFrames = 0, loop, tempo }: AudioClipProps & { loop?: AudioLoop }, videoAudio: boolean) {
+function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero, volume = 1, muted = false, fadeInFrames = 0, fadeOutFrames = 0, loop, tempo }: AudioClipProps, videoAudio: boolean) {
   const declarations = useContext(AudioDeclarations);
   const frame = useCurrentFrame() - from;
   validateRational(trimStart, true);
@@ -67,12 +87,19 @@ function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero
       fadeInFrames > durationInFrames || fadeOutFrames > durationInFrames)
     throw new Error("AudioClip requires valid src and integer timeline/fades");
   if (tempo) {
-    if (!Number.isFinite(tempo.rate) || tempo.rate < 0.5 || tempo.rate > 2 || (loop && !videoAudio)) {
-      throw new Error("AudioClip tempo requires a rate from 0.5 to 2 and cannot be combined with looping");
+    if (!Number.isFinite(tempo.rate) || tempo.rate < 0.5 || tempo.rate > 2 || (loop && (!loop.rate || !loop.end || !tempo.end))) {
+      throw new Error("AudioClip tempo requires a rate from 0.5 to 2 and explicit loop bounds and rate when looping");
     }
     if (tempo.end) validateRational(tempo.end);
   }
   if (loop?.end) validateRational(loop.end);
+  if (loop?.rate) {
+    validateRational(loop.rate);
+    if (!tempo || loop.rate.numerator / loop.rate.denominator !== tempo.rate ||
+        loop.end?.numerator !== tempo.end?.numerator || loop.end?.denominator !== tempo.end?.denominator) {
+      throw new Error("AudioClip loop and tempo must share speed and trim bounds");
+    }
+  }
   if (!declarations || muted || frame < 0 || frame >= durationInFrames) return null;
   const gain = typeof volume === "function" ? volume(frame) : volume;
   if (!Number.isFinite(gain) || gain < 0 || gain > 8) throw new Error("AudioClip volume must be finite and between 0 and 8; leave headroom when mixing");

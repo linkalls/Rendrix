@@ -51,12 +51,16 @@ Scoped Video loops with an explicit trim end now restart both media streams on t
 
 ## Follow-up: embedded audio tempo with loops
 
-Scoped local video can combine 0.5×–2× pitch-preserving playback with an explicit trim and looping. The mixer derives cycle boundaries from the same rational rate and trim used by the video. At 59 fps a PCM test checks the partial-frame restart after 1,001 cycles. A cropped 1.5× MP4 test checks three repetitions and silence between cues after AAC decoding. Standalone scoped Audio still handles speed changes and loops separately. The complete release-native Bun suite passed 97 tests with three GPU-gated skips. Rust CPU/GPU checks, Clippy and tests passed. Physical GPU and non-Linux runs were outside this pass. [Supported options](compatibility-matrix.md)
+Scoped local video can combine 0.5×–2× pitch-preserving playback with an explicit trim and looping. The mixer derives cycle boundaries from the same rational rate and trim used by the video. At 59 fps a PCM test checks the partial-frame restart after 1,001 cycles. A cropped 1.5× MP4 test checks three repetitions and silence between cues after AAC decoding. The complete release-native Bun suite passed 97 tests with three GPU-gated skips. Rust CPU/GPU checks, Clippy and tests passed. Physical GPU and non-Linux runs were outside this pass. [Supported options](compatibility-matrix.md)
+
+## Follow-up: standalone Audio tempo with loops
+
+Scoped `Audio` and `@remotion/media` Audio can combine an explicit trim end with 0.5×–2× pitch-preserving loops. They share the sample-clock scheduling introduced for video. Regression coverage verifies repeated volume callback timing and the pitch of three AAC repetitions in a cropped 29 fps export at 1.5×. The release-native Bun suite passed 98 tests with three GPU-gated skips. Locked Rust CPU/GPU checks, Clippy, tests, and a CPU release build passed. Physical GPU and non-Linux testing were outside this pass. Tempo loops without an explicit end remain open. [Supported options](compatibility-matrix.md)
 
 ## Next work
 
 - Use the GPU stage reports on AMD DX12 and Vulkan, then compare the same raw RGBA through software and hardware encoders and inspect decoded pixels and PTS.
-- Extend standalone scoped Audio to combine pitch-preserving tempo with looping and trim. Compare spring behavior at the pinned reference's endpoints and duration boundaries.
+- Support standalone Audio tempo loops without an explicit trim end. Compare spring behavior at the pinned reference's endpoints and duration boundaries.
 - Profile animated and video-heavy compositions before changing DOM or AnyRender caching. Check byte-exact RGBA, output PTS and cache invalidation across preview seeks.
 - Continue the optional Studio from the existing native preview and composition discovery. Props editing, reload, live audio, and render job recovery need acceptance cases.
 - Evaluate native graphics through constrained plugins or prepared assets. Canvas, GPU APIs, Three.js/R3F and Lottie integrations still need a scoped prototype.
