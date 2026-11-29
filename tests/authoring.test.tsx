@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { Series, Loop, Transition, Captions, parseSrt, useCurrentFrame, frameHtml } from "../packages/rendrix/src/index";
+import { Series, Loop, Transition, Captions, parseSrt, parseWebVtt, useCurrentFrame, frameHtml } from "../packages/rendrix/src/index";
 const config={width:640,height:360,fps:30,durationInFrames:90};
 const Local=()=> <div>frame {useCurrentFrame()}</div>;
 test("Series and Loop preserve local frame semantics",()=>{
@@ -29,4 +29,11 @@ test("transitions expose deterministic fade/slide/wipe/scale",()=>{
     expect(frameHtml(Scene,config,30)).not.toContain("frame ");
   }
   expect(frameHtml(()=> <Transition effect="wipe" durationInFrames={30} inFrames={10}><Local/></Transition>,config,5)).toContain("width:320px");
+});
+
+test("WebVTT accepts cue IDs, comments and multiline text and flags unsupported positioning", () => {
+  const cues = parseWebVtt("\uFEFFWEBVTT\r\n\r\nNOTE ignored\r\n\r\ntitle\r\n00:01.000 --> 00:00:02.500\r\n日本語\r\nsecond line");
+  expect(cues).toEqual([{ startMs: 1000, endMs: 2500, text: "日本語\nsecond line" }]);
+  expect(() => parseWebVtt("WEBVTT\n\n00:01.000 --> 00:02.000 line:0\ntext")).toThrow("positioning");
+  expect(() => parseWebVtt("WEBVTT\n00:01.000 --> 00:02.000\ntext")).toThrow("header");
 });

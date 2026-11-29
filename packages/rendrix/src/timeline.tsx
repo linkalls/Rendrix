@@ -65,6 +65,41 @@ export function parseSrt(input: string): Subtitle[] {
     return {startMs,endMs,text:lines.join("\n")};
   });
 }
+/** Parse WebVTT cues for native literal-text caption rendering. */
+export function parseWebVtt(input: string): Subtitle[] {
+  const text = input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").trimEnd();
+  const [header, ...blocks] = text.split(/\n[\t ]*\n/);
+  if (!/^WEBVTT(?:[\t ][^\n]*)?(?:\n|$)/.test(header) || header.includes("-->")) {
+    throw new Error("Invalid WebVTT header");
+  }
+
+  function time(value: string) {
+    const match = /^(?:(\d{2,}):)?([0-5]\d):([0-5]\d)\.(\d{3})$/.exec(value);
+    if (!match) throw new Error(`Invalid WebVTT timestamp: ${value}`);
+    const ms = ((Number(match[1] ?? 0) * 60 + Number(match[2])) * 60 + Number(match[3])) * 1000 + Number(match[4]);
+    if (!Number.isSafeInteger(ms)) throw new Error("WebVTT timestamp exceeds exact integer range");
+    return ms;
+  }
+
+  const cues: Subtitle[] = [];
+  for (const block of blocks) {
+    if (!block.trim() || /^NOTE(?:[\t ]|\n|$)/.test(block)) continue;
+    if (/^(STYLE|REGION)(?:\n|$)/.test(block)) {
+      throw new Error("WebVTT style and region blocks are unsupported");
+    }
+    const lines = block.split("\n");
+    if (!lines[0].includes("-->")) lines.shift();
+    const match = /^(\S+)[\t ]+-->[\t ]+(\S+)(?:[\t ]+(.*))?$/.exec(lines.shift() ?? "");
+    if (!match || !lines.length) throw new Error("Invalid WebVTT cue");
+    if (match[3]?.trim()) throw new Error("WebVTT cue positioning is unsupported");
+    const startMs = time(match[1]);
+    const endMs = time(match[2]);
+    if (endMs <= startMs) throw new Error("WebVTT cue must end after start");
+    cues.push({ startMs, endMs, text: lines.join("\n") });
+  }
+  return cues;
+}
+
 export function Captions({ cues, style, animate = false }: { cues: readonly Subtitle[]; style?: CSSProperties; animate?: boolean }) {
   const frame=useCurrentFrame(),{fps}=useVideoConfig();
   for(const cue of cues) if(!Number.isSafeInteger(cue.startMs)||!Number.isSafeInteger(cue.endMs)||cue.startMs<0||cue.endMs<=cue.startMs||
