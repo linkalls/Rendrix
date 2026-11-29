@@ -20,3 +20,7 @@ Reference target is the public Remotion 4.0.547 release. Rendrix's scoped Bun fa
 | Canvas, WebGL and browser APIs | Native rendering rejects Canvas, iframe and HTML media elements explicitly. Use precalculated assets or native CSS/SVG. Browser canvas displays preview PNGs through the local Player. [Canvas](https://www.remotion.dev/docs/three-canvas) |
 
 The existing scoped façade lives in `packages/rendrix/src/remotion-entry.ts`. Its integration tests cover entry selection, metadata, local asset resolution, supported timing wrappers and still/preview parity. The implementation is scoped to the entry bundler. A separate directly importable Remotion compatibility package remains pending.
+
+## Project preflight
+
+Run `bun run rendrix check-compatibility path/to/project` before migrating, or pass one JS/TS source file. The command reads source without executing the project. Its JSON report lists file, line, column, API and migration guidance, and exits with status 1 when issues are found. It checks statically named Remotion imports and re-exports, literal dynamic import and require paths, Sass/Less imports, and browser-only JSX tags. Namespace member usage, computed imports, component props and visual parity require separate review. Directory scans skip hidden and common generated directories.

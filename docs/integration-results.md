@@ -109,3 +109,7 @@ Raw RGB from the native CPU export verified the iris center and hidden corners, 
 ### Component preview host
 
 The Bun host accepted a React component and input props, returned the dimensions and timing expected by the browser adapter, and served a native H.264 snapshot. The test decoded all three frames and verified the prop-driven first frame and the frame-hook-driven color change. It also verified that the URL closed when the callback returned. The existing audio snapshot fixture verified synchronized AAC and byte ranges. Bun typecheck passed and the suite counted 87 passes, three GPU integration skips and zero failures. [Targeted tests](../artifacts/component-preview/targeted.log), [Bun suite](../artifacts/component-preview/bun.log)
+
+### Static migration preflight
+
+The checker fixture verified file and line reporting for unsupported Remotion imports and re-exports, a literal dynamic import, SCSS and browser-only JSX. It skipped type-only imports and dependencies, and the source's top-level throw was never executed. The CLI returned JSON and exit status 1 for findings and 0 for a supported fixture. Frozen install and typecheck passed. [Targeted tests](../artifacts/compatibility-checker/targeted.log), [Bun suite](../artifacts/compatibility-checker/bun.log)

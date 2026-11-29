@@ -9,6 +9,11 @@ try {
   if (positionals[0] === "doctor" && positionals.length === 1) {
     const child = Bun.spawn([await resolveEngine(values.engine), "doctor"], { stdout: "inherit", stderr: "inherit" });
     process.exitCode = await child.exited;
+  } else if (positionals[0] === "check-compatibility" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer")) {
+    const { checkCompatibility } = await import("./check-compatibility");
+    const report = await checkCompatibility(positionals[1]!);
+    console.log(JSON.stringify(report, null, 2));
+    process.exitCode = report.issues.length ? 1 : 0;
   } else if (positionals[0] === "compositions" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer" || key === "remotion-entry" || key === "public-dir")) {
     console.log(JSON.stringify(await listCompositions(positionals[1]!, { remotionEntry: values["remotion-entry"], publicDir: values["public-dir"] }), null, 2));
   } else if (positionals[0] === "preview") {

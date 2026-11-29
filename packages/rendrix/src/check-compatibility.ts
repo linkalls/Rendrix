@@ -1,0 +1,117 @@
+import { readdir, stat } from "node:fs/promises";
+import { join, relative, resolve } from "node:path";
+import ts from "typescript";
+
+const transitions = new Set(["fade", "slide", "wipe", "none", "iris", "clock-wipe"]);
+const exportsByModule = new Map<string, Set<string>>([
+  ["remotion", new Set(["AbsoluteFill", "Audio", "Composition", "Easing", "Folder", "Freeze", "Img",
+    "Loop", "OffthreadVideo", "Sequence", "Series", "Video", "interpolate", "measureSpring", "registerRoot",
+    "spring", "staticFile", "useCurrentFrame", "useVideoConfig"])],
+  ["@remotion/media", new Set(["Audio", "Video"])],
+  ["@remotion/captions", new Set(["parseSrt", "parseVtt", "serializeSrt", "createTikTokStyleCaptions"])],
+  ["@remotion/transitions", new Set(["TransitionSeries", "linearTiming", "springTiming",
+    "fade", "slide", "wipe", "none", "iris", "clockWipe"])],
+]);
+for (const name of transitions) {
+  // The scoped runtime resolves these subpaths to the same module.
+  exportsByModule.set("@remotion/transitions/" + name, exportsByModule.get("@remotion/transitions")!);
+}
+
+const excluded = new Set(["node_modules", "dist", "build", "out", "coverage", "target", "artifacts"]);
+const sourceFile = /\.[cm]?[jt]sx?$/i;
+
+async function* sourceFiles(path: string): AsyncGenerator<string> {
+  const entries = await readdir(path, { withFileTypes: true });
+  entries.sort((left, right) => left.name.localeCompare(right.name, "en"));
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") || excluded.has(entry.name)) continue;
+    const file = join(path, entry.name);
+    if (entry.isDirectory()) yield* sourceFiles(file);
+    else if (entry.isFile() && sourceFile.test(entry.name)) yield file;
+  }
+}
+
+export type CompatibilityIssue = {
+  file: string;
+  line: number;
+  column: number;
+  api: string;
+  migration: string;
+};
+
+function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIssue[]) {
+  function add(node: ts.Node, api: string, migration: string) {
+    const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
+    issues.push({ file: name, line: line + 1, column: character + 1, api, migration });
+  }
+  function checkImport(module: string, node: ts.Node, names: readonly string[]) {
+    const available = exportsByModule.get(module);
+    if (available) {
+      for (const symbol of names) {
+        if (!available.has(symbol)) add(node, module + ":" + symbol,
+          symbol === "delayRender" || symbol === "continueRender"
+            ? "Resolve input data in calculateMetadata before rendering."
+            : "Use a scoped export listed in the Rendrix compatibility matrix.");
+      }
+    } else if (module === "@remotion/player") {
+      add(node, module, "Use withComponentPreview on the Bun host and rendrix/preview-player in the browser.");
+    } else if (module.startsWith("@remotion/transitions/")) {
+      add(node, module, "Use a supported transition or build a custom native CSS presentation.");
+    } else if (module.startsWith("@remotion/")) {
+      add(node, module, "Replace this package with a native Rendrix API or pre-rendered assets.");
+    } else if (/\.(?:scss|sass|less)(?:\?|$)/i.test(module)) {
+      add(node, module, "Compile the stylesheet to CSS before importing it.");
+    }
+  }
+  function visit(node: ts.Node) {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier &&
+        ts.isStringLiteralLike(node.moduleSpecifier)) {
+      const names: string[] = [];
+      if (ts.isImportDeclaration(node)) {
+        const clause = node.importClause;
+        if (clause?.isTypeOnly) return;
+        if (clause?.name) names.push("default");
+        if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+          for (const element of clause.namedBindings.elements) {
+            if (!element.isTypeOnly) names.push((element.propertyName ?? element.name).text);
+          }
+          if (!clause.name && !names.length && clause.namedBindings.elements.length) return;
+        }
+      } else {
+        if (node.isTypeOnly) return;
+        if (node.exportClause && ts.isNamedExports(node.exportClause)) {
+          for (const element of node.exportClause.elements) {
+            if (!element.isTypeOnly) names.push((element.propertyName ?? element.name).text);
+          }
+          if (!names.length && node.exportClause.elements.length) return;
+        }
+      }
+      checkImport(node.moduleSpecifier.text, node.moduleSpecifier, names);
+    } else if (ts.isCallExpression(node) && node.arguments.length && ts.isStringLiteralLike(node.arguments[0]) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === "require"))) {
+      checkImport(node.arguments[0].text, node.arguments[0], []);
+    } else if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ts.isIdentifier(node.tagName) &&
+      /^(canvas|iframe|video|audio)$/.test(node.tagName.text)) {
+      add(node.tagName, "<" + node.tagName.text + ">",
+        "Use native VideoClip, AudioClip, native CSS/SVG or pre-rendered images.");
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+}
+
+/** Scan source text without importing or executing the project. */
+export async function checkCompatibility(input: string) {
+  const target = resolve(input);
+  const directory = (await stat(target)).isDirectory();
+  if (!directory && !sourceFile.test(target)) throw new Error("Compatibility check requires a JS/TS source file or directory");
+  const issues: CompatibilityIssue[] = [];
+  let scannedFiles = 0;
+  for await (const path of directory ? sourceFiles(target) : [target]) {
+    const file = ts.createSourceFile(path, await Bun.file(path).text(), ts.ScriptTarget.Latest, true);
+    checkSource(file, directory ? relative(target, path) : relative(resolve(input, ".."), path), issues);
+    scannedFiles++;
+  }
+  return { scannedFiles, issues };
+}
