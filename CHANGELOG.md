@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Add scoped TransitionSeries overlays, bookend transitions and the none presentation.
+
 - Add a seekable native audio preview snapshot and an MP4-backed React Player adapter.
 
 - Expand scoped Remotion timeline, media, captions, transitions, CSS, Tailwind and native SVG support. Add a loopback native preview Player.

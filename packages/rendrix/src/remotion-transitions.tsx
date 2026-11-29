@@ -78,7 +78,18 @@ export function wipe(props: DirectionProps = {}): Presentation<DirectionProps> {
   return { component: Wipe, props };
 }
 
-type SequenceProps = { durationInFrames: number; children?: ReactNode; style?: CSSProperties };
+function NoPresentation({ children }: PresentationArgs<Record<string, never>>) {
+  return <>{children}</>;
+}
+export function none(): Presentation<Record<string, never>> {
+  return { component: NoPresentation, props: {} };
+}
+
+type SequenceProps = { durationInFrames: number; trimBefore?: number; children?: ReactNode; style?: CSSProperties };
+type OverlayProps = {
+  durationInFrames: number; offset?: number; hidden?: boolean; children?: ReactNode;
+};
+type PositionedOverlay = OverlayProps & { from: number };
 type TransitionProps<P> = { timing: Timing; presentation?: Presentation<P> };
 type Boundary = TransitionProps<never> & { length: number };
 type Segment = SequenceProps & { from: number; entering?: Boundary; exiting?: Boundary };
@@ -87,38 +98,72 @@ function Item({ children, style }: SequenceProps) {
   return <AbsoluteFill style={style}>{children}</AbsoluteFill>;
 }
 function Cut<P>(_props: TransitionProps<P>) { return null; }
+function Overlay(_props: OverlayProps) { return null; }
 
-export function TransitionSeries({ children }: { children: ReactNode }) {
+export function TransitionSeries({ children, from, durationInFrames, layout }: {
+  children: ReactNode; from?: number; durationInFrames?: number; layout?: "absolute-fill" | "none";
+}) {
+  return <Sequence from={from} durationInFrames={durationInFrames} layout={layout}>
+    <TransitionTimeline>{children}</TransitionTimeline>
+  </Sequence>;
+}
+
+function TransitionTimeline({ children }: { children: ReactNode }) {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const segments: Segment[] = [];
+  const overlays: PositionedOverlay[] = [];
   let cursor = 0;
   let pending: Boundary | undefined;
+  let overlay: PositionedOverlay | undefined;
   for (const child of Children.toArray(children)) {
     if (isValidElement<TransitionProps<never>>(child) && child.type === Cut) {
       const previous = segments.at(-1);
-      if (!previous || pending) throw new Error("TransitionSeries needs a sequence on both sides of a transition");
+      if (pending || overlay) throw new Error("TransitionSeries transitions and overlays cannot be adjacent");
       const length = child.props.timing.getDurationInFrames({ fps });
-      if (!Number.isSafeInteger(length) || length <= 0 || length + (previous.entering?.length ?? 0) > previous.durationInFrames)
+      if (!Number.isSafeInteger(length) || length <= 0 || (previous && length + (previous.entering?.length ?? 0) > previous.durationInFrames))
         throw new Error("Transition is longer than the available sequence");
       pending = { ...child.props, length };
-      previous.exiting = pending;
-      cursor -= length;
+      if (previous) {
+        previous.exiting = pending;
+        cursor -= length;
+      }
+      continue;
+    }
+    if (isValidElement<OverlayProps>(child) && child.type === Overlay) {
+      const previous = segments.at(-1);
+      if (!previous || pending || overlay) throw new Error("TransitionSeries needs a sequence on both sides of an overlay");
+      const { durationInFrames, offset = 0, hidden, children: overlayChildren, ...unsupported } = child.props;
+      if (Object.keys(unsupported).length) throw new Error("Unsupported TransitionSeries.Overlay props");
+      if (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0 || !Number.isSafeInteger(offset))
+        throw new Error("TransitionSeries.Overlay requires a positive duration and integer offset");
+      const from = cursor - Math.floor(durationInFrames / 2) + offset;
+      if (!Number.isSafeInteger(from) || from < previous.from || from < 0)
+        throw new Error("TransitionSeries.Overlay starts before its neighboring sequences");
+      overlay = { durationInFrames, from, hidden, children: overlayChildren };
       continue;
     }
     if (!isValidElement<SequenceProps>(child) || child.type !== Item)
-      throw new Error("TransitionSeries accepts Sequence and Transition children");
+      throw new Error("TransitionSeries accepts Sequence, Transition and Overlay children");
     const { durationInFrames } = child.props;
     if (!Number.isSafeInteger(durationInFrames) || durationInFrames < (pending?.length ?? 1))
       throw new Error("TransitionSeries requires a positive duration covering its transition");
+    if (overlay) {
+      const end = overlay.from + overlay.durationInFrames;
+      if (!Number.isSafeInteger(end) || end > cursor + durationInFrames)
+        throw new Error("TransitionSeries.Overlay ends after its neighboring sequences");
+      overlays.push(overlay);
+      overlay = undefined;
+    }
     segments.push({ ...child.props, from: cursor, entering: pending });
     pending = undefined;
     cursor += durationInFrames;
     if (!Number.isSafeInteger(cursor)) throw new Error("TransitionSeries timeline exceeds the safe integer range");
   }
-  if (pending) throw new Error("TransitionSeries cannot end with a transition");
+  if (overlay) throw new Error("TransitionSeries cannot end with an overlay");
+  if (pending && !segments.length) throw new Error("TransitionSeries needs a sequence next to a transition");
 
-  return <>{segments.map(({ from, durationInFrames, entering, exiting, style, children }, index) => {
+  return <>{segments.map(({ from, durationInFrames, entering, exiting, style, children, trimBefore }, index) => {
     const local = frame - from;
     if (local < 0 || local >= durationInFrames) return null;
     const outStart = durationInFrames - (exiting?.length ?? 0);
@@ -132,8 +177,11 @@ export function TransitionSeries({ children }: { children: ReactNode }) {
       content = <Present presentationDirection={entry ? "entering" : "exiting"} presentationProgress={progress}
         passedProps={props}>{content}</Present>;
     }
-    return <Sequence key={index} from={from} durationInFrames={durationInFrames} layout="none">{content}</Sequence>;
-  })}</>;
+    return <Sequence key={index} from={from} durationInFrames={durationInFrames} trimBefore={trimBefore} layout="none">{content}</Sequence>;
+  })}{overlays.map(({ from, durationInFrames, hidden, children }, index) => hidden ? null :
+    <Sequence key={`overlay-${index}`} from={from} durationInFrames={durationInFrames}>{children}</Sequence>
+  )}</>;
 }
 TransitionSeries.Sequence = Item;
 TransitionSeries.Transition = Cut;
+TransitionSeries.Overlay = Overlay;

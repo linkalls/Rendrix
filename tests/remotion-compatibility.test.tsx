@@ -84,7 +84,8 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped TransitionSeries composes the n
       import {fade} from "@remotion/transitions/fade";
       import {slide} from "@remotion/transitions/slide";
       import {wipe} from "@remotion/transitions/wipe";
-      const presentations = { fade: fade(), slide: slide({direction:"from-left"}), wipe: wipe({direction:"from-left"}) };
+      import {none} from "@remotion/transitions/none";
+      const presentations = { fade: fade(), slide: slide({direction:"from-left"}), wipe: wipe({direction:"from-left"}), none: none() };
       const Scene = ({effect}) => <TransitionSeries>
         <TransitionSeries.Sequence durationInFrames={4}><AbsoluteFill style={{background:"red"}}/></TransitionSeries.Sequence>
         <TransitionSeries.Transition timing={linearTiming({durationInFrames:2})} presentation={presentations[effect]}/>
@@ -92,7 +93,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped TransitionSeries composes the n
       </TransitionSeries>;
       registerRoot(() => <Composition id="Transition" component={Scene} defaultProps={{effect:"fade"}} width={32} height={32} fps={30} durationInFrames={6}/>);
     `);
-    for (const effect of ["fade", "slide", "wipe"]) {
+    for (const effect of ["fade", "slide", "wipe", "none"]) {
       await render({ input, out: join(dir, "video.mp4"), rawFrames: rgba, remotionEntry: true,
         renderer: "cpu", inputProps: { effect } });
       const data = new Uint8Array(await Bun.file(rgba).arrayBuffer());
@@ -100,13 +101,13 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped TransitionSeries composes the n
         const offset = (frame * 32 * 32 + 16 * 32 + x) * 4;
         return [...data.slice(offset, offset + 3)];
       };
-      expect(rgb(2)).toEqual([255,0,0]);
+      expect(rgb(2)).toEqual(effect === "none" ? [0,0,255] : [255,0,0]);
       if (effect === "fade") {
         expect(rgb(3)[0]).toBeGreaterThan(100);
         expect(rgb(3)[2]).toBeGreaterThan(100);
       } else {
         expect(rgb(3)).toEqual([0,0,255]);
-        expect(rgb(3, 24)).toEqual([255,0,0]);
+        expect(rgb(3, 24)).toEqual(effect === "none" ? [0,0,255] : [255,0,0]);
       }
       expect(rgb(4)).toEqual([0,0,255]);
     }
@@ -180,6 +181,78 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("unsupported browser canvas fails nativ
     await Bun.write(out, "previous");
     await expect(renderStill({ input, out, frame: 0, remotionEntry: true, renderer: "cpu" })).rejects.toThrow();
     expect(await Bun.file(out).text()).toBe("previous");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("TransitionSeries overlay spans the cut without moving either sequence", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-overlay-"));
+  try {
+    const input = join(dir, "entry.jsx");
+    const rgba = join(dir, "render.rgba");
+    await Bun.write(input, `import {AbsoluteFill, Composition, registerRoot, useCurrentFrame} from "remotion";
+      import {TransitionSeries} from "@remotion/transitions";
+      const Overlay = () => <div style={{position:"absolute",width:16,height:32,background:useCurrentFrame()===0?"lime":"yellow"}}/>;
+      const Scene = ({offset}) => <TransitionSeries>
+        <TransitionSeries.Sequence durationInFrames={3}><AbsoluteFill style={{background:"red"}}/></TransitionSeries.Sequence>
+        <TransitionSeries.Overlay durationInFrames={2} offset={offset}><Overlay/></TransitionSeries.Overlay>
+        <TransitionSeries.Sequence durationInFrames={3}><AbsoluteFill style={{background:"blue"}}/></TransitionSeries.Sequence>
+      </TransitionSeries>;
+      registerRoot(() => <Composition id="Overlay" component={Scene} defaultProps={{offset:0}} width={32} height={32} fps={30} durationInFrames={6}/>);
+    `);
+    const out = join(dir, "video.mp4");
+    const options = { input, out, rawFrames: rgba, remotionEntry: true, renderer: "cpu" as const };
+    for (const offset of [0, 1]) {
+      const result = await render({ ...options, inputProps: { offset } });
+      expect(result.frames).toBe(6);
+      const data = new Uint8Array(await Bun.file(rgba).arrayBuffer());
+      const rgb = (frame: number, x: number) => {
+        const i = (frame * 32 * 32 + 16 * 32 + x) * 4;
+        return [...data.slice(i, i + 3)];
+      };
+      for (const frame of [0, 1, 2, 3, 4, 5]) {
+        const underlying = frame < 3 ? [255,0,0] : [0,0,255];
+        expect(rgb(frame, 24)).toEqual(underlying);
+        expect(rgb(frame, 8)).toEqual(frame === 2 + offset ? [0,255,0] : frame === 3 + offset ? [255,255,0] : underlying);
+      }
+    }
+    const previous = await Bun.file(out).arrayBuffer();
+    await expect(render({ ...options, inputProps: { offset: -4 } })).rejects.toThrow("starts before");
+    expect(await Bun.file(out).arrayBuffer()).toEqual(previous);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("TransitionSeries supports bookend transitions without shortening its sole scene", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-bookends-"));
+  try {
+    const input = join(dir, "entry.jsx"), rawFrames = join(dir, "frames.rgba");
+    await Bun.write(input, `import {AbsoluteFill, Composition, registerRoot} from "remotion";
+      import {TransitionSeries, linearTiming, fade} from "@remotion/transitions";
+      const timing = linearTiming({durationInFrames:2});
+      const scene = ({from, limit}) => <TransitionSeries from={from} durationInFrames={limit}>
+        <TransitionSeries.Transition timing={timing} presentation={fade()}/>
+        <TransitionSeries.Sequence durationInFrames={5}><AbsoluteFill style={{background:"red"}}/></TransitionSeries.Sequence>
+        <TransitionSeries.Transition timing={timing} presentation={fade({shouldFadeOutExitingScene:true})}/>
+      </TransitionSeries>;
+      registerRoot(() => <Composition id="Bookend" component={scene} defaultProps={{from:0}} width={16} height={16} fps={30} durationInFrames={6}/>);
+    `);
+    const options = { input, rawFrames, out: join(dir, "video.mp4"), renderer: "cpu" as const, remotionEntry: true };
+    const result = await render(options);
+    expect(result.frames).toBe(6);
+    let pixels = new Uint8Array(await Bun.file(rawFrames).arrayBuffer());
+    const rgb = (frame: number) => [...pixels.slice(frame * 16 * 16 * 4, frame * 16 * 16 * 4 + 3)];
+    expect(rgb(0)).toEqual([255,255,255]);
+    expect(rgb(2)).toEqual([255,0,0]);
+    expect(rgb(4)[1]).toBeGreaterThan(100);
+    expect(rgb(5)).toEqual([255,255,255]);
+    await render({ ...options, inputProps: { from: 1, limit: 4 } });
+    pixels = new Uint8Array(await Bun.file(rawFrames).arrayBuffer());
+    expect(rgb(1)).toEqual([255,255,255]);
+    expect(rgb(3)).toEqual([255,0,0]);
+    expect(rgb(5)).toEqual([255,255,255]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

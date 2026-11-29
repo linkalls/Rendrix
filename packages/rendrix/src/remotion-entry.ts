@@ -74,7 +74,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^@remotion\/captions$/ }, () => ({
             path: import.meta.resolve("./remotion-captions.ts"), external: true,
           }));
-          build.onResolve({ filter: /^@remotion\/transitions(?:\/(?:fade|slide|wipe))?$/ }, () => ({
+          build.onResolve({ filter: /^@remotion\/transitions(?:\/(?:fade|slide|wipe|none))?$/ }, () => ({
             path: import.meta.resolve("./remotion-transitions.tsx"), external: true,
           }));
           build.onResolve({ filter: /^@remotion\/media$/ }, () => ({
