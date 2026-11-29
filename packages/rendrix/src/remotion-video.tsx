@@ -1,10 +1,11 @@
 import type { CSSProperties } from "react";
 import { useVideoConfig } from "./index";
-import { VideoClip, type Rational } from "./media";
+import { VideoAudio, VideoClip, type AudioClipProps, type Rational } from "./media";
 
 type Props = {
   src: string;
   muted?: boolean;
+  volume?: AudioClipProps["volume"];
   trimBefore?: number;
   trimAfter?: number;
   startFrom?: number;
@@ -34,15 +35,17 @@ function rationalPlaybackRate(value: number): Rational {
   return { numerator: Number(numerator), denominator: Number(denominator) };
 }
 
-/** Shared implementation for the facade's local, explicitly muted video subset. */
+/** Shared implementation for the facade's local video adapters. */
 export function RemotionVideo({
-  src, muted, trimBefore, trimAfter, startFrom, endAt, playbackRate = 1, loop = false, style,
+  src, muted, volume, trimBefore, trimAfter, startFrom, endAt, playbackRate = 1, loop = false, style,
   ...unsupported
 }: Props) {
   const { fps, durationInFrames } = useVideoConfig();
   const keys = Object.keys(unsupported);
   if (keys.length) throw new Error(`Unsupported Remotion Video props: ${keys.join(", ")}`);
-  if (muted !== true) throw new Error("Rendrix Remotion Video requires muted={true}; add AudioClip separately for sound");
+  if (!muted && (playbackRate !== 1 || loop)) {
+    throw new Error("Rendrix Remotion Video requires muted={true} for playbackRate changes or looping");
+  }
   const speed = rationalPlaybackRate(playbackRate);
   if ((trimBefore !== undefined && startFrom !== undefined) || (trimAfter !== undefined && endAt !== undefined)) {
     throw new Error("Remotion Video trim bounds can each be specified once");
@@ -61,7 +64,10 @@ export function RemotionVideo({
     const trimmedFrames = (numerator + divisor - 1n) / divisor;
     if (trimmedFrames < BigInt(length)) length = Number(trimmedFrames);
   }
-  return <VideoClip src={src} durationInFrames={length} style={style} playbackRate={speed} loop={loop}
-    trimStart={{ numerator: start, denominator: fps }}
-    trimEnd={end === undefined ? undefined : { numerator: end, denominator: fps }} />;
+  const trimStart = { numerator: start, denominator: fps };
+  return <>
+    <VideoClip src={src} durationInFrames={length} style={style} playbackRate={speed} loop={loop}
+      trimStart={trimStart} trimEnd={end === undefined ? undefined : { numerator: end, denominator: fps }} />
+    {!muted && <VideoAudio src={src} durationInFrames={length} trimStart={trimStart} volume={volume} />}
+  </>;
 }

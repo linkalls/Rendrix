@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { mkdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
-import { frameHtml, VideoClip } from "../packages/rendrix/src/index";
+import { frameData, frameHtml, VideoClip } from "../packages/rendrix/src/index";
 import { RemotionVideo } from "../packages/rendrix/src/remotion-video";
 import { render, withPreviewSession } from "../packages/rendrix/src/render";
 
@@ -15,9 +15,12 @@ test("VideoClip declares explicit rational time and never emits HTML5 playback",
   expect(()=>frameHtml(()=> <VideoClip src="a.mp4" durationInFrames={2} playbackRate={{numerator:1,denominator:0}}/>,config,0)).toThrow();
 });
 
-test("Remotion video explicitly rejects sound and unsupported playback options", () => {
+test("Remotion video declares native audio only when unmuted", () => {
   const config = { width: 64, height: 48, fps: 30, durationInFrames: 4 };
-  expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" />, config, 0)).toThrow("muted");
+  expect(frameData(() => <RemotionVideo src="clip.mp4" volume={0.5} />, config, 0).audio[0])
+    .toMatchObject({ src: "clip.mp4", video_audio: true, gain: 0.5 });
+  expect(frameData(() => <RemotionVideo src="clip.mp4" muted />, config, 0).audio).toEqual([]);
+  expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" playbackRate={2} />, config, 0)).toThrow("muted");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted playbackRate={0} />, config, 0)).toThrow("playbackRate");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted playbackRate={1e-7} />, config, 0)).toThrow("rational range");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted loop />, config, 0)).toThrow("explicit trimAfter");
@@ -144,3 +147,41 @@ integration("VFR video: exact PTS selection, overlap, out-of-order seeks, Unicod
     expect(await Array.fromAsync(new Bun.Glob("*.partial.mp4").scan(root))).toEqual([]);
   } finally { await rm(root,{recursive:true,force:true}); }
 },60000);
+
+integration("scoped video audio follows the first video PTS and crop, and silent media stays silent", async () => {
+  const root = resolve(`artifacts/video-audio-${crypto.randomUUID()}`);
+  await mkdir(root, { recursive: true });
+  const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
+  try {
+    const source = resolve(root, "source.mkv");
+    await command([ffmpeg, "-v", "error", "-f", "lavfi", "-itsoffset", "0.1", "-i",
+      "color=c=red:s=64x48:r=30:d=1", "-f", "lavfi", "-itsoffset", "0.3", "-i",
+      "sine=frequency=880:sample_rate=48000:duration=0.1", "-c:v", "libx264", "-bf", "0",
+      "-c:a", "pcm_s16le", source]);
+    await command([ffmpeg, "-v", "error", "-i", source, "-an", "-c:v", "copy", resolve(root, "silent.mkv")]);
+    const entry = resolve(root, "entry.jsx");
+    await Bun.write(entry, `import { Composition, OffthreadVideo, Sequence, registerRoot, staticFile } from "remotion";
+      function Scene({file, muted}) {
+        return <Sequence from={1}><OffthreadVideo src={staticFile(file)} muted={muted} trimBefore={2} trimAfter={14}/></Sequence>;
+      }
+      registerRoot(() => <Composition id="VideoAudio" component={Scene} width={64} height={48} fps={30}
+        durationInFrames={18} defaultProps={{file:"source.mkv", muted:false}}/>);`);
+    const options = { input: entry, out: resolve(root, "render.mp4"), remotionEntry: true, publicDir: root,
+      engine: process.env.RENDRIX_ENGINE, renderer: "cpu" as const, startFrame: 2, endFrame: 15 };
+    const result = await render(options);
+    expect(result.probe.streams.map((stream: { codec_name: string }) => stream.codec_name)).toEqual(["h264", "aac"]);
+    const pcm = await command([ffmpeg, "-v", "error", "-i", options.out, "-map", "0:a:0", "-ac", "1",
+      "-f", "f32le", "pipe:1"]);
+    const samples = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 4);
+    const peak = (begin: number, end: number) => Math.max(...samples.slice(begin * 48000, end * 48000).map(Math.abs));
+    expect(peak(0.02, 0.08)).toBeLessThan(0.01);
+    expect(peak(0.16, 0.20)).toBeGreaterThan(0.04);
+    expect(peak(0.24, 0.34)).toBeLessThan(0.01);
+    for (const inputProps of [{ file: "silent.mkv" }, { file: "source.mkv", muted: true }]) {
+      const silent = await render({ ...options, inputProps });
+      expect(silent.probe.streams).toHaveLength(1);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);

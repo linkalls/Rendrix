@@ -150,6 +150,8 @@ struct Frame {
 #[serde(deny_unknown_fields)]
 struct AudioClipRequest {
     path: PathBuf,
+    #[serde(default)]
+    video_audio: bool,
     frame: u32,
     trim: AudioTrim,
     repeat: Option<AudioRepeat>,
@@ -621,68 +623,75 @@ fn run() -> Result<()> {
                 frame.frame
             );
             let composition_frame = config.start_frame + expected;
-            if !frame.audio.is_empty() {
-                ensure!(frame.audio.len() <= 64, "Too many active AudioClips");
-                if pcm.is_none() {
-                    let samples = audio_clock.sample_offset(end_frame)
-                        - audio_clock.sample_offset(config.start_frame);
-                    ensure!(
-                        samples * 8 <= 512 * 1024 * 1024,
-                        "AudioClip export exceeds 512 MiB PCM spool budget"
-                    );
-                    let spool = fs::File::create_new(&pcm_path)?;
-                    pcm_guard = Some(PendingOutput(pcm_path.clone()));
-                    let mut writer = BufWriter::new(spool);
-                    for preceding in config.start_frame..composition_frame {
-                        audio_mux::write_frame(
-                            &mut writer,
-                            &audio_clock,
-                            preceding,
-                            &soundtrack,
-                            &[],
-                        )?;
+            ensure!(frame.audio.len() <= 64, "Too many active AudioClips");
+            let sources = frame
+                .audio
+                .iter()
+                .map(|clip| {
+                    let path = clip
+                        .path
+                        .canonicalize()
+                        .context("AudioClip source unavailable")?;
+                    for destination in std::iter::once(&config.out).chain(config.raw_frames.iter())
+                    {
+                        if let Ok(destination) = destination.canonicalize() {
+                            ensure!(destination != path, "Output is the audio source");
+                        }
                     }
-                    pcm = Some(writer);
+                    if clip.video_audio {
+                        ensure!(
+                            clip.tempo.is_none() && clip.repeat.is_none(),
+                            "Video audio requires normal, non-looping playback"
+                        );
+                        let origin = layout.video_audio_origin(&path)?;
+                        return decoded_sources.load_video(path, origin);
+                    }
+                    let tempo = clip
+                        .tempo
+                        .as_ref()
+                        .map(|tempo| {
+                            ensure!(
+                                clip.repeat.is_none(),
+                                "Audio cannot combine tempo and looping"
+                            );
+                            audio_mux::Tempo::new(
+                                tempo.rate,
+                                clip.trim.samples()?,
+                                tempo.end.as_ref().map(AudioTrim::samples).transpose()?,
+                            )
+                        })
+                        .transpose()?;
+                    decoded_sources.load_normalized(path, tempo).map(Some)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            if pcm.is_none() && sources.iter().any(Option::is_some) {
+                let samples = audio_clock.sample_offset(end_frame)
+                    - audio_clock.sample_offset(config.start_frame);
+                ensure!(
+                    samples * 8 <= 512 * 1024 * 1024,
+                    "AudioClip export exceeds 512 MiB PCM spool budget"
+                );
+                let spool = fs::File::create_new(&pcm_path)?;
+                pcm_guard = Some(PendingOutput(pcm_path.clone()));
+                let mut writer = BufWriter::new(spool);
+                for preceding in config.start_frame..composition_frame {
+                    audio_mux::write_frame(&mut writer, &audio_clock, preceding, &soundtrack, &[])?;
                 }
+                pcm = Some(writer);
             }
             if let Some(writer) = &mut pcm {
-                let sources = frame
-                    .audio
-                    .iter()
-                    .map(|clip| {
-                        let path = clip
-                            .path
-                            .canonicalize()
-                            .context("AudioClip source unavailable")?;
-                        for destination in
-                            std::iter::once(&config.out).chain(config.raw_frames.iter())
-                        {
-                            if let Ok(destination) = destination.canonicalize() {
-                                ensure!(destination != path, "Output is the audio source");
-                            }
-                        }
-                        let tempo = clip
-                            .tempo
-                            .as_ref()
-                            .map(|tempo| {
-                                ensure!(
-                                    clip.repeat.is_none(),
-                                    "Audio cannot combine tempo and looping"
-                                );
-                                audio_mux::Tempo::new(
-                                    tempo.rate,
-                                    clip.trim.samples()?,
-                                    tempo.end.as_ref().map(AudioTrim::samples).transpose()?,
-                                )
-                            })
-                            .transpose()?;
-                        decoded_sources.load_normalized(path, tempo)
-                    })
-                    .collect::<Result<Vec<_>>>()?;
                 let clips = frame
                     .audio
                     .iter()
                     .zip(&sources)
+                    .filter_map(|(clip, source)| source.as_ref().map(|source| (clip, source)))
+                    .filter(|(clip, source)| {
+                        !clip.video_audio
+                            || clip
+                                .trim
+                                .samples()
+                                .map_or(true, |trim| trim < source.sample_count())
+                    })
                     .map(|(clip, source)| {
                         let repeat_end = clip
                             .repeat

@@ -236,6 +236,7 @@ struct Source {
     width: u32,
     height: u32,
     pts: Vec<i64>,
+    origin: i64,
     time_base: (i64, i64),
     end: i64,
     decoder: Option<Decoder>,
@@ -335,6 +336,7 @@ impl Source {
             width,
             height,
             pts,
+            origin,
             time_base,
             end,
             decoder: None,
@@ -355,6 +357,33 @@ impl Media {
     pub fn stats(&self) -> serde_json::Value {
         serde_json::json!({"sources":self.sources.len(),"cached_png_bytes":self.bytes,"limit_bytes":CACHE_LIMIT,"cache_hits":self.hits,"decoded_frames":self.decoded,"decoder_starts":self.starts})
     }
+    fn source_id(&mut self, path: &std::path::Path) -> Result<usize> {
+        if let Some(index) = self.sources.iter().position(|source| source.path == path) {
+            ensure!(
+                self.sources[index].identity == identity(path)?,
+                "Video source changed during export; restart the job"
+            );
+            return Ok(index);
+        }
+        ensure!(
+            self.sources.len() < 4,
+            "Video export exceeds four-source conservative limit"
+        );
+        self.sources.push(Source::new(path.to_path_buf())?);
+        Ok(self.sources.len() - 1)
+    }
+
+    pub fn audio_origin(&mut self, path: &std::path::Path) -> Result<i64> {
+        let index = self.source_id(path)?;
+        let source = &self.sources[index];
+        let ticks = i128::from(source.origin)
+            * i128::from(source.time_base.0)
+            * i128::from(crate::audio_pcm::SAMPLE_RATE);
+        let denominator = i128::from(source.time_base.1);
+        let rounded = (ticks.abs() + denominator / 2) / denominator * ticks.signum();
+        i64::try_from(rounded).context("Video audio origin exceeds the sample clock")
+    }
+
     pub fn image(&mut self, url: &url::Url, base: &str) -> Result<Bytes> {
         let request: VideoRequest = serde_json::from_str(
             &url.query_pairs()
@@ -377,22 +406,8 @@ impl Media {
             .map_err(|_| anyhow::anyhow!("Invalid video file URL"))?
             .canonicalize()
             .context("Video file is missing")?;
-        let source_id =
-            if let Some(index) = self.sources.iter().position(|source| source.path == path) {
-                index
-            } else {
-                ensure!(
-                    self.sources.len() < 4,
-                    "Video export exceeds four-source conservative limit"
-                );
-                self.sources.push(Source::new(path)?);
-                self.sources.len() - 1
-            };
+        let source_id = self.source_id(&path)?;
         let source = &mut self.sources[source_id];
-        ensure!(
-            source.identity == identity(&source.path)?,
-            "Video source changed during export; restart the job"
-        );
         let index = frame_index(&source.pts, source.time_base, &request, source.end)?;
         if let Some(position) = self
             .cache

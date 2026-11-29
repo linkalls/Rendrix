@@ -45,11 +45,19 @@ export type AudioClipProps = {
   loop?: { end?: Rational };
   tempo?: { rate: number; end?: Rational };
 };
-export type AudioRequest = { src: string; frame: number; trim: Rational; gain: number; duration: number; fade_in: number; fade_out: number; repeat?: { end?: Rational }; tempo?: AudioClipProps["tempo"] };
+export type AudioRequest = { src: string; frame: number; trim: Rational; gain: number; duration: number; fade_in: number; fade_out: number; video_audio?: true; repeat?: { end?: Rational }; tempo?: AudioClipProps["tempo"] };
 
 export const AudioDeclarations = createContext<AudioRequest[] | null>(null);
 /** Native stereo 48kHz mix, AAC output. Use the video's src to include its audio. */
-export function AudioClip({ src, from = 0, durationInFrames, trimStart = zero, volume = 1, muted = false, fadeInFrames = 0, fadeOutFrames = 0, loop, tempo }: AudioClipProps) {
+export function AudioClip(props: AudioClipProps) {
+  return useAudioDeclaration(props, false);
+}
+
+export function VideoAudio(props: AudioClipProps) {
+  return useAudioDeclaration(props, true);
+}
+
+function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero, volume = 1, muted = false, fadeInFrames = 0, fadeOutFrames = 0, loop, tempo }: AudioClipProps, videoAudio: boolean) {
   const declarations = useContext(AudioDeclarations);
   const frame = useCurrentFrame() - from;
   validateRational(trimStart, true);
@@ -68,6 +76,6 @@ export function AudioClip({ src, from = 0, durationInFrames, trimStart = zero, v
   const gain = typeof volume === "function" ? volume(frame) : volume;
   if (!Number.isFinite(gain) || gain < 0 || gain > 8) throw new Error("AudioClip volume must be finite and between 0 and 8; leave headroom when mixing");
   if (declarations.length >= 64) throw new Error("Too many active AudioClips");
-  declarations.push({ src, frame, trim: trimStart, gain, duration: durationInFrames, fade_in: fadeInFrames, fade_out: fadeOutFrames, ...(loop ? { repeat: loop } : {}), tempo });
+  declarations.push({ src, frame, trim: trimStart, gain, duration: durationInFrames, fade_in: fadeInFrames, fade_out: fadeOutFrames, ...(loop ? { repeat: loop } : {}), ...(videoAudio ? { video_audio: true } : {}), tempo });
   return null;
 }

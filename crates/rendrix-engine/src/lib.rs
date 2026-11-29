@@ -231,6 +231,11 @@ impl Layout {
     pub fn profile(&self) -> blitz_dom::profile::Timings {
         self.profile.timings()
     }
+    #[doc(hidden)]
+    pub fn video_audio_origin(&self, path: &std::path::Path) -> Result<i64> {
+        self.media.lock().unwrap().audio_origin(path)
+    }
+
     pub fn media_stats(&self) -> serde_json::Value {
         self.media.lock().unwrap().stats()
     }

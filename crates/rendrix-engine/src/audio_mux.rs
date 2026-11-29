@@ -3,7 +3,7 @@ use rendrix_engine::audio_pcm::{CompositionClock, SAMPLE_RATE, StereoPcm, Track}
 use rendrix_engine::audio_wav::decode_stereo_pcm16_wav;
 use rendrix_engine::tool_probe::{capture, executable};
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{HashMap, HashSet, hash_map::Entry},
     ffi::OsStr,
     io::{BufWriter, Write},
     path::{Path, PathBuf},
@@ -41,6 +41,7 @@ impl Tempo {
 enum Decode {
     Wav,
     Normalized(Option<Tempo>),
+    Video(i64),
 }
 
 /// A render-scoped snapshot keyed by canonical source and decoding options.
@@ -48,6 +49,7 @@ enum Decode {
 pub(crate) struct DecodedSources {
     entries: HashMap<(PathBuf, Decode), Arc<StereoPcm>>,
     decoded_bytes: usize,
+    silent_videos: HashSet<PathBuf>,
 }
 
 impl DecodedSources {
@@ -69,8 +71,51 @@ impl DecodedSources {
         tempo: Option<Tempo>,
     ) -> Result<Arc<StereoPcm>> {
         self.load_with(path, Decode::Normalized(tempo), |path| {
-            decode_with_ffmpeg(path, tempo)
+            decode_with_ffmpeg(path, tempo, None)
         })
+    }
+
+    pub(crate) fn load_video(
+        &mut self,
+        path: PathBuf,
+        origin: i64,
+    ) -> Result<Option<Arc<StereoPcm>>> {
+        if self.silent_videos.contains(&path) {
+            return Ok(None);
+        }
+        if let Some(source) = self.entries.get(&(path.clone(), Decode::Video(origin))) {
+            return Ok(Some(Arc::clone(source)));
+        }
+        let mut probe = Command::new(executable("ffprobe"));
+        probe
+            .args([
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file,pipe",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=index",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&path);
+        let output = capture(&mut probe, Duration::from_secs(30), 4096)?;
+        ensure!(
+            output.status.success(),
+            "Could not probe video audio {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if output.stdout.iter().all(u8::is_ascii_whitespace) {
+            self.silent_videos.insert(path);
+            return Ok(None);
+        }
+        self.load_with(path, Decode::Video(origin), |path| {
+            decode_with_ffmpeg(path, None, Some(origin))
+        })
+        .map(Some)
     }
 
     fn load_with(
@@ -97,12 +142,19 @@ impl DecodedSources {
     }
 }
 
-fn decode_with_ffmpeg(path: &Path, tempo: Option<Tempo>) -> Result<StereoPcm> {
+fn decode_with_ffmpeg(
+    path: &Path,
+    tempo: Option<Tempo>,
+    video_origin: Option<i64>,
+) -> Result<StereoPcm> {
     ensure!(
         path.metadata()?.is_file(),
         "Audio input must be a regular file"
     );
     let mut command = Command::new(executable("ffmpeg"));
+    if video_origin.is_some() {
+        command.arg("-copyts");
+    }
     command
         .args([
             "-v",
@@ -116,6 +168,11 @@ fn decode_with_ffmpeg(path: &Path, tempo: Option<Tempo>) -> Result<StereoPcm> {
             "-i",
         ])
         .arg(path);
+    if let Some(origin) = video_origin {
+        command.args(["-af", &format!(
+            "aresample={SAMPLE_RATE},asettb=1/{SAMPLE_RATE},asetpts=PTS-({origin}),aresample={SAMPLE_RATE}:async=1:first_pts=0"
+        )]);
+    }
     if let Some(tempo) = tempo {
         let mut filter = format!("aresample={SAMPLE_RATE},atrim=start_sample={}", tempo.start);
         if let Some(end) = tempo.end {

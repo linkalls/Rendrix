@@ -33,10 +33,14 @@ PR numbers above remain available for historical discussion and stacked branch c
 
 The historical adapter patch referenced by the previous audit was absent from the available JSON repository refs. The migration was reconstructed with the same public interfaces. Local-only `codex/current-rendrix-api` commit `1291f4d` in the separate repository uses a named Composition, dynamic metadata, bounded music fades, and the existing CPU render API. Bun typecheck and all five tests passed, including a seven-frame MP4 with AAC, frame progress and unchanged bytes after a repeated export. The repositories remain independent. No plugin branch or package was published.
 
+## Follow-up: audio embedded in video
+
+Scoped `Video`, `OffthreadVideo` and `@remotion/media` Video now use the shared native PCM mixer for the first embedded audio track during normal, non-looping playback. The audio clock starts at the first decoded video PTS. The local MP4 regression checks delayed audio, an authored trim, a cropped export, and omission of AAC for muted and silent inputs. The release-native Bun suite passed 96 tests with three GPU-gated skips. Locked Rust CPU/GPU checks, Clippy and tests passed. The Japanese 60-second sync and loopback browser acceptance checks also passed. [Supported options](compatibility-matrix.md)
+
 ## Next work
 
 - Use the GPU stage reports on AMD DX12 and Vulkan, then compare the same raw RGBA through software and hardware encoders and inspect decoded pixels and PTS.
-- Extend supported local media to source-video audio, then test pitch-preserving speed with trim and loop on the same PCM clock. Compare spring behavior at the pinned reference's endpoints and duration boundaries.
+- Extend embedded video audio to pitch-preserving speed and looping, then test both together with trim on the same PCM clock. Compare spring behavior at the pinned reference's endpoints and duration boundaries.
 - Profile animated and video-heavy compositions before changing DOM or AnyRender caching. Check byte-exact RGBA, output PTS and cache invalidation across preview seeks.
 - Continue the optional Studio from the existing native preview and composition discovery. Props editing, reload, live audio, and render job recovery need acceptance cases.
 - Evaluate native graphics through constrained plugins or prepared assets. Canvas, GPU APIs, Three.js/R3F and Lottie integrations still need a scoped prototype.
