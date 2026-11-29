@@ -1,4 +1,7 @@
-use crate::RenderTiming;
+use crate::{
+    RenderTiming,
+    gpu_diagnostics::{Fingerprint64, compare_rgba, fingerprint_bytes},
+};
 use anyhow::{Context, Result, bail, ensure};
 use anyrender::{PaintScene, recording::Scene};
 use anyrender_vello::VelloScenePainter;
@@ -67,6 +70,9 @@ pub struct Gpu {
     device_lost: Arc<Mutex<Option<String>>>,
     initialized: bool,
     timestamps: Option<crate::gpu_timestamps::Timestamps>,
+    // Only enabled by diagnose_fixed_scene; never hashed in the normal hot path.
+    capture_encoding_signature: bool,
+    last_encoding_signature: Option<serde_json::Value>,
 }
 // Backend is already boxed; this enum is allocated once per process.
 #[allow(clippy::large_enum_variant)]
@@ -113,6 +119,64 @@ pub fn adapters() -> Result<serde_json::Value> {
         }).collect()))
     })
 }
+/// Process-independent diagnostic fingerprint of Vello compute's core
+/// encoded streams. It deliberately does not hash late-bound image/font/gradient
+/// payloads; the report records those resource counts and this limitation.
+fn compute_encoding_fingerprint(scene: &vello::Scene) -> serde_json::Value {
+    let encoding = scene.encoding();
+    let mut hash = Fingerprint64::new();
+    hash.u64(encoding.path_tags.len() as u64);
+    for tag in &encoding.path_tags {
+        hash.bytes(&[tag.0]);
+    }
+    hash.u64(encoding.path_data.len() as u64);
+    for value in &encoding.path_data {
+        hash.u32(*value);
+    }
+    hash.u64(encoding.draw_tags.len() as u64);
+    for tag in &encoding.draw_tags {
+        hash.u32(tag.0);
+    }
+    hash.u64(encoding.draw_data.len() as u64);
+    for value in &encoding.draw_data {
+        hash.u32(*value);
+    }
+    hash.u64(encoding.transforms.len() as u64);
+    for transform in &encoding.transforms {
+        for element in transform.matrix {
+            hash.f32(element);
+        }
+        for element in transform.translation {
+            hash.f32(element);
+        }
+    }
+    hash.u64(encoding.styles.len() as u64);
+    for style in &encoding.styles {
+        hash.u32(style.flags_and_miter_limit);
+        hash.f32(style.line_width);
+    }
+    hash.u32(encoding.n_paths);
+    hash.u32(encoding.n_path_segments);
+    hash.u32(encoding.n_clips);
+    hash.u32(encoding.n_open_clips);
+    hash.u32(encoding.flags);
+    serde_json::json!({
+        "hash_fnv64": hash.finish(),
+        "path_tags": encoding.path_tags.len(),
+        "path_data_words": encoding.path_data.len(),
+        "draw_tags": encoding.draw_tags.len(),
+        "draw_data_words": encoding.draw_data.len(),
+        "transforms": encoding.transforms.len(),
+        "styles": encoding.styles.len(),
+        "resource_patches": encoding.resources.patches.len(),
+        "resource_color_stops": encoding.resources.color_stops.len(),
+        "resource_glyphs": encoding.resources.glyphs.len(),
+        "resource_glyph_runs": encoding.resources.glyph_runs.len(),
+        "resource_normalized_coords": encoding.resources.normalized_coords.len(),
+        "hash_scope": "Vello compute encoded core streams, excludes late-bound image/font/gradient resource payloads",
+    })
+}
+
 impl Gpu {
     pub fn name(&self) -> &str {
         &self.label
@@ -249,6 +313,8 @@ impl Gpu {
                 device_lost,
                 initialized: false,
                 timestamps,
+                capture_encoding_signature: false,
+                last_encoding_signature: None,
                 label: format!(
                     "{}{}",
                     if hybrid { "hybrid" } else { "gpu" },
@@ -262,7 +328,194 @@ impl Gpu {
             Ok(this)
         })
     }
+    /// Copy the already-rendered GPU texture again without issuing *any*
+    /// new Vello drawing commands. A mismatch here narrows the problem to
+    /// texture state, synchronization, transfer, mapping, or CPU unpacking.
+    fn readback_existing_texture(&mut self, pixels: &mut Vec<u8>) -> Result<()> {
+        guarded(|| {
+            if let Some(reason) = self.device_lost.lock().unwrap().as_ref() {
+                bail!("{reason}");
+            }
+            let buffer = &self.buffer;
+            let size = buffer.size();
+            let row_bytes = size.width as usize * 4;
+            let padded = row_bytes.next_multiple_of(256);
+            let scope = buffer
+                .device()
+                .push_error_scope(wgpu::ErrorFilter::Validation);
+            let mut copy =
+                buffer
+                    .device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("Rendrix stage-isolation readback without rerender"),
+                    });
+            copy.copy_texture_to_buffer(
+                buffer.target_texture_view().texture().as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &self.readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded as u32),
+                        rows_per_image: None,
+                    },
+                },
+                size,
+            );
+            let submission = buffer.queue().submit([copy.finish()]);
+            let (sender, receiver) = mpsc::sync_channel(1);
+            self.readback
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |status| {
+                    let _ = sender.send(status);
+                });
+            buffer
+                .device()
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(submission),
+                    timeout: Some(Duration::from_secs(30)),
+                })
+                .context("GPU stage readback completion exceeded 30 seconds")?;
+            if let Some(reason) = self.device_lost.lock().unwrap().as_ref() {
+                bail!("{reason}");
+            }
+            receiver
+                .recv_timeout(Duration::from_secs(1))
+                .context("GPU stage readback callback did not complete")?
+                .context("GPU stage readback mapping failed")?;
+            pixels.resize(row_bytes * size.height as usize, 0);
+            let mapped = self.readback.slice(..).get_mapped_range()?;
+            for (source, target) in mapped
+                .chunks_exact(padded)
+                .zip(pixels.chunks_exact_mut(row_bytes))
+            {
+                target.copy_from_slice(&source[..row_bytes]);
+            }
+            drop(mapped);
+            self.readback.unmap();
+            if let Some(error) = pollster::block_on(scope.pop()) {
+                bail!("GPU stage readback validation error: {error}");
+            }
+            Ok(())
+        })
+    }
+
+    /// Run a bounded reproducibility experiment on the exact same recorded
+    /// scene. Keep mismatches in the report instead of failing at the first
+    /// differing pixel; avoid attributing them to a shader prematurely.
+    pub fn diagnose_fixed_scene(
+        &mut self,
+        recording: Scene,
+        redraws: usize,
+        readbacks_per_draw: usize,
+    ) -> Result<serde_json::Value> {
+        ensure!(
+            self.initialized,
+            "GPU stage diagnostics require an initialized backend"
+        );
+        ensure!(
+            (2..=64).contains(&redraws),
+            "GPU stage redraws must be 2..=64"
+        );
+        ensure!(readbacks_per_draw <= 8, "GPU stage readbacks must be <= 8");
+        let size = self.buffer.size();
+        let reference_commands = recording.commands.len();
+        let adapter = self.buffer.device_handle.adapter.get_info();
+        let original_capture = self.capture_encoding_signature;
+        self.capture_encoding_signature = true;
+        let experiment = (|| -> Result<serde_json::Value> {
+            let mut reference: Option<Vec<u8>> = None;
+            let mut reference_core: Option<serde_json::Value> = None;
+            let mut render_differences = 0_usize;
+            let mut readback_differences = 0_usize;
+            let mut core_differences = 0_usize;
+            let mut samples = Vec::new();
+            for iteration in 0..redraws {
+                let mut pixels = Vec::new();
+                self.render(recording.clone(), &mut pixels)?;
+                let core = self.last_encoding_signature.clone();
+                if let Some(first) = reference_core.as_ref() {
+                    if core != Some(first.clone()) {
+                        core_differences += 1;
+                    }
+                } else if iteration == 0 {
+                    reference_core = core.clone();
+                }
+                let pixel_hash = fingerprint_bytes(&pixels);
+                let delta = if let Some(first) = reference.as_ref() {
+                    compare_rgba(first, &pixels, size.width as usize, size.height as usize)
+                        .map_err(anyhow::Error::msg)?
+                } else {
+                    reference = Some(pixels.clone());
+                    None
+                };
+                if delta.is_some() {
+                    render_differences += 1;
+                }
+                let mut readback_samples = Vec::new();
+                for copy in 0..readbacks_per_draw {
+                    let mut again = Vec::new();
+                    self.readback_existing_texture(&mut again)?;
+                    let readback_delta =
+                        compare_rgba(&pixels, &again, size.width as usize, size.height as usize)
+                            .map_err(anyhow::Error::msg)?;
+                    if readback_delta.is_some() {
+                        readback_differences += 1;
+                    }
+                    readback_samples.push(serde_json::json!({
+                        "copy_index": copy,
+                        "rgba_fnv64": fingerprint_bytes(&again),
+                        "difference_from_same_texture_initial_read": readback_delta,
+                    }));
+                }
+                samples.push(serde_json::json!({
+                    "redraw": iteration,
+                    "recording_commands": reference_commands,
+                    "compute_core_encoding": core,
+                    "rgba_fnv64": pixel_hash,
+                    "difference_from_first_draw": delta,
+                    "same_texture_readbacks": readback_samples,
+                }));
+            }
+            let classification = if readback_differences > 0 {
+                "same_texture_readback_changed: investigate GPU texture state, synchronization, copy, mapping and unpacking"
+            } else if render_differences > 0 && core_differences > 0 {
+                "compute_core_encoding_changed: investigate AnyRender-to-Vello conversion and upstream mutable state"
+            } else if render_differences > 0 {
+                "redraw_changed_but_same_texture_readback_stable: investigate GPU raster/state or unhashed late-bound Vello resources"
+            } else {
+                "no_difference_observed_in_this_bounded_run: not a proof of universal determinism"
+            };
+            Ok(serde_json::json!({
+                "version": 1,
+                "boundary": "One immutable AnyRender Scene cloned each draw; no React SSR, DOM/layout rebuild, audio or encoder",
+                "backend": self.label,
+                "hardware_adapter": matches!(adapter.device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu),
+                "adapter": {
+                    "name": adapter.name, "vendor": adapter.vendor, "device": adapter.device,
+                    "backend": format!("{:?}", adapter.backend),
+                    "driver": adapter.driver, "driver_info": adapter.driver_info,
+                    "device_type": format!("{:?}", adapter.device_type),
+                },
+                "size": [size.width, size.height],
+                "render_replays": redraws,
+                "extra_same_texture_readbacks_per_draw": readbacks_per_draw,
+                "render_differences": render_differences,
+                "readback_differences": readback_differences,
+                "compute_core_encoding_differences": if reference_core.is_some() {
+                    Some(core_differences)
+                } else { None },
+                "classification": classification,
+                "fingerprints": "FNV64 is diagnostic only; mismatches are established by full byte comparisons",
+                "limitations": "Compute encoding core streams only; late-bound resource bytes, shader intermediate buffers, driver execution and readback root cause are not fully isolated",
+                "samples": samples,
+            }))
+        })();
+        self.capture_encoding_signature = original_capture;
+        experiment
+    }
+
     pub fn render(&mut self, commands: Scene, pixels: &mut Vec<u8>) -> Result<RenderTiming> {
+        self.last_encoding_signature = None;
         guarded(|| {
             if self.initialized
                 && std::env::var("RENDRIX_TEST_GPU_FRAME_FAILURE").as_deref() == Ok("1")
@@ -292,6 +545,9 @@ impl Gpu {
                     scene.reset();
                     let prepare = Instant::now();
                     VelloScenePainter::new(scene).append_scene(commands, Default::default());
+                    if self.capture_encoding_signature {
+                        self.last_encoding_signature = Some(compute_encoding_fingerprint(scene));
+                    }
                     phases.insert(
                         "command_replay_ms",
                         prepare.elapsed().as_secs_f64() * 1000.0,

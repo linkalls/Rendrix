@@ -21,6 +21,8 @@ pub mod audio_wav;
 #[cfg(feature = "gpu")]
 mod gpu;
 #[cfg(feature = "gpu")]
+pub mod gpu_diagnostics;
+#[cfg(feature = "gpu")]
 mod gpu_timestamps;
 
 /// Explicit diagnostic only; normal forced-CPU rendering never calls this.
@@ -110,6 +112,21 @@ impl Backend {
             Self::Gpu(r) => r.render(scene, pixels),
         }
     }
+    /// Hardware GPU stage isolation for a single immutable recorded scene.
+    /// This is a diagnostic, not an MP4 export or an auto-fallback mechanism.
+    #[cfg(feature = "gpu")]
+    pub fn diagnose_gpu(
+        &mut self,
+        scene: Scene,
+        redraws: usize,
+        readbacks_per_draw: usize,
+    ) -> Result<serde_json::Value> {
+        match self {
+            Self::Gpu(gpu) => gpu.diagnose_fixed_scene(scene, redraws, readbacks_per_draw),
+            Self::Cpu(_) => bail!("GPU diagnostics require --renderer gpu or hybrid"),
+        }
+    }
+
     pub fn take_profile(&mut self) -> std::collections::BTreeMap<&'static str, f64> {
         match self {
             Self::Cpu(_) => Default::default(),
