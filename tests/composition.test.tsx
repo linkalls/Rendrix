@@ -5,13 +5,16 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Composition, frameHtml } from "../packages/rendrix/src/index";
 import { discoverRoot, selectRoot } from "../packages/rendrix/src/compositions";
-import { listCompositions, render } from "../packages/rendrix/src/render";
+import { listCompositions, render, selectComposition } from "../packages/rendrix/src/render";
 import { root } from "./composition-fixture";
 
 const file = fileURLToPath(new URL("./composition-fixture.tsx", import.meta.url));
 test("lists two named compositions without evaluating scene or sharing catalog state", async () => {
   const [a,b] = await Promise.all([listCompositions(file), listCompositions(file)]);
   expect(a).toEqual(b);
+  expect(await selectComposition({ input: file, id: "Detail" })).toEqual(a[1]);
+  await expect(selectComposition({ input: file, id: "Detail", publicDir: "." }))
+    .rejects.toThrow("publicDir requires Remotion entry mode");
   expect(a.map(({id,folder}) => [id,folder])).toEqual([["Intro",[]],["Detail",["Examples","Nested"]]]);
   for (const entries of [discoverRoot(root), discoverRoot(root)]) expect(entries.size).toBe(2);
   await expect(selectRoot(root, undefined, {})).rejects.toThrow("Choose a composition");

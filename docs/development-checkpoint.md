@@ -41,6 +41,10 @@ Scoped `Video`, `OffthreadVideo` and `@remotion/media` Video now use the shared 
 
 Unmuted scoped video now supports 0.5×–2× for non-looping playback. The native decoder aligns audio to the video's first PTS before trimming and changing tempo. Linux regression tests decoded AAC from cropped 0.5× and 2× exports, checked the delayed cue windows, and checked the pitch of the slower tone by counting zero crossings. CPU/GPU Rust checks, Clippy and tests, a CPU release build, Bun typecheck, and the related native video/audio tests passed. Physical GPUs and other platforms were outside this pass.
 
+## Follow-up: composition metadata before export
+
+`selectComposition` from `rendrix/render` resolves a named composition's dimensions, FPS and duration for supplied props. It shares the native selector used by export. The related Bun suite passed ten tests, including scoped asynchronous metadata, invalid metadata, and native MP4 exports with prop-dependent pixels.
+
 ## Next work
 
 - Use the GPU stage reports on AMD DX12 and Vulkan, then compare the same raw RGBA through software and hardware encoders and inspect decoded pixels and PTS.

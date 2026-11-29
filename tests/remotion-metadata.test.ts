@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { listCompositions, render } from "../packages/rendrix/src/render";
+import { listCompositions, render, selectComposition } from "../packages/rendrix/src/render";
 
 const input = fileURLToPath(new URL("./fixtures/remotion-scope/metadata.jsx", import.meta.url));
 const remotionEntry = true;
@@ -12,6 +12,16 @@ test("an async metadata callback supplies missing values in the default catalog"
   expect(await listCompositions(input, { remotionEntry })).toEqual([
     { id: "Dynamic", folder: [], width: 64, height: 48, fps: 10, durationInFrames: 2 },
   ]);
+});
+
+test("selectComposition resolves scoped metadata from explicit input props", async () => {
+  const options = { input, id: "Dynamic", remotionEntry };
+  expect(await selectComposition({ ...options, inputProps: { frames: 3, color: "#ff0000" } })).toEqual(
+    { id: "Dynamic", folder: [], width: 80, height: 48, fps: 10, durationInFrames: 3 },
+  );
+  await expect(selectComposition({ ...options, id: "Missing" })).rejects.toThrow("Unknown composition");
+  await expect(selectComposition({ ...options, inputProps: { invalid: true } }))
+    .rejects.toThrow("H.264 requires even width and height");
 });
 
 test("invalid resolved metadata is rejected before starting a render", async () => {

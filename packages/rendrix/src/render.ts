@@ -40,15 +40,30 @@ export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target
 }
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
-export async function listCompositions(file: string, options: { remotionEntry?: boolean; publicDir?: string } = {}) {
-  const input = inputPath(file);
-  const list = listRoot;
-  if (options.remotionEntry) return withRemotionRoot(input, list, options.publicDir);
-  if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
+type CompositionEntryOptions = { remotionEntry?: boolean; publicDir?: string };
+async function loadNamedRoot(input: string, publicDir?: string): Promise<ComponentType> {
+  if (publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   const module = await import(pathToFileURL(input).href);
   if (typeof module.root !== "function") throw new Error("Project must export a named Rendrix root component");
-  return list(module.root);
+  return module.root;
 }
+
+export async function listCompositions(file: string, options: CompositionEntryOptions = {}) {
+  const input = inputPath(file);
+  if (options.remotionEntry) return withRemotionRoot(input, listRoot, options.publicDir);
+  return listRoot(await loadNamedRoot(input, options.publicDir));
+}
+
+/** Resolve one named composition's metadata for the supplied props before rendering. */
+export async function selectComposition(options: CompositionEntryOptions & {
+  input: string; id: string; inputProps?: InputProps;
+}) {
+  const input = inputPath(options.input);
+  const select = async (root: ComponentType) => (await selectRoot(root, options.id, options.inputProps)).info;
+  if (options.remotionEntry) return withRemotionRoot(input, select, options.publicDir);
+  return select(await loadNamedRoot(input, options.publicDir));
+}
+
 export async function render(options: RenderOptions) {
   options.signal?.throwIfAborted();
   const input = inputPath(options.input);
