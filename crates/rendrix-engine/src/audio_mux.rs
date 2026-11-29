@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use rendrix_engine::audio_pcm::{CompositionClock, SAMPLE_RATE, StereoPcm, Track};
 use rendrix_engine::audio_wav::decode_stereo_pcm16_wav;
+use rendrix_engine::tool_probe::{capture, executable};
 use std::{
     collections::{HashMap, hash_map::Entry},
     ffi::OsStr,
@@ -8,30 +9,101 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
+    time::Duration,
 };
 
 /// A render-scoped snapshot keyed by an already canonicalized source path.
 #[derive(Default)]
-pub(crate) struct DecodedSources(HashMap<PathBuf, Arc<StereoPcm>>);
+pub(crate) struct DecodedSources(HashMap<(PathBuf, bool), Arc<StereoPcm>>);
 
 impl DecodedSources {
-    pub(crate) fn load(&mut self, canonical_path: PathBuf) -> Result<Arc<StereoPcm>> {
-        self.load_with(canonical_path, decode_stereo_pcm16_wav)
+    pub(crate) fn load(
+        &mut self,
+        canonical_path: PathBuf,
+        normalize: bool,
+    ) -> Result<Arc<StereoPcm>> {
+        let decode = if normalize {
+            decode_with_ffmpeg
+        } else {
+            decode_stereo_pcm16_wav
+        };
+        self.load_with(canonical_path, normalize, decode)
     }
 
     fn load_with(
         &mut self,
         canonical_path: PathBuf,
+        normalize: bool,
         decode: impl FnOnce(&Path) -> Result<StereoPcm>,
     ) -> Result<Arc<StereoPcm>> {
-        match self.0.entry(canonical_path) {
+        match self.0.entry((canonical_path, normalize)) {
             Entry::Occupied(entry) => Ok(Arc::clone(entry.get())),
             Entry::Vacant(entry) => {
-                let source = Arc::new(decode(entry.key())?);
+                let source = Arc::new(decode(&entry.key().0)?);
                 Ok(Arc::clone(entry.insert(source)))
             }
         }
     }
+}
+
+fn decode_with_ffmpeg(path: &Path) -> Result<StereoPcm> {
+    ensure!(
+        path.metadata()?.is_file(),
+        "Audio input must be a regular file"
+    );
+    let mut command = Command::new(executable("ffmpeg"));
+    command
+        .args([
+            "-v",
+            "error",
+            "-xerror",
+            "-nostdin",
+            "-threads",
+            "1",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-i",
+        ])
+        .arg(path)
+        .args([
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-sn",
+            "-dn",
+            "-ac",
+            "2",
+            "-ar",
+            "48000",
+            "-c:a",
+            "pcm_f32le",
+            "-f",
+            "f32le",
+            "pipe:1",
+        ]);
+    let output = capture(&mut command, Duration::from_secs(30), 64 * 1024 * 1024)
+        .with_context(|| format!("Could not decode audio {}", path.display()))?;
+    ensure!(
+        output.status.success(),
+        "Could not decode audio {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let (frames, remainder) = output.stdout.as_chunks::<8>();
+    ensure!(
+        remainder.is_empty(),
+        "Audio decoder returned incomplete stereo PCM"
+    );
+    let samples = frames
+        .iter()
+        .map(|&[a, b, c, d, e, f, g, h]| {
+            [
+                f32::from_le_bytes([a, b, c, d]),
+                f32::from_le_bytes([e, f, g, h]),
+            ]
+        })
+        .collect();
+    StereoPcm::new(samples)
 }
 
 pub(crate) struct SoundTrack {
@@ -170,15 +242,15 @@ mod tests {
         let mut first_render = DecodedSources::default();
         let file = PathBuf::from("sound.wav");
         let a = first_render
-            .load_with(file.clone(), |_| StereoPcm::new(vec![[0.2, 0.2]; 8]))
+            .load_with(file.clone(), false, |_| StereoPcm::new(vec![[0.2, 0.2]; 8]))
             .unwrap();
         let b = first_render
-            .load_with(file.clone(), |_| {
+            .load_with(file.clone(), false, |_| {
                 panic!("shared path must not decode again")
             })
             .unwrap();
         let c = first_render
-            .load_with(PathBuf::from("different.wav"), |_| {
+            .load_with(PathBuf::from("different.wav"), false, |_| {
                 StereoPcm::new(vec![[0.2, 0.2]; 8])
             })
             .unwrap();
@@ -188,7 +260,7 @@ mod tests {
 
         let mut next_render = DecodedSources::default();
         let changed = next_render
-            .load_with(file, |_| StereoPcm::new(vec![[0.4, 0.4]; 2]))
+            .load_with(file, false, |_| StereoPcm::new(vec![[0.4, 0.4]; 2]))
             .unwrap();
         assert!(!Arc::ptr_eq(&a, &changed));
         assert!(changed.validate_trim(2).is_err());

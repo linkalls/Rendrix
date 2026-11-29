@@ -12,6 +12,8 @@ import { frameHtml, validateConfig, type Renderer, type VideoConfig } from "./in
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
 export type AudioTrackOptions = {
   path: string;
+  /** Use FFmpeg to decode the first audio stream to 48 kHz stereo PCM. */
+  normalize?: boolean;
   startFrame?: number;
   durationFrames?: number;
   gain?: number;
@@ -225,10 +227,10 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     throw new Error("audioTracks must contain at most two tracks");
   }
   const audioTracks = options.audioTracks?.map(({
-    path, startFrame = 0, durationFrames, gain = 1, trimSamples = 0, fadeInFrames = 0, fadeOutFrames = 0,
+    path, normalize = false, startFrame = 0, durationFrames, gain = 1, trimSamples = 0, fadeInFrames = 0, fadeOutFrames = 0,
   }) => {
     const duration = durationFrames ?? config.durationInFrames - startFrame;
-    if (typeof path !== "string" || path.length === 0 || !Number.isSafeInteger(startFrame) || startFrame < 0
+    if (typeof path !== "string" || path.length === 0 || typeof normalize !== "boolean" || !Number.isSafeInteger(startFrame) || startFrame < 0
       || !Number.isSafeInteger(duration) || duration < 1 || startFrame + duration > 0xffffffff
       || !Number.isFinite(gain) || gain < 0 || gain > 8) {
       throw new Error("Invalid audio track path, frame range, or gain");
@@ -239,7 +241,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       throw new Error("Invalid audio source trim or timeline fades");
     }
     return { path: path.startsWith("file:") ? fileURLToPath(path) : resolve(path),
-      start_frame: startFrame, duration_frames: duration, gain,
+      ...(normalize ? { normalize: true } : {}), start_frame: startFrame, duration_frames: duration, gain,
       trim_samples: trimSamples, fade_in_frames: fadeInFrames, fade_out_frames: fadeOutFrames };
   });
   const engine = await resolveEngine(options.engine);

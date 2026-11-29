@@ -42,6 +42,8 @@ struct Config {
 #[serde(deny_unknown_fields)]
 struct AudioTrackConfig {
     path: PathBuf,
+    #[serde(default)]
+    normalize: bool,
     start_frame: u32,
     duration_frames: u32,
     gain: f32,
@@ -374,6 +376,7 @@ fn run() -> Result<()> {
         .context("Render frame range exceeds the native timeline")?;
     let legacy_track = config.audio_wav.as_ref().map(|path| AudioTrackConfig {
         path: path.clone(),
+        normalize: false,
         start_frame: 0,
         duration_frames: end_frame,
         gain: 1.0,
@@ -404,7 +407,7 @@ fn run() -> Result<()> {
                     ensure!(path != original, "Output is the audio source");
                 }
             }
-            let source = decoded_sources.load(original)?;
+            let source = decoded_sources.load(original, track.normalize)?;
             source.validate_trim(track.trim_samples)?;
             Ok(audio_mux::SoundTrack {
                 source,

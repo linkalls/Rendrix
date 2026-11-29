@@ -41,7 +41,7 @@ pub fn short_probe(command: &mut Command) -> Result<ProbeOutput> {
     capture(command, SHORT_PROBE_TIMEOUT, STDOUT_LIMIT)
 }
 
-pub(crate) fn capture(
+pub fn capture(
     command: &mut Command,
     timeout: Duration,
     stdout_limit: usize,

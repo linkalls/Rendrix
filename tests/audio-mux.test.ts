@@ -234,3 +234,35 @@ test.skipIf(!engine)("selected MP4 range uses composition-absolute AAC cue posit
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test.skipIf(!engine)("normalize decodes local FLAC, AAC and MP3 through FFmpeg", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-audio-formats-"));
+  const wav = join(dir, "源.wav");
+  const ffmpeg = Bun.env.RENDRIX_FFMPEG || "ffmpeg";
+  try {
+    await Bun.write(wav, toneInChannel(0, 880, 14000));
+    for (const [extension, codec] of [["flac", "flac"], ["m4a", "aac"], ["mp3", "libmp3lame"]]) {
+      const path = join(dir, `源.${extension}`);
+      const out = join(dir, `${extension}.mp4`);
+      const fixture = Bun.spawn([ffmpeg, "-v", "error", "-i", wav, "-ar", "32000", "-ac", "1", "-c:a", codec, path],
+        { stdout: "ignore", stderr: "inherit" });
+      expect(await fixture.exited).toBe(0);
+      const result = await render({
+        input: "tests/audio-timeline-fixture.tsx", out, renderer: "cpu", engine,
+        audioTracks: [{ path, normalize: true }],
+      });
+      const [, audio] = result.probe.streams;
+      expect(audio.sample_rate).toBe("48000");
+      expect(audio.channels).toBe(2);
+      const decoder = Bun.spawn([ffmpeg, "-v", "error", "-i", out, "-map", "0:a:0", "-f", "f32le", "pipe:1"],
+        { stdout: "pipe", stderr: "inherit" });
+      const pcm = new DataView(await new Response(decoder.stdout).arrayBuffer());
+      expect(await decoder.exited).toBe(0);
+      let power = 0;
+      for (let i = 2000; i < 4000; i++) power += pcm.getFloat32(i * 8, true) ** 2;
+      expect(power / 2000).toBeGreaterThan(0.005);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
