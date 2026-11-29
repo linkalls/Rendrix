@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Add opt-in CPU static-frame reuse with unchanged frame order and audio timing.
+
 - Reuse decoded WAV data within one native export while keeping per-track trims, gain and fades.
 - Export a composition frame range with a shared sound clock and cooperative cancellation.
 - Add render-scoped HTML plugins and restore Series, Loop, Transition, SRT/WebVTT captions and local VFR VideoClip.

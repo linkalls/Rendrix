@@ -73,3 +73,10 @@ export const plugins: RendrixPlugin[] = [{
 ```
 
 Native inputs may export `plugins`. Programmatic `render({ plugins })` works for native and scoped Remotion entries. Setup follows declaration order (module first, then API), frame patches compose in that order and teardown runs in reverse. The export context contains the config, props, range, paths, renderer and optional signal. Each frame carries its composition and output indices. Hooks can transform HTML. The preview API uses the underlying composition without export hooks. Load only trusted plugins because hooks execute with the Bun process's permissions.
+
+
+## Reuse static CPU frames
+
+Set `RENDRIX_STATIC_CACHE=1` for CPU exports whose repeated HTML has stable visual output. The engine can reuse the preceding pixels when the HTML matches byte for byte. It retains at most 256 KiB of eligible markup and uses the existing pixel buffer. Markup with potential media, asset or time dependencies bypasses reuse. The MP4 still receives every video frame, and audio continues on the composition clock. The render result reports reuse counts in `static_cache`.
+
+The opt-in covers CPU MP4 exports, including jobs where auto selects CPU. GPU, hybrid, still and persistent preview paths render each requested frame.

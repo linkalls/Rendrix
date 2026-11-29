@@ -43,3 +43,11 @@ The local JSON adapter patch passed its five tests against the current Rendrix e
 A fresh 720p30 Intro comparison after the audio changes measured 2.261 s for Rendrix CPU and 10.431 s for Remotion 4.0.547, the medians of three runs after warmup. Rendrix's 150 decoded RGBA frame hashes and timestamps matched the previous integration checkpoint. [New benchmark samples](../artifacts/continuation/intro-benchmark/results.json), [previous hashes](../artifacts/continuation/before.framemd5), [new hashes](../artifacts/continuation/after.framemd5)
 
 [Download the continuation logs, hashes, benchmark results and adapter patch](../artifacts/continuation-evidence.tar.gz).
+
+## Opt-in static CPU frame reuse
+
+With `RENDRIX_STATIC_CACHE=1`, the release engine reused 119 of 120 frames in a 640×360, 30 fps static clip. The same binary and H.264 settings yielded median end-to-end times of 869.901 ms with reuse off and 646.992 ms with reuse on, from three alternating samples per mode after warmup. The warmup pair matched by pre-encode RGBA SHA-256. This measurement covers one static workload. [Benchmark samples](../artifacts/static-cache/benchmark.json)
+
+A separate 29 fps test compared pre-encode RGBA, decoded video PTS and decoded AAC across static blocks, scene changes and repeated asset-backed HTML. The cache bypassed the asset-backed blocks, and all outputs matched. SwiftShader rendered three frames with reuse disabled even when the environment flag requested it. Physical GPU and Windows validation remain pending. [A/B regression](../artifacts/static-cache/tests.log), [software GPU result](../artifacts/static-cache/software-gpu.json)
+
+Linux CPU and GPU-feature check, Clippy and tests passed. The CPU Bun suite had 70 passes, three skips and zero failures. Release acceptance passed the Japanese-caption and browser preview checks. [Cargo status](../artifacts/static-cache/cargo-status.tsv), [Bun suite](../artifacts/static-cache/full-bun.log), [acceptance log](../artifacts/static-cache/acceptance.log)

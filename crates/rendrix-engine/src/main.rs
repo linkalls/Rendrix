@@ -347,6 +347,45 @@ fn run_preview() -> Result<()> {
     emit(json!({"closed":true}))
 }
 
+const MAX_STATIC_HTML_BYTES: usize = 256 * 1024;
+
+fn static_html_eligible(html: &str) -> bool {
+    // Fail closed on escape sequences, character references, at-rules, and
+    // markup that might load a resource or depend on renderer time or state.
+    if html.len() > MAX_STATIC_HTML_BYTES || html.contains(['\\', '&', '@']) {
+        return false;
+    }
+    let lower = html.to_ascii_lowercase();
+    ![
+        "<img",
+        "<picture",
+        "<source",
+        "<link",
+        "<svg",
+        "<math",
+        "<object",
+        "<embed",
+        "<video",
+        "<audio",
+        "<canvas",
+        "<iframe",
+        "<frame",
+        "<script",
+        "<input",
+        "<textarea",
+        "<select",
+        "src",
+        "href",
+        "url",
+        "image-set",
+        "animation",
+        "transition",
+        "timeline",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
 fn run() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("preview") {
         return run_preview();
@@ -535,6 +574,11 @@ fn run() -> Result<()> {
         let mut raster_ms = 0.0;
         let mut transfer_ms = 0.0;
         let mut gpu_phases = std::collections::BTreeMap::<&str, f64>::new();
+        // Reuse the current output buffer in place, with no second raster allocation.
+        let static_cache_enabled =
+            backend.name() == "cpu" && std::env::var("RENDRIX_STATIC_CACHE").as_deref() == Ok("1");
+        let mut previous_static_html = None;
+        let mut static_reuses = 0_u32;
         let mut encode_write_ms = 0.0;
         let audio_clock = CompositionClock::new(config.fps)?;
         let pcm_path = config
@@ -626,21 +670,27 @@ fn run() -> Result<()> {
                     &clips,
                 )?;
             }
-            let t = Instant::now();
-            let scene = layout.scene(
-                &frame.html,
-                f64::from(config.start_frame + expected) / f64::from(config.fps),
-            )?;
-            layout_ms += t.elapsed().as_secs_f64() * 1000.0;
-            let timing = backend.render(scene, &mut pixels).with_context(|| {
-                format!(
-                    "Frame {expected}: renderer failed; mid-render GPU recovery is not implemented"
-                )
-            })?;
-            raster_ms += timing.raster_ms;
-            transfer_ms += timing.transfer_ms;
-            for (name, ms) in backend.take_profile() {
-                *gpu_phases.entry(name).or_default() += ms;
+            if previous_static_html.as_deref() == Some(frame.html.as_str()) {
+                static_reuses += 1;
+            } else {
+                let t = Instant::now();
+                let scene = layout.scene(
+                    &frame.html,
+                    f64::from(config.start_frame + expected) / f64::from(config.fps),
+                )?;
+                layout_ms += t.elapsed().as_secs_f64() * 1000.0;
+                let timing = backend.render(scene, &mut pixels).with_context(|| {
+                    format!(
+                        "Frame {expected}: renderer failed; mid-render GPU recovery is not implemented"
+                    )
+                })?;
+                raster_ms += timing.raster_ms;
+                transfer_ms += timing.transfer_ms;
+                for (name, ms) in backend.take_profile() {
+                    *gpu_phases.entry(name).or_default() += ms;
+                }
+                previous_static_html = (static_cache_enabled && static_html_eligible(&frame.html))
+                    .then_some(frame.html);
             }
             ensure!(
                 pixels.len() == config.width as usize * config.height as usize * 4,
@@ -772,7 +822,7 @@ fn run() -> Result<()> {
             })?;
         }
         emit(
-            json!({"complete":true,"backend":backend.name(),"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"startup_profile":{"font_registration_ms":font_registration_ms,"tool_encoder_probe_ms":tool_probe_ms},"layout_profile":layout.profile(),"resource_cache":layout.cache_stats(),"media":layout.media_stats(),"raster_ms":raster_ms,"transfer_ms":transfer_ms,"gpu_profile":gpu_phases,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
+            json!({"complete":true,"backend":backend.name(),"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"startup_profile":{"font_registration_ms":font_registration_ms,"tool_encoder_probe_ms":tool_probe_ms},"layout_profile":layout.profile(),"resource_cache":layout.cache_stats(),"static_cache":{"enabled":static_cache_enabled,"reuses":static_reuses},"media":layout.media_stats(),"raster_ms":raster_ms,"transfer_ms":transfer_ms,"gpu_profile":gpu_phases,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
         )?;
         Ok(())
     })();
@@ -782,4 +832,27 @@ fn run() -> Result<()> {
         let _ = fs::remove_file(temporary);
     }
     render_result
+}
+
+#[cfg(test)]
+mod static_cache_tests {
+    use super::*;
+
+    #[test]
+    fn static_cache_excludes_resources_and_time_dependent_css() {
+        assert!(static_html_eligible("<div style='color:red'>日本語</div>"));
+        for html in [
+            "<IMG src=x>",
+            "<svg></svg>",
+            "<style>@keyframes move {}</style>",
+            "<style>div { animation: move 1s }</style>",
+            r"<div style='background:u\72l(x)'>",
+            "<div style='background:u&#114;l(x)'>",
+        ] {
+            assert!(!static_html_eligible(html), "{html}");
+        }
+        assert!(!static_html_eligible(
+            &"x".repeat(MAX_STATIC_HTML_BYTES + 1)
+        ));
+    }
 }
