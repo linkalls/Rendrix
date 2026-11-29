@@ -1,0 +1,67 @@
+# Native authoring and export API
+
+## Export a slice
+
+```ts
+import { render } from "rendrix/render";
+
+const controller = new AbortController();
+await render({
+  input: "project.tsx",
+  composition: "Main",
+  out: "artifacts/slice.mp4",
+  renderer: "cpu",
+  startFrame: 60,
+  endFrame: 120,
+  signal: controller.signal,
+});
+```
+
+`startFrame` is inclusive and defaults to zero. `endFrame` is exclusive and defaults to the composition duration. Alternatively, set `frames` to a positive count from `startFrame`. The CLI equivalents are `--start`, `--end` and `--frames`.
+
+Composition hooks, CSS time and soundtrack positions use the authored frame number. The output video begins at zero, including raw frame and still indexing. Audio samples use the existing 48 kHz composition clock before the MP4 is rebased. A WAV passed as `audioWav` is anchored at composition frame zero. `audioTracks` accepts up to two 48 kHz stereo PCM16 WAV inputs and keeps their trims, gains, fades and timing independent. Canonical paths share one decoded source per export and decoding mode. Use `normalize: true` on an audio track to have FFmpeg decode its first audio stream and resample it to 48 kHz stereo. Normalized PCM is bounded to 64 MiB per source with a 30-second decode deadline. Trim offsets use the resampled 48 kHz clock.
+
+The AbortSignal is checked before rendering, between acknowledged frames and before native finalization. The CLI passes SIGINT and SIGTERM through the same path. An in-flight frame or plugin hook can finish before cancellation is observed. Once finalization begins, the engine verifies and publishes the staged output as one operation. The MP4 has staged failure protection. Raw frames and stills are written incrementally.
+
+## Compose media and captions
+
+```tsx
+import { Captions, Loop, Series, Transition, VideoClip, parseSrt } from "rendrix";
+
+const captions = parseSrt("1\\n00:00:00,000 --> 00:00:02,000\\nこんにちは");
+export function Scene() {
+  return <>
+    <Series>
+      <Series.Item durationInFrames={60}>
+        <Transition durationInFrames={60} inFrames={8}>
+          <Loop durationInFrames={30} times={2}>
+            <VideoClip src="./clip.mp4" durationInFrames={30}
+              trimStart={{ numerator: 3, denominator: 2 }}
+              style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          </Loop>
+        </Transition>
+      </Series.Item>
+    </Series>
+    <Captions cues={captions} />
+  </>;
+}
+```
+
+`VideoClip` decodes silent local video through FFmpeg and selects frames by exact presentation timestamps. `trimStart` and `trimEnd` are rational seconds, and `playbackRate` is a positive rational multiplier. Inputs require a known endpoint and strictly increasing presentation timestamps. Normalize rotated inputs first. The decoder limits an export to four inputs, 1,000,000 frame timestamps per input, a 64 MiB raw image per frame and a separate 64 MiB PNG cache. Add programmatic WAV tracks for sound. Format support depends on the installed FFmpeg and source metadata.
+
+`Series.Item` places clips consecutively. `Loop` restarts local frame numbering and accepts an optional repeat count. `Transition` offers `fade`, `slide`, `wipe` and `scale`; overlap sequences explicitly for crossfades. `parseSrt` handles BOMs, CRLF and multiline cues. `Captions` treats cue content as literal text and displays cues on a half-open timeline. `parseWebVtt` accepts timestamped plain-text cues, optional cue IDs and NOTE blocks. Cue positioning, regions and style blocks return errors.
+
+## Add an export plugin
+
+```ts
+import type { RendrixPlugin } from "rendrix";
+
+export const plugins: RendrixPlugin[] = [{
+  name: "example/overlay",
+  transformFrame({ html, compositionFrame }) {
+    return { html: html.replace("</body>", `<aside>${compositionFrame}</aside></body>`) };
+  },
+}];
+```
+
+Native inputs may export `plugins`. Programmatic `render({ plugins })` works for native and scoped Remotion entries. Setup follows declaration order (module first, then API), frame patches compose in that order and teardown runs in reverse. The export context contains the config, props, range, paths, renderer and optional signal. Each frame carries its composition and output indices. Hooks can transform HTML. The preview API uses the underlying composition without export hooks. Load only trusted plugins because hooks execute with the Bun process's permissions.

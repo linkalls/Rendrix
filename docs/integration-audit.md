@@ -1,0 +1,38 @@
+# Rendrix integration audit
+
+Baseline recorded 2026-11-28 UTC (2026-11-29 JST), `origin/main` at `c4828ce`, development v0.1.7. Counts use `git rev-list --left-right --count origin/main...REF`.
+
+| Source | Behind / ahead | Integration decision |
+| --- | ---: | --- |
+| `codex/production-ready-rendrix` at `4a88db9` | 38 / 5 | Reuse the VFR decoder, timeline components and tests. Keep current Composition, scoped Remotion and preview architecture. |
+| [PR #3](https://github.com/linkalls/Rendrix/pull/3) at `7268a34` | 38 / 8 | Port export lifecycle and HTML transforms. Audio patches depend on the old per-frame mixer protocol. |
+| [PR #4](https://github.com/linkalls/Rendrix/pull/4) at `6cc6964` | 38 / 10 | Current cache retains decoded image data. Re-evaluate static scene and RGBA separately, including time-dependent CSS, asset invalidation, memory and repeated GPU draws. |
+| [PR #5](https://github.com/linkalls/Rendrix/pull/5) at `2e1bd91` | 38 / 11 | Reuse historical stage-isolation protocol on physical AMD DX12/Vulkan. The old replay diagnostic observed divergence; the cause remains open. |
+| [PR #6](https://github.com/linkalls/Rendrix/pull/6) at `1fe8e5e` | 38 / 11 | Preserve current default backend and native output staging. Adapt cooperative AbortSignal cancellation. Deadlines and forced process-tree cleanup require further platform tests. |
+| [PR #8](https://github.com/linkalls/Rendrix/pull/8) at `599559f` | 38 / 12 | Main already has signed composition-phase PCM and a 59 fps sample-exact unit test. Pass the absolute export frame range into the same mixer and preserve zero-based video output. |
+| [PR #34](https://github.com/linkalls/Rendrix/pull/34) at `d75698c` | 0 / 3 | Port canonical-path scoped WAV cache and parity tests. Retain the current package version. |
+| [JSON Video](https://github.com/linkalls/rendrix-json-video) at `643da4c` | Separate repo | Loader/schema can run standalone. Native adapter targets the older API and needs an explicit migration. |
+
+| Capability | Baseline classification | Integration status |
+| --- | --- | --- |
+| Composition, Folder, metadata, props, scoped Remotion entry, local assets | Implemented in main | Existing authoring and native preview interfaces preserved. |
+| Sequence, Freeze, interpolation and Easing | Partial | Existing facade covers a subset of Remotion options. |
+| Series, Loop, Transition, Captions and SRT | Implemented in old branch | Restored as native APIs with a new plain-text WebVTT parser. Compatibility adapters for the Remotion APIs are separate work. |
+| VideoClip and local VFR playback | Implemented in old branch | Decoder port uses the current bounded FFprobe helper and shared layout pipeline. |
+| AudioClip and multiple FFmpeg input formats | Implemented in old branch | Pending shared mixer interface. Integration retains the strict PCM16 WAV path and adds opt-in FFmpeg normalization for programmatic tracks. The two-track limit stays in place. |
+| 48 kHz PCM phase, WAV trim/gain/fade | Implemented in main | Shared clock applied to full and partial native mux. |
+| Render start/end and cancellation | Implemented in old branch | Range and cooperative export cancellation restored. Timed shutdown, concurrency management and full process-tree recovery remain partial. |
+| Persistent native preview and Player | Implemented in main | PNG seek and browser canvas playback. Audio synchronization and Studio remain open. |
+| External JSON renderer | Compatibility issue | Requires named Composition and metadata/props migration, plus a decision for AudioClip and progress/overwrite handling. |
+| Image cache | Implemented in main | Retains bounded decoded images for the lifetime of a layout. |
+| Static scene and RGBA cache | Implemented in old branch | Deferred until dependency invalidation and GPU parity have coverage. |
+| Retained DOM and incremental layout, GPU async readback and zero-copy encode | Unimplemented or investigation required | Profile and validate RGBA/PTS before adding optimizations. |
+| H.264 MP4; FFmpeg encoder probes | Implemented in main | H.265, VP9, AV1, WebM output and alpha output remain open. |
+| GPU/Hybrid output, HW encoders and GPU replay divergence | Hardware verification pending | Compile/test results and any software driver observations require separate reporting from physical GPU runs. |
+| Production job queue, untrusted input isolation, cross-platform release/licenses | Unimplemented or partial | Current TSX and plugins are trusted code. Linux x86_64 is the local test target. See historical Windows reports. macOS and ARM64 require validation. |
+
+The former decoder indexes real frame timestamps and limits each export to four local sources. Old evidence describes Windows and actual media runs at the older commit. It is retained in the source refs as historical evidence. Current integration evidence is listed in [local results](integration-results.md).
+
+The JSON adapter uses a default export and config overridden by `render()`, expects `AudioClip` and expects `RenderOptions.onProgress` and `overwrite`. The current Rendrix public contract takes a named `root` for `inputProps` and supports dimension/timing overrides with `Composition.calculateMetadata`. For a WAV-only adapter, resolve scene voice and music into composition-absolute `audioTracks` after validating the two-track limit; a complete migration requires wider mixing and equivalent no-clobber and progress semantics.
+
+Next priorities are shared audio declaration and streaming support for the JSON adapter, timeout and process-tree recovery, static caching parity, then Studio and the full benchmark matrix. Extend WebVTT layout support, codec/container capability detection and cross-platform acceptance as those components land.
