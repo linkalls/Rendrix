@@ -239,3 +239,17 @@ superseded data remains local; accepted reports are committed for review.
 6. Repeat the matrix on Linux and discrete GPUs, add whole-process-tree resource
    accounting and longer noisy workloads. No universal backend recommendation
    or complete Remotion replacement claim is supported by this host alone.
+
+## Native video cache allocation reuse (2026-11-29)
+
+Linux x86_64, two CPU cores of quota, Bun 1.4.5, Rust 1.100.1, FFmpeg 7.1.5. Both locked release builds rendered the same 1280×720 60 fps composition with libx264 and a 6 fps, two-second local source. The source was generated with `testsrc2=size=1280x720:rate=6:duration=2` and encoded with `libx264 -threads 2 -preset veryfast -pix_fmt yuv420p`. Each export decoded 12 source frames and had 108 PNG cache hits. One raw RGBA warmup was excluded per build, followed by three alternating measured pairs.
+
+| Median | Previous PNG buffer clones | Shared PNG buffers |
+| --- | ---: | ---: |
+| Render wall time | 2,058 ms | 1,943 ms |
+| Output throughput | 58.3 fps | 61.8 fps |
+| Profiled video decode and lookup | 360 ms | 296 ms |
+| Sampled process-tree peak RSS | 439,746,560 B | 426,770,432 B |
+| MP4 size | 305,668 B | 305,668 B |
+
+The warmups produced identical raw RGBA SHA-256 digests (`b238d025a702c7a2668f3c71d7cd11ddb8f9a42f1c610ebe5fd0eee8f430d30d`). The first measured pair had SSIM 1.000000 and exact agreement on all 120 decoded video timestamps. The fixture is silent. The decode/lookup phase includes decoding, PNG creation and cache lookup. This small sample is specific to repeated source frames.

@@ -7,7 +7,7 @@ use anyrender_vello_cpu::VelloCpuImageRenderer;
 use blitz_dom::{BaseDocument, DocumentConfig};
 use blitz_html::DocumentHtmlParser;
 use blitz_traits::{
-    net::{NetHandler, NetProvider, Request},
+    net::{Bytes, NetHandler, NetProvider, Request},
     shell::{ColorScheme, Viewport},
 };
 use serde::{Deserialize, Serialize};
@@ -152,7 +152,7 @@ struct Assets {
 impl NetProvider for Assets {
     fn fetch(&self, _: usize, request: Request, handler: Box<dyn NetHandler>) {
         let read_span = blitz_dom::profile::Span::new("asset_read_ms");
-        let result: Result<Vec<u8>> = (|| match request.url.scheme() {
+        let result: Result<Bytes> = (|| match request.url.scheme() {
             "rendrix-video" => {
                 let _span = blitz_dom::profile::Span::new("video_decode_ms");
                 self.media
@@ -164,18 +164,20 @@ impl NetProvider for Assets {
                 .map_err(|e| anyhow::anyhow!("{e:?}"))?
                 .decode_to_vec()
                 .map_err(|e| anyhow::anyhow!("{e:?}"))?
-                .0),
+                .0
+                .into()),
             "file" => Ok(std::fs::read(
                 request
                     .url
                     .to_file_path()
                     .map_err(|_| anyhow::anyhow!("Invalid file URL"))?,
-            )?),
+            )?
+            .into()),
             scheme => bail!("Unsupported asset scheme {scheme}; use local file or data URLs"),
         })();
         drop(read_span);
         match result {
-            Ok(bytes) => handler.bytes(request.url.to_string(), bytes.into()),
+            Ok(bytes) => handler.bytes(request.url.to_string(), bytes),
             Err(err) => self
                 .errors
                 .lock()

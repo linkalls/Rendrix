@@ -1,6 +1,7 @@
 //! Export-owned local video decoding. Independent of the layout/raster backend.
 use crate::tool_probe::{capture, executable};
 use anyhow::{Context, Result, ensure};
+use blitz_traits::net::Bytes;
 use image::ImageEncoder;
 use serde::Deserialize;
 use std::{
@@ -344,7 +345,7 @@ impl Source {
 #[derive(Default)]
 pub struct Media {
     sources: Vec<Source>,
-    cache: VecDeque<(usize, usize, Vec<u8>)>,
+    cache: VecDeque<(usize, usize, Bytes)>,
     bytes: usize,
     pub hits: u64,
     pub decoded: u64,
@@ -354,7 +355,7 @@ impl Media {
     pub fn stats(&self) -> serde_json::Value {
         serde_json::json!({"sources":self.sources.len(),"cached_png_bytes":self.bytes,"limit_bytes":CACHE_LIMIT,"cache_hits":self.hits,"decoded_frames":self.decoded,"decoder_starts":self.starts})
     }
-    pub fn image(&mut self, url: &url::Url, base: &str) -> Result<Vec<u8>> {
+    pub fn image(&mut self, url: &url::Url, base: &str) -> Result<Bytes> {
         let request: VideoRequest = serde_json::from_str(
             &url.query_pairs()
                 .find(|(key, _)| key == "request")
@@ -432,6 +433,9 @@ impl Media {
             source.height,
             image::ExtendedColorType::Rgba8,
         )?;
+        // NetHandler accepts Bytes directly, so cached frames can share the
+        // encoded allocation across requests for the same presentation time.
+        let png = Bytes::from(png);
         while self.bytes + png.len() > CACHE_LIMIT {
             if let Some((_, _, old)) = self.cache.pop_front() {
                 self.bytes -= old.len();
