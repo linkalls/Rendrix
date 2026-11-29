@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Add opt-in native export deadlines and interrupt pending acknowledgements on cancellation.
+
 - Add opt-in CPU static-frame reuse with unchanged frame order and audio timing.
 
 - Reuse decoded WAV data within one native export while keeping per-track trims, gain and fades.

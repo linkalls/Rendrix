@@ -51,3 +51,11 @@ With `RENDRIX_STATIC_CACHE=1`, the release engine reused 119 of 120 frames in a 
 A separate 29 fps test compared pre-encode RGBA, decoded video PTS and decoded AAC across static blocks, scene changes and repeated asset-backed HTML. The cache bypassed the asset-backed blocks, and all outputs matched. SwiftShader rendered three frames with reuse disabled even when the environment flag requested it. Physical GPU and Windows validation remain pending. [A/B regression](../artifacts/static-cache/tests.log), [software GPU result](../artifacts/static-cache/software-gpu.json)
 
 Linux CPU and GPU-feature check, Clippy and tests passed. The CPU Bun suite had 70 passes, three skips and zero failures. Release acceptance passed the Japanese-caption and browser preview checks. [Cargo status](../artifacts/static-cache/cargo-status.tsv), [Bun suite](../artifacts/static-cache/full-bun.log), [acceptance log](../artifacts/static-cache/acceptance.log)
+
+## Export deadlines and worker cleanup
+
+A Linux export with a 2,000 ms finalization deadline interrupted an intentionally stalled ffprobe. Both native PIDs were gone when the call returned. The prior MP4 and RGBA bytes remained intact, and temporary outputs were removed. A separate test aborted a worker waiting at startup, verified forced shutdown, and checked staged-file cleanup. [Targeted tests](../artifacts/render-timeout/targeted.log)
+
+CPU and GPU-feature Cargo checks, Clippy and tests passed on Linux. The release build and Bun typecheck passed, and the Bun suite counted 72 passes, three skips and zero failures. This round exercised Linux recovery. The Windows process-tree path and physical GPU tests remain unverified. [Bun suite](../artifacts/render-timeout/bun.log), [Cargo status](../artifacts/render-timeout/cargo-status.tsv)
+
+The release acceptance run also passed the Japanese-caption/audio fixture and the browser canvas parity checks. [Release acceptance](../artifacts/render-timeout/acceptance.log)

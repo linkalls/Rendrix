@@ -1,3 +1,4 @@
+import { stopRenderWorker, waitForRenderOperation } from "./render-process.ts";
 import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
 import { withPreviewProtocol, type PreviewSeek } from "./preview-session-core.ts";
 import { launchPreviewTransport } from "./preview-transport.ts";
@@ -29,7 +30,7 @@ export type RenderProgress = Readonly<{
   elapsedMs: number;
   fps: number;
 }>;
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -277,7 +278,13 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
   async function renderNative() {
     // Snapshot current values explicitly: Bun on Windows can otherwise inherit the
     // startup environment instead of later process.env updates.
-    const child = Bun.spawn([engine], { env: { ...process.env }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    const timeout = options.timeoutMs;
+    if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2_147_483_647)) {
+      throw new Error("Invalid render timeoutMs");
+    }
+    const out = resolve(options.out);
+    const rawFrames = options.rawFrames ? resolve(options.rawFrames) : undefined;
+    const child = Bun.spawn([engine], { detached: process.platform !== "win32", env: { ...process.env }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
     async function* lines() {
       let pending = "";
       const decoder = new TextDecoder();
@@ -292,21 +299,29 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       if (pending.trim()) throw new Error("Incomplete engine response");
     }
     const responses = lines();
-    async function next() {
-      const { value, done } = await responses.next();
-      if (done) throw new Error(`Engine exited before completing render (exit ${await child.exited}); see diagnostics above`);
+    let finalizing = false;
+    const wait = <T>(work: () => Promise<T>, description: string) =>
+      waitForRenderOperation(work, timeout, description, finalizing ? undefined : options.signal);
+    async function next(description: string) {
+      const { value, done } = await wait(() => responses.next(), description);
+      if (done) throw new Error(`Engine exited before completing render (exit ${await wait(() => child.exited, "engine exit")}); see diagnostics above`);
       return value;
     }
-    async function send(value: unknown) { child.stdin.write(JSON.stringify(value) + "\n"); await child.stdin.flush(); }
+    async function send(value: unknown) {
+      await wait(async () => {
+        child.stdin.write(JSON.stringify(value) + "\n");
+        await child.stdin.flush();
+      }, "engine input");
+    }
     try {
       await send({ width: config.width, height: config.height, fps: config.fps, frames, ...(startFrame ? { start_frame: startFrame } : {}),
-        renderer, encoder: options.encoder ?? "libx264", ...(fonts.length ? { fonts } : {}), out: resolve(options.out), base_url: pathToFileURL(dirname(input) + sep).href,
+        renderer, encoder: options.encoder ?? "libx264", ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,
         ...(audioWav === undefined ? {} : { audio_wav: audioWav }),
         ...(audioTracks === undefined ? {} : { audio_tracks: audioTracks }),
         ...(options.overwrite === false ? { no_overwrite: true } : {}),
-        raw_frames: options.rawFrames ? resolve(options.rawFrames) : null,
+        raw_frames: rawFrames ?? null,
         stills: options.stills ? resolve(options.stills) : null });
-      const ready = await next();
+      const ready = await next("engine configuration");
       if (!ready.ready) throw new Error("Engine did not acknowledge configuration");
       let js_ms = 0;
       for (let frame = 0; frame < frames; frame++) {
@@ -326,7 +341,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
           return { ...clip, path: src.startsWith("file:") ? fileURLToPath(src) : resolve(dirname(input), src) };
         });
         await send({ frame, html, ...(clips.length ? { audio: clips } : {}) });
-        if ((await next()).frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
+        if ((await next(`frame ${compositionFrame} acknowledgement`)).frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
         if (options.onProgress) {
           const elapsedMs = performance.now() - started;
           options.onProgress({
@@ -336,9 +351,10 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         }
       }
       options.signal?.throwIfAborted();
-      await child.stdin.end();
-      const result = await next();
-      if (!result.complete || await child.exited !== 0) throw new Error("Render did not complete successfully");
+      finalizing = true;
+      await wait(async () => { await child.stdin.end(); }, "engine input close");
+      const result = await next("MP4 finalization");
+      if (!result.complete || await wait(() => child.exited, "engine exit") !== 0) throw new Error("Render did not complete successfully");
       const usage = child.resourceUsage();
       // Bun's Windows implementation returns bigint CPU times despite its typings.
       const engine_resources = usage ? { cpu_user_us: Number(usage.cpuTime.user),
@@ -346,19 +362,19 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         peak_rss_bytes: Number(usage.maxRSS) } : null;
       return { ...result, js_ms, engine_resources, end_to_end_ms: performance.now() - started, out: resolve(options.out) };
     } catch (error) {
-      // If the last frame was already acknowledged, bare EOF would publish the
-      // video. An extra record makes the engine reject the unfinished export.
-      try { await send({ abort: true }); } catch { /* Pipe may already be closed. */ }
+      if (!finalizing && child.exitCode === null) {
+        // Queue an invalid record before EOF so a fully submitted export is discarded.
+        try {
+          child.stdin.write('{"abort":true}\n');
+          void Promise.resolve(child.stdin.end()).catch(() => undefined);
+        } catch { /* Pipe may already be closed. */ }
+      }
+      try {
+        await stopRenderWorker(child, out, rawFrames);
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], `Render failed and worker cleanup failed: ${String(error)}`);
+      }
       throw error;
-    } finally {
-      // EOF lets Rust stop/reap FFmpeg and remove its pending output after JS errors.
-      try { await child.stdin.end(); } catch { /* Pipe may already be closed. */ }
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([child.exited, new Promise<void>(resolve => {
-        timer = setTimeout(() => { child.kill(); resolve(); }, 5000);
-      })]);
-      clearTimeout(timer);
-      await child.exited;
     }
   }
 }

@@ -21,7 +21,7 @@ Baseline recorded 2026-11-28 UTC (2026-11-29 JST), `origin/main` at `c4828ce`, d
 | VideoClip and local VFR playback | Implemented in old branch | Decoder port uses the current bounded FFprobe helper and shared layout pipeline. |
 | AudioClip and multiple FFmpeg input formats | Implemented in old branch | AudioClip now uses the shared PCM mixer and FFmpeg normalization. The programmatic path retains its two-track limit. Authored clips have bounded source and PCM spool budgets. |
 | 48 kHz PCM phase, WAV trim/gain/fade | Implemented in main | Shared clock applied to full and partial native mux. |
-| Render start/end and cancellation | Implemented in old branch | Range and cooperative export cancellation restored. Timed shutdown, concurrency management and full process-tree recovery remain partial. |
+| Render start/end and cancellation | Implemented in old branch | Range, export cancellation and opt-in operation deadlines restored. Linux worker/probe recovery is verified. Windows execution and broader recovery remain open. |
 | Persistent native preview and Player | Implemented in main | PNG seek and browser canvas playback. Audio synchronization and Studio remain open. |
 | External JSON renderer | Compatibility issue | Verified in a separate local adapter branch using named Composition, dynamic metadata, AudioClip, progress and no-overwrite. |
 | Image cache | Implemented in main | Retains bounded decoded images for the lifetime of a layout. |
@@ -35,7 +35,7 @@ The former decoder indexes real frame timestamps and limits each export to four 
 
 The previous adapter targeted a default export configured through render-time dimension overrides. The migrated local branch `codex/current-rendrix-api` at `d5b0cfa` uses named Composition and `calculateMetadata`. Its tests cover real audio, progress and existing-output protection. The adapter branch is based on `643da4c`. [Local migration patch](../artifacts/continuation/json-adapter.patch), [compatibility log](../artifacts/continuation/json-adapter.log)
 
-Next priorities are timeout and process-tree recovery, broader Remotion media adapters, Studio, and the remaining benchmark workloads. Extend audio beyond bounded export spooling and validate physical GPU, Windows and the other pending targets.
+Next priorities are broader Remotion media adapters, Studio, cross-platform cancellation and sustained multi-job recovery, and the remaining benchmark workloads. Extend audio beyond bounded export spooling and validate physical GPU, Windows and the other pending targets.
 
 ## Distribution inventory
 
