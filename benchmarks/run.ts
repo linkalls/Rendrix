@@ -4,27 +4,55 @@ import { resolve } from "node:path";
 import { cpus, totalmem, platform, arch, availableParallelism } from "node:os";
 import { bundle } from "@remotion/bundler";
 import { ensureBrowser, renderMedia, renderStill, selectComposition } from "@remotion/renderer";
+import { generateAssets } from "./generate-assets";
 const encoderThreads = 2;
 const ffmpegOverride: Parameters<typeof renderMedia>[0]["ffmpegOverride"] = ({ args }) =>
   args.includes("libx264") ? [...args.slice(0, -1), "-threads", String(encoderThreads), args.at(-1)!] : args;
 const concurrency = Math.min(3, availableParallelism());
-const output = resolve("artifacts/benchmark");
+const workload = process.env.RENDRIX_WORKLOAD ?? "Intro";
+if (!["Intro", "typography", "gallery", "dashboard"].includes(workload)) throw new Error("Unknown workload");
+const size = process.env.RENDRIX_BENCH_SIZE ?? "1280x720@30";
+const match = /^(1280x720|1920x1080|3840x2160)@(30|60)$/.exec(size);
+if (!match) throw new Error("Use RENDRIX_BENCH_SIZE=1280x720@30, 1920x1080@60, etc.");
+const [width, height] = match[1].split("x").map(Number);
+const fps = Number(match[2]);
+const frames = fps * (workload === "dashboard" ? 15 : 5);
+const legacyIntro = workload === "Intro" && size === "1280x720@30";
+const output = resolve(process.env.RENDRIX_BENCH_DIR ?? (legacyIntro
+  ? "artifacts/benchmark" : `artifacts/benchmark/${workload}-${size}`));
 await mkdir(`${output}/public`, {recursive:true});
 await copyFile("assets/Roboto.ttf",`${output}/public/Roboto.ttf`);
 await copyFile("examples/mark.png",`${output}/public/mark.png`);
+if (workload === "gallery") await generateAssets(`${output}/public`);
+const nativeEntry = legacyIntro ? "examples/intro.tsx" : `${output}/native-entry.tsx`;
+if (!legacyIntro) {
+  const importPath = (path: string) => JSON.stringify(resolve(path));
+  const importLine = workload === "Intro"
+    ? `import Intro from ${importPath("examples/intro.tsx")};`
+    : `import { WorkloadVideo } from ${importPath("benchmarks/workloads.tsx")};`;
+  const scene = workload === "Intro"
+    ? `<Intro markSrc="./public/mark.png"/>`
+    : `<WorkloadVideo kind=${JSON.stringify(workload)} asset={i => "./public/photo-" + i + ".png"}/> `;
+  await Bun.write(nativeEntry, `${importLine}
+    export const config = ${JSON.stringify({ width, height, fps, durationInFrames: frames })};
+    export default function Scene() {
+      return <div style={{ transform: "scale(${width / 1280})", transformOrigin: "top left", width: 1280, height: 720 }}>${scene}</div>;
+    }`);
+}
 const runs = Number(process.env.RENDRIX_BENCH_RUNS ?? 3);
 if (!Number.isSafeInteger(runs) || runs < 1) throw new Error("Invalid RENDRIX_BENCH_RUNS");
 const browser = await ensureBrowser({browserExecutable:process.env.REMOTION_BROWSER}); // download/setup excluded from timings
 if (!("path" in browser)) throw new Error("Remotion browser unavailable");
 const bundleStart = performance.now();
-const serveUrl = await bundle({ entryPoint:resolve("benchmarks/remotion.tsx"), publicDir:`${output}/public` });
+const serveUrl = await bundle({ entryPoint:resolve(legacyIntro ? "benchmarks/remotion.tsx" : "benchmarks/remotion-matrix-root.tsx"), publicDir:`${output}/public` });
 const bundleMs = performance.now()-bundleStart;
 const chromiumOptions = { gl:"swangle" as const };
-const composition = await selectComposition({serveUrl,id:"Intro",browserExecutable:browser.path,chromiumOptions});
+const selected = await selectComposition({serveUrl,id:workload,browserExecutable:browser.path,chromiumOptions});
+const composition = { ...selected, width, height, fps, durationInFrames: frames };
 await renderStill({serveUrl,composition,output: `${output}/remotion-first.png`,frame:0,
   browserExecutable:browser.path,chromiumOptions});
 const results: Record<string, unknown>[] = [];
-const warmupChild = Bun.spawn([process.execPath,"packages/rendrix/src/cli.ts","render","examples/intro.tsx",
+const warmupChild = Bun.spawn([process.execPath,"packages/rendrix/src/cli.ts","render",nativeEntry,
   "--out",`${output}/rendrix-warmup.mp4`,"--renderer","cpu"], { env:{...process.env}, stdout:"pipe",stderr:"inherit" });
 const warmupMetrics = JSON.parse(await new Response(warmupChild.stdout).text());
 if (await warmupChild.exited !== 0) throw new Error("Rendrix warmup failed");
@@ -35,7 +63,7 @@ await renderMedia({serveUrl,composition,codec:"h264",outputLocation:`${output}/r
 if(warmupErrors.length) throw new Error(`Remotion warmup errors: ${warmupErrors.join("; ")}`);
 const report = {date:new Date().toISOString(),bun:Bun.version,remotion:"4.0.547",browser:browser.path,
   hardware:{cpu:cpus()[0]?.model,logical_cpus:cpus().length,available_parallelism:availableParallelism(),mem_bytes:totalmem(),cpu_quota:await Bun.file("/sys/fs/cgroup/cpu.max").text().catch(()=>"unknown"),platform:platform(),arch:arch()},
-  config:{width:1280,height:720,fps:30,frames:150,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency,encoder_threads:encoderThreads},
+  config:{workload,width,height,fps,frames,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency,encoder_threads:encoderThreads},
   bundle_ms:bundleMs,warmups:{rendrix: warmupMetrics, remotion:"one full export excluded"},results};
 const saveReport = () => Bun.write(`${output}/results.json`,JSON.stringify(report,null,2));
 await saveReport();
@@ -45,7 +73,7 @@ for (const [index, name] of order.entries()) {
   const t = performance.now();
   if (name === "rendrix") {
     // New Bun and Rust process each run, matching the public CLI boundary.
-    const child = Bun.spawn([process.execPath,"packages/rendrix/src/cli.ts","render","examples/intro.tsx","--out",out,"--renderer","cpu"], {stdout:"pipe",stderr:"inherit"});
+    const child = Bun.spawn([process.execPath,"packages/rendrix/src/cli.ts","render",nativeEntry,"--out",out,"--renderer","cpu"], {stdout:"pipe",stderr:"inherit"});
     const data = await new Response(child.stdout).text();
     if (await child.exited !== 0) throw new Error("Rendrix benchmark failed");
     results.push({name,wall_ms:performance.now()-t,metrics:JSON.parse(data)});
@@ -60,9 +88,12 @@ for (const [index, name] of order.entries()) {
     const wall_ms = performance.now()-t;
     const driverCpu = process.cpuUsage(driverStart);
     if(browserErrors.length) throw new Error(`Remotion browser errors: ${browserErrors.join("; ")}`);
-    const probe = Bun.spawn(["ffprobe","-v","error","-count_frames","-select_streams","v:0","-show_entries","stream=codec_name,width,height,nb_read_frames,r_frame_rate,duration","-of","json",out],{stdout:"pipe",stderr:"inherit"});
+    const probe = Bun.spawn([process.env.RENDRIX_FFPROBE ?? "ffprobe","-v","error","-count_frames","-select_streams","v:0","-show_entries","stream=codec_name,width,height,nb_read_frames,r_frame_rate,duration","-of","json",out],{stdout:"pipe",stderr:"inherit"});
     const metadata=JSON.parse(await new Response(probe.stdout).text());
-    if (await probe.exited!==0 || metadata.streams[0].nb_read_frames!=="150" || metadata.streams[0].width!==1280 || metadata.streams[0].height!==720 || metadata.streams[0].r_frame_rate!=="30/1" || metadata.streams[0].duration!=="5.000000") throw new Error("Invalid Remotion output");
+    const stream = metadata.streams?.[0];
+    if (await probe.exited !== 0 || !stream || stream.codec_name !== "h264" || stream.nb_read_frames !== String(frames)
+      || stream.width !== width || stream.height !== height || stream.r_frame_rate !== `${fps}/1`
+      || Math.abs(Number(stream.duration) - frames / fps) > 0.001) throw new Error("Invalid Remotion output");
     results.push({
       name,wall_ms,render_result:result,probe:metadata,
       driver_cpu_user_us:driverCpu.user,driver_cpu_system_us:driverCpu.system,
