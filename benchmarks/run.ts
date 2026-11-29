@@ -33,6 +33,12 @@ await renderMedia({serveUrl,composition,codec:"h264",outputLocation:`${output}/r
   browserExecutable:browser.path,chromiumOptions,concurrency,imageFormat:"png",crf:18,x264Preset:"veryfast",pixelFormat:"yuv420p",
   ffmpegOverride, onBrowserLog:log => { if(log.type === "error") warmupErrors.push(log.text); }});
 if(warmupErrors.length) throw new Error(`Remotion warmup errors: ${warmupErrors.join("; ")}`);
+const report = {date:new Date().toISOString(),bun:Bun.version,remotion:"4.0.547",browser:browser.path,
+  hardware:{cpu:cpus()[0]?.model,logical_cpus:cpus().length,available_parallelism:availableParallelism(),mem_bytes:totalmem(),cpu_quota:await Bun.file("/sys/fs/cgroup/cpu.max").text().catch(()=>"unknown"),platform:platform(),arch:arch()},
+  config:{width:1280,height:720,fps:30,frames:150,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency,encoder_threads:encoderThreads},
+  bundle_ms:bundleMs,warmups:{rendrix: warmupMetrics, remotion:"one full export excluded"},results};
+const saveReport = () => Bun.write(`${output}/results.json`,JSON.stringify(report,null,2));
+await saveReport();
 const order = Array.from({length:runs}, (_,i) => i % 2 ? ["remotion","rendrix"] : ["rendrix","remotion"]).flat();
 for (const [index, name] of order.entries()) {
   const out = `${output}/${name}-${index}.mp4`;
@@ -45,23 +51,26 @@ for (const [index, name] of order.entries()) {
     results.push({name,wall_ms:performance.now()-t,metrics:JSON.parse(data)});
   } else {
     const browserErrors:string[]=[];
+    const driverStart = process.cpuUsage();
     const result = await renderMedia({serveUrl,composition,codec:"h264",outputLocation:out,
       browserExecutable:browser.path,chromiumOptions,concurrency,
       imageFormat:"png",crf:18,x264Preset:"veryfast",pixelFormat:"yuv420p",
       ffmpegOverride, onBrowserLog: log => { if (log.type === "error") browserErrors.push(log.text); }
     });
     const wall_ms = performance.now()-t;
+    const driverCpu = process.cpuUsage(driverStart);
     if(browserErrors.length) throw new Error(`Remotion browser errors: ${browserErrors.join("; ")}`);
     const probe = Bun.spawn(["ffprobe","-v","error","-count_frames","-select_streams","v:0","-show_entries","stream=codec_name,width,height,nb_read_frames,r_frame_rate,duration","-of","json",out],{stdout:"pipe",stderr:"inherit"});
     const metadata=JSON.parse(await new Response(probe.stdout).text());
     if (await probe.exited!==0 || metadata.streams[0].nb_read_frames!=="150" || metadata.streams[0].width!==1280 || metadata.streams[0].height!==720 || metadata.streams[0].r_frame_rate!=="30/1" || metadata.streams[0].duration!=="5.000000") throw new Error("Invalid Remotion output");
-    results.push({name,wall_ms,render_result:result,probe:metadata});
+    results.push({
+      name,wall_ms,render_result:result,probe:metadata,
+      driver_cpu_user_us:driverCpu.user,driver_cpu_system_us:driverCpu.system,
+      driver_peak_rss_bytes:process.resourceUsage().maxRSS * 1024,
+      resource_boundary:"Bun driver only, excludes Chrome and FFmpeg. RSS is a process-lifetime high-water mark.",
+    });
   }
+  await saveReport();
   console.error(`${name} run completed: ${(performance.now()-t).toFixed(1)} ms`);
 }
-const report = {date:new Date().toISOString(),bun:Bun.version,remotion:"4.0.547",browser:browser.path,
-  hardware:{cpu:cpus()[0]?.model,logical_cpus:cpus().length,available_parallelism:availableParallelism(),mem_bytes:totalmem(),cpu_quota:await Bun.file("/sys/fs/cgroup/cpu.max").text().catch(()=>"unknown"),platform:platform(),arch:arch()},
-  config:{width:1280,height:720,fps:30,frames:150,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency,encoder_threads:encoderThreads},
-  bundle_ms:bundleMs,warmups:{rendrix: warmupMetrics, remotion:"one full export excluded"},results};
-await Bun.write(`${output}/results.json`,JSON.stringify(report,null,2));
 console.log(JSON.stringify(report,null,2));
