@@ -163,6 +163,7 @@ pub(crate) fn write_frame(
                 frame_in_clip,
                 duration_frames: source.duration_frames,
                 trim_samples: source.trim_samples,
+                repeat_end: None,
                 gain: source.gain,
                 fade_in_frames: source.fade_in_frames,
                 fade_out_frames: source.fade_out_frames,

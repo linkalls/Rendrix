@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Loop scoped audio at sample boundaries on the native PCM clock.
+
 - Add scoped TransitionSeries overlays, bookend transitions and the none presentation.
 
 - Add a seekable native audio preview snapshot and an MP4-backed React Player adapter.

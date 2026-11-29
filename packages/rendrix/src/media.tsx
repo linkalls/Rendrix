@@ -42,12 +42,13 @@ export type AudioClipProps = {
   src: string; from?: number; durationInFrames: number; trimStart?: Rational;
   volume?: number | ((localFrame: number) => number); muted?: boolean;
   fadeInFrames?: number; fadeOutFrames?: number;
+  loop?: { end?: Rational };
 };
-export type AudioRequest = { src: string; frame: number; trim: Rational; gain: number; duration: number; fade_in: number; fade_out: number };
+export type AudioRequest = { src: string; frame: number; trim: Rational; gain: number; duration: number; fade_in: number; fade_out: number; repeat?: { end?: Rational } };
 
 export const AudioDeclarations = createContext<AudioRequest[] | null>(null);
 /** Native stereo 48kHz mix, AAC output. Use the video's src to include its audio. */
-export function AudioClip({ src, from = 0, durationInFrames, trimStart = zero, volume = 1, muted = false, fadeInFrames = 0, fadeOutFrames = 0 }: AudioClipProps) {
+export function AudioClip({ src, from = 0, durationInFrames, trimStart = zero, volume = 1, muted = false, fadeInFrames = 0, fadeOutFrames = 0, loop }: AudioClipProps) {
   const declarations = useContext(AudioDeclarations);
   const frame = useCurrentFrame() - from;
   validateRational(trimStart, true);
@@ -55,10 +56,11 @@ export function AudioClip({ src, from = 0, durationInFrames, trimStart = zero, v
       !Number.isSafeInteger(fadeInFrames) || fadeInFrames < 0 || !Number.isSafeInteger(fadeOutFrames) || fadeOutFrames < 0 ||
       fadeInFrames > durationInFrames || fadeOutFrames > durationInFrames)
     throw new Error("AudioClip requires valid src and integer timeline/fades");
+  if (loop?.end) validateRational(loop.end);
   if (!declarations || muted || frame < 0 || frame >= durationInFrames) return null;
   const gain = typeof volume === "function" ? volume(frame) : volume;
   if (!Number.isFinite(gain) || gain < 0 || gain > 8) throw new Error("AudioClip volume must be finite and between 0 and 8; leave headroom when mixing");
   if (declarations.length >= 64) throw new Error("Too many active AudioClips");
-  declarations.push({ src, frame, trim: trimStart, gain, duration: durationInFrames, fade_in: fadeInFrames, fade_out: fadeOutFrames });
+  declarations.push({ src, frame, trim: trimStart, gain, duration: durationInFrames, fade_in: fadeInFrames, fade_out: fadeOutFrames, ...(loop ? { repeat: loop } : {}) });
   return null;
 }

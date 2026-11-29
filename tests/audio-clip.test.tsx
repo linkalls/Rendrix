@@ -79,16 +79,23 @@ test.skipIf(!engine)("scoped Remotion Audio resolves staticFile, trim, and seque
     { stdout: "ignore", stderr: "inherit" });
     expect(await child.exited).toBe(0);
     const input = join(dir, "entry.tsx");
-    await Bun.write(input, `import {Audio, Composition, Sequence, registerRoot, staticFile} from "remotion";
-      const Scene = () => <Sequence from={3}><Audio src={staticFile("cue.wav")} trimBefore={2} trimAfter={5}/></Sequence>;
-      registerRoot(() => <Composition id="Sound" component={Scene} {...${JSON.stringify(config)}} />);`);
+    const entry = (loop: boolean) => `import {Composition, Sequence, registerRoot, staticFile} from "remotion";
+      import {Audio} from "@remotion/media";
+      const Scene = () => <Sequence from={3}><Audio src={staticFile("cue.wav")} trimBefore={2} trimAfter={5} loop={${loop}}/></Sequence>;
+      registerRoot(() => <Composition id="Sound" component={Scene} {...${JSON.stringify(config)}} />);`;
+    await Bun.write(input, entry(false));
     const out = join(dir, "audio.mp4");
-    const result = await render({ input, out, engine, renderer: "cpu", remotionEntry: true, publicDir: assets });
+    const options = { input, out, engine, renderer: "cpu" as const, remotionEntry: true, publicDir: assets };
+    const result = await render(options);
     expect(result.probe.streams[1].codec_name).toBe("aac");
-    const decoder = Bun.spawn([ffmpeg, "-v", "error", "-i", out, "-map", "0:a:0", "-f", "f32le", "pipe:1"],
+    async function decode() {
+      const decoder = Bun.spawn([ffmpeg, "-v", "error", "-i", out, "-map", "0:a:0", "-f", "f32le", "pipe:1"],
       { stdout: "pipe", stderr: "inherit" });
-    const pcm = new DataView(await new Response(decoder.stdout).arrayBuffer());
-    expect(await decoder.exited).toBe(0);
+      const pcm = new DataView(await new Response(decoder.stdout).arrayBuffer());
+      expect(await decoder.exited).toBe(0);
+      return pcm;
+    }
+    let pcm = await decode();
     const peak = (from: number, to: number) => {
       let value = 0;
       for (let i = from; i < to; i++) value = Math.max(value, Math.abs(pcm.getFloat32(i * 8, true)));
@@ -97,6 +104,11 @@ test.skipIf(!engine)("scoped Remotion Audio resolves staticFile, trim, and seque
     expect(peak(800, 4000)).toBeLessThan(0.01);
     expect(peak(6000, 9000)).toBeGreaterThan(0.2);
     expect(peak(11000, 14000)).toBeLessThan(0.01);
+    await Bun.write(input, entry(true));
+    await render(options);
+    pcm = await decode();
+    expect(peak(800, 4000)).toBeLessThan(0.01);
+    expect(peak(11000, 14000)).toBeGreaterThan(0.2);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

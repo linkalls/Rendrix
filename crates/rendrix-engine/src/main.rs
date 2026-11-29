@@ -152,10 +152,17 @@ struct AudioClipRequest {
     path: PathBuf,
     frame: u32,
     trim: AudioTrim,
+    repeat: Option<AudioRepeat>,
     gain: f32,
     duration: u32,
     fade_in: u32,
     fade_out: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AudioRepeat {
+    end: Option<AudioTrim>,
 }
 
 #[derive(Deserialize)]
@@ -644,18 +651,30 @@ fn run() -> Result<()> {
                     .iter()
                     .zip(&sources)
                     .map(|(clip, source)| {
-                        ensure!(
-                            clip.trim.denominator > 0,
-                            "Invalid AudioClip trim denominator"
-                        );
-                        let trim = u64::from(clip.trim.numerator) * u64::from(SAMPLE_RATE)
-                            / u64::from(clip.trim.denominator);
+                        let samples = |bound: &AudioTrim| -> Result<u32> {
+                            ensure!(bound.denominator > 0, "Invalid AudioClip trim denominator");
+                            u32::try_from(
+                                u64::from(bound.numerator) * u64::from(SAMPLE_RATE)
+                                    / u64::from(bound.denominator),
+                            )
+                            .context("AudioClip trim exceeds sample range")
+                        };
+                        let repeat_end = clip
+                            .repeat
+                            .as_ref()
+                            .map(|repeat| {
+                                repeat
+                                    .end
+                                    .as_ref()
+                                    .map_or_else(|| Ok(source.sample_count()), samples)
+                            })
+                            .transpose()?;
                         Ok(Track {
                             source,
                             frame_in_clip: clip.frame,
                             duration_frames: clip.duration,
-                            trim_samples: u32::try_from(trim)
-                                .context("AudioClip trim exceeds sample range")?,
+                            trim_samples: samples(&clip.trim)?,
+                            repeat_end,
                             gain: clip.gain,
                             fade_in_frames: clip.fade_in,
                             fade_out_frames: clip.fade_out,

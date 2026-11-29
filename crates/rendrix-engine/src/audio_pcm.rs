@@ -28,6 +28,10 @@ impl StereoPcm {
         self.0.len() * size_of::<[f32; 2]>()
     }
 
+    pub fn sample_count(&self) -> u32 {
+        self.0.len() as u32
+    }
+
     pub fn validate_trim(&self, trim_samples: u32) -> Result<usize> {
         let trim = usize::try_from(trim_samples)?;
         ensure!(trim < self.0.len(), "Audio trim is past the source");
@@ -41,6 +45,7 @@ pub struct Track<'a> {
     pub frame_in_clip: u32,
     pub duration_frames: u32,
     pub trim_samples: u32,
+    pub repeat_end: Option<u32>,
     pub gain: f32,
     pub fade_in_frames: u32,
     pub fade_out_frames: u32,
@@ -87,6 +92,16 @@ impl CompositionClock {
                 "Invalid audio track timeline or gain"
             );
             let trim = track.source.validate_trim(track.trim_samples)?;
+            let period = track
+                .repeat_end
+                .map(|end| {
+                    ensure!(
+                        end > track.trim_samples && end <= track.source.sample_count(),
+                        "Audio loop end must follow the trim start and be within the decoded source"
+                    );
+                    Ok(i64::from(end - track.trim_samples))
+                })
+                .transpose()?;
             // Quantize the clip and frame on a single signed composition clock.
             // Rounding clip-local frames independently repeats or skips samples
             // for frame rates that do not divide 48 kHz, including 59 fps.
@@ -100,7 +115,9 @@ impl CompositionClock {
                 self.signed_boundary(clip_end_frame - i64::from(track.fade_out_frames));
             for (offset, dest) in samples.iter_mut().enumerate() {
                 let absolute = first_sample + offset as i64;
-                let source_index = (trim as i64) + absolute - clip_start;
+                let elapsed = absolute - clip_start;
+                let source_index =
+                    trim as i64 + period.map_or(elapsed, |length| elapsed.rem_euclid(length));
                 let Some(src) = usize::try_from(source_index)
                     .ok()
                     .and_then(|i| track.source.0.get(i))
@@ -145,6 +162,7 @@ mod tests {
             frame_in_clip: 0,
             duration_frames: 6,
             trim_samples: 0,
+            repeat_end: None,
             gain: 1.0,
             fade_in_frames: 0,
             fade_out_frames: 0,
@@ -183,6 +201,24 @@ mod tests {
         assert_eq!(whole.as_slice(), &ramp[..whole.len()]);
         assert_eq!(mixed(2, 7).as_slice(), &whole[split..]);
         assert_eq!(split, 814);
+    }
+
+    #[test]
+    fn loop_wraps_at_the_sample_boundary_even_in_a_cropped_frame() {
+        let clock = CompositionClock::new(59).unwrap();
+        let ramp: Vec<_> = (0..2500).map(|i| [i as f32 / 4096.0; 2]).collect();
+        let source = StereoPcm::new(ramp.clone()).unwrap();
+        let mut track = base_track(&source);
+        track.trim_samples = 100;
+        track.repeat_end = Some(1201);
+        track.frame_in_clip = 1;
+        let samples = clock.mix_frame(4, &[track]).unwrap().samples;
+        let first = (clock.sample_offset(4) - clock.sample_offset(3)) as usize;
+        for (offset, sample) in samples.into_iter().enumerate() {
+            assert_eq!(sample, ramp[100 + (first + offset) % 1101]);
+        }
+        track.repeat_end = Some(2501);
+        assert!(clock.mix_frame(4, &[track]).is_err());
     }
 
     #[test]
