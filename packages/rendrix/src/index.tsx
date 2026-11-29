@@ -1,5 +1,6 @@
 import { createContext, useContext, type ComponentType, type ReactNode, type CSSProperties, type HTMLAttributes } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { AudioDeclarations, type AudioRequest } from "./media";
 
 export type VideoConfig = { width: number; height: number; fps: number; durationInFrames: number };
 export type Renderer = "auto" | "cpu" | "gpu" | "hybrid";
@@ -110,7 +111,16 @@ export function validateConfig(config: VideoConfig) {
   if (config.width % 2 || config.height % 2) throw new Error("H.264 requires even width and height");
 }
 export function frameHtml<P extends object = Record<string, never>>(Component: ComponentType<P>, config: VideoConfig, frame: number, props = {} as P) {
-  const markup = renderToStaticMarkup(<FrameProvider {...config} frame={frame}><Component {...props} /></FrameProvider>);
+  return renderFrameMarkup(Component, config, frame, props, null);
+}
+export function frameData<P extends object = Record<string, never>>(Component: ComponentType<P>, config: VideoConfig, frame: number, props = {} as P) {
+  const audio: AudioRequest[] = [];
+  const html = renderFrameMarkup(Component, config, frame, props, audio);
+  return { html, audio };
+}
+function renderFrameMarkup<P extends object>(Component: ComponentType<P>, config: VideoConfig, frame: number, props: P, audio: AudioRequest[] | null) {
+  const scene = <FrameProvider {...config} frame={frame}><Component {...props} /></FrameProvider>;
+  const markup = renderToStaticMarkup(audio ? <AudioDeclarations.Provider value={audio}>{scene}</AudioDeclarations.Provider> : scene);
   return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:${config.width}px;height:${config.height}px;overflow:hidden;background:#fff;font-family:Roboto}*{box-sizing:border-box}</style></head><body>${markup}</body></html>`;
 }
 
@@ -118,4 +128,4 @@ export { Composition, Folder, type CompositionInfo, type InputProps, type Calcul
 
 export type { RendrixPlugin, PluginContext, PluginFrame, PluginFramePatch } from "./plugins";
 export { Series, Loop, Transition, Captions, parseSrt, parseWebVtt, type Subtitle } from "./timeline";
-export { VideoClip, type VideoClipProps, type Rational } from "./media";
+export { AudioClip, VideoClip, type AudioClipProps, type VideoClipProps, type Rational } from "./media";

@@ -14,7 +14,10 @@ use std::{
 
 /// A render-scoped snapshot keyed by an already canonicalized source path.
 #[derive(Default)]
-pub(crate) struct DecodedSources(HashMap<(PathBuf, bool), Arc<StereoPcm>>);
+pub(crate) struct DecodedSources {
+    entries: HashMap<(PathBuf, bool), Arc<StereoPcm>>,
+    decoded_bytes: usize,
+}
 
 impl DecodedSources {
     pub(crate) fn load(
@@ -36,10 +39,18 @@ impl DecodedSources {
         normalize: bool,
         decode: impl FnOnce(&Path) -> Result<StereoPcm>,
     ) -> Result<Arc<StereoPcm>> {
-        match self.0.entry((canonical_path, normalize)) {
+        let count = self.entries.len();
+        match self.entries.entry((canonical_path, normalize)) {
             Entry::Occupied(entry) => Ok(Arc::clone(entry.get())),
             Entry::Vacant(entry) => {
+                ensure!(count < 16, "Audio export exceeds 16 decoded sources");
                 let source = Arc::new(decode(&entry.key().0)?);
+                let bytes = self.decoded_bytes + source.decoded_bytes();
+                ensure!(
+                    bytes <= 128 * 1024 * 1024,
+                    "Audio export exceeds 128 MiB of decoded PCM"
+                );
+                self.decoded_bytes = bytes;
                 Ok(Arc::clone(entry.insert(source)))
             }
         }
@@ -127,6 +138,54 @@ pub(crate) fn mux(
     frames: std::ops::Range<u32>,
 ) -> Result<()> {
     let clock = CompositionClock::new(fps)?;
+    mux_pcm(ffmpeg, video, output, |pipe| {
+        for frame in frames {
+            write_frame(pipe, &clock, frame, sources, &[])?;
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn write_frame(
+    output: &mut impl Write,
+    clock: &CompositionClock,
+    frame: u32,
+    sources: &[SoundTrack],
+    clips: &[Track<'_>],
+) -> Result<()> {
+    let mut tracks = Vec::with_capacity(sources.len() + clips.len());
+    for source in sources {
+        if let Some(frame_in_clip) = frame.checked_sub(source.start_frame)
+            && frame_in_clip < source.duration_frames
+        {
+            tracks.push(Track {
+                source: source.source.as_ref(),
+                frame_in_clip,
+                duration_frames: source.duration_frames,
+                trim_samples: source.trim_samples,
+                gain: source.gain,
+                fade_in_frames: source.fade_in_frames,
+                fade_out_frames: source.fade_out_frames,
+            });
+        }
+    }
+    tracks.extend_from_slice(clips);
+    let block = clock.mix_frame(frame, &tracks)?;
+    let mut bytes = Vec::with_capacity(block.samples.len() * 8);
+    for [left, right] in block.samples {
+        bytes.extend_from_slice(&left.to_le_bytes());
+        bytes.extend_from_slice(&right.to_le_bytes());
+    }
+    output.write_all(&bytes)?;
+    Ok(())
+}
+
+pub(crate) fn mux_pcm(
+    ffmpeg: &OsStr,
+    video: &Path,
+    output: &Path,
+    feed: impl FnOnce(&mut BufWriter<std::process::ChildStdin>) -> Result<()>,
+) -> Result<()> {
     let mut child = Command::new(ffmpeg)
         .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
         .arg(video)
@@ -165,33 +224,7 @@ pub(crate) fn mux(
                 .take()
                 .context("FFmpeg audio stdin unavailable")?,
         );
-        let mut bytes = Vec::new();
-        let mut tracks = Vec::with_capacity(sources.len());
-        for frame in frames {
-            tracks.clear();
-            for source in sources {
-                if let Some(frame_in_clip) = frame.checked_sub(source.start_frame)
-                    && frame_in_clip < source.duration_frames
-                {
-                    tracks.push(Track {
-                        source: source.source.as_ref(),
-                        frame_in_clip,
-                        duration_frames: source.duration_frames,
-                        trim_samples: source.trim_samples,
-                        gain: source.gain,
-                        fade_in_frames: source.fade_in_frames,
-                        fade_out_frames: source.fade_out_frames,
-                    });
-                }
-            }
-            let block = clock.mix_frame(frame, &tracks)?;
-            bytes.clear();
-            for [left, right] in block.samples {
-                bytes.extend_from_slice(&left.to_le_bytes());
-                bytes.extend_from_slice(&right.to_le_bytes());
-            }
-            pipe.write_all(&bytes)?;
-        }
+        feed(&mut pipe)?;
         pipe.flush()?;
         Ok(())
     })();

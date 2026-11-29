@@ -1,0 +1,68 @@
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { AudioClip, Sequence, frameData, frameHtml } from "rendrix";
+import { render } from "rendrix/render";
+
+const config = { width: 64, height: 48, fps: 29, durationInFrames: 10 };
+const engine = process.env.RENDRIX_ENGINE;
+
+test("AudioClip follows sequence-local time and leaves still markup silent", () => {
+  const scene = () => <Sequence from={3} durationInFrames={4}>
+    <AudioClip src="cue.wav" durationInFrames={4} volume={frame => frame / 4} />
+  </Sequence>;
+  expect(frameData(scene, config, 2).audio).toEqual([]);
+  expect(frameData(scene, config, 4).audio[0]).toMatchObject({ src: "cue.wav", frame: 1, gain: 0.25 });
+  expect(frameData(scene, config, 7).audio).toEqual([]);
+  expect(frameHtml(scene, config, 4)).not.toContain("cue.wav");
+});
+
+test.skipIf(!engine)("AudioClip mixes with a static bed on a cropped timeline and preserves previous outputs on failure", async () => {
+  await mkdir("artifacts", { recursive: true });
+  const dir = await mkdtemp(resolve("artifacts/rendrix-audio-clip-"));
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  const path = join(dir, "source.wav");
+  const bed = join(dir, "bed.wav");
+  const out = join(dir, "clip.mp4");
+  const entry = join(dir, "entry.tsx");
+  async function command(args: string[]) {
+    const process = Bun.spawn([ffmpeg, "-v", "error", ...args], { stdout: "pipe", stderr: "inherit" });
+    const bytes = await new Response(process.stdout).arrayBuffer();
+    expect(await process.exited).toBe(0);
+    return bytes;
+  }
+  try {
+    for (const [destination, pan] of [[path, "c0=c0|c1=0*c0"], [bed, "c0=0*c0|c1=c0"]]) {
+      await command(["-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=1",
+        "-af", `volume=4,pan=stereo|${pan}`, "-c:a", "pcm_s16le", destination]);
+    }
+    const media = JSON.stringify(resolve("packages/rendrix/src/index.tsx"));
+    await Bun.write(entry, `import { AudioClip, Sequence } from ${media};
+      export const config = ${JSON.stringify(config)};
+      export default function Scene() {
+        return <Sequence from={5} durationInFrames={3}><AudioClip src="source.wav" durationInFrames={3} /></Sequence>;
+      }`);
+    const base = { input: entry, out, renderer: "cpu" as const, engine, startFrame: 2, endFrame: 9 };
+    const result = await render({ ...base, audioTracks: [{ path: bed, gain: 0.5 }] });
+    expect(result.probe.streams[0].nb_read_frames).toBe("7");
+    expect(result.probe.streams[1].start_time).toBe("0.000000");
+    const pcm = new DataView(await command(["-i", out, "-map", "0:a:0", "-f", "f32le", "pipe:1"]));
+    const power = (first: number, last: number, channel: number) => {
+      let sum = 0;
+      for (let i = first; i < last; i++) sum += pcm.getFloat32(i * 8 + channel * 4, true) ** 2;
+      return sum / (last - first);
+    };
+    expect(power(1200, 3500, 0)).toBeLessThan(0.001);
+    expect(power(1200, 3500, 1)).toBeGreaterThan(0.015);
+    expect(power(6000, 8500, 0)).toBeGreaterThan(0.06);
+    expect(power(10800, 11400, 0)).toBeLessThan(0.001);
+    const previous = await Bun.file(out).arrayBuffer();
+    const source = await Bun.file(path).arrayBuffer();
+    await expect(render({ ...base, rawFrames: path })).rejects.toThrow();
+    expect(await Bun.file(out).arrayBuffer()).toEqual(previous);
+    expect(await Bun.file(path).arrayBuffer()).toEqual(source);
+    expect((await readdir(dir)).filter(name => name.includes(".partial."))).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);

@@ -2,12 +2,12 @@ import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
 import { withPreviewProtocol, type PreviewSeek } from "./preview-session-core.ts";
 import { launchPreviewTransport } from "./preview-transport.ts";
 import { stat } from "node:fs/promises";
-import { resolve, dirname, sep } from "node:path";
+import { resolve, dirname, isAbsolute, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { withRemotionRoot } from "./remotion-entry";
 import { listRoot, selectRoot, type InputProps } from "./compositions";
-import { frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
+import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
 export type AudioTrackOptions = {
@@ -305,13 +305,19 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         options.signal?.throwIfAborted();
         const t = performance.now();
         const compositionFrame = startFrame + frame;
-        let html = frameHtml(Component, config, compositionFrame, props);
+        let { html, audio } = frameData(Component, config, compositionFrame, props);
         js_ms += performance.now() - t;
         if (pipeline?.transformFrame) {
           ({ html } = await pipeline.transformFrame({ html, compositionFrame, outputFrame: frame }));
           options.signal?.throwIfAborted();
         }
-        await send({ frame, html });
+        const clips = audio.map(({ src, ...clip }) => {
+          if (!isAbsolute(src) && /^[a-z][a-z0-9+.-]*:/i.test(src) && !src.startsWith("file:")) {
+            throw new Error("AudioClip supports local paths and file URLs");
+          }
+          return { ...clip, path: src.startsWith("file:") ? fileURLToPath(src) : resolve(dirname(input), src) };
+        });
+        await send({ frame, html, ...(clips.length ? { audio: clips } : {}) });
         if ((await next()).frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
       }
       options.signal?.throwIfAborted();

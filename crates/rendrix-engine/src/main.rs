@@ -1,13 +1,14 @@
 mod audio_mux;
 
 use anyhow::{Context, Result, ensure};
+use rendrix_engine::audio_pcm::{CompositionClock, SAMPLE_RATE, Track};
 use rendrix_engine::tool_probe::{executable, short_probe};
 use rendrix_engine::{Backend, Layout, Mode};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
     fs,
-    io::{self, BufRead, Write},
+    io::{self, BufRead, BufWriter, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Instant,
@@ -139,6 +140,27 @@ impl Drop for Encoder {
 struct Frame {
     frame: u32,
     html: String,
+    #[serde(default)]
+    audio: Vec<AudioClipRequest>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AudioClipRequest {
+    path: PathBuf,
+    frame: u32,
+    trim: AudioTrim,
+    gain: f32,
+    duration: u32,
+    fade_in: u32,
+    fade_out: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AudioTrim {
+    numerator: u32,
+    denominator: u32,
 }
 
 struct PendingOutput(PathBuf);
@@ -420,7 +442,7 @@ fn run() -> Result<()> {
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    drop(decoded_sources);
+
     let font_start = Instant::now();
     let mut layout = Layout::new(config.width, config.height, config.base_url)?;
     for font in &config.fonts {
@@ -487,16 +509,31 @@ fn run() -> Result<()> {
         let mut pipe = encoder.stdin.take().context("FFmpeg stdin unavailable")?;
         emit(json!({"ready":true,"backend":backend.name(),"init_ms":init_ms}))?;
         let mut pixels = Vec::new();
-        let mut raw = config
-            .raw_frames
-            .as_ref()
-            .map(fs::File::create)
-            .transpose()?;
+        let mut raw_guard = None;
+        let mut raw = if let Some(path) = &config.raw_frames {
+            ensure!(
+                path != &config.out,
+                "Raw frames and MP4 require different output paths"
+            );
+            let staging = path.with_extension(format!("{}.partial.rgba", std::process::id()));
+            let file = fs::File::create_new(&staging)?;
+            raw_guard = Some(PendingOutput(staging));
+            Some(file)
+        } else {
+            None
+        };
         let mut layout_ms = 0.0;
         let mut raster_ms = 0.0;
         let mut transfer_ms = 0.0;
         let mut gpu_phases = std::collections::BTreeMap::<&str, f64>::new();
         let mut encode_write_ms = 0.0;
+        let audio_clock = CompositionClock::new(config.fps)?;
+        let pcm_path = config
+            .out
+            .with_extension(format!("{}.partial.pcm", std::process::id()));
+        let mut pcm_guard = None;
+        let mut pcm = None;
+
         for expected in 0..config.frames {
             let frame: Frame =
                 serde_json::from_str(&lines.next().context("Frame stream ended early")??)?;
@@ -505,6 +542,81 @@ fn run() -> Result<()> {
                 "Frame order mismatch: expected {expected}, received {}",
                 frame.frame
             );
+            let composition_frame = config.start_frame + expected;
+            if !frame.audio.is_empty() {
+                ensure!(frame.audio.len() <= 64, "Too many active AudioClips");
+                if pcm.is_none() {
+                    let samples = audio_clock.sample_offset(end_frame)
+                        - audio_clock.sample_offset(config.start_frame);
+                    ensure!(
+                        samples * 8 <= 512 * 1024 * 1024,
+                        "AudioClip export exceeds 512 MiB PCM spool budget"
+                    );
+                    let spool = fs::File::create_new(&pcm_path)?;
+                    pcm_guard = Some(PendingOutput(pcm_path.clone()));
+                    let mut writer = BufWriter::new(spool);
+                    for preceding in config.start_frame..composition_frame {
+                        audio_mux::write_frame(
+                            &mut writer,
+                            &audio_clock,
+                            preceding,
+                            &soundtrack,
+                            &[],
+                        )?;
+                    }
+                    pcm = Some(writer);
+                }
+            }
+            if let Some(writer) = &mut pcm {
+                let sources = frame
+                    .audio
+                    .iter()
+                    .map(|clip| {
+                        let path = clip
+                            .path
+                            .canonicalize()
+                            .context("AudioClip source unavailable")?;
+                        for destination in
+                            std::iter::once(&config.out).chain(config.raw_frames.iter())
+                        {
+                            if let Ok(destination) = destination.canonicalize() {
+                                ensure!(destination != path, "Output is the audio source");
+                            }
+                        }
+                        decoded_sources.load(path, true)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let clips = frame
+                    .audio
+                    .iter()
+                    .zip(&sources)
+                    .map(|(clip, source)| {
+                        ensure!(
+                            clip.trim.denominator > 0,
+                            "Invalid AudioClip trim denominator"
+                        );
+                        let trim = u64::from(clip.trim.numerator) * u64::from(SAMPLE_RATE)
+                            / u64::from(clip.trim.denominator);
+                        Ok(Track {
+                            source,
+                            frame_in_clip: clip.frame,
+                            duration_frames: clip.duration,
+                            trim_samples: u32::try_from(trim)
+                                .context("AudioClip trim exceeds sample range")?,
+                            gain: clip.gain,
+                            fade_in_frames: clip.fade_in,
+                            fade_out_frames: clip.fade_out,
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                audio_mux::write_frame(
+                    writer,
+                    &audio_clock,
+                    composition_frame,
+                    &soundtrack,
+                    &clips,
+                )?;
+            }
             let t = Instant::now();
             let scene = layout.scene(
                 &frame.html,
@@ -553,7 +665,17 @@ fn run() -> Result<()> {
             .out
             .with_extension(format!("{}.partial.mux.mp4", std::process::id()));
         let _pending_mux = PendingOutput(muxed.clone());
-        let final_stage = if !soundtrack.is_empty() {
+        let has_audio = pcm.is_some() || !soundtrack.is_empty();
+        let final_stage = if let Some(mut writer) = pcm {
+            writer.flush()?;
+            drop(writer);
+            audio_mux::mux_pcm(&executable("ffmpeg"), &temporary, &muxed, |pipe| {
+                io::copy(&mut fs::File::open(&pcm_path)?, pipe)?;
+                Ok(())
+            })?;
+            drop(pcm_guard);
+            &muxed
+        } else if has_audio {
             audio_mux::mux(
                 &executable("ffmpeg"),
                 &temporary,
@@ -588,11 +710,11 @@ fn run() -> Result<()> {
             .as_array()
             .context("ffprobe returned no stream list")?;
         ensure!(
-            streams.len() == if !soundtrack.is_empty() { 2 } else { 1 },
+            streams.len() == if has_audio { 2 } else { 1 },
             "Unexpected stream count: {metadata}"
         );
         let stream = &streams[0];
-        if !soundtrack.is_empty() {
+        if has_audio {
             audio_mux::verify(&streams[1], config.frames as f64 / config.fps as f64)?;
         }
         ensure!(
@@ -621,6 +743,10 @@ fn run() -> Result<()> {
             (duration - config.frames as f64 / config.fps as f64).abs() < 0.001,
             "Incorrect duration: {duration}"
         );
+        drop(raw);
+        if let Some((staging, destination)) = raw_guard.as_ref().zip(config.raw_frames.as_ref()) {
+            fs::rename(&staging.0, destination).context("Could not publish raw frames")?;
+        }
         fs::rename(final_stage, &config.out).with_context(|| {
             format!(
                 "Could not replace output {}; close programs holding it open",
