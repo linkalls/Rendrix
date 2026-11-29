@@ -166,3 +166,5 @@ The memory soak is a separate correctness test, not a throughput benchmark:
 12,000 CPU frames, changing text/styles and four rotating images. Sampling adds
 overhead. It checks the decoded-cache counters and a private-memory plateau
 guard after 1,000 frames; it is not a heap-sanitizer proof of every possible leak.
+
+The paired Intro/workload benchmark in `benchmarks/run.ts` reports wall time, output FPS, MP4 bytes and Linux process-tree peak RSS. The sampler sums current RSS for the benchmark Bun driver and its live descendants at roughly 100 ms intervals, including the native engine, Chromium or FFmpeg when they are live. The reported peak can miss short-lived spikes and can count shared pages in multiple processes. Use the same environment and sampling interval for comparisons. On other platforms the memory field has no samples.

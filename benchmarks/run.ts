@@ -5,6 +5,7 @@ import { cpus, totalmem, platform, arch, availableParallelism } from "node:os";
 import { bundle } from "@remotion/bundler";
 import { ensureBrowser, renderMedia, renderStill, selectComposition } from "@remotion/renderer";
 import { generateAssets } from "./generate-assets";
+import { sampleProcessTreeMemory } from "./process-tree-memory";
 const encoderThreads = 2;
 const ffmpegOverride: Parameters<typeof renderMedia>[0]["ffmpegOverride"] = ({ args }) =>
   args.includes("libx264") ? [...args.slice(0, -1), "-threads", String(encoderThreads), args.at(-1)!] : args;
@@ -55,7 +56,7 @@ await renderStill({serveUrl,composition,output: `${output}/remotion-first.png`,f
   browserExecutable:browser.path,chromiumOptions});
 const results: Record<string, unknown>[] = [];
 const warmupChild = Bun.spawn([process.execPath,"packages/rendrix/src/cli.ts","render",nativeEntry,
-  "--out",`${output}/rendrix-warmup.mp4`,"--renderer","cpu"], { env:{...process.env}, stdout:"pipe",stderr:"inherit" });
+  "--out",`${output}/rendrix-warmup.mp4`,"--renderer","cpu","--encoder","libx264"], { env:{...process.env}, stdout:"pipe",stderr:"inherit" });
 const warmupMetrics = JSON.parse(await new Response(warmupChild.stdout).text());
 if (await warmupChild.exited !== 0) throw new Error("Rendrix warmup failed");
 const warmupErrors: string[] = [];
@@ -66,19 +67,25 @@ if(warmupErrors.length) throw new Error(`Remotion warmup errors: ${warmupErrors.
 const report = {date:new Date().toISOString(),bun:Bun.version,remotion:"4.0.547",browser:browser.path,
   hardware:{cpu:cpus()[0]?.model,logical_cpus:cpus().length,available_parallelism:availableParallelism(),mem_bytes:totalmem(),cpu_quota:await Bun.file("/sys/fs/cgroup/cpu.max").text().catch(()=>"unknown"),platform:platform(),arch:arch()},
   config:{workload,width,height,fps,frames,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency,encoder_threads:encoderThreads},
+  memory_boundary:"Linux sampled sum of RSS for the Bun benchmark process and its live descendants. Shared pages may be counted more than once and short-lived peaks can fall between samples.",
   bundle_ms:bundleMs,warmups:{rendrix: warmupMetrics, remotion:"one full export excluded"},results};
 const saveReport = () => Bun.write(`${output}/results.json`,JSON.stringify(report,null,2));
 await saveReport();
 const order = Array.from({length:runs}, (_,i) => i % 2 ? ["remotion","rendrix"] : ["rendrix","remotion"]).flat();
 for (const [index, name] of order.entries()) {
   const out = `${output}/${name}-${index}.mp4`;
+  const finishMemory = sampleProcessTreeMemory();
   const t = performance.now();
   if (name === "rendrix") {
     // New Bun and Rust process each run, matching the public CLI boundary.
-    const child = Bun.spawn([process.execPath,"packages/rendrix/src/cli.ts","render",nativeEntry,"--out",out,"--renderer","cpu"], {stdout:"pipe",stderr:"inherit"});
+    const child = Bun.spawn([process.execPath,"packages/rendrix/src/cli.ts","render",nativeEntry,"--out",out,"--renderer","cpu","--encoder","libx264"], {stdout:"pipe",stderr:"inherit"});
     const data = await new Response(child.stdout).text();
-    if (await child.exited !== 0) throw new Error("Rendrix benchmark failed");
-    results.push({name,wall_ms:performance.now()-t,metrics:JSON.parse(data)});
+    const status = await child.exited;
+    const wall_ms = performance.now()-t;
+    const process_tree_memory = await finishMemory();
+    if (status !== 0) throw new Error("Rendrix benchmark failed");
+    results.push({name,wall_ms,output_fps:frames/(wall_ms/1000),output_bytes:Bun.file(out).size,
+      process_tree_memory,metrics:JSON.parse(data)});
   } else {
     const browserErrors:string[]=[];
     const driverStart = process.cpuUsage();
@@ -86,9 +93,13 @@ for (const [index, name] of order.entries()) {
       browserExecutable:browser.path,chromiumOptions,concurrency,
       imageFormat:"png",crf:18,x264Preset:"veryfast",pixelFormat:"yuv420p",
       ffmpegOverride, onBrowserLog: log => { if (log.type === "error") browserErrors.push(log.text); }
+    }).catch(async error => {
+      await finishMemory();
+      throw error;
     });
     const wall_ms = performance.now()-t;
     const driverCpu = process.cpuUsage(driverStart);
+    const process_tree_memory = await finishMemory();
     if(browserErrors.length) throw new Error(`Remotion browser errors: ${browserErrors.join("; ")}`);
     const probe = Bun.spawn([process.env.RENDRIX_FFPROBE ?? "ffprobe","-v","error","-count_frames","-select_streams","v:0","-show_entries","stream=codec_name,width,height,nb_read_frames,r_frame_rate,duration","-of","json",out],{stdout:"pipe",stderr:"inherit"});
     const metadata=JSON.parse(await new Response(probe.stdout).text());
@@ -97,7 +108,8 @@ for (const [index, name] of order.entries()) {
       || stream.width !== width || stream.height !== height || stream.r_frame_rate !== `${fps}/1`
       || Math.abs(Number(stream.duration) - frames / fps) > 0.001) throw new Error("Invalid Remotion output");
     results.push({
-      name,wall_ms,render_result:result,probe:metadata,
+      name,wall_ms,output_fps:frames/(wall_ms/1000),output_bytes:Bun.file(out).size,
+      process_tree_memory,render_result:result,probe:metadata,
       driver_cpu_user_us:driverCpu.user,driver_cpu_system_us:driverCpu.system,
       driver_peak_rss_bytes:process.resourceUsage().maxRSS * 1024,
       resource_boundary:"Bun driver only, excludes Chrome and FFmpeg. RSS is a process-lifetime high-water mark.",
