@@ -97,3 +97,8 @@ Set `RENDRIX_ASSET_MAP` to the path of a JSON object for scoped `Img`, `Audio` a
 Run `bun run rendrix preview project.tsx --renderer cpu` and open its printed loopback URL. The server keeps a native preview session for one player and stops on SIGINT or SIGTERM. Use `--remotion-entry` to preview a scoped composition. The browser displays PNG frames from the native engine and offers play, pause and seek.
 
 Programmatic hosts can use `withPreviewServer` from `rendrix/player`. Its URL works until the callback completes. The `rendrix/browser-player` handle also exposes `play`, `pause`, `seekTo`, `getCurrentFrame`, `isPlaying` and DOM listener methods for `frameupdate`, `play`, `pause` and `ended`.
+
+
+For audio playback, run `bun run rendrix preview project.tsx --renderer cpu --audio`. The native engine first renders a temporary MP4 with the composition's audio. The loopback site then serves the snapshot with byte-range support so the browser can play and seek its synchronized streams. Use `--audio-wav PATH` to add a WAV bed. Programmatic callers can use `withPreviewServer({ ...options, audio: true })` and pass the existing audio-track options. Closing the callback removes the snapshot. Changes to the composition require a new snapshot.
+
+The browser React package entry `rendrix/preview-player` exports `Player` and `PlayerRef`. Pass the native MP4 URL, `fps` and `durationInFrames`. The ref supports play, pause, seek, mute, volume and media events. It uses the browser's media clock, with `frameupdate` notifications based on media time updates and completed seeks.

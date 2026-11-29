@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Add a seekable native audio preview snapshot and an MP4-backed React Player adapter.
+
 - Expand scoped Remotion timeline, media, captions, transitions, CSS, Tailwind and native SVG support. Add a loopback native preview Player.
 
 - Loop explicit local-video trim ranges on the exact native source clock.

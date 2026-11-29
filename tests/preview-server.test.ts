@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { withPreviewServer } from "rendrix/player";
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("loopback player serves native preview frames and shuts down with its callback", async () => {
@@ -18,4 +21,49 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("loopback player serves native preview 
     expect((await fetch(new URL("/metadata", url))).status).toBe(404);
   });
   await expect(fetch(address!)).rejects.toThrow();
+}, 30000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("audio preview serves a seekable native MP4 with its synchronized AAC track", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-sound-"));
+  const audioWav = join(dir, "tone.wav");
+  try {
+    const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+    const tone = Bun.spawn([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000",
+      "-t", "0.2", "-ac", "2", "-c:a", "pcm_s16le", audioWav], { stdout: "ignore", stderr: "inherit" });
+    expect(await tone.exited).toBe(0);
+    await withPreviewServer({ input: "tests/fixture.tsx", renderer: "cpu", audio: true, audioWav }, async ({ url }) => {
+      expect(await (await fetch(url)).text()).toContain("<video controls");
+      const media = new URL("preview.mp4", url);
+      const head = await fetch(media, { method: "HEAD" });
+      const response = await fetch(media);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      expect(head.headers.get("Content-Length")).toBe(String(bytes.length));
+      expect(response.headers.get("Accept-Ranges")).toBe("bytes");
+      for (const [range, start, end] of [["bytes=0-31", 0, 32], ["bytes=-16", bytes.length - 16, bytes.length],
+        [`bytes=${bytes.length - 20}-`, bytes.length - 20, bytes.length]] as const) {
+        const partial = await fetch(media, { headers: { Range: range } });
+        expect(partial.status).toBe(206);
+        expect(partial.headers.get("Content-Range")).toBe(`bytes ${start}-${end - 1}/${bytes.length}`);
+        expect(new Uint8Array(await partial.arrayBuffer())).toEqual(bytes.slice(start, end));
+      }
+      const invalid = await fetch(media, { headers: { Range: `bytes=${bytes.length}-` } });
+      expect(invalid.status).toBe(416);
+      expect(invalid.headers.get("Content-Range")).toBe(`bytes */${bytes.length}`);
+      const local = join(dir, "served.mp4");
+      await Bun.write(local, bytes);
+      const probe = Bun.spawn([process.env.RENDRIX_FFPROBE || "ffprobe", "-v", "error", "-show_entries",
+        "stream=codec_name,start_time,nb_frames", "-of", "json", local], { stdout: "pipe", stderr: "inherit" });
+      const { streams } = await new Response(probe.stdout).json();
+      expect(await probe.exited).toBe(0);
+      expect(streams[0]).toMatchObject({ codec_name: "h264", nb_frames: "4", start_time: "0.000000" });
+      expect(streams[1]).toMatchObject({ codec_name: "aac", start_time: "0.000000" });
+      const pcm = Bun.spawn([ffmpeg, "-v", "error", "-i", local, "-map", "0:a:0", "-f", "f32le", "pipe:1"],
+        { stdout: "pipe", stderr: "inherit" });
+      const samples = new Float32Array(await new Response(pcm.stdout).arrayBuffer());
+      expect(await pcm.exited).toBe(0);
+      expect(samples.some(sample => Math.abs(sample) > 0.04)).toBe(true);
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }, 30000);

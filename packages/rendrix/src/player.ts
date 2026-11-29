@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPreviewController } from "./preview-controller";
-import { withPreviewSession, type PreviewSessionOptions } from "./render";
+import { render, withPreviewSession, type PreviewSessionOptions, type RenderOptions } from "./render";
 
 export { createPreviewController, type PreviewOutcome, type PreviewSnapshot } from "./preview-controller";
 
@@ -43,11 +43,90 @@ export async function withPreviewPlayer<T>(
 }
 
 
+export type PreviewServerOptions = PreviewSessionOptions &
+  Pick<RenderOptions, "audioWav" | "audioTracks" | "signal" | "timeoutMs"> & { audio?: boolean };
+
+type PreviewSite = { readonly url: URL };
+type PreviewRoute = (route: string, request: Request) => Response | Promise<Response>;
+
+async function withLoopbackSite<T>(serve: PreviewRoute, use: (preview: PreviewSite) => Promise<T>): Promise<T> {
+  const prefix = "/" + crypto.randomUUID() + "/";
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const pathname = new URL(request.url).pathname;
+      if (!pathname.startsWith(prefix)) return new Response(null, { status: 404 });
+      return serve(pathname.slice(prefix.length), request);
+    },
+  });
+  try {
+    return await use({ url: new URL(prefix, server.url) });
+  } finally {
+    await server.stop(true);
+  }
+}
+
+function previewPage(body: string) {
+  return new Response('<!doctype html><html><head><meta charset="utf-8"><title>Rendrix preview</title></head>' +
+    '<body><main id="preview">' + body + '</main></body></html>',
+    { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+}
+
+function serveMp4(file: Bun.BunFile, request: Request) {
+  const headers = new Headers({ "Content-Type": "video/mp4", "Accept-Ranges": "bytes", "Cache-Control": "no-store" });
+  const size = file.size;
+  const range = request.method === "GET" ? request.headers.get("Range") : null;
+  if (range === null) {
+    headers.set("Content-Length", String(size));
+    return new Response(request.method === "HEAD" ? null : file, { headers });
+  }
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+  const invalid = () => {
+    headers.set("Content-Range", `bytes */${size}`);
+    return new Response(null, { status: 416, headers });
+  };
+  if (!match || (!match[1] && !match[2])) return invalid();
+  const suffix = match[1] === "";
+  const first = Number(match[1]);
+  const last = match[2] === "" ? size - 1 : Number(match[2]);
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) return invalid();
+  const start = suffix ? Math.max(0, size - last) : first;
+  const end = suffix ? size - 1 : Math.min(last, size - 1);
+  if (start >= size || end < start) return invalid();
+  headers.set("Content-Range", `bytes ${start}-${end}/${size}`);
+  headers.set("Content-Length", String(end - start + 1));
+  return new Response(file.slice(start, end + 1, "video/mp4"), { status: 206, headers });
+}
+
+async function withAudioPreview<T>(options: PreviewServerOptions, use: (preview: PreviewSite) => Promise<T>): Promise<T> {
+  const scratch = await mkdtemp(join(tmpdir(), "rendrix-audio-preview-"));
+  try {
+    const out = join(scratch, "preview.mp4");
+    // The export engine supplies one shared clock for native pixels and mixed AAC.
+    await render({ ...options, out });
+    options.signal?.throwIfAborted();
+    const file = Bun.file(out);
+    return await withLoopbackSite((route, request) => {
+      if (!route && request.method === "GET") {
+        return previewPage('<video controls playsinline preload="metadata" src="./preview.mp4" style="max-width:100%"></video>');
+      }
+      if (route === "preview.mp4" && (request.method === "GET" || request.method === "HEAD")) return serveMp4(file, request);
+      return new Response(null, { status: 404 });
+    }, use);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
 /** Runs a one-player loopback preview site for the lifetime of the callback. */
 export async function withPreviewServer<T>(
-  options: PreviewSessionOptions,
-  use: (preview: { readonly url: URL }) => Promise<T>,
+  options: PreviewServerOptions,
+  use: (preview: PreviewSite) => Promise<T>,
 ): Promise<T> {
+  if (options.audio) return withAudioPreview(options, use);
+  if (options.audioWav !== undefined || options.audioTracks !== undefined)
+    throw new Error("Audio tracks require preview audio mode");
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL("./preview-server-client.ts", import.meta.url))],
     target: "browser",
@@ -55,36 +134,20 @@ export async function withPreviewServer<T>(
   });
   if (!bundle.success || bundle.outputs.length !== 1) throw new Error("Could not bundle the browser preview client");
   const script = await bundle.outputs[0].text();
-  const prefix = "/" + crypto.randomUUID() + "/";
-  const html = '<!doctype html><html><head><meta charset="utf-8"><title>Rendrix preview</title></head>' +
-    '<body><main id="preview"></main><script type="module" src="./client.js"></script></body></html>';
 
-  return withPreviewPlayer(options, async player => {
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(request) {
-        const pathname = new URL(request.url).pathname;
-        if (request.method !== "GET" || !pathname.startsWith(prefix)) return new Response(null, { status: 404 });
-        const route = pathname.slice(prefix.length);
-        if (!route) return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
-        if (route === "client.js") return new Response(script, { headers: { "Content-Type": "text/javascript; charset=utf-8" } });
-        if (route === "metadata") return Response.json({ fps: player.fps, durationInFrames: player.durationInFrames });
-        const match = /^frame\/(\d+)$/.exec(route);
-        if (!match) return new Response(null, { status: 404 });
-        const frame = Number(match[1]);
-        if (!Number.isSafeInteger(frame) || frame >= player.durationInFrames) return new Response(null, { status: 400 });
-        const result = await player.request(frame);
-        if (result.status !== "ready") return new Response(null, { status: result.status === "error" ? 500 : 409 });
-        return new Response(new Uint8Array(result.value), {
-          headers: { "Content-Type": "image/png", "Cache-Control": "no-store" },
-        });
-      },
+  return withPreviewPlayer(options, player => withLoopbackSite(async (route, request) => {
+    if (request.method !== "GET") return new Response(null, { status: 404 });
+    if (!route) return previewPage('<script type="module" src="./client.js"></script>');
+    if (route === "client.js") return new Response(script, { headers: { "Content-Type": "text/javascript; charset=utf-8" } });
+    if (route === "metadata") return Response.json({ fps: player.fps, durationInFrames: player.durationInFrames });
+    const match = /^frame\/(\d+)$/.exec(route);
+    if (!match) return new Response(null, { status: 404 });
+    const frame = Number(match[1]);
+    if (!Number.isSafeInteger(frame) || frame >= player.durationInFrames) return new Response(null, { status: 400 });
+    const result = await player.request(frame);
+    if (result.status !== "ready") return new Response(null, { status: result.status === "error" ? 500 : 409 });
+    return new Response(new Uint8Array(result.value), {
+      headers: { "Content-Type": "image/png", "Cache-Control": "no-store" },
     });
-    try {
-      return await use({ url: new URL(prefix, server.url) });
-    } finally {
-      await server.stop(true);
-    }
-  });
+  }, use));
 }

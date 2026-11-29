@@ -1,3 +1,7 @@
+import {Player} from "../../packages/rendrix/src/preview-player.tsx";
+import {createElement,createRef} from "react";
+import {flushSync} from "react-dom";
+import {createRoot} from "react-dom/client";
 import {mountBrowserPlayer} from "../../packages/rendrix/src/browser-player.ts";
 void (async () => {
   const a = document.querySelector("#a");
@@ -45,6 +49,24 @@ void (async () => {
   q.play(); good(q.isPlaying(),"API play");
   q.pause(); good(!q.isPlaying() && events.join(",")==="1,play,pause","API events");
   await p.dispose();good(a.innerHTML==="<i>host</i>" && q.root.isConnected,"independent teardown");await q.dispose();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const ref = createRef();
+  flushSync(() => root.render(createElement(Player, {src:"data:video/mp4,",fps:30,durationInFrames:4,ref})));
+  const video = host.querySelector("video");
+  const delivered = [];
+  ref.current.addEventListener("seeked", event => delivered.push(event.detail.frame));
+  ref.current.seekTo(2);
+  video.dispatchEvent(new Event("seeked"));
+  good(ref.current.getCurrentFrame()===2 && delivered[0]===2,"React preview seek");
+  ref.current.setVolume(0.25);
+  ref.current.mute();
+  good(ref.current.isMuted() && ref.current.getVolume()===0.25,"React preview audio controls");
+  ref.current.unmute();
+  good(!ref.current.isMuted(),"React preview unmute");
+  flushSync(() => root.unmount());
+  host.remove();
   document.body.dataset.result="PASS";
   document.querySelector("#status").textContent="PASS";
   } catch(e) {document.body.dataset.result="FAIL";document.querySelector("#status").textContent=String(e)}

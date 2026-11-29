@@ -81,3 +81,7 @@ Native tests verified timeline offsets and repeats, independent caption parsing,
 The local preview site served real native PNG frames and shut down with its callback. The browser fixture checked imperative seek, play and pause plus event delivery alongside the pre-existing pixel and stale-seek cases. [Browser fixture](../artifacts/compatibility/browser-player.log), [Bun suite](../artifacts/compatibility/final-bun.log)
 
 Linux CPU and GPU-feature Cargo checks, Clippy and tests passed, as did the release build and Bun typecheck. The final Bun suite had 81 passes, three skips and zero failures. Release acceptance passed the Japanese caption and audio fixture and the browser canvas parity checks. [Cargo status](../artifacts/compatibility/final-cargo-status.tsv), [release acceptance](../artifacts/compatibility/acceptance.log)
+
+## Audio preview snapshot and React controls
+
+The loopback site served a native H.264/AAC MP4 with four video frames, zero-start timestamps on both streams and nonzero decoded audio. Tests checked full responses, HEAD and bounded, open-ended, suffix and unsatisfiable byte ranges. The Chromium fixture checked the React Player's seek event and volume/mute controls. CPU and GPU-feature Rust checks, Clippy and tests passed in Linux, as did the release build and Bun typecheck. Bun counted 82 passes, three skips and zero failures. [Native preview tests](../artifacts/preview-audio/targeted.log), [browser fixture](../artifacts/preview-audio/browser.log), [Bun suite](../artifacts/preview-audio/bun.log)
