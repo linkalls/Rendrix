@@ -5,8 +5,8 @@ import { cpus, totalmem, platform, arch, availableParallelism } from "node:os";
 import { bundle } from "@remotion/bundler";
 import { ensureBrowser, renderMedia, renderStill, selectComposition } from "@remotion/renderer";
 const encoderThreads = 2;
-const ffmpegOverride: Parameters<typeof renderMedia>[0]["ffmpegOverride"] = ({ type, args }) =>
-  type === "stitcher" ? [...args.slice(0, -1), "-threads", String(encoderThreads), args.at(-1)!] : args;
+const ffmpegOverride: Parameters<typeof renderMedia>[0]["ffmpegOverride"] = ({ args }) =>
+  args.includes("libx264") ? [...args.slice(0, -1), "-threads", String(encoderThreads), args.at(-1)!] : args;
 const concurrency = Math.min(3, availableParallelism());
 const output = resolve("artifacts/benchmark");
 await mkdir(`${output}/public`, {recursive:true});
