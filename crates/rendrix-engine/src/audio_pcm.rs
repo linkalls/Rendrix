@@ -46,6 +46,7 @@ pub struct Track<'a> {
     pub duration_frames: u32,
     pub trim_samples: u32,
     pub repeat_end: Option<u32>,
+    pub repeat_frames: Option<u32>,
     pub gain: f32,
     pub fade_in_frames: u32,
     pub fade_out_frames: u32,
@@ -106,8 +107,18 @@ impl CompositionClock {
             // Rounding clip-local frames independently repeats or skips samples
             // for frame rates that do not divide 48 kHz, including 59 fps.
             let clip_start_frame = frame - i64::from(track.frame_in_clip);
-            let clip_end_frame = clip_start_frame + i64::from(track.duration_frames);
             let clip_start = self.signed_boundary(clip_start_frame);
+            // Restart at the boundary of this repetition on the composition clock.
+            let source_start = if let Some(frames) = track.repeat_frames {
+                ensure!(
+                    frames > 0 && period.is_none(),
+                    "Invalid frame-based audio loop"
+                );
+                self.signed_boundary(frame - i64::from(track.frame_in_clip % frames))
+            } else {
+                clip_start
+            };
+            let clip_end_frame = clip_start_frame + i64::from(track.duration_frames);
             let clip_end = self.signed_boundary(clip_end_frame);
             let fade_in_end =
                 self.signed_boundary(clip_start_frame + i64::from(track.fade_in_frames));
@@ -115,7 +126,7 @@ impl CompositionClock {
                 self.signed_boundary(clip_end_frame - i64::from(track.fade_out_frames));
             for (offset, dest) in samples.iter_mut().enumerate() {
                 let absolute = first_sample + offset as i64;
-                let elapsed = absolute - clip_start;
+                let elapsed = absolute - source_start;
                 let source_index =
                     trim as i64 + period.map_or(elapsed, |length| elapsed.rem_euclid(length));
                 let Some(src) = usize::try_from(source_index)
@@ -163,10 +174,43 @@ mod tests {
             duration_frames: 6,
             trim_samples: 0,
             repeat_end: None,
+            repeat_frames: None,
             gain: 1.0,
             fade_in_frames: 0,
             fade_out_frames: 0,
         }
+    }
+
+    #[test]
+    fn frame_based_loop_restarts_on_the_composition_boundary_after_many_cycles() -> Result<()> {
+        let clock = CompositionClock::new(59)?;
+        let source = StereoPcm::new(vec![[0.5; 2]; 20])?;
+        let track = Track {
+            source: &source,
+            frame_in_clip: 7000,
+            duration_frames: 8000,
+            trim_samples: 2,
+            repeat_end: None,
+            repeat_frames: Some(7),
+            gain: 1.0,
+            fade_in_frames: 0,
+            fade_out_frames: 0,
+        };
+        let samples = clock.mix_frame(7003, &[track])?.samples;
+        assert_eq!(samples[..18], [[0.5; 2]; 18]);
+        assert!(samples[18..].iter().all(|sample| *sample == [0.0; 2]));
+        let previous = Track {
+            frame_in_clip: 6999,
+            ..track
+        };
+        assert!(
+            clock
+                .mix_frame(7002, &[previous])?
+                .samples
+                .iter()
+                .all(|sample| *sample == [0.0; 2])
+        );
+        Ok(())
     }
 
     #[test]

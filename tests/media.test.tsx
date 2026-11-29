@@ -161,11 +161,11 @@ integration("scoped video audio preserves offsets, trim and pitch across cropped
     await command([ffmpeg, "-v", "error", "-i", source, "-an", "-c:v", "copy", resolve(root, "silent.mkv")]);
     const entry = resolve(root, "entry.jsx");
     await Bun.write(entry, `import { Composition, OffthreadVideo, Sequence, registerRoot, staticFile } from "remotion";
-      function Scene({file, muted, rate}) {
-        return <Sequence from={1}><OffthreadVideo src={staticFile(file)} muted={muted} playbackRate={rate} trimBefore={2} trimAfter={14}/></Sequence>;
+      function Scene({file, muted, rate, loop}) {
+        return <Sequence from={1}><OffthreadVideo src={staticFile(file)} muted={muted} playbackRate={rate} loop={loop} trimBefore={2} trimAfter={14}/></Sequence>;
       }
       registerRoot(() => <Composition id="VideoAudio" component={Scene} width={64} height={48} fps={30}
-        durationInFrames={18} defaultProps={{file:"source.mkv", muted:false, rate:1}}/>);`);
+        durationInFrames={33} defaultProps={{file:"source.mkv", muted:false, rate:1, loop:false}}/>);`);
     const options = { input: entry, out: resolve(root, "render.mp4"), remotionEntry: true, publicDir: root,
       engine: process.env.RENDRIX_ENGINE, renderer: "cpu" as const, startFrame: 2, endFrame: 15 };
     const result = await render(options);
@@ -194,6 +194,13 @@ integration("scoped video audio preserves offsets, trim and pitch across cropped
     const fast = await decodePcm();
     expect(peak(fast, 0.04, 0.07)).toBeGreaterThan(0.04);
     expect(peak(fast, 0.12, 0.19)).toBeLessThan(0.01);
+    await render({ ...options, endFrame: 33, inputProps: { loop: true } });
+    const looped = await decodePcm();
+    expect(peak(looped, 0.12, 0.18)).toBeGreaterThan(0.04);
+    expect(peak(looped, 0.26, 0.46)).toBeLessThan(0.01);
+    expect(peak(looped, 0.52, 0.58)).toBeGreaterThan(0.04);
+    expect(peak(looped, 0.66, 0.86)).toBeLessThan(0.01);
+    expect(peak(looped, 0.92, 0.98)).toBeGreaterThan(0.04);
     for (const inputProps of [{ file: "silent.mkv" }, { file: "source.mkv", muted: true }]) {
       const silent = await render({ ...options, inputProps });
       expect(silent.probe.streams).toHaveLength(1);

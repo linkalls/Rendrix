@@ -43,8 +43,8 @@ export function RemotionVideo({
   const { fps, durationInFrames } = useVideoConfig();
   const keys = Object.keys(unsupported);
   if (keys.length) throw new Error(`Unsupported Remotion Video props: ${keys.join(", ")}`);
-  if (!muted && (loop || playbackRate < 0.5 || playbackRate > 2)) {
-    throw new Error("Rendrix Remotion Video requires muted={true} for looping or rates outside 0.5–2");
+  if (!muted && ((loop && playbackRate !== 1) || playbackRate < 0.5 || playbackRate > 2)) {
+    throw new Error("Rendrix Remotion Video requires muted={true} for changing speed while looping or rates outside 0.5–2");
   }
   const speed = rationalPlaybackRate(playbackRate);
   if ((trimBefore !== undefined && startFrom !== undefined) || (trimAfter !== undefined && endAt !== undefined)) {
@@ -70,6 +70,7 @@ export function RemotionVideo({
     <VideoClip src={src} durationInFrames={length} style={style} playbackRate={speed} loop={loop}
       trimStart={trimStart} trimEnd={trimEnd} />
     {!muted && <VideoAudio src={src} durationInFrames={length} trimStart={trimStart} volume={volume}
+      loop={loop ? { end: trimEnd } : undefined}
       tempo={playbackRate === 1 ? undefined : { rate: playbackRate, end: trimEnd }} />}
   </>;
 }

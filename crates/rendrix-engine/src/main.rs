@@ -654,10 +654,6 @@ fn run() -> Result<()> {
                         })
                         .transpose()?;
                     if clip.video_audio {
-                        ensure!(
-                            clip.repeat.is_none(),
-                            "Video audio requires non-looping playback"
-                        );
                         let origin = layout.video_audio_origin(&path)?;
                         return decoded_sources.load_video(path, origin, tempo);
                     }
@@ -694,16 +690,28 @@ fn run() -> Result<()> {
                                 .map_or(true, |trim| trim < source.sample_count())
                     })
                     .map(|(clip, source)| {
-                        let repeat_end = clip
-                            .repeat
-                            .as_ref()
-                            .map(|repeat| {
-                                repeat
+                        let mut repeat_frames = None;
+                        let mut repeat_end = None;
+                        if let Some(repeat) = &clip.repeat {
+                            if clip.video_audio {
+                                let end = repeat
                                     .end
                                     .as_ref()
-                                    .map_or_else(|| Ok(source.sample_count()), AudioTrim::samples)
-                            })
-                            .transpose()?;
+                                    .context("Video audio loop requires a trim end")?;
+                                ensure!(
+                                    end.denominator == config.fps
+                                        && clip.trim.denominator == config.fps
+                                        && end.numerator > clip.trim.numerator,
+                                    "Video audio loop requires trim bounds in composition frames"
+                                );
+                                repeat_frames = Some(end.numerator - clip.trim.numerator);
+                            } else {
+                                repeat_end = Some(repeat.end.as_ref().map_or_else(
+                                    || Ok(source.sample_count()),
+                                    AudioTrim::samples,
+                                )?);
+                            }
+                        }
                         Ok(Track {
                             source,
                             frame_in_clip: clip.frame,
@@ -714,6 +722,7 @@ fn run() -> Result<()> {
                                 clip.trim.samples()?
                             },
                             repeat_end,
+                            repeat_frames,
                             gain: clip.gain,
                             fade_in_frames: clip.fade_in,
                             fade_out_frames: clip.fade_out,

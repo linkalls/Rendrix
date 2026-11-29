@@ -45,10 +45,14 @@ Unmuted scoped video now supports 0.5×–2× for non-looping playback. The nati
 
 `selectComposition` from `rendrix/render` resolves a named composition's dimensions, FPS and duration for supplied props. It shares the native selector used by export. The related Bun suite passed ten tests, including scoped asynchronous metadata, invalid metadata, and native MP4 exports with prop-dependent pixels.
 
+## Follow-up: normal-speed embedded audio loops
+
+Scoped Video loops with an explicit trim end now restart both media streams on the same composition frame. The mixer computes each restart from the composition sample clock, including at frame rates that do not divide 48 kHz. Shorter embedded audio leaves silence through the video endpoint. PCM regression coverage checks the boundary after 1,000 cycles at 59 fps. A cropped MP4 test decodes AAC and checks three cue repetitions and the intervening silence. Rust CPU/GPU tests and Clippy passed, and the release-native Bun suite passed 97 tests with three GPU-gated skips. [Supported options](compatibility-matrix.md)
+
 ## Next work
 
 - Use the GPU stage reports on AMD DX12 and Vulkan, then compare the same raw RGBA through software and hardware encoders and inspect decoded pixels and PTS.
-- Extend embedded video audio to looping, then test tempo and looping together with trim on the same PCM clock. Compare spring behavior at the pinned reference's endpoints and duration boundaries.
+- Extend embedded video audio to pitch-preserving tempo and looping together with trim on the same PCM clock. Compare spring behavior at the pinned reference's endpoints and duration boundaries.
 - Profile animated and video-heavy compositions before changing DOM or AnyRender caching. Check byte-exact RGBA, output PTS and cache invalidation across preview seeks.
 - Continue the optional Studio from the existing native preview and composition discovery. Props editing, reload, live audio, and render job recovery need acceptance cases.
 - Evaluate native graphics through constrained plugins or prepared assets. Canvas, GPU APIs, Three.js/R3F and Lottie integrations still need a scoped prototype.

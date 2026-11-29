@@ -148,6 +148,7 @@ mod tests {
             duration_frames: 1,
             trim_samples: 0,
             repeat_end: None,
+            repeat_frames: None,
             gain: 1.0,
             fade_in_frames: 0,
             fade_out_frames: 0,
