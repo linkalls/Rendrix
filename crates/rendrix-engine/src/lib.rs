@@ -248,6 +248,13 @@ impl Layout {
             let mut mutator = document.mutate();
             DocumentHtmlParser::parse_into_mutator(&mut mutator, html);
         }
+        ensure!(
+            document
+                .query_selector("canvas, iframe, video, audio")
+                .expect("valid renderer capability selector")
+                .is_none(),
+            "Browser canvas, iframe and HTML media require a browser runtime; use native VideoClip/AudioClip or pre-rendered images"
+        );
         // Resolve delivers synchronous image/font resources back into the DOM.
         {
             let _span = blitz_dom::profile::Span::new("resolve_first_ms");

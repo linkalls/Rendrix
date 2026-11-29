@@ -1,0 +1,63 @@
+import { spring as nativeSpring } from "./index";
+
+type NativeOptions = Parameters<typeof nativeSpring>[0];
+type SpringConfig = NativeOptions["config"];
+
+/** Conservative rest bound for the native oscillator, expressed in output frames. */
+export function measureSpring({ fps, config, threshold = 0.005 }: {
+  fps: number; config?: SpringConfig; threshold?: number;
+}): number {
+  const { damping = 10, stiffness = 100, mass = 1 } = config ?? {};
+  if (![fps, damping, stiffness, mass, threshold].every(Number.isFinite) ||
+      fps <= 0 || damping <= 0 || stiffness <= 0 || mass <= 0 || threshold <= 0 || threshold >= 1)
+    throw new Error("Spring measurement requires positive damping, stiffness, mass, FPS and a threshold in (0, 1)");
+  const omega = Math.sqrt(stiffness / mass);
+  const alpha = damping / (2 * mass);
+  const discriminant = omega * omega - alpha * alpha;
+  if (!Number.isFinite(discriminant) || !Number.isFinite(alpha) || alpha <= 0 || omega <= 0)
+    throw new Error("Spring parameters exceed numerical limits");
+
+  let seconds: number;
+  if (discriminant > 1e-10 * omega * omega) {
+    // This envelope stays below the rest threshold after the returned time.
+    seconds = (Math.log(Math.hypot(1, alpha / Math.sqrt(discriminant))) - Math.log(threshold)) / alpha;
+  } else {
+    let low = 0;
+    let high = 1;
+    const remaining = (t: number) => Math.abs(1 - nativeSpring({ frame: t, fps: 1, config }));
+    while (remaining(high) > threshold) {
+      high *= 2;
+      if (!Number.isSafeInteger(Math.ceil(high * fps))) throw new Error("Spring duration exceeds the frame range");
+    }
+    for (let step = 0; step < 40; step++) {
+      const mid = (low + high) / 2;
+      if (remaining(mid) > threshold) low = mid;
+      else high = mid;
+    }
+    seconds = high;
+  }
+  const frames = Math.max(1, Math.ceil(seconds * fps));
+  if (!Number.isSafeInteger(frames)) throw new Error("Spring duration exceeds the frame range");
+  return frames;
+}
+
+export function spring({
+  frame, fps, config, from = 0, to = 1, delay = 0, reverse = false,
+  durationInFrames, durationRestThreshold,
+}: NativeOptions & {
+  from?: number; to?: number; delay?: number; reverse?: boolean;
+  durationInFrames?: number; durationRestThreshold?: number;
+}): number {
+  if (![frame, fps, from, to, delay].every(Number.isFinite) || fps <= 0 || delay < 0 ||
+      (durationInFrames !== undefined && (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0)))
+    throw new Error("Invalid scoped spring parameters");
+  const natural = durationInFrames !== undefined || reverse
+    ? measureSpring({ fps, config, threshold: durationRestThreshold })
+    : undefined;
+  const duration = durationInFrames ?? natural;
+  let local = Math.max(0, frame - delay);
+  if (reverse) local = Math.max(0, duration! - local);
+  const input = durationInFrames === undefined ? local : local * (natural! / durationInFrames);
+  const value = nativeSpring({ frame: input, fps, config });
+  return from + (to - from) * (duration !== undefined && local >= duration ? 1 : value);
+}

@@ -1,4 +1,4 @@
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -41,4 +41,21 @@ export function createRemotionStaticFile(directory: string): (name: string) => s
     if (!statSync(file).isFile()) throw new Error("staticFile target must be a file");
     return pathToFileURL(file).href;
   };
+}
+
+
+/** Map exact remote URLs to explicitly selected local files before rendering. */
+export function readRemotionAssetMap(manifest: string): Record<string, string> {
+  const mapping: unknown = JSON.parse(readFileSync(manifest, "utf8"));
+  if (!mapping || typeof mapping !== "object" || Array.isArray(mapping))
+    throw new Error("Remotion asset map must be a JSON object");
+  const assets: Record<string, string> = Object.create(null);
+  for (const [url, local] of Object.entries(mapping)) {
+    if (!/^https?:\/\//i.test(url) || typeof local !== "string" || !local)
+      throw new Error("Remotion asset map entries require HTTP(S) URLs and nonempty local paths");
+    const file = realpathSync(resolve(dirname(manifest), local));
+    if (!statSync(file).isFile()) throw new Error("Remotion asset map target must be a file");
+    assets[url] = pathToFileURL(file).href;
+  }
+  return assets;
 }

@@ -512,6 +512,12 @@ impl selectors::Element for BlitzNode<'_> {
         pe: &PseudoElement,
         _context: &mut MatchingContext<Self::Impl>,
     ) -> bool {
+        // Selectors such as :where(::before, ::after) can ask about a real
+        // element during its own style calculation. Only layout-created
+        // anonymous nodes can match a pseudo-element here.
+        if !self.is_pseudo_element() {
+            return false;
+        }
         let pseudo = match self.try_stylo_element_data().and_then(|s| s.get()) {
             Some(el) => el
                 .styles

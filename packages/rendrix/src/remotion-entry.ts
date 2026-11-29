@@ -1,34 +1,56 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ComponentType } from "react";
-import { remotionPublicDirectory } from "./remotion-assets";
+import { readRemotionAssetMap, remotionPublicDirectory } from "./remotion-assets";
 
 const facade = "rendrix-scoped-remotion-facade";
 const runtime = "rendrix-shared-entry-runtime";
 const video = "rendrix-shared-remotion-video";
+const motion = "rendrix-shared-remotion-motion";
 const audio = "rendrix-shared-remotion-audio";
 const assets = "rendrix-shared-remotion-assets";
 const reactPaths = /^(?:react(?:\/jsx(?:-dev)?-runtime)?|react-dom(?:\/server)?)$/;
-const outsideScope = /^(?:@remotion\/|.*\.(?:css|scss|sass|less|svg|png|jpe?g|webp|gif|mp[34]|wav|woff2?)(?:\?|$))/i;
+const outsideScope = /^(?:@remotion\/|.*\.(?:scss|sass|less)(?:\?|$))/i;
 
 /** Evaluate an explicitly opted-in Remotion entry with a bundle-local catalog slot. */
 export async function withRemotionRoot<R>(entry: string, use: (root: ComponentType) => Promise<R> | R, publicDir?: string): Promise<R> {
   const directory = remotionPublicDirectory(entry, publicDir);
+  const assetMap = process.env.RENDRIX_ASSET_MAP ? readRemotionAssetMap(process.env.RENDRIX_ASSET_MAP) : {};
+  const plugins: Bun.BunPlugin[] = [];
+  if (process.env.RENDRIX_TAILWIND === "1") {
+    let pluginPath: string;
+    try {
+      pluginPath = Bun.resolveSync("bun-plugin-tailwind", dirname(entry));
+    } catch {
+      throw new Error("RENDRIX_TAILWIND=1 requires bun-plugin-tailwind in the entry project");
+    }
+    const { default: tailwind } = await import(pathToFileURL(pluginPath).href) as { default: Bun.BunPlugin };
+    plugins.push(tailwind);
+  }
   const dir = await mkdtemp(join(tmpdir(), "rendrix-remotion-entry-"));
   try {
     const wrapper = join(dir, "entry.ts");
     // Bun's disk resolver handles absolute local paths natively, including
     // Windows drive letters. The generated import is escaped as a JS string.
-    await Bun.write(wrapper, `import ${JSON.stringify(entry)}; export { requireRoot } from ${JSON.stringify(facade)};`);
+    await Bun.write(wrapper, `import ${JSON.stringify(entry)}; export { requireRoot, configure } from ${JSON.stringify(facade)};`);
     const bundle = await Bun.build({
       entrypoints: [wrapper],
       target: "bun",
       format: "esm",
+      outdir: join(dir, "bundle"),
+      publicPath: pathToFileURL(join(dir, "bundle") + sep).href,
+      loader: {
+        ".svg": "file", ".png": "file", ".jpg": "file", ".jpeg": "file",
+        ".webp": "file", ".gif": "file", ".mp4": "file", ".mov": "file",
+        ".webm": "file", ".wav": "file", ".mp3": "file", ".m4a": "file",
+        ".flac": "file", ".aac": "file", ".woff": "file", ".woff2": "file",
+        ".ttf": "file", ".otf": "file",
+      },
       splitting: false,
       throw: false,
-      plugins: [{
+      plugins: [...plugins, {
         name: "rendrix-scoped-remotion",
         setup(build) {
           build.onResolve({ filter: /^(?:remotion|rendrix-scoped-remotion-facade)$/ }, () => ({
@@ -36,6 +58,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           }));
           build.onResolve({ filter: /^rendrix-shared-entry-runtime$/ }, () => ({
             path: import.meta.resolve("./index.tsx"), external: true,
+          }));
+          build.onResolve({ filter: /^rendrix-shared-remotion-motion$/ }, () => ({
+            path: import.meta.resolve("./remotion-spring.ts"), external: true,
           }));
           build.onResolve({ filter: /^rendrix-shared-remotion-assets$/ }, () => ({
             path: import.meta.resolve("./remotion-assets.ts"), external: true,
@@ -46,6 +71,19 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^rendrix-shared-remotion-video$/ }, () => ({
             path: import.meta.resolve("./remotion-video.tsx"), external: true,
           }));
+          build.onResolve({ filter: /^@remotion\/captions$/ }, () => ({
+            path: import.meta.resolve("./remotion-captions.ts"), external: true,
+          }));
+          build.onResolve({ filter: /^@remotion\/transitions(?:\/(?:fade|slide|wipe))?$/ }, () => ({
+            path: import.meta.resolve("./remotion-transitions.tsx"), external: true,
+          }));
+          build.onResolve({ filter: /^@remotion\/media$/ }, () => ({
+            path: "media", namespace: "rendrix-remotion-media",
+          }));
+          build.onLoad({ filter: /.*/, namespace: "rendrix-remotion-media" }, () => ({
+            loader: "ts",
+            contents: `export { Audio, Video } from ${JSON.stringify(facade)};`,
+          }));
           build.onResolve({ filter: reactPaths }, ({ path }) => ({
             path: import.meta.resolve(path), external: true,
           }));
@@ -55,13 +93,48 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onLoad({ filter: /.*/, namespace: "rendrix-remotion" }, () => ({
             loader: "ts",
             contents: `
-              export { AbsoluteFill, Composition, Folder, Freeze, Sequence, useCurrentFrame,
-                useVideoConfig, interpolate, Easing, spring } from ${JSON.stringify(runtime)};
+              import { createElement, Fragment } from "react";
+              import { Composition as NativeComposition, interpolate as nativeInterpolate } from ${JSON.stringify(runtime)};
+              let stylesheets = "";
+              let assetMap = new Map();
+              export function configure(css, sources) {
+                stylesheets = css;
+                assetMap = new Map(Object.entries(sources));
+              }
+              function resolveSource(src) {
+                if (typeof src !== "string" || !/^https?:/i.test(src)) return src;
+                const file = assetMap.get(src);
+                if (!file) throw new Error("Remote media URL requires a local mapping in RENDRIX_ASSET_MAP: " + src);
+                return file;
+              }
+              function withSource(component) {
+                return ({ src, ...props }) => createElement(component, { ...props, src: resolveSource(src) });
+              }
+              export function Composition({ component, ...props }) {
+                if (!stylesheets || typeof component !== "function") {
+                  return createElement(NativeComposition, { ...props, component });
+                }
+                function StyledScene(sceneProps) {
+                  return createElement(Fragment, null,
+                    createElement("style", { dangerouslySetInnerHTML: { __html: stylesheets } }),
+                    createElement(component, sceneProps));
+                }
+                return createElement(NativeComposition, { ...props, component: StyledScene });
+              }
+              export function interpolate(frame, input, output, options) {
+                return nativeInterpolate(frame, input, output, { extrapolate: "extend", ...options });
+              }
+              export { AbsoluteFill, Folder, Freeze, Sequence, Series, Loop, useCurrentFrame,
+                useVideoConfig, Easing } from ${JSON.stringify(runtime)};
+              export { spring, measureSpring } from ${JSON.stringify(motion)};
               import { createRemotionStaticFile } from ${JSON.stringify(assets)};
               export const staticFile = createRemotionStaticFile(${JSON.stringify(directory)});
-              export const Img = "img";
-              export { RemotionAudio as Audio } from ${JSON.stringify(audio)};
-              export { RemotionVideo as Video, RemotionVideo as OffthreadVideo } from ${JSON.stringify(video)};
+              import { RemotionAudio } from ${JSON.stringify(audio)};
+              import { RemotionVideo } from ${JSON.stringify(video)};
+              export const Img = withSource("img");
+              export const Audio = withSource(RemotionAudio);
+              export const Video = withSource(RemotionVideo);
+              export const OffthreadVideo = Video;
               let root: unknown;
               export function registerRoot(component: unknown) {
                 if (root) throw new Error("Remotion entry called registerRoot more than once");
@@ -76,13 +149,23 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
         },
       }],
     });
-    if (!bundle.success || bundle.outputs.length !== 1) {
+    const script = bundle.outputs.find(output => output.kind === "entry-point");
+    if (!bundle.success || !script) {
       const detail = bundle.logs.map(log => log.message).join("; ");
       throw new Error(`Cannot build Rendrix Remotion entry${detail ? ": " + detail : ""}`);
     }
-    const file = join(dir, "entry.mjs");
-    await Bun.write(file, bundle.outputs[0]!);
-    const scoped = await import(pathToFileURL(file).href) as { requireRoot(): ComponentType };
+    const stylesheets = (await Promise.all(bundle.outputs
+      .filter(output => output.type.startsWith("text/css"))
+      .map(output => output.text()))).join("\n");
+    if (/<\/style/i.test(stylesheets)) throw new Error("Stylesheets cannot contain an HTML style closing tag");
+    if (/@(?:tailwind|apply|source|theme|utility|variant|custom-variant|reference)\b/i.test(stylesheets)) {
+      throw new Error("Compile Tailwind CSS before importing it into Rendrix");
+    }
+    const scoped = await import(pathToFileURL(script.path).href) as {
+      requireRoot(): ComponentType;
+      configure(css: string, sources: Record<string, string>): void;
+    };
+    scoped.configure(stylesheets, assetMap);
     return await use(scoped.requireRoot());
   } finally {
     await rm(dir, { recursive: true, force: true });

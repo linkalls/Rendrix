@@ -1,26 +1,44 @@
 import { Children, isValidElement, type ReactNode, type CSSProperties } from "react";
 import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from "./index";
 
-export function Series({ children }: { children: ReactNode }) {
-  let from = 0;
-  return <>{Children.map(children, child => {
-    if (!isValidElement<{ durationInFrames: number }>(child) || child.type !== SeriesItem)
-      throw new Error("Series accepts only Series.Item children");
-    const duration = child.props.durationInFrames;
-    if (!Number.isSafeInteger(duration) || duration <= 0) throw new Error("Series.Item requires positive durationInFrames");
-    const offset = from; from += duration;
-    return <Sequence from={offset} durationInFrames={duration}>{child}</Sequence>;
-  })}</>;
-}
-function SeriesItem({ children }: { durationInFrames: number; children?: ReactNode }) { return <>{children}</>; }
-Series.Item = SeriesItem;
+type TimelineLayout = "absolute-fill" | "none";
+type SeriesItemProps = {
+  durationInFrames: number;
+  offset?: number;
+  trimBefore?: number;
+  layout?: TimelineLayout;
+  children?: ReactNode;
+};
 
-export function Loop({ durationInFrames, times, children }: { durationInFrames: number; times?: number; children?: ReactNode }) {
+export function Series({ children, layout = "none" }: { children: ReactNode; layout?: TimelineLayout }) {
+  let cursor = 0;
+  const sequences = Children.map(children, child => {
+    if (child === null) return null;
+    if (!isValidElement<SeriesItemProps>(child) || child.type !== SeriesItem)
+      throw new Error("Series accepts only Series.Sequence or Series.Item children");
+    const { durationInFrames, offset = 0, trimBefore, layout: itemLayout } = child.props;
+    if (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0 || !Number.isSafeInteger(offset))
+      throw new Error("Series requires a positive integer duration and integer offset");
+    const from = cursor + offset;
+    cursor = from + durationInFrames;
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(cursor)) throw new Error("Series timeline exceeds the safe integer range");
+    return <Sequence from={from} durationInFrames={durationInFrames} trimBefore={trimBefore} layout={itemLayout}>{child}</Sequence>;
+  });
+  return layout === "absolute-fill" ? <AbsoluteFill>{sequences}</AbsoluteFill> : <>{sequences}</>;
+}
+function SeriesItem({ children }: SeriesItemProps) { return <>{children}</>; }
+Series.Item = SeriesItem;
+Series.Sequence = SeriesItem;
+
+export function Loop({ durationInFrames, times = Infinity, layout, children }: {
+  durationInFrames: number; times?: number; layout?: TimelineLayout; children?: ReactNode;
+}) {
   const frame = useCurrentFrame();
-  if (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0 || (times !== undefined && (!Number.isSafeInteger(times) || times <= 0)))
-    throw new Error("Loop requires positive integer durationInFrames/times");
-  if (times !== undefined && frame >= times*durationInFrames) return null;
-  return <Sequence from={Math.floor(frame/durationInFrames)*durationInFrames} durationInFrames={durationInFrames}>{children}</Sequence>;
+  if (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0 || (times !== Infinity && (!Number.isSafeInteger(times) || times <= 0)))
+    throw new Error("Loop requires a positive integer duration and positive times");
+  const iteration = Math.floor(frame / durationInFrames);
+  if (iteration < 0 || iteration >= times) return null;
+  return <Sequence from={iteration * durationInFrames} durationInFrames={durationInFrames} layout={layout}>{children}</Sequence>;
 }
 
 /** Wrap overlapping Sequences for crossfade; no implicit duration changes. */

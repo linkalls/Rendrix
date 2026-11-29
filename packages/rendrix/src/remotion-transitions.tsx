@@ -1,0 +1,139 @@
+import { Children, isValidElement, type ComponentType, type CSSProperties, type ReactNode } from "react";
+import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from "./index";
+import { measureSpring, spring } from "./remotion-spring";
+
+type Timing = {
+  getDurationInFrames(options: { fps: number }): number;
+  getProgress(options: { frame: number; fps: number }): number;
+};
+type Direction = "entering" | "exiting";
+type PresentationArgs<P> = {
+  children: ReactNode;
+  presentationDirection: Direction;
+  presentationProgress: number;
+  passedProps: P;
+};
+type Presentation<P> = { component: ComponentType<PresentationArgs<P>>; props: P };
+
+export function linearTiming({ durationInFrames, easing = (x: number) => x }: {
+  durationInFrames: number; easing?: (x: number) => number;
+}): Timing {
+  if (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0)
+    throw new Error("linearTiming requires a positive integer duration");
+  return {
+    getDurationInFrames: () => durationInFrames,
+    getProgress: ({ frame }) => easing(Math.min(1, Math.max(0, frame / durationInFrames))),
+  };
+}
+
+export function springTiming({ durationInFrames, config, durationRestThreshold }: {
+  durationInFrames?: number; config?: Parameters<typeof spring>[0]["config"]; durationRestThreshold?: number;
+} = {}): Timing {
+  if (durationInFrames !== undefined && (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0))
+    throw new Error("springTiming requires a positive integer duration");
+  return {
+    getDurationInFrames: ({ fps }) => durationInFrames ?? measureSpring({ fps, config, threshold: durationRestThreshold }),
+    getProgress: ({ frame, fps }) => spring({ frame, fps, config, durationInFrames, durationRestThreshold }),
+  };
+}
+
+function Fade({ children, presentationDirection, presentationProgress, passedProps }: PresentationArgs<{ shouldFadeOutExitingScene?: boolean }>) {
+  const opacity = presentationDirection === "entering" ? presentationProgress
+    : passedProps.shouldFadeOutExitingScene ? 1 - presentationProgress : 1;
+  return <AbsoluteFill style={{ opacity }}>{children}</AbsoluteFill>;
+}
+export function fade(props: { shouldFadeOutExitingScene?: boolean } = {}): Presentation<typeof props> {
+  return { component: Fade, props };
+}
+
+type DirectionProps = { direction?: "from-left" | "from-right" | "from-top" | "from-bottom" };
+function Slide({ children, presentationDirection, presentationProgress, passedProps }: PresentationArgs<DirectionProps>) {
+  const direction = passedProps.direction ?? "from-left";
+  const horizontal = direction === "from-left" || direction === "from-right";
+  const sign = direction === "from-left" || direction === "from-top" ? -1 : 1;
+  const distance = sign * 100 * (presentationDirection === "entering" ? 1 - presentationProgress : -presentationProgress);
+  return <AbsoluteFill style={{ transform: `translate${horizontal ? "X" : "Y"}(${distance}%)` }}>{children}</AbsoluteFill>;
+}
+export function slide(props: DirectionProps = {}): Presentation<DirectionProps> {
+  return { component: Slide, props };
+}
+
+function Wipe({ children, presentationDirection, presentationProgress, passedProps }: PresentationArgs<DirectionProps>) {
+  const { width, height } = useVideoConfig();
+  if (presentationDirection === "exiting") return <AbsoluteFill>{children}</AbsoluteFill>;
+  const progress = Math.max(0, Math.min(1, presentationProgress));
+  if (progress === 0) return null;
+  const direction = passedProps.direction ?? "from-left";
+  const horizontal = direction === "from-left" || direction === "from-right";
+  const backwards = direction === "from-right" || direction === "from-bottom";
+  const hidden = 1 - progress;
+  const left = horizontal && backwards ? width * hidden : 0;
+  const top = !horizontal && backwards ? height * hidden : 0;
+  return <AbsoluteFill style={{ left, top, overflow: "hidden",
+    width: horizontal ? width * progress : width, height: horizontal ? height : height * progress }}>
+    <AbsoluteFill style={{ left: -left, top: -top, width, height }}>{children}</AbsoluteFill>
+  </AbsoluteFill>;
+}
+export function wipe(props: DirectionProps = {}): Presentation<DirectionProps> {
+  return { component: Wipe, props };
+}
+
+type SequenceProps = { durationInFrames: number; children?: ReactNode; style?: CSSProperties };
+type TransitionProps<P> = { timing: Timing; presentation?: Presentation<P> };
+type Boundary = TransitionProps<never> & { length: number };
+type Segment = SequenceProps & { from: number; entering?: Boundary; exiting?: Boundary };
+
+function Item({ children, style }: SequenceProps) {
+  return <AbsoluteFill style={style}>{children}</AbsoluteFill>;
+}
+function Cut<P>(_props: TransitionProps<P>) { return null; }
+
+export function TransitionSeries({ children }: { children: ReactNode }) {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const segments: Segment[] = [];
+  let cursor = 0;
+  let pending: Boundary | undefined;
+  for (const child of Children.toArray(children)) {
+    if (isValidElement<TransitionProps<never>>(child) && child.type === Cut) {
+      const previous = segments.at(-1);
+      if (!previous || pending) throw new Error("TransitionSeries needs a sequence on both sides of a transition");
+      const length = child.props.timing.getDurationInFrames({ fps });
+      if (!Number.isSafeInteger(length) || length <= 0 || length + (previous.entering?.length ?? 0) > previous.durationInFrames)
+        throw new Error("Transition is longer than the available sequence");
+      pending = { ...child.props, length };
+      previous.exiting = pending;
+      cursor -= length;
+      continue;
+    }
+    if (!isValidElement<SequenceProps>(child) || child.type !== Item)
+      throw new Error("TransitionSeries accepts Sequence and Transition children");
+    const { durationInFrames } = child.props;
+    if (!Number.isSafeInteger(durationInFrames) || durationInFrames < (pending?.length ?? 1))
+      throw new Error("TransitionSeries requires a positive duration covering its transition");
+    segments.push({ ...child.props, from: cursor, entering: pending });
+    pending = undefined;
+    cursor += durationInFrames;
+    if (!Number.isSafeInteger(cursor)) throw new Error("TransitionSeries timeline exceeds the safe integer range");
+  }
+  if (pending) throw new Error("TransitionSeries cannot end with a transition");
+
+  return <>{segments.map(({ from, durationInFrames, entering, exiting, style, children }, index) => {
+    const local = frame - from;
+    if (local < 0 || local >= durationInFrames) return null;
+    const outStart = durationInFrames - (exiting?.length ?? 0);
+    const entry = entering && local < entering.length;
+    const boundary = entry ? entering : local >= outStart ? exiting : undefined;
+    let content: ReactNode = <Item durationInFrames={durationInFrames} style={style}>{children}</Item>;
+    if (boundary) {
+      const presentation = boundary.presentation ?? fade();
+      const { component: Present, props } = presentation as Presentation<unknown>;
+      const progress = boundary.timing.getProgress({ frame: entry ? local : local - outStart, fps });
+      content = <Present presentationDirection={entry ? "entering" : "exiting"} presentationProgress={progress}
+        passedProps={props}>{content}</Present>;
+    }
+    return <Sequence key={index} from={from} durationInFrames={durationInFrames} layout="none">{content}</Sequence>;
+  })}</>;
+}
+TransitionSeries.Sequence = Item;
+TransitionSeries.Transition = Cut;

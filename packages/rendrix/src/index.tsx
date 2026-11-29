@@ -18,16 +18,30 @@ export function useVideoConfig(): VideoConfig {
   const { width, height, fps, durationInFrames } = useFrameContext();
   return { width, height, fps, durationInFrames };
 }
-export function interpolate(frame: number, input: readonly number[], output: readonly number[], options?: { easing?: (t: number) => number }) {
+type Extrapolation = "extend" | "clamp" | "identity";
+type InterpolationOptions = {
+  easing?: (t: number) => number;
+  extrapolateLeft?: Extrapolation;
+  extrapolateRight?: Extrapolation;
+  extrapolate?: Extrapolation;
+};
+export function interpolate(frame: number, input: readonly number[], output: readonly number[], options: InterpolationOptions = {}) {
   if (!Number.isFinite(frame) || input.length < 2 || input.length !== output.length ||
     input.some((x, i) => !Number.isFinite(x) || (i > 0 && x <= input[i - 1])) ||
     output.some(x => !Number.isFinite(x))) throw new Error("Interpolation requires finite, matching ranges and increasing input");
-  if (frame <= input[0]) return output[0];
-  if (frame >= input.at(-1)!) return output.at(-1)!;
+  const left = options.extrapolateLeft ?? options.extrapolate ?? "clamp";
+  const right = options.extrapolateRight ?? options.extrapolate ?? "clamp";
+  if (![left, right].every(mode => ["clamp", "extend", "identity"].includes(mode)))
+    throw new Error("Invalid interpolation extrapolation mode");
+  const last = input.length - 1;
+  if (frame < input[0] && left !== "extend") return left === "identity" ? frame : output[0];
+  if (frame > input[last] && right !== "extend") return right === "identity" ? frame : output[last];
+  if (frame === input[0]) return output[0];
+  if (frame === input[last]) return output[last];
   let index = 0;
-  while (frame > input[index + 1]) index++;
+  while (index < last - 1 && frame > input[index + 1]) index++;
   const t = (frame - input[index]) / (input[index + 1] - input[index]);
-  return output[index] + (output[index + 1] - output[index]) * (options?.easing?.(t) ?? t);
+  return output[index] + (output[index + 1] - output[index]) * (options.easing?.(t) ?? t);
 }
 
 const fillStyle: CSSProperties = { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", display: "flex", flexDirection: "column" };
@@ -66,8 +80,35 @@ export function Freeze({ frame, active = true, children }: {
 }
 
 type Ease = (t: number) => number;
+function cubicBezier(x1: number, y1: number, x2: number, y2: number): Ease {
+  if (![x1, y1, x2, y2].every(Number.isFinite) || x1 < 0 || x1 > 1 || x2 < 0 || x2 > 1)
+    throw new Error("Bezier requires finite controls and x coordinates in 0..1");
+  function coordinate(t: number, a: number, b: number) {
+    return 3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t * t * b + t ** 3;
+  }
+  return x => {
+    if (x <= 0 || x >= 1) return x;
+    let lower = 0;
+    let upper = 1;
+    for (let iteration = 0; iteration < 30; iteration++) {
+      const mid = (lower + upper) / 2;
+      if (coordinate(mid, x1, x2) < x) lower = mid;
+      else upper = mid;
+    }
+    return coordinate((lower + upper) / 2, y1, y2);
+  };
+}
 export const Easing = {
   linear: (t: number) => t,
+  ease: cubicBezier(0.42, 0, 1, 1),
+  bezier: cubicBezier,
+  step0: (t: number) => t > 0 ? 1 : 0,
+  step1: (t: number) => t >= 1 ? 1 : 0,
+  sin: (t: number) => 1 - Math.cos(t * Math.PI / 2),
+  circle: (t: number) => 1 - Math.sqrt(1 - t * t),
+  exp: (t: number) => t === 0 ? 0 : 2 ** (10 * (t - 1)),
+  poly: (degree: number): Ease => t => t ** degree,
+  back: (overshoot = 1.70158): Ease => t => t * t * ((overshoot + 1) * t - overshoot),
   quad: (t: number) => t * t,
   cubic: (t: number) => t * t * t,
   in: (ease: Ease): Ease => ease,

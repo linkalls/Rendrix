@@ -1,0 +1,186 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { selectRoot } from "../packages/rendrix/src/compositions";
+import { Easing, frameData, interpolate } from "../packages/rendrix/src/index";
+import { withRemotionRoot } from "../packages/rendrix/src/remotion-entry";
+import { render, renderStill } from "../packages/rendrix/src/render";
+import { measureSpring, spring } from "../packages/rendrix/src/remotion-spring";
+import { createTikTokStyleCaptions, parseSrt, parseVtt, serializeSrt } from "../packages/rendrix/src/remotion-captions";
+
+test("animation adapters support endpoint modes and cubic Bezier easing", () => {
+  expect(interpolate(-1, [0,1,2], [10,12,20], { extrapolateLeft: "extend" })).toBe(8);
+  expect(interpolate(3, [0,1,2], [10,12,20], { extrapolateRight: "extend" })).toBe(28);
+  expect(interpolate(3, [0,1], [10,20], { extrapolate: "identity" })).toBe(3);
+  expect(interpolate(3, [0,1], [10,20])).toBe(20);
+  expect(Easing.bezier(0, 0, 1, 1)(0.35)).toBeCloseTo(0.35, 7);
+  expect(Easing.ease(0.5)).toBeLessThan(0.5);
+  expect(() => Easing.bezier(-1, 0, 1, 1)).toThrow();
+  const props = { fps: 30, from: 3, to: 9, durationInFrames: 20, delay: 4 };
+  expect(spring({ ...props, frame: 3 })).toBe(3);
+  expect(spring({ ...props, frame: 24 })).toBe(9);
+  expect(spring({ ...props, frame: 3, reverse: true })).toBe(9);
+  expect(spring({ ...props, frame: 24, reverse: true })).toBe(3);
+  expect(measureSpring({ fps: 30, threshold: 0.001 })).toBeGreaterThan(measureSpring({ fps: 30 }));
+  expect(() => measureSpring({ fps: 30, config: { damping: 0 } })).toThrow();
+});
+
+test("caption adapters preserve SRT, VTT, whitespace, and forced page breaks", () => {
+  const { captions } = parseSrt({ input: "1\n00:00:00,040 --> 00:00:00,300\nUsing\n" });
+  expect(captions[0]).toEqual({ text: "Using", startMs: 40, endMs: 300, timestampMs: 170, confidence: 1 });
+  expect(parseSrt({ input: serializeSrt({ lines: [captions] }) }).captions).toEqual(captions);
+  expect(parseVtt({ input: "WEBVTT\n\n00:00.040 --> 00:00.300\nUsing" }).captions).toEqual(captions);
+  const tokens = [captions[0],
+    { ...captions[0], text: " native", startMs: 300, endMs: 600, pageBreakAfter: true },
+    { ...captions[0], text: " video", startMs: 900, endMs: 1100 }];
+  const { pages } = createTikTokStyleCaptions({ captions: tokens, combineTokensWithinMilliseconds: 1000 });
+  expect(pages.map(({ text, startMs, durationMs }) => ({ text, startMs, durationMs }))).toEqual([
+    { text: "Using native", startMs: 40, durationMs: 860 },
+    { text: "video", startMs: 900, durationMs: 200 },
+  ]);
+  expect(pages[0].tokens[1]).toEqual({ text: " native", fromMs: 300, toMs: 600, pageBreakAfter: true });
+});
+
+test("scoped imports share timeline context and built-in captions/media adapters", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-scoped-imports-"));
+  try {
+    const input = join(dir, "entry.jsx");
+    await Bun.write(input, `import {Composition, registerRoot, Series, Loop, interpolate, useCurrentFrame} from "remotion";
+      import {Video, Audio} from "@remotion/media";
+      import {parseSrt} from "@remotion/captions";
+      const captions = parseSrt({input: "1\\n00:00:00,000 --> 00:00:01,000\\nFirst"});
+      const Cue = ({text}) => <span data-extend={interpolate(-1,[0,1],[10,20])}>{text}:{useCurrentFrame()}</span>;
+      const Scene = () => <Series>
+        <Series.Sequence durationInFrames={3} layout="none"><Cue text={captions.captions[0].text}/></Series.Sequence>
+        <Series.Sequence durationInFrames={4} offset={-1} layout="none">
+          <Loop durationInFrames={2} times={2} layout="none"><Cue text="Loop"/></Loop>
+          <Video muted src="clip.mp4" /><Audio src="clip.wav" />
+        </Series.Sequence>
+      </Series>;
+      registerRoot(() => <Composition id="Timeline" component={Scene} width={64} height={48} fps={30} durationInFrames={6}/>);
+    `);
+    await withRemotionRoot(input, async root => {
+      const scene = await selectRoot(root, "Timeline", undefined);
+      const data = (frame: number) => frameData(scene.component, scene.info, frame, scene.props);
+      expect(data(2).html).toContain('<span data-extend="0">First:2</span><span data-extend="0">Loop:0</span>');
+      expect(data(4).html).toContain('<span data-extend="0">Loop:0</span>');
+      expect(data(5).html).toContain('<span data-extend="0">Loop:1</span>');
+      expect(data(2).html).toContain("rendrix-video:");
+      expect(data(4).audio[0]).toMatchObject({ src: "clip.wav", frame: 2 });
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("scoped TransitionSeries composes the native overlap pixels", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-scoped-transitions-"));
+  try {
+    const input = join(dir, "entry.jsx");
+    const rgba = join(dir, "render.rgba");
+    await Bun.write(input, `import {AbsoluteFill, Composition, registerRoot} from "remotion";
+      import {TransitionSeries, linearTiming} from "@remotion/transitions";
+      import {fade} from "@remotion/transitions/fade";
+      import {slide} from "@remotion/transitions/slide";
+      import {wipe} from "@remotion/transitions/wipe";
+      const presentations = { fade: fade(), slide: slide({direction:"from-left"}), wipe: wipe({direction:"from-left"}) };
+      const Scene = ({effect}) => <TransitionSeries>
+        <TransitionSeries.Sequence durationInFrames={4}><AbsoluteFill style={{background:"red"}}/></TransitionSeries.Sequence>
+        <TransitionSeries.Transition timing={linearTiming({durationInFrames:2})} presentation={presentations[effect]}/>
+        <TransitionSeries.Sequence durationInFrames={4}><AbsoluteFill style={{background:"blue"}}/></TransitionSeries.Sequence>
+      </TransitionSeries>;
+      registerRoot(() => <Composition id="Transition" component={Scene} defaultProps={{effect:"fade"}} width={32} height={32} fps={30} durationInFrames={6}/>);
+    `);
+    for (const effect of ["fade", "slide", "wipe"]) {
+      await render({ input, out: join(dir, "video.mp4"), rawFrames: rgba, remotionEntry: true,
+        renderer: "cpu", inputProps: { effect } });
+      const data = new Uint8Array(await Bun.file(rgba).arrayBuffer());
+      const rgb = (frame: number, x = 8) => {
+        const offset = (frame * 32 * 32 + 16 * 32 + x) * 4;
+        return [...data.slice(offset, offset + 3)];
+      };
+      expect(rgb(2)).toEqual([255,0,0]);
+      if (effect === "fade") {
+        expect(rgb(3)[0]).toBeGreaterThan(100);
+        expect(rgb(3)[2]).toBeGreaterThan(100);
+      } else {
+        expect(rgb(3)).toEqual([0,0,255]);
+        expect(rgb(3, 24)).toEqual([255,0,0]);
+      }
+      expect(rgb(4)).toEqual([0,0,255]);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("scoped CSS imports and SVG assets render native pixels", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-scoped-styles-"));
+  try {
+    const input = join(dir, "entry.jsx");
+    const rgba = join(dir, "render.rgba");
+    await Bun.write(join(dir, "nested.css"), ":where(::before, ::after){box-sizing:border-box} .bg-local{background-color:#ff0000}");
+    await Bun.write(join(dir, "entry.css"), '@import "./nested.css"; .block{position:absolute;left:0;top:0;width:16px;height:32px}');
+    await Bun.write(join(dir, "asset.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="32"><rect width="16" height="32" fill="#0000ff"/></svg>');
+    await Bun.write(input, `import {Composition, Img, registerRoot} from "remotion";
+      import "./entry.css";
+      import mark from "./asset.svg";
+      const Scene = () => <><div className="block bg-local"/><Img src={mark}
+        style={{position:"absolute",left:16,top:0,width:16,height:32}} /></>;
+      registerRoot(() => <Composition id="Styles" component={Scene} width={32} height={32} fps={30} durationInFrames={1}/>);
+    `);
+    await render({ input, out: join(dir, "video.mp4"), rawFrames: rgba, remotionEntry: true, renderer: "cpu" });
+    const data = new Uint8Array(await Bun.file(rgba).arrayBuffer());
+    const rgb = (x: number) => [...data.slice((16 * 32 + x) * 4, (16 * 32 + x) * 4 + 3)];
+    expect(rgb(8)).toEqual([255,0,0]);
+    expect(rgb(24)).toEqual([0,0,255]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);
+
+test("scoped remote media references resolve only through an explicit local manifest", async () => {
+  const previous = process.env.RENDRIX_ASSET_MAP;
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-local-map-"));
+  try {
+    const entry = join(dir, "entry.jsx");
+    const manifest = join(dir, "assets.json");
+    const remote = "https://example.invalid/render-assets/voice.wav?version=2";
+    await Bun.write(join(dir, "voice.wav"), "");
+    await Bun.write(manifest, JSON.stringify({ [remote]: "./voice.wav" }));
+    await Bun.write(entry, `import {Composition, registerRoot} from "remotion";
+      import {Audio} from "@remotion/media";
+      registerRoot(() => <Composition id="Mapped" component={() => <Audio src={${JSON.stringify(remote)}}/>}
+        width={32} height={32} fps={30} durationInFrames={1}/>);
+    `);
+    const asset = () => withRemotionRoot(entry, async root => {
+      const scene = await selectRoot(root, "Mapped", undefined);
+      return frameData(scene.component, scene.info, 0, scene.props).audio[0].src;
+    });
+    process.env.RENDRIX_ASSET_MAP = manifest;
+    expect(await asset()).toMatch(/^file:.*voice\.wav$/);
+    delete process.env.RENDRIX_ASSET_MAP;
+    await expect(asset()).rejects.toThrow("requires a local mapping");
+  } finally {
+    if (previous === undefined) delete process.env.RENDRIX_ASSET_MAP;
+    else process.env.RENDRIX_ASSET_MAP = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("unsupported browser canvas fails native still rendering and preserves output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-browser-only-"));
+  try {
+    const input = join(dir, "entry.jsx");
+    const out = join(dir, "still.png");
+    await Bun.write(input, `import {Composition, registerRoot} from "remotion";
+      registerRoot(() => <Composition id="Canvas" component={() => <canvas/>} width={32} height={32} fps={30} durationInFrames={1}/>);
+    `);
+    await Bun.write(out, "previous");
+    await expect(renderStill({ input, out, frame: 0, remotionEntry: true, renderer: "cpu" })).rejects.toThrow();
+    expect(await Bun.file(out).text()).toBe("previous");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);

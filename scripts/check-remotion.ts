@@ -4,15 +4,13 @@ import ts from "typescript";
 
 // Keep this list aligned with the scoped facade in remotion-entry.ts.
 const mapped = new Set([
-  "AbsoluteFill", "Composition", "Folder", "Freeze", "Sequence", "useCurrentFrame",
-  "useVideoConfig", "Video", "OffthreadVideo", "Audio", "interpolate", "spring", "Easing", "staticFile", "Img", "registerRoot",
+  "AbsoluteFill", "Composition", "Folder", "Freeze", "Sequence", "Series", "Loop", "useCurrentFrame",
+  "useVideoConfig", "Video", "OffthreadVideo", "Audio", "interpolate", "spring", "measureSpring", "Easing", "staticFile", "Img", "registerRoot",
 ]);
 const migration: Record<string, string> = {
-  Loop: "Import Rendrix Loop and check its layout and iteration semantics.",
-  Series: "Use Rendrix Series with Series.Item children.",
-  "@remotion/media": "Use Rendrix VideoClip for silent local video and programmatic audioTracks for sound.",
+  "@remotion/media": "Scoped Audio and muted Video are available for local inputs; review supported props.",
   "@remotion/transitions": "Compose overlapping Rendrix Sequences with Transition.",
-  "@remotion/captions": "Adapt SRT to Rendrix parseSrt and Captions.",
+  "@remotion/captions": "Rendrix supports plain-text SRT/VTT, SRT serialization and token pagination.",
   "@remotion/player": "Use rendrix/preview and rendrix/browser-player with native PNG frames.",
 };
 const ignored = new Set(["node_modules", ".git", "dist", "build", "target", "artifacts"]);
@@ -38,14 +36,14 @@ async function scan(directory: string) {
         if (!names?.length) report(node, specifier, "Inspect dynamic, side-effect or namespace imports manually.");
         for (const name of names ?? []) {
           if (!mapped.has(name)) report(node, name, migration[name] ?? "Use the compatibility matrix to replace this export.");
-          else if (["interpolate", "spring", "Easing", "Sequence", "staticFile", "Img", "Audio", "Video", "OffthreadVideo"].includes(name)) {
+          else if (["interpolate", "spring", "Easing", "Sequence", "Series", "Loop", "staticFile", "Img", "Audio", "Video", "OffthreadVideo"].includes(name)) {
             report(node, name, "Review supported props, options and asset restrictions in the compatibility matrix.");
           }
         }
       } else if (specifier.startsWith("@remotion/") || specifier.startsWith("remotion/")) {
         report(node, specifier, migration[specifier] ?? "This package entry is outside the scoped Rendrix facade.");
       } else if (/\.css(?:\?|$)/.test(specifier)) {
-        report(node, specifier, "Provide native-supported styles explicitly and check rendered pixels.");
+        report(node, specifier, "Local CSS imports are bundled. Opt in to the Tailwind plugin for source Tailwind CSS and check native-rendered pixels.");
       }
     }
     function visit(node: ts.Node) {
