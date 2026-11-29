@@ -41,7 +41,7 @@ impl Tempo {
 enum Decode {
     Wav,
     Normalized(Option<Tempo>),
-    Video(i64),
+    Video(i64, Option<Tempo>),
 }
 
 /// A render-scoped snapshot keyed by canonical source and decoding options.
@@ -79,11 +79,15 @@ impl DecodedSources {
         &mut self,
         path: PathBuf,
         origin: i64,
+        tempo: Option<Tempo>,
     ) -> Result<Option<Arc<StereoPcm>>> {
         if self.silent_videos.contains(&path) {
             return Ok(None);
         }
-        if let Some(source) = self.entries.get(&(path.clone(), Decode::Video(origin))) {
+        if let Some(source) = self
+            .entries
+            .get(&(path.clone(), Decode::Video(origin, tempo)))
+        {
             return Ok(Some(Arc::clone(source)));
         }
         let mut probe = Command::new(executable("ffprobe"));
@@ -112,8 +116,8 @@ impl DecodedSources {
             self.silent_videos.insert(path);
             return Ok(None);
         }
-        self.load_with(path, Decode::Video(origin), |path| {
-            decode_with_ffmpeg(path, None, Some(origin))
+        self.load_with(path, Decode::Video(origin, tempo), |path| {
+            decode_with_ffmpeg(path, tempo, Some(origin))
         })
         .map(Some)
     }
@@ -168,21 +172,28 @@ fn decode_with_ffmpeg(
             "-i",
         ])
         .arg(path);
+    let mut filters = Vec::new();
     if let Some(origin) = video_origin {
-        command.args(["-af", &format!(
+        filters.push(format!(
             "aresample={SAMPLE_RATE},asettb=1/{SAMPLE_RATE},asetpts=PTS-({origin}),aresample={SAMPLE_RATE}:async=1:first_pts=0"
-        )]);
+        ));
     }
     if let Some(tempo) = tempo {
-        let mut filter = format!("aresample={SAMPLE_RATE},atrim=start_sample={}", tempo.start);
-        if let Some(end) = tempo.end {
-            filter.push_str(&format!(":end_sample={end}"));
+        if video_origin.is_none() {
+            filters.push(format!("aresample={SAMPLE_RATE}"));
         }
-        filter.push_str(&format!(
-            ",asetpts=N/SR/TB,atempo={}",
+        let mut trim = format!("atrim=start_sample={}", tempo.start);
+        if let Some(end) = tempo.end {
+            trim.push_str(&format!(":end_sample={end}"));
+        }
+        filters.push(trim);
+        filters.push(format!(
+            "asetpts=N/SR/TB,atempo={}",
             f64::from_bits(tempo.rate_bits)
         ));
-        command.args(["-af", &filter]);
+    }
+    if !filters.is_empty() {
+        command.args(["-af", &filters.join(",")]);
     }
     command.args([
         "-map",
@@ -213,6 +224,10 @@ fn decode_with_ffmpeg(
         remainder.is_empty(),
         "Audio decoder returned incomplete stereo PCM"
     );
+    if video_origin.is_some() && tempo.is_some() && frames.is_empty() {
+        // The selected interval can contain no audio even when the input has an audio stream.
+        return StereoPcm::new(vec![[0.0; 2]]);
+    }
     let samples = frames
         .iter()
         .map(|&[a, b, c, d, e, f, g, h]| {

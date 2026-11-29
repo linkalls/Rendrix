@@ -37,10 +37,14 @@ The historical adapter patch referenced by the previous audit was absent from th
 
 Scoped `Video`, `OffthreadVideo` and `@remotion/media` Video now use the shared native PCM mixer for the first embedded audio track during normal, non-looping playback. The audio clock starts at the first decoded video PTS. The local MP4 regression checks delayed audio, an authored trim, a cropped export, and omission of AAC for muted and silent inputs. The release-native Bun suite passed 96 tests with three GPU-gated skips. Locked Rust CPU/GPU checks, Clippy and tests passed. The Japanese 60-second sync and loopback browser acceptance checks also passed. [Supported options](compatibility-matrix.md)
 
+## Follow-up: pitch-preserving video tempo
+
+Unmuted scoped video now supports 0.5×–2× for non-looping playback. The native decoder aligns audio to the video's first PTS before trimming and changing tempo. Linux regression tests decoded AAC from cropped 0.5× and 2× exports, checked the delayed cue windows, and checked the pitch of the slower tone by counting zero crossings. CPU/GPU Rust checks, Clippy and tests, a CPU release build, Bun typecheck, and the related native video/audio tests passed. Physical GPUs and other platforms were outside this pass.
+
 ## Next work
 
 - Use the GPU stage reports on AMD DX12 and Vulkan, then compare the same raw RGBA through software and hardware encoders and inspect decoded pixels and PTS.
-- Extend embedded video audio to pitch-preserving speed and looping, then test both together with trim on the same PCM clock. Compare spring behavior at the pinned reference's endpoints and duration boundaries.
+- Extend embedded video audio to looping, then test tempo and looping together with trim on the same PCM clock. Compare spring behavior at the pinned reference's endpoints and duration boundaries.
 - Profile animated and video-heavy compositions before changing DOM or AnyRender caching. Check byte-exact RGBA, output PTS and cache invalidation across preview seeks.
 - Continue the optional Studio from the existing native preview and composition discovery. Props editing, reload, live audio, and render job recovery need acceptance cases.
 - Evaluate native graphics through constrained plugins or prepared assets. Canvas, GPU APIs, Three.js/R3F and Lottie integrations still need a scoped prototype.

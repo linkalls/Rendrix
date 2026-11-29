@@ -43,8 +43,8 @@ export function RemotionVideo({
   const { fps, durationInFrames } = useVideoConfig();
   const keys = Object.keys(unsupported);
   if (keys.length) throw new Error(`Unsupported Remotion Video props: ${keys.join(", ")}`);
-  if (!muted && (playbackRate !== 1 || loop)) {
-    throw new Error("Rendrix Remotion Video requires muted={true} for playbackRate changes or looping");
+  if (!muted && (loop || playbackRate < 0.5 || playbackRate > 2)) {
+    throw new Error("Rendrix Remotion Video requires muted={true} for looping or rates outside 0.5–2");
   }
   const speed = rationalPlaybackRate(playbackRate);
   if ((trimBefore !== undefined && startFrom !== undefined) || (trimAfter !== undefined && endAt !== undefined)) {
@@ -65,9 +65,11 @@ export function RemotionVideo({
     if (trimmedFrames < BigInt(length)) length = Number(trimmedFrames);
   }
   const trimStart = { numerator: start, denominator: fps };
+  const trimEnd = end === undefined ? undefined : { numerator: end, denominator: fps };
   return <>
     <VideoClip src={src} durationInFrames={length} style={style} playbackRate={speed} loop={loop}
-      trimStart={trimStart} trimEnd={end === undefined ? undefined : { numerator: end, denominator: fps }} />
-    {!muted && <VideoAudio src={src} durationInFrames={length} trimStart={trimStart} volume={volume} />}
+      trimStart={trimStart} trimEnd={trimEnd} />
+    {!muted && <VideoAudio src={src} durationInFrames={length} trimStart={trimStart} volume={volume}
+      tempo={playbackRate === 1 ? undefined : { rate: playbackRate, end: trimEnd }} />}
   </>;
 }

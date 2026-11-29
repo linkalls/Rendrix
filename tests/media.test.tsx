@@ -20,7 +20,7 @@ test("Remotion video declares native audio only when unmuted", () => {
   expect(frameData(() => <RemotionVideo src="clip.mp4" volume={0.5} />, config, 0).audio[0])
     .toMatchObject({ src: "clip.mp4", video_audio: true, gain: 0.5 });
   expect(frameData(() => <RemotionVideo src="clip.mp4" muted />, config, 0).audio).toEqual([]);
-  expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" playbackRate={2} />, config, 0)).toThrow("muted");
+  expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" playbackRate={3} />, config, 0)).toThrow("muted");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted playbackRate={0} />, config, 0)).toThrow("playbackRate");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted playbackRate={1e-7} />, config, 0)).toThrow("rational range");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted loop />, config, 0)).toThrow("explicit trimAfter");
@@ -148,7 +148,7 @@ integration("VFR video: exact PTS selection, overlap, out-of-order seeks, Unicod
   } finally { await rm(root,{recursive:true,force:true}); }
 },60000);
 
-integration("scoped video audio follows the first video PTS and crop, and silent media stays silent", async () => {
+integration("scoped video audio preserves offsets, trim and pitch across cropped exports", async () => {
   const root = resolve(`artifacts/video-audio-${crypto.randomUUID()}`);
   await mkdir(root, { recursive: true });
   const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
@@ -161,22 +161,39 @@ integration("scoped video audio follows the first video PTS and crop, and silent
     await command([ffmpeg, "-v", "error", "-i", source, "-an", "-c:v", "copy", resolve(root, "silent.mkv")]);
     const entry = resolve(root, "entry.jsx");
     await Bun.write(entry, `import { Composition, OffthreadVideo, Sequence, registerRoot, staticFile } from "remotion";
-      function Scene({file, muted}) {
-        return <Sequence from={1}><OffthreadVideo src={staticFile(file)} muted={muted} trimBefore={2} trimAfter={14}/></Sequence>;
+      function Scene({file, muted, rate}) {
+        return <Sequence from={1}><OffthreadVideo src={staticFile(file)} muted={muted} playbackRate={rate} trimBefore={2} trimAfter={14}/></Sequence>;
       }
       registerRoot(() => <Composition id="VideoAudio" component={Scene} width={64} height={48} fps={30}
-        durationInFrames={18} defaultProps={{file:"source.mkv", muted:false}}/>);`);
+        durationInFrames={18} defaultProps={{file:"source.mkv", muted:false, rate:1}}/>);`);
     const options = { input: entry, out: resolve(root, "render.mp4"), remotionEntry: true, publicDir: root,
       engine: process.env.RENDRIX_ENGINE, renderer: "cpu" as const, startFrame: 2, endFrame: 15 };
     const result = await render(options);
     expect(result.probe.streams.map((stream: { codec_name: string }) => stream.codec_name)).toEqual(["h264", "aac"]);
-    const pcm = await command([ffmpeg, "-v", "error", "-i", options.out, "-map", "0:a:0", "-ac", "1",
-      "-f", "f32le", "pipe:1"]);
-    const samples = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 4);
-    const peak = (begin: number, end: number) => Math.max(...samples.slice(begin * 48000, end * 48000).map(Math.abs));
-    expect(peak(0.02, 0.08)).toBeLessThan(0.01);
-    expect(peak(0.16, 0.20)).toBeGreaterThan(0.04);
-    expect(peak(0.24, 0.34)).toBeLessThan(0.01);
+    async function decodePcm() {
+      const pcm = await command([ffmpeg, "-v", "error", "-i", options.out, "-map", "0:a:0", "-ac", "1",
+        "-f", "f32le", "pipe:1"]);
+      return new Float32Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 4);
+    }
+    const peak = (samples: Float32Array, begin: number, end: number) =>
+      Math.max(...samples.slice(begin * 48000, end * 48000).map(Math.abs));
+    const samples = await decodePcm();
+    expect(peak(samples, 0.02, 0.08)).toBeLessThan(0.01);
+    expect(peak(samples, 0.16, 0.20)).toBeGreaterThan(0.04);
+    expect(peak(samples, 0.24, 0.34)).toBeLessThan(0.01);
+    await render({ ...options, inputProps: { rate: 0.5 } });
+    const slow = await decodePcm();
+    expect(peak(slow, 0.10, 0.17)).toBeLessThan(0.01);
+    const tone = slow.slice(0.27 * 48000, 0.35 * 48000);
+    expect(Math.max(...tone.map(Math.abs))).toBeGreaterThan(0.04);
+    const crossings = tone.filter((sample, index) => index > 0 && sample >= 0 && tone[index - 1]! < 0).length;
+    expect(crossings).toBeGreaterThan(67);
+    expect(crossings).toBeLessThan(74);
+
+    await render({ ...options, inputProps: { rate: 2 } });
+    const fast = await decodePcm();
+    expect(peak(fast, 0.04, 0.07)).toBeGreaterThan(0.04);
+    expect(peak(fast, 0.12, 0.19)).toBeLessThan(0.01);
     for (const inputProps of [{ file: "silent.mkv" }, { file: "source.mkv", muted: true }]) {
       const silent = await render({ ...options, inputProps });
       expect(silent.probe.streams).toHaveLength(1);

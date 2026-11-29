@@ -638,14 +638,6 @@ fn run() -> Result<()> {
                             ensure!(destination != path, "Output is the audio source");
                         }
                     }
-                    if clip.video_audio {
-                        ensure!(
-                            clip.tempo.is_none() && clip.repeat.is_none(),
-                            "Video audio requires normal, non-looping playback"
-                        );
-                        let origin = layout.video_audio_origin(&path)?;
-                        return decoded_sources.load_video(path, origin);
-                    }
                     let tempo = clip
                         .tempo
                         .as_ref()
@@ -661,6 +653,14 @@ fn run() -> Result<()> {
                             )
                         })
                         .transpose()?;
+                    if clip.video_audio {
+                        ensure!(
+                            clip.repeat.is_none(),
+                            "Video audio requires non-looping playback"
+                        );
+                        let origin = layout.video_audio_origin(&path)?;
+                        return decoded_sources.load_video(path, origin, tempo);
+                    }
                     decoded_sources.load_normalized(path, tempo).map(Some)
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -687,6 +687,7 @@ fn run() -> Result<()> {
                     .filter_map(|(clip, source)| source.as_ref().map(|source| (clip, source)))
                     .filter(|(clip, source)| {
                         !clip.video_audio
+                            || clip.tempo.is_some()
                             || clip
                                 .trim
                                 .samples()
