@@ -46,7 +46,7 @@ pub struct Track<'a> {
     pub duration_frames: u32,
     pub trim_samples: u32,
     pub repeat_end: Option<u32>,
-    pub repeat_frames: Option<u32>,
+    pub repeat_frames: Option<(u64, u32)>,
     pub gain: f32,
     pub fade_in_frames: u32,
     pub fade_out_frames: u32,
@@ -109,15 +109,39 @@ impl CompositionClock {
             let clip_start_frame = frame - i64::from(track.frame_in_clip);
             let clip_start = self.signed_boundary(clip_start_frame);
             // Restart at the boundary of this repetition on the composition clock.
-            let source_start = if let Some(frames) = track.repeat_frames {
+            let mut source_start = clip_start;
+            let mut fractional_loop = None;
+            if let Some((numerator, denominator)) = track.repeat_frames {
                 ensure!(
-                    frames > 0 && period.is_none(),
+                    denominator > 0
+                        && u64::from(denominator).div_ceil(2) <= numerator
+                        && period.is_none(),
                     "Invalid frame-based audio loop"
                 );
-                self.signed_boundary(frame - i64::from(track.frame_in_clip % frames))
-            } else {
-                clip_start
-            };
+                if numerator.is_multiple_of(u64::from(denominator)) {
+                    let frames = numerator / u64::from(denominator);
+                    source_start = self
+                        .signed_boundary(frame - (u64::from(track.frame_in_clip) % frames) as i64);
+                } else {
+                    let ticks_per_sample = i128::from(self.fps) * i128::from(denominator);
+                    let origin = i128::from(clip_start_frame)
+                        * i128::from(SAMPLE_RATE)
+                        * i128::from(denominator);
+                    let period = i128::from(numerator) * i128::from(SAMPLE_RATE);
+                    // Invert floor-rounded sample boundaries without rounding the period.
+                    let cycle = ((i128::from(first_sample) + 1) * ticks_per_sample - 1 - origin)
+                        .div_euclid(period);
+                    let start = origin + cycle * period;
+                    source_start = start.div_euclid(ticks_per_sample) as i64;
+                    let next = start + period;
+                    fractional_loop = Some((
+                        next.div_euclid(ticks_per_sample) as i64,
+                        next,
+                        period,
+                        ticks_per_sample,
+                    ));
+                }
+            }
             let clip_end_frame = clip_start_frame + i64::from(track.duration_frames);
             let clip_end = self.signed_boundary(clip_end_frame);
             let fade_in_end =
@@ -126,6 +150,13 @@ impl CompositionClock {
                 self.signed_boundary(clip_end_frame - i64::from(track.fade_out_frames));
             for (offset, dest) in samples.iter_mut().enumerate() {
                 let absolute = first_sample + offset as i64;
+                if let Some((boundary, next, period, ticks_per_sample)) = &mut fractional_loop
+                    && absolute == *boundary
+                {
+                    source_start = *boundary;
+                    *next += *period;
+                    *boundary = next.div_euclid(*ticks_per_sample) as i64;
+                }
                 let elapsed = absolute - source_start;
                 let source_index =
                     trim as i64 + period.map_or(elapsed, |length| elapsed.rem_euclid(length));
@@ -191,7 +222,7 @@ mod tests {
             duration_frames: 8000,
             trim_samples: 2,
             repeat_end: None,
-            repeat_frames: Some(7),
+            repeat_frames: Some((7, 1)),
             gain: 1.0,
             fade_in_frames: 0,
             fade_out_frames: 0,
@@ -210,6 +241,24 @@ mod tests {
                 .iter()
                 .all(|sample| *sample == [0.0; 2])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn fractional_loop_restarts_inside_a_frame_without_accumulating_rounding() -> Result<()> {
+        let clock = CompositionClock::new(59)?;
+        let source = StereoPcm::new(vec![[0.5; 2]; 20])?;
+        let track = Track {
+            frame_in_clip: 1501,
+            duration_frames: 2000,
+            repeat_frames: Some((3, 2)),
+            ..base_track(&source)
+        };
+        // The clip starts at frame 1, and cycle 1001 starts at 1502.5.
+        let offset = (3005 * 48_000 / 118 - clock.sample_offset(1502)) as usize;
+        let samples = clock.mix_frame(1502, &[track])?.samples;
+        assert!(samples[..offset].iter().all(|sample| *sample == [0.0; 2]));
+        assert_eq!(samples[offset..offset + 20], [[0.5; 2]; 20]);
         Ok(())
     }
 

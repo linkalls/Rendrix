@@ -49,10 +49,14 @@ Unmuted scoped video now supports 0.5×–2× for non-looping playback. The nati
 
 Scoped Video loops with an explicit trim end now restart both media streams on the same composition frame. The mixer computes each restart from the composition sample clock, including at frame rates that do not divide 48 kHz. Shorter embedded audio leaves silence through the video endpoint. PCM regression coverage checks the boundary after 1,000 cycles at 59 fps. A cropped MP4 test decodes AAC and checks three cue repetitions and the intervening silence. Rust CPU/GPU tests and Clippy passed, and the release-native Bun suite passed 97 tests with three GPU-gated skips. [Supported options](compatibility-matrix.md)
 
+## Follow-up: embedded audio tempo with loops
+
+Scoped local video can combine 0.5×–2× pitch-preserving playback with an explicit trim and looping. The mixer derives cycle boundaries from the same rational rate and trim used by the video. At 59 fps a PCM test checks the partial-frame restart after 1,001 cycles. A cropped 1.5× MP4 test checks three repetitions and silence between cues after AAC decoding. Standalone scoped Audio still handles speed changes and loops separately. The complete release-native Bun suite passed 97 tests with three GPU-gated skips. Rust CPU/GPU checks, Clippy and tests passed. Physical GPU and non-Linux runs were outside this pass. [Supported options](compatibility-matrix.md)
+
 ## Next work
 
 - Use the GPU stage reports on AMD DX12 and Vulkan, then compare the same raw RGBA through software and hardware encoders and inspect decoded pixels and PTS.
-- Extend embedded video audio to pitch-preserving tempo and looping together with trim on the same PCM clock. Compare spring behavior at the pinned reference's endpoints and duration boundaries.
+- Extend standalone scoped Audio to combine pitch-preserving tempo with looping and trim. Compare spring behavior at the pinned reference's endpoints and duration boundaries.
 - Profile animated and video-heavy compositions before changing DOM or AnyRender caching. Check byte-exact RGBA, output PTS and cache invalidation across preview seeks.
 - Continue the optional Studio from the existing native preview and composition discovery. Props editing, reload, live audio, and render job recovery need acceptance cases.
 - Evaluate native graphics through constrained plugins or prepared assets. Canvas, GPU APIs, Three.js/R3F and Lottie integrations still need a scoped prototype.

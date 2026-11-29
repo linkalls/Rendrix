@@ -173,6 +173,7 @@ struct AudioTempo {
 #[serde(deny_unknown_fields)]
 struct AudioRepeat {
     end: Option<AudioTrim>,
+    rate: Option<AudioTrim>,
 }
 
 #[derive(Deserialize)]
@@ -643,7 +644,7 @@ fn run() -> Result<()> {
                         .as_ref()
                         .map(|tempo| {
                             ensure!(
-                                clip.repeat.is_none(),
+                                clip.repeat.is_none() || clip.video_audio,
                                 "Audio cannot combine tempo and looping"
                             );
                             audio_mux::Tempo::new(
@@ -704,7 +705,23 @@ fn run() -> Result<()> {
                                         && end.numerator > clip.trim.numerator,
                                     "Video audio loop requires trim bounds in composition frames"
                                 );
-                                repeat_frames = Some(end.numerator - clip.trim.numerator);
+                                let frames = u64::from(end.numerator - clip.trim.numerator);
+                                let duration = if let Some(rate) = &repeat.rate {
+                                    ensure!(
+                                        (1..=1_000_000).contains(&rate.numerator)
+                                            && (1..=1_000_000).contains(&rate.denominator)
+                                            && clip.tempo.as_ref().is_some_and(|tempo|
+                                                tempo.rate == f64::from(rate.numerator) / f64::from(rate.denominator)
+                                                && tempo.end.as_ref().is_some_and(|bound|
+                                                    bound.numerator == end.numerator && bound.denominator == end.denominator)),
+                                        "Video audio loop and tempo must share speed and trim bounds"
+                                    );
+                                    (frames * u64::from(rate.denominator), rate.numerator)
+                                } else {
+                                    ensure!(clip.tempo.is_none(), "Video audio loop is missing its playback rate");
+                                    (frames, 1)
+                                };
+                                repeat_frames = Some(duration);
                             } else {
                                 repeat_end = Some(repeat.end.as_ref().map_or_else(
                                     || Ok(source.sample_count()),

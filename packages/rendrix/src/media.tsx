@@ -45,7 +45,8 @@ export type AudioClipProps = {
   loop?: { end?: Rational };
   tempo?: { rate: number; end?: Rational };
 };
-export type AudioRequest = { src: string; frame: number; trim: Rational; gain: number; duration: number; fade_in: number; fade_out: number; video_audio?: true; repeat?: { end?: Rational }; tempo?: AudioClipProps["tempo"] };
+type AudioLoop = { end?: Rational; rate?: Rational };
+export type AudioRequest = { src: string; frame: number; trim: Rational; gain: number; duration: number; fade_in: number; fade_out: number; video_audio?: true; repeat?: AudioLoop; tempo?: AudioClipProps["tempo"] };
 
 export const AudioDeclarations = createContext<AudioRequest[] | null>(null);
 /** Native stereo 48kHz mix, AAC output. Use the video's src to include its audio. */
@@ -53,11 +54,11 @@ export function AudioClip(props: AudioClipProps) {
   return useAudioDeclaration(props, false);
 }
 
-export function VideoAudio(props: AudioClipProps) {
+export function VideoAudio(props: AudioClipProps & { loop?: AudioLoop }) {
   return useAudioDeclaration(props, true);
 }
 
-function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero, volume = 1, muted = false, fadeInFrames = 0, fadeOutFrames = 0, loop, tempo }: AudioClipProps, videoAudio: boolean) {
+function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero, volume = 1, muted = false, fadeInFrames = 0, fadeOutFrames = 0, loop, tempo }: AudioClipProps & { loop?: AudioLoop }, videoAudio: boolean) {
   const declarations = useContext(AudioDeclarations);
   const frame = useCurrentFrame() - from;
   validateRational(trimStart, true);
@@ -66,7 +67,7 @@ function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero
       fadeInFrames > durationInFrames || fadeOutFrames > durationInFrames)
     throw new Error("AudioClip requires valid src and integer timeline/fades");
   if (tempo) {
-    if (!Number.isFinite(tempo.rate) || tempo.rate < 0.5 || tempo.rate > 2 || loop) {
+    if (!Number.isFinite(tempo.rate) || tempo.rate < 0.5 || tempo.rate > 2 || (loop && !videoAudio)) {
       throw new Error("AudioClip tempo requires a rate from 0.5 to 2 and cannot be combined with looping");
     }
     if (tempo.end) validateRational(tempo.end);

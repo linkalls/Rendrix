@@ -161,8 +161,8 @@ integration("scoped video audio preserves offsets, trim and pitch across cropped
     await command([ffmpeg, "-v", "error", "-i", source, "-an", "-c:v", "copy", resolve(root, "silent.mkv")]);
     const entry = resolve(root, "entry.jsx");
     await Bun.write(entry, `import { Composition, OffthreadVideo, Sequence, registerRoot, staticFile } from "remotion";
-      function Scene({file, muted, rate, loop}) {
-        return <Sequence from={1}><OffthreadVideo src={staticFile(file)} muted={muted} playbackRate={rate} loop={loop} trimBefore={2} trimAfter={14}/></Sequence>;
+      function Scene({file, muted, rate, loop, end = 14}) {
+        return <Sequence from={1}><OffthreadVideo src={staticFile(file)} muted={muted} playbackRate={rate} loop={loop} trimBefore={2} trimAfter={end}/></Sequence>;
       }
       registerRoot(() => <Composition id="VideoAudio" component={Scene} width={64} height={48} fps={30}
         durationInFrames={33} defaultProps={{file:"source.mkv", muted:false, rate:1, loop:false}}/>);`);
@@ -201,6 +201,12 @@ integration("scoped video audio preserves offsets, trim and pitch across cropped
     expect(peak(looped, 0.52, 0.58)).toBeGreaterThan(0.04);
     expect(peak(looped, 0.66, 0.86)).toBeLessThan(0.01);
     expect(peak(looped, 0.92, 0.98)).toBeGreaterThan(0.04);
+    await render({ ...options, endFrame: 25, inputProps: { loop: true, rate: 1.5, end: 13 } });
+    const fasterLoop = await decodePcm();
+    for (const start of [0.07, 0.315, 0.56]) {
+      expect(peak(fasterLoop, start, start + 0.03)).toBeGreaterThan(0.04);
+      expect(peak(fasterLoop, start + 0.10, start + 0.16)).toBeLessThan(0.01);
+    }
     for (const inputProps of [{ file: "silent.mkv" }, { file: "source.mkv", muted: true }]) {
       const silent = await render({ ...options, inputProps });
       expect(silent.probe.streams).toHaveLength(1);
