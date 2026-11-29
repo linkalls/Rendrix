@@ -7,7 +7,7 @@ A browserless React/TSX → Bun → Rust → MP4 renderer. The initial MVP rende
 ![CPU-rendered Intro frame](docs/intro-preview.png)
 
 
-The integration branch adds local VFR `VideoClip`, render ranges, cooperative cancellation, HTML export plugins, native timeline components, SRT/WebVTT captions and opt-in FFmpeg audio normalization. See the [authoring and export API](docs/integration-api.md), [integration audit](docs/integration-audit.md), [Remotion compatibility matrix](docs/compatibility-matrix.md) and [local verification results](docs/integration-results.md).
+The integration branch adds local VFR `VideoClip`, render ranges, cooperative cancellation, export progress, AudioClip, HTML export plugins, native timeline components, SRT/WebVTT captions and opt-in FFmpeg audio normalization. See the [authoring and export API](docs/integration-api.md), [integration audit](docs/integration-audit.md), [Remotion compatibility matrix](docs/compatibility-matrix.md) and [local verification results](docs/integration-results.md).
 
 Run `scripts/validate-local.sh` on Linux or `./scripts/validate.ps1` in Windows PowerShell with Bun, Rust and FFmpeg installed. The native acceptance scripts use the locally built engine. Browser fixtures use an installed Chrome/Chromium when available. They exercise the Player without adding a browser to the native renderer.
 

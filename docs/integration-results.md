@@ -31,3 +31,15 @@ Run `bun run benchmark` with `RENDRIX_ENGINE` set to a release engine and `REMOT
 Raw logs and generated files are under `artifacts/integration`, `artifacts/local-validation` and `artifacts/benchmark`. These directories are ignored by Git.
 
 [Download the raw logs and machine-readable results](../artifacts/integration-evidence.tar.gz).
+
+## Audio and adapter continuation
+
+Linux CPU and GPU-feature Cargo check, Clippy and test commands passed again, along with the release build and Bun typecheck. The full CPU Bun suite had 69 passes, three skips and zero failures. The release acceptance script passed the Japanese 60-second and browser canvas checks. [Cargo status](../artifacts/continuation/cargo-status.tsv), [Bun suite](../artifacts/continuation/bun-tests-final.log), [release acceptance](../artifacts/continuation/acceptance.log)
+
+The new AudioClip acceptance test decodes a 29 fps partial export and checks the active clip against an independent static music bed. It also verifies cleanup and preservation of a previous MP4 and its audio source when a raw-frame destination aliases that source. The scoped Remotion Audio test checks local `staticFile`, trim and Sequence timing from the decoded AAC. Render progress tests verify the acknowledged frame counter and abort at the last acknowledgement. Concurrent no-overwrite tests prove that a second job cannot replace the successful MP4. [Audio tests](../artifacts/continuation/remotion-audio-tests.log), [progress and no-overwrite](../artifacts/continuation/progress.log)
+
+The local JSON adapter patch passed its five tests against the current Rendrix engine. The tests include an AAC soundtrack and MP4 no-overwrite. Its 210-frame example also rendered successfully. [JSON adapter patch](../artifacts/continuation/json-adapter.patch), [adapter log](../artifacts/continuation/json-adapter.log)
+
+A fresh 720p30 Intro comparison after the audio changes measured 2.261 s for Rendrix CPU and 10.431 s for Remotion 4.0.547, the medians of three runs after warmup. Rendrix's 150 decoded RGBA frame hashes and timestamps matched the previous integration checkpoint. [New benchmark samples](../artifacts/continuation/intro-benchmark/results.json), [previous hashes](../artifacts/continuation/before.framemd5), [new hashes](../artifacts/continuation/after.framemd5)
+
+[Download the continuation logs, hashes, benchmark results and adapter patch](../artifacts/continuation-evidence.tar.gz).

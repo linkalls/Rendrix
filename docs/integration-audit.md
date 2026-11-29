@@ -19,11 +19,11 @@ Baseline recorded 2026-11-28 UTC (2026-11-29 JST), `origin/main` at `c4828ce`, d
 | Sequence, Freeze, interpolation and Easing | Partial | Existing facade covers a subset of Remotion options. |
 | Series, Loop, Transition, Captions and SRT | Implemented in old branch | Restored as native APIs with a new plain-text WebVTT parser. Compatibility adapters for the Remotion APIs are separate work. |
 | VideoClip and local VFR playback | Implemented in old branch | Decoder port uses the current bounded FFprobe helper and shared layout pipeline. |
-| AudioClip and multiple FFmpeg input formats | Implemented in old branch | Pending shared mixer interface. Integration retains the strict PCM16 WAV path and adds opt-in FFmpeg normalization for programmatic tracks. The two-track limit stays in place. |
+| AudioClip and multiple FFmpeg input formats | Implemented in old branch | AudioClip now uses the shared PCM mixer and FFmpeg normalization. The programmatic path retains its two-track limit. Authored clips have bounded source and PCM spool budgets. |
 | 48 kHz PCM phase, WAV trim/gain/fade | Implemented in main | Shared clock applied to full and partial native mux. |
 | Render start/end and cancellation | Implemented in old branch | Range and cooperative export cancellation restored. Timed shutdown, concurrency management and full process-tree recovery remain partial. |
 | Persistent native preview and Player | Implemented in main | PNG seek and browser canvas playback. Audio synchronization and Studio remain open. |
-| External JSON renderer | Compatibility issue | Requires named Composition and metadata/props migration, plus a decision for AudioClip and progress/overwrite handling. |
+| External JSON renderer | Compatibility issue | Verified in a separate local adapter branch using named Composition, dynamic metadata, AudioClip, progress and no-overwrite. |
 | Image cache | Implemented in main | Retains bounded decoded images for the lifetime of a layout. |
 | Static scene and RGBA cache | Implemented in old branch | Deferred until dependency invalidation and GPU parity have coverage. |
 | Retained DOM and incremental layout, GPU async readback and zero-copy encode | Unimplemented or investigation required | Profile and validate RGBA/PTS before adding optimizations. |
@@ -33,12 +33,9 @@ Baseline recorded 2026-11-28 UTC (2026-11-29 JST), `origin/main` at `c4828ce`, d
 
 The former decoder indexes real frame timestamps and limits each export to four local sources. Old evidence describes Windows and actual media runs at the older commit. It is retained in the source refs as historical evidence. Current integration evidence is listed in [local results](integration-results.md).
 
-The checked-out adapter's JSON validation passed. Native tests and the render command failed when importing the missing AudioClip export. [JSON validation and compatibility log](../artifacts/integration/json-video-live.log)
+The previous adapter targeted a default export configured through render-time dimension overrides. The migrated local branch `codex/current-rendrix-api` at `d5b0cfa` uses named Composition and `calculateMetadata`. Its tests cover real audio, progress and existing-output protection. The adapter branch is based on `643da4c`. [Local migration patch](../artifacts/continuation/json-adapter.patch), [compatibility log](../artifacts/continuation/json-adapter.log)
 
-The JSON adapter uses a default export and config overridden by `render()`, expects `AudioClip` and expects `RenderOptions.onProgress`, `overwrite` and the `frameData` test helper. The current Rendrix public contract takes a named `root` for `inputProps` and supports dimension/timing overrides with `Composition.calculateMetadata`. For a WAV-only adapter, resolve scene voice and music into composition-absolute `audioTracks` after validating the two-track limit; a complete migration requires wider mixing and equivalent no-clobber and progress semantics.
-
-Next priorities are shared audio declaration and streaming support for the JSON adapter, timeout and process-tree recovery, static caching parity, then Studio and the full benchmark matrix. Extend WebVTT layout support, codec/container capability detection and cross-platform acceptance as those components land.
-
+Next priorities are static caching parity, timeout and process-tree recovery, broader Remotion media adapters, Studio, and the remaining benchmark workloads. Extend audio beyond bounded export spooling and validate physical GPU, Windows and the other pending targets.
 
 ## Distribution inventory
 

@@ -5,6 +5,7 @@
 - Reuse decoded WAV data within one native export while keeping per-track trims, gain and fades.
 - Export a composition frame range with a shared sound clock and cooperative cancellation.
 - Add render-scoped HTML plugins and restore Series, Loop, Transition, SRT/WebVTT captions and local VFR VideoClip.
+- Mix authored AudioClips and a scoped Remotion Audio subset on the native PCM clock. Add export progress and MP4 no-overwrite.
 - Add opt-in FFmpeg decoding and resampling for local programmatic audio tracks.
 - Add local acceptance scripts and a static Remotion migration checker. Pin the benchmark reference to Remotion 4.0.547.
 
