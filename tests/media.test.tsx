@@ -68,6 +68,22 @@ integration("VFR video: exact PTS selection, overlap, out-of-order seeks, Unicod
     expect(reverse.media.decoder_starts).toBe(4);
     const reversed=new Uint8Array(await Bun.file(pixels).arrayBuffer());
     for(let f=0;f<4;f++) expect([...reversed.slice(f*64*48*4,f*64*48*4+3)]).toEqual(colors[3-f]);
+    for (const [format, codec] of [["mov", "copy"], ["webm", "libvpx-vp9"]]) {
+      const name = `source.${format}`;
+      await command([ffmpeg, "-v", "error", "-i", source, "-an", "-c:v", codec, resolve(root, name)]);
+      const input = resolve(root, `entry-${format}.tsx`);
+      await Bun.write(input, `import { VideoClip } from "rendrix";
+        export const config = { width: 64, height: 48, fps: 30, durationInFrames: 2 };
+        export default function Scene() {
+          return <VideoClip src="${name}" durationInFrames={2} style={{ width: 64, height: 48 }} />;
+        }`);
+      const output = await render({ input, out: resolve(root, `decoded-${format}.mp4`), renderer: "cpu", rawFrames: pixels });
+      expect(output.media.sources).toBe(1);
+      const [red, green, blue] = new Uint8Array(await Bun.file(pixels).slice(0, 3).arrayBuffer());
+      expect(red).toBeGreaterThan(220);
+      expect(green).toBeLessThan(30);
+      expect(blue).toBeLessThan(30);
+    }
     const protectedOut=resolve(root,"protected.mp4");
     await Bun.write(protectedOut,"sentinel");
     for(const src of ["missing.mp4","corrupt.mp4"]) {
