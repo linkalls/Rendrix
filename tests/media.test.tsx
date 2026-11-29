@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { frameHtml, VideoClip } from "../packages/rendrix/src/index";
-import { render } from "../packages/rendrix/src/render";
+import { render, withPreviewSession } from "../packages/rendrix/src/render";
 
 test("VideoClip declares explicit rational time and never emits HTML5 playback", () => {
   const config = { width:64, height:48, fps:30, durationInFrames:30 };
@@ -50,6 +50,16 @@ integration("VFR video: exact PTS selection, overlap, out-of-order seeks, Unicod
     for(const [f,index] of [0,0,1,1,2,2,2,2,3].entries()) expect(pixel(f,8)).toEqual(colors[index]);
     expect(pixel(2,40)).toEqual([0,0,0]);
     expect(pixel(3,40)).toEqual(colors[2]);
+    await withPreviewSession({ input: entry, renderer: "cpu" }, async (session) => {
+      for (const frame of [8, 0, 3]) {
+        const out = resolve(root, `preview-${frame}.png`);
+        await session.seek({ frame, out });
+        const rgba = await command([ffmpeg, "-v", "error", "-i", out, "-f", "rawvideo",
+          "-pix_fmt", "rgba", "-threads", "1", "pipe:1"]);
+        const stride = 64 * 48 * 4;
+        expect(rgba).toEqual(frames.slice(frame * stride, (frame + 1) * stride));
+      }
+    });
     // A fresh output sequence requests media frames in reverse, not just CFR order.
     await Bun.write(resolve(root,"reverse.tsx"),`import {VideoClip,useCurrentFrame} from "rendrix";
       export const config={width:64,height:48,fps:30,durationInFrames:4};
