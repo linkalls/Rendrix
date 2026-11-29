@@ -202,3 +202,35 @@ test.skipIf(!engine)("reusing one WAV with separate trims produces the same deco
     await rm(dir, { recursive: true, force: true });
   }
 }, 60000);
+
+test.skipIf(!engine)("selected MP4 range uses composition-absolute AAC cue positions", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-audio-range-"));
+  try {
+    const path = join(dir, "cue.wav");
+    const out = join(dir, "range.mp4");
+    await Bun.write(path, toneInChannel(0, 880, 11000));
+    const result = await render({
+      input: "tests/audio-timeline-fixture.tsx", out, renderer: "cpu", engine,
+      startFrame: 2, endFrame: 9,
+      audioTracks: [{ path, startFrame: 5, durationFrames: 3 }],
+    });
+    const [video, audio] = result.probe.streams;
+    expect(video.nb_read_frames).toBe("7");
+    expect(Number(video.start_time)).toBe(0);
+    expect(Number(audio.start_time)).toBe(0);
+    const process = Bun.spawn([Bun.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", out,
+      "-map", "0:a:0", "-f", "f32le", "pipe:1"], { stdout: "pipe", stderr: "inherit" });
+    const pcm = new DataView(await new Response(process.stdout).arrayBuffer());
+    expect(await process.exited).toBe(0);
+    const power = (from: number, to: number) => {
+      let sum = 0;
+      for (let i = from; i < to; i++) sum += pcm.getFloat32(i * 8, true) ** 2;
+      return sum / (to - from);
+    };
+    expect(power(600, 2400)).toBeLessThan(0.001);
+    expect(power(5700, 7900)).toBeGreaterThan(0.04);
+    expect(power(10800, 11400)).toBeLessThan(0.001);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
