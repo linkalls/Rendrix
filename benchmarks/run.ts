@@ -4,6 +4,9 @@ import { resolve } from "node:path";
 import { cpus, totalmem, platform, arch, availableParallelism } from "node:os";
 import { bundle } from "@remotion/bundler";
 import { ensureBrowser, renderMedia, renderStill, selectComposition } from "@remotion/renderer";
+const encoderThreads = 2;
+const ffmpegOverride: Parameters<typeof renderMedia>[0]["ffmpegOverride"] = ({ type, args }) =>
+  type === "stitcher" ? [...args.slice(0, -1), "-threads", String(encoderThreads), args.at(-1)!] : args;
 const concurrency = Math.min(3, availableParallelism());
 const output = resolve("artifacts/benchmark");
 await mkdir(`${output}/public`, {recursive:true});
@@ -28,7 +31,7 @@ if (await warmupChild.exited !== 0) throw new Error("Rendrix warmup failed");
 const warmupErrors: string[] = [];
 await renderMedia({serveUrl,composition,codec:"h264",outputLocation:`${output}/remotion-warmup.mp4`,
   browserExecutable:browser.path,chromiumOptions,concurrency,imageFormat:"png",crf:18,x264Preset:"veryfast",pixelFormat:"yuv420p",
-  onBrowserLog:log => { if(log.type === "error") warmupErrors.push(log.text); }});
+  ffmpegOverride, onBrowserLog:log => { if(log.type === "error") warmupErrors.push(log.text); }});
 if(warmupErrors.length) throw new Error(`Remotion warmup errors: ${warmupErrors.join("; ")}`);
 const order = Array.from({length:runs}, (_,i) => i % 2 ? ["remotion","rendrix"] : ["rendrix","remotion"]).flat();
 for (const [index, name] of order.entries()) {
@@ -45,7 +48,7 @@ for (const [index, name] of order.entries()) {
     const result = await renderMedia({serveUrl,composition,codec:"h264",outputLocation:out,
       browserExecutable:browser.path,chromiumOptions,concurrency,
       imageFormat:"png",crf:18,x264Preset:"veryfast",pixelFormat:"yuv420p",
-      onBrowserLog: log => { if (log.type === "error") browserErrors.push(log.text); }
+      ffmpegOverride, onBrowserLog: log => { if (log.type === "error") browserErrors.push(log.text); }
     });
     const wall_ms = performance.now()-t;
     if(browserErrors.length) throw new Error(`Remotion browser errors: ${browserErrors.join("; ")}`);
@@ -58,7 +61,7 @@ for (const [index, name] of order.entries()) {
 }
 const report = {date:new Date().toISOString(),bun:Bun.version,remotion:"4.0.547",browser:browser.path,
   hardware:{cpu:cpus()[0]?.model,logical_cpus:cpus().length,available_parallelism:availableParallelism(),mem_bytes:totalmem(),cpu_quota:await Bun.file("/sys/fs/cgroup/cpu.max").text().catch(()=>"unknown"),platform:platform(),arch:arch()},
-  config:{width:1280,height:720,fps:30,frames:150,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency},
+  config:{width:1280,height:720,fps:30,frames:150,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency,encoder_threads:encoderThreads},
   bundle_ms:bundleMs,warmups:{rendrix: warmupMetrics, remotion:"one full export excluded"},results};
 await Bun.write(`${output}/results.json`,JSON.stringify(report,null,2));
 console.log(JSON.stringify(report,null,2));
