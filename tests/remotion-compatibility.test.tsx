@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { Easing as referenceEasing, interpolate as referenceInterpolate } from "remotion";
+import { Easing as referenceEasing, interpolate as referenceInterpolate,
+  measureSpring as referenceMeasureSpring, spring as referenceSpring } from "remotion";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +27,18 @@ test("animation adapters support endpoint modes and cubic Bezier easing", () => 
   expect(spring({ ...props, frame: 24, reverse: true })).toBe(3);
   expect(measureSpring({ fps: 30, threshold: 0.001 })).toBeGreaterThan(measureSpring({ fps: 30 }));
   expect(() => measureSpring({ fps: 30, config: { damping: 0 } })).toThrow();
+});
+
+test("scoped spring matches Remotion's critical response at higher damping", () => {
+  for (const config of [{ damping: 40 }, { damping: 90, stiffness: 120, mass: 2 }, { stiffness: 4 }]) {
+    for (const fps of [24, 30, 59]) {
+      for (const frame of [0, 1, 3.5, 10, 20, 40]) {
+        const options = { frame, fps, config };
+        expect(spring(options)).toBeCloseTo(referenceSpring(options), 12);
+      }
+      expect(measureSpring({ fps, config })).toBe(referenceMeasureSpring({ fps, config }));
+    }
+  }
 });
 
 test("bounce and elastic easing match Remotion across segment boundaries", () => {

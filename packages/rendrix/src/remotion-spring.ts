@@ -3,10 +3,20 @@ import { spring as nativeSpring } from "./index";
 type NativeOptions = Parameters<typeof nativeSpring>[0];
 type SpringConfig = NativeOptions["config"];
 
+// The scoped Remotion adapter uses the critical response above this damping.
+function scopedConfig(config: SpringConfig): SpringConfig {
+  const { damping = 10, stiffness = 100, mass = 1 } = config ?? {};
+  const critical = 2 * Math.sqrt(stiffness) * Math.sqrt(mass);
+  return Number.isFinite(damping) && critical > 0 && damping > critical
+    ? { ...config, damping: critical }
+    : config;
+}
+
 /** Conservative rest bound for the native oscillator, expressed in output frames. */
 export function measureSpring({ fps, config, threshold = 0.005 }: {
   fps: number; config?: SpringConfig; threshold?: number;
 }): number {
+  config = scopedConfig(config);
   const { damping = 10, stiffness = 100, mass = 1 } = config ?? {};
   if (![fps, damping, stiffness, mass, threshold].every(Number.isFinite) ||
       fps <= 0 || damping <= 0 || stiffness <= 0 || mass <= 0 || threshold <= 0 || threshold >= 1)
@@ -58,6 +68,6 @@ export function spring({
   let local = Math.max(0, frame - delay);
   if (reverse) local = Math.max(0, duration! - local);
   const input = durationInFrames === undefined ? local : local * (natural! / durationInFrames);
-  const value = nativeSpring({ frame: input, fps, config });
+  const value = nativeSpring({ frame: input, fps, config: scopedConfig(config) });
   return from + (to - from) * (duration !== undefined && local >= duration ? 1 : value);
 }
