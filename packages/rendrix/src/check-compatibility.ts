@@ -57,7 +57,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       add(node, module, "Use withComponentPreview on the Bun host and rendrix/preview-player in the browser.");
     } else if (module.startsWith("@remotion/transitions/")) {
       add(node, module, "Use a supported transition or build a custom native CSS presentation.");
-    } else if (module.startsWith("@remotion/")) {
+    } else if ((module.startsWith("@remotion/") || module.startsWith("remotion/"))) {
       add(node, module, "Replace this package with a native Rendrix API or pre-rendered assets.");
     } else if (/\.(?:scss|sass|less)(?:\?|$)/i.test(module)) {
       add(node, module, "Compile the stylesheet to CSS before importing it.");
@@ -91,6 +91,11 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
         (ts.isIdentifier(node.expression) && node.expression.text === "require"))) {
       checkImport(node.arguments[0].text, node.arguments[0], []);
+    } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === "getContext" && node.arguments.length &&
+        ts.isStringLiteralLike(node.arguments[0]) && /^(2d|webgl2?|experimental-webgl|webgpu)$/.test(node.arguments[0].text)) {
+      add(node.arguments[0], "getContext:" + node.arguments[0].text,
+        "Render with native CSS/SVG or pre-render the canvas output as images or video.");
     } else if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ts.isIdentifier(node.tagName) &&
       /^(canvas|iframe|video|audio)$/.test(node.tagName.text)) {
       add(node.tagName, "<" + node.tagName.text + ">",

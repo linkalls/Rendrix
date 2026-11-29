@@ -12,6 +12,7 @@
 - Add a seekable native audio preview snapshot and an MP4-backed React Player adapter.
 - Render a component and input props on the Bun host for the MP4-backed Player.
 - Add a Bun CLI checker that reports unsupported Remotion imports and native-rendering migration guidance.
+- Add a native Tailwind v4 pixel regression and report literal Canvas, WebGL and WebGPU context requests.
 
 - Expand scoped Remotion timeline, media, captions, transitions, CSS, Tailwind and native SVG support. Add a loopback native preview Player.
 

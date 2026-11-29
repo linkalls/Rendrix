@@ -113,3 +113,7 @@ The Bun host accepted a React component and input props, returned the dimensions
 ### Static migration preflight
 
 The checker fixture verified file and line reporting for unsupported Remotion imports and re-exports, a literal dynamic import, SCSS and browser-only JSX. It skipped type-only imports and dependencies, and the source's top-level throw was never executed. The CLI returned JSON and exit status 1 for findings and 0 for a supported fixture. Frozen install and typecheck passed. [Targeted tests](../artifacts/compatibility-checker/targeted.log), [Bun suite](../artifacts/compatibility-checker/bun.log)
+
+### Matrix regression coverage
+
+The repository Tailwind v4 fixture compiled its source stylesheet through the pinned Bun plugin. The CPU export produced the expected red RGBA pixel. The static checker also reported literal WebGL 2 context acquisition and unsupported Remotion subpaths. The Bun suite counted 89 passes, three GPU integration skips and zero failures. Frozen install and typecheck passed. [Targeted tests](../artifacts/matrix-coverage/targeted.log), [Bun suite](../artifacts/matrix-coverage/bun.log)

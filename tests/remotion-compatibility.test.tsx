@@ -281,3 +281,21 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("TransitionSeries supports bookend tran
     await rm(dir, { recursive: true, force: true });
   }
 }, 30000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("Tailwind v4 compiles through Bun and produces native pixels", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-tailwind-native-"));
+  const previous = process.env.RENDRIX_TAILWIND;
+  try {
+    const input = new URL("./fixtures/tailwind-scope/entry.jsx", import.meta.url).href;
+    const rawFrames = join(dir, "frames.rgba");
+    process.env.RENDRIX_TAILWIND = "1";
+    await render({ input, out: join(dir, "video.mp4"), rawFrames, remotionEntry: true, renderer: "cpu" });
+    const pixels = new Uint8Array(await Bun.file(rawFrames).arrayBuffer());
+    const center = (16 * 32 + 16) * 4;
+    expect([...pixels.subarray(center, center + 4)]).toEqual([255, 0, 0, 255]);
+  } finally {
+    if (previous === undefined) delete process.env.RENDRIX_TAILWIND;
+    else process.env.RENDRIX_TAILWIND = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);

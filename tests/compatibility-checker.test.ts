@@ -17,6 +17,8 @@ test("compatibility checker scans source without executing it and emits migratio
       'void import("@remotion/preload");',
       'throw new Error("must never be executed");',
       'export default () => <Sequence><canvas /></Sequence>;',
+      'document.createElement("canvas").getContext("webgl2");',
+      'import "remotion/internal";',
     ].join("\n"));
     await Bun.write(join(root, "supported.ts"), 'export { iris } from "@remotion/transitions/iris";');
     await mkdir(join(root, "node_modules"));
@@ -30,6 +32,8 @@ test("compatibility checker scans source without executing it and emits migratio
       ["scene.tsx", 5, "./theme.scss"],
       ["scene.tsx", 6, "@remotion/preload"],
       ["scene.tsx", 8, "<canvas>"],
+      ["scene.tsx", 9, "getContext:webgl2"],
+      ["scene.tsx", 10, "remotion/internal"],
     ]);
     expect(report.issues[0]?.migration).toContain("calculateMetadata");
     expect(report.issues[1]?.migration).toContain("withComponentPreview");

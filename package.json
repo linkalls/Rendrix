@@ -18,6 +18,8 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "remotion": "4.0.547",
+    "bun-plugin-tailwind": "0.1.2",
+    "tailwindcss": "4.1.18",
     "typescript": "^5.9.3"
   },
   "dependencies": {

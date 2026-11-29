@@ -12,7 +12,7 @@ const motion = "rendrix-shared-remotion-motion";
 const audio = "rendrix-shared-remotion-audio";
 const assets = "rendrix-shared-remotion-assets";
 const reactPaths = /^(?:react(?:\/jsx(?:-dev)?-runtime)?|react-dom(?:\/server)?)$/;
-const outsideScope = /^(?:@remotion\/|.*\.(?:scss|sass|less)(?:\?|$))/i;
+const outsideScope = /^(?:@?remotion\/|.*\.(?:scss|sass|less)(?:\?|$))/i;
 
 /** Evaluate an explicitly opted-in Remotion entry with a bundle-local catalog slot. */
 export async function withRemotionRoot<R>(entry: string, use: (root: ComponentType) => Promise<R> | R, publicDir?: string): Promise<R> {
