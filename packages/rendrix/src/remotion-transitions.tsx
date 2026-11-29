@@ -78,6 +78,71 @@ export function wipe(props: DirectionProps = {}): Presentation<DirectionProps> {
   return { component: Wipe, props };
 }
 
+type MaskProps = {
+  width: number;
+  height: number;
+  outerEnterStyle?: CSSProperties;
+  outerExitStyle?: CSSProperties;
+  innerEnterStyle?: CSSProperties;
+  innerExitStyle?: CSSProperties;
+};
+
+function maskPresentation(
+  props: MaskProps, component: ComponentType<PresentationArgs<MaskProps>>,
+): Presentation<MaskProps> {
+  if (![props.width, props.height].every(value => Number.isFinite(value) && value > 0)) {
+    throw new Error("Transition mask requires positive finite width and height");
+  }
+  return { component, props };
+}
+
+function MaskedScene({
+  children, presentationDirection, presentationProgress, passedProps, makeClipPath,
+}: PresentationArgs<MaskProps> & { makeClipPath: (width: number, height: number, progress: number) => string }) {
+  const entering = presentationDirection === "entering";
+  const progress = Math.max(0, Math.min(1, presentationProgress));
+  if (entering && progress === 0) return null;
+  const { width, height } = passedProps;
+  const clipPath = entering && progress < 1 ? makeClipPath(width, height, progress) : undefined;
+  return <AbsoluteFill style={{ clipPath, ...(entering ? passedProps.outerEnterStyle : passedProps.outerExitStyle) }}>
+    <AbsoluteFill style={entering ? passedProps.innerEnterStyle : passedProps.innerExitStyle}>{children}</AbsoluteFill>
+  </AbsoluteFill>;
+}
+
+function irisClip(width: number, height: number, progress: number) {
+  return `circle(${Math.hypot(width, height) * progress / 2}px at ${width / 2}px ${height / 2}px)`;
+}
+
+function Iris(props: PresentationArgs<MaskProps>) {
+  return <MaskedScene {...props} makeClipPath={irisClip} />;
+}
+
+export function iris(props: MaskProps): Presentation<MaskProps> {
+  return maskPresentation(props, Iris);
+}
+
+function clockClip(width: number, height: number, progress: number) {
+  const x = width / 2;
+  const y = height / 2;
+  const radius = Math.hypot(width, height);
+  const segments = Math.ceil(progress * 8);
+  const points = [`${x}px ${y}px`];
+  // Each chord stays beyond the frame. Only the two radial edges can clip it.
+  for (let step = 0; step <= segments; step++) {
+    const angle = 2 * Math.PI * progress * step / segments;
+    points.push(`${x + radius * Math.sin(angle)}px ${y - radius * Math.cos(angle)}px`);
+  }
+  return `polygon(${points.join(", ")})`;
+}
+
+function ClockWipe(props: PresentationArgs<MaskProps>) {
+  return <MaskedScene {...props} makeClipPath={clockClip} />;
+}
+
+export function clockWipe(props: MaskProps): Presentation<MaskProps> {
+  return maskPresentation(props, ClockWipe);
+}
+
 function NoPresentation({ children }: PresentationArgs<Record<string, never>>) {
   return <>{children}</>;
 }

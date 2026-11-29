@@ -7,6 +7,7 @@
 - Add scoped pitch-preserving audio playback rates for non-looped clips.
 
 - Add scoped TransitionSeries overlays, bookend transitions and the none presentation.
+- Render scoped iris and clockwise wipe presentations with native CSS shape clipping.
 
 - Add a seekable native audio preview snapshot and an MP4-backed React Player adapter.
 

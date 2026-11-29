@@ -85,7 +85,10 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped TransitionSeries composes the n
       import {slide} from "@remotion/transitions/slide";
       import {wipe} from "@remotion/transitions/wipe";
       import {none} from "@remotion/transitions/none";
-      const presentations = { fade: fade(), slide: slide({direction:"from-left"}), wipe: wipe({direction:"from-left"}), none: none() };
+      import {iris} from "@remotion/transitions/iris";
+      import {clockWipe} from "@remotion/transitions/clock-wipe";
+      const dimensions = {width:32,height:32};
+      const presentations = { iris: iris(dimensions), clock: clockWipe(dimensions), fade: fade(), slide: slide({direction:"from-left"}), wipe: wipe({direction:"from-left"}), none: none() };
       const Scene = ({effect}) => <TransitionSeries>
         <TransitionSeries.Sequence durationInFrames={4}><AbsoluteFill style={{background:"red"}}/></TransitionSeries.Sequence>
         <TransitionSeries.Transition timing={linearTiming({durationInFrames:2})} presentation={presentations[effect]}/>
@@ -93,18 +96,26 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped TransitionSeries composes the n
       </TransitionSeries>;
       registerRoot(() => <Composition id="Transition" component={Scene} defaultProps={{effect:"fade"}} width={32} height={32} fps={30} durationInFrames={6}/>);
     `);
-    for (const effect of ["fade", "slide", "wipe", "none"]) {
+    for (const effect of ["fade", "slide", "wipe", "none", "iris", "clock"]) {
       await render({ input, out: join(dir, "video.mp4"), rawFrames: rgba, remotionEntry: true,
         renderer: "cpu", inputProps: { effect } });
       const data = new Uint8Array(await Bun.file(rgba).arrayBuffer());
-      const rgb = (frame: number, x = 8) => {
-        const offset = (frame * 32 * 32 + 16 * 32 + x) * 4;
+      const rgb = (frame: number, x = 8, y = 16) => {
+        const offset = (frame * 32 * 32 + y * 32 + x) * 4;
         return [...data.slice(offset, offset + 3)];
       };
       expect(rgb(2)).toEqual(effect === "none" ? [0,0,255] : [255,0,0]);
       if (effect === "fade") {
         expect(rgb(3)[0]).toBeGreaterThan(100);
         expect(rgb(3)[2]).toBeGreaterThan(100);
+      } else if (effect === "iris") {
+        expect(rgb(3, 16)).toEqual([0,0,255]);
+        expect(rgb(3, 2, 2)).toEqual([255,0,0]);
+        expect(rgb(3, 29, 29)).toEqual([255,0,0]);
+      } else if (effect === "clock") {
+        expect(rgb(3, 8, 8)).toEqual([255,0,0]);
+        expect(rgb(3, 24, 8)).toEqual([0,0,255]);
+        expect(rgb(3, 24, 24)).toEqual([0,0,255]);
       } else {
         expect(rgb(3)).toEqual([0,0,255]);
         expect(rgb(3, 24)).toEqual(effect === "none" ? [0,0,255] : [255,0,0]);
@@ -115,6 +126,19 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped TransitionSeries composes the n
     await rm(dir, { recursive: true, force: true });
   }
 }, 30000);
+
+test("scoped transition imports explain unsupported presentations", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-transition-unsupported-"));
+  try {
+    const input = join(dir, "entry.jsx");
+    await Bun.write(input, 'import "@remotion/transitions/flip";');
+    await expect(withRemotionRoot(input, async () => {})).rejects.toThrow(
+      "Unsupported in Rendrix Remotion entry mode: @remotion/transitions/flip",
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("scoped CSS imports and SVG assets render native pixels", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-scoped-styles-"));

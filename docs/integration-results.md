@@ -101,3 +101,7 @@ A frame-data assertion verified the default repeating callback, including its re
 ### Scoped pitch-preserving tempo
 
 The native CPU fixture exported a trimmed 900 Hz cue at 0.5× and 2× via scoped `@remotion/media`. Decoded AAC preserved sequence onset and the expected range of rising zero crossings at both rates. The faster clip was silent past the configured cutoff while the slower clip remained audible there. The final Bun suite counted 85 passes, three GPU integration skips and zero failures. Frozen install, typecheck, release build, formatting, and locked Cargo checks, Clippy and tests with default and GPU features passed. [Audio exports](../artifacts/audio-tempo/targeted.log), [Bun suite](../artifacts/audio-tempo/bun.log), [Cargo status](../artifacts/audio-tempo/status.tsv)
+
+### Scoped iris and clock wipe
+
+Raw RGB from the native CPU export verified the iris center and hidden corners, the visible right and hidden left sides of the clockwise half turn, and the states before and after the cut. A separate fixture verified the explicit diagnostic for a scoped flip import. Bun typecheck and frozen install passed. The Bun suite counted 86 passes, three GPU integration skips and zero failures. [Targeted tests](../artifacts/transition-shapes/targeted-final.log), [Bun suite](../artifacts/transition-shapes/bun-final.log)
