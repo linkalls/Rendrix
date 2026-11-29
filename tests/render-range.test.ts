@@ -2,6 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { render } from "../packages/rendrix/src/render";
 
 const engine = process.env.RENDRIX_ENGINE;
@@ -89,3 +90,23 @@ test.skipIf(!engine)("progress counts acknowledged frames and cancellation at th
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test.skipIf(!engine)("render CLI no-overwrite creates a new MP4 and preserves an existing one", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-no-overwrite-"));
+  try {
+    const out = join(dir, "output.mp4");
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const command = [process.execPath, cli, "render", input, "--out", out,
+      "--engine", engine!, "--renderer", "cpu", "--frames", "1", "--no-overwrite"];
+    const first = Bun.spawnSync(command);
+    if (first.exitCode !== 0) throw new Error(first.stderr.toString());
+    expect(JSON.parse(first.stdout.toString()).probe.streams[0].nb_read_frames).toBe("1");
+    const original = new Uint8Array(await Bun.file(out).arrayBuffer());
+    const second = Bun.spawnSync(command);
+    expect(second.exitCode).not.toBe(0);
+    expect(second.stderr.toString()).toContain("Output already exists");
+    expect(new Uint8Array(await Bun.file(out).arrayBuffer())).toEqual(original);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
