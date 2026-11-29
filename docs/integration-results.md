@@ -93,3 +93,7 @@ CPU renders verified that centered and offset overlays paint above both adjacent
 ## Scoped audio looping
 
 The CPU export fixture decoded AAC from `@remotion/media` with a sequence offset and a trimmed source. The decoded samples showed silence before the sequence and signal after the first repeat. A Rust ramp fixture at 59 fps verified exact PCM indices through a wrap inside a cropped frame and checked the error for an endpoint past the source. Bun passed 84 tests with three GPU integration skips. Formatting, locked Cargo checks, Clippy and tests passed with default and GPU features. The default release build and Bun typecheck passed. [Audio exports](../artifacts/audio-loop/targeted.log), [Bun suite](../artifacts/audio-loop/final-bun.log), [Cargo status](../artifacts/audio-loop/final/retry-status.tsv)
+
+### Scoped loop volume curves
+
+A frame-data assertion verified the default repeating callback, including its reset at the authored trim boundary, and the diagnostic when a repeating callback lacks that boundary. Native AAC decoding verified audible output on the next iteration for `repeat` and silence at the same position for an `extend` curve that falls to zero. Bun typecheck passed and the suite counted 85 passes, three GPU integration skips and zero failures. [Targeted tests](../artifacts/audio-volume/targeted-final.log), [Bun suite](../artifacts/audio-volume/bun-final.log)

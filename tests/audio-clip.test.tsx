@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { AudioClip, Sequence, frameData, frameHtml } from "rendrix";
 import { render } from "rendrix/render";
+import { RemotionAudio } from "../packages/rendrix/src/remotion-audio";
 
 const config = { width: 64, height: 48, fps: 29, durationInFrames: 10 };
 const engine = process.env.RENDRIX_ENGINE;
@@ -15,6 +16,15 @@ test("AudioClip follows sequence-local time and leaves still markup silent", () 
   expect(frameData(scene, config, 4).audio[0]).toMatchObject({ src: "cue.wav", frame: 1, gain: 0.25 });
   expect(frameData(scene, config, 7).audio).toEqual([]);
   expect(frameHtml(scene, config, 4)).not.toContain("cue.wav");
+});
+
+test("scoped Audio resets a default loop callback at the authored bound", () => {
+  const scene = () => <RemotionAudio src="cue.wav" trimBefore={2} trimAfter={5} loop
+    volume={frame => frame / 4} />;
+  expect(frameData(scene, config, 2).audio[0]?.gain).toBe(0.5);
+  expect(frameData(scene, config, 3).audio[0]?.gain).toBe(0);
+  const noTrim = () => <RemotionAudio src="cue.wav" loop volume={() => 1} />;
+  expect(() => frameData(noTrim, config, 3)).toThrow("needs trimAfter or endAt");
 });
 
 test.skipIf(!engine)("AudioClip mixes with a static bed on a cropped timeline and preserves previous outputs on failure", async () => {
@@ -67,7 +77,7 @@ test.skipIf(!engine)("AudioClip mixes with a static bed on a cropped timeline an
   }
 }, 60_000);
 
-test.skipIf(!engine)("scoped Remotion Audio resolves staticFile, trim, and sequence timing", async () => {
+test.skipIf(!engine)("scoped Remotion Audio resolves staticFile, trim, and loop volume curves", async () => {
   await mkdir("artifacts", { recursive: true });
   const dir = await mkdtemp(resolve("artifacts/rendrix-remotion-audio-"));
   const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
@@ -79,9 +89,9 @@ test.skipIf(!engine)("scoped Remotion Audio resolves staticFile, trim, and seque
     { stdout: "ignore", stderr: "inherit" });
     expect(await child.exited).toBe(0);
     const input = join(dir, "entry.tsx");
-    const entry = (loop: boolean) => `import {Composition, Sequence, registerRoot, staticFile} from "remotion";
+    const entry = (loop: boolean, behavior?: "repeat" | "extend") => `import {Composition, Sequence, registerRoot, staticFile} from "remotion";
       import {Audio} from "@remotion/media";
-      const Scene = () => <Sequence from={3}><Audio src={staticFile("cue.wav")} trimBefore={2} trimAfter={5} loop={${loop}}/></Sequence>;
+      const Scene = () => <Sequence from={3}><Audio src={staticFile("cue.wav")} trimBefore={2} trimAfter={5} loop={${loop}} ${behavior ? `loopVolumeCurveBehavior="${behavior}" volume={frame => frame < 3 ? 1 : 0}` : ""}/></Sequence>;
       registerRoot(() => <Composition id="Sound" component={Scene} {...${JSON.stringify(config)}} />);`;
     await Bun.write(input, entry(false));
     const out = join(dir, "audio.mp4");
@@ -104,11 +114,16 @@ test.skipIf(!engine)("scoped Remotion Audio resolves staticFile, trim, and seque
     expect(peak(800, 4000)).toBeLessThan(0.01);
     expect(peak(6000, 9000)).toBeGreaterThan(0.2);
     expect(peak(11000, 14000)).toBeLessThan(0.01);
-    await Bun.write(input, entry(true));
+    await Bun.write(input, entry(true, "repeat"));
     await render(options);
     pcm = await decode();
     expect(peak(800, 4000)).toBeLessThan(0.01);
     expect(peak(11000, 14000)).toBeGreaterThan(0.2);
+    await Bun.write(input, entry(true, "extend"));
+    await render(options);
+    pcm = await decode();
+    expect(peak(6000, 9000)).toBeGreaterThan(0.2);
+    expect(peak(11000, 14000)).toBeLessThan(0.01);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
