@@ -22,7 +22,7 @@ test("animation adapters support endpoint modes and cubic Bezier easing", () => 
   expect(() => Easing.bezier(-1, 0, 1, 1)).toThrow();
   const props = { fps: 30, from: 3, to: 9, durationInFrames: 20, delay: 4 };
   expect(spring({ ...props, frame: 3 })).toBe(3);
-  expect(spring({ ...props, frame: 24 })).toBe(9);
+  expect(spring({ ...props, frame: 25 })).toBe(9);
   expect(spring({ ...props, frame: 3, reverse: true })).toBe(9);
   expect(spring({ ...props, frame: 24, reverse: true })).toBe(3);
   expect(measureSpring({ fps: 30, threshold: 0.001 })).toBeGreaterThan(measureSpring({ fps: 30 }));
@@ -37,6 +37,18 @@ test("scoped spring matches Remotion's critical response at higher damping", () 
         expect(spring(options)).toBeCloseTo(referenceSpring(options), 12);
       }
       expect(measureSpring({ fps, config })).toBe(referenceMeasureSpring({ fps, config }));
+    }
+  }
+});
+
+test("scoped spring matches Remotion at delayed forward and reverse boundaries", () => {
+  for (const durationInFrames of [undefined, 20]) {
+    for (const reverse of [false, true]) {
+      for (const frame of [0, 3.5, 4, 4.5, 23.5, 24, 24.5, 27, 27.5]) {
+        const options = { frame, fps: 30, delay: 4, durationInFrames, reverse,
+          from: 9, to: 3, config: { damping: 40 } };
+        expect(spring(options)).toBeCloseTo(referenceSpring(options), 12);
+      }
     }
   }
 });

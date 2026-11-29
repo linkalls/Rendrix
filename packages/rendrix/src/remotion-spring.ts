@@ -64,10 +64,10 @@ export function spring({
   const natural = durationInFrames !== undefined || reverse
     ? measureSpring({ fps, config, threshold: durationRestThreshold })
     : undefined;
-  const duration = durationInFrames ?? natural;
-  let local = Math.max(0, frame - delay);
-  if (reverse) local = Math.max(0, duration! - local);
+  const elapsed = frame - delay;
+  const local = reverse ? (durationInFrames ?? natural!) - elapsed : elapsed;
+  if (durationInFrames !== undefined && local > durationInFrames) return to;
   const input = durationInFrames === undefined ? local : local * (natural! / durationInFrames);
   const value = nativeSpring({ frame: input, fps, config: scopedConfig(config) });
-  return from + (to - from) * (duration !== undefined && local >= duration ? 1 : value);
+  return from + (to - from) * value;
 }

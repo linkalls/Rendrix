@@ -59,12 +59,16 @@ Scoped `Audio` and `@remotion/media` Audio can combine an explicit trim end with
 
 ## Follow-up: scoped spring at high damping
 
-Scoped spring and measureSpring use the reference critical response when damping exceeds the critical value. The pinned Remotion 4.0.547 comparison covers three configurations and 24, 30 and 59 fps. The native spring retains its analytic overdamped response. Oscillating rest measurement and endpoint behavior still require comparison.
+Scoped spring and measureSpring use the reference critical response when damping exceeds the critical value. The pinned Remotion 4.0.547 comparison covers three configurations and 24, 30 and 59 fps. The native spring retains its analytic overdamped response. Oscillating rest measurement remains a separate issue.
+
+## Follow-up: scoped spring duration boundaries
+
+At the exact authored duration, scoped spring evaluates the oscillator. Beyond that duration it uses the endpoint. Reverse playback reflects elapsed time before applying the boundary, including when no duration was authored. Differential tests cover delayed forward and reverse playback, exact and fractional boundary samples, and descending output ranges.
 
 ## Next work
 
 - Use the GPU stage reports on AMD DX12 and Vulkan, then compare the same raw RGBA through software and hardware encoders and inspect decoded pixels and PTS.
-- Support standalone Audio tempo loops without an explicit trim end. Compare spring behavior at the pinned reference's endpoints and duration boundaries.
+- Support standalone Audio tempo loops without an explicit trim end. Compare oscillating spring rest duration with the pinned reference.
 - Profile animated and video-heavy compositions before changing DOM or AnyRender caching. Check byte-exact RGBA, output PTS and cache invalidation across preview seeks.
 - Continue the optional Studio from the existing native preview and composition discovery. Props editing, reload, live audio, and render job recovery need acceptance cases.
 - Evaluate native graphics through constrained plugins or prepared assets. Canvas, GPU APIs, Three.js/R3F and Lottie integrations still need a scoped prototype.
