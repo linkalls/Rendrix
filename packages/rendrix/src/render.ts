@@ -139,7 +139,7 @@ function previewRenderer(requested: Renderer | undefined): Renderer {
   return renderer;
 }
 
-export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame">;
+export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame"> & Pick<RenderOptions, "timeoutMs">;
 export type PreviewFrame = { readonly frame: number; readonly format: "png"; readonly out: string };
 export type PreviewSession = {
   readonly durationInFrames: number;
@@ -177,7 +177,7 @@ async function previewInput<T>(
     duration_in_frames: duration, renderer, fonts,
     base_url: pathToFileURL(dirname(input) + sep).href,
   };
-  return withPreviewProtocol(launchPreviewTransport(engine, ["preview"]), request, async ({frame, out}) => ({
+  return withPreviewProtocol(launchPreviewTransport(engine, ["preview"], options.timeoutMs), request, async ({frame, out}) => ({
     out: await resolveStillDestination(out, [input, ...fonts]),
     html: frameHtml(Component, config, frame, props),
   }), use);

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const engine = process.env.RENDRIX_ENGINE;
 
@@ -57,3 +57,32 @@ if (engine) test("native preview engine seeks out of order, survives invalid fra
     await rm(dir,{recursive:true,force:true});
   }
 }, 30000);
+
+test.skipIf(process.platform === "win32")("silent preview CLI applies the native reply timeout", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-timeout-"));
+  try {
+    const worker = join(dir, "worker");
+    await writeFile(worker, "#!/bin/sh\nwhile IFS= read -r request; do :; done\n", { mode: 0o700 });
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const input = fileURLToPath(new URL("./fixture.tsx", import.meta.url));
+    const child = Bun.spawn([process.execPath, cli, "preview", input, "--engine", worker, "--timeout-ms", "100"],
+      { stdout: "pipe", stderr: "pipe" });
+    try {
+      const result = Promise.all([
+        new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
+      ]);
+      const deadline = Bun.sleep(3000).then(() => { throw new Error("Preview CLI did not exit"); });
+      const [stdout, stderr, code] = await Promise.race([result, deadline]);
+      expect(code).toBe(1);
+      expect(stdout).toBe("");
+      expect(stderr).toContain("Preview engine timed out waiting for reply");
+    } finally {
+      if (child.exitCode === null) {
+        child.kill("SIGKILL");
+        await child.exited;
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

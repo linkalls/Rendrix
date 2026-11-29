@@ -73,6 +73,10 @@ The scoped oscillator now finds the last integer frame outside tolerance using a
 
 `rendrix render --progress` exposes frame acknowledgements on stderr with a JSON payload and stable line prefix. The native integration tests covered the frame range counters, final stdout JSON, opt-in behavior, cancellation, and worker cleanup. The related Bun suite passed eight tests.
 
+## Follow-up: timeout for silent preview
+
+The CLI and session API pass an optional timeout to the silent preview worker transport. A stalled preview worker fails before the CLI prints a URL, and the default remains 60 seconds per native operation. Bun typecheck and eight related preview and native output tests passed on Linux. The stalled-worker fixture uses a POSIX shell.
+
 ## Next work
 
 - Use the GPU stage reports on AMD DX12 and Vulkan, then compare the same raw RGBA through software and hardware encoders and inspect decoded pixels and PTS.
