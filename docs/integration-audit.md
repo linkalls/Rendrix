@@ -43,3 +43,20 @@ Next priorities are shared audio declaration and streaming support for the JSON 
 ## Distribution inventory
 
 The Linux Cargo metadata inventory lists the pinned CPU/GPU dependency licenses and the installed React and Remotion package metadata. The vendor Blitz tree carries upstream licenses, and the bundled Roboto font carries an Apache 2.0 notice. The repository has no selected project license. FFmpeg is an external executable whose redistribution obligations depend on its build, and the pinned Remotion packages are used for local evaluation. Review the distribution license, dependency notices across targets and any redistributed FFmpeg build before packaging. [Local license inventory](../artifacts/integration/license-inventory.json)
+
+## Platform and production boundaries
+
+| Target | Evidence in this branch | Follow-up |
+| --- | --- | --- |
+| Linux x86_64 CPU | Source builds, real MP4/AAC exports, VFR/preview parity, Japanese minute and local benchmarks | Stress long jobs, resource peaks, output contention and stalled descendants. |
+| Linux x86_64 GPU | GPU-feature build, policy checks and SwiftShader Vulkan smoke | Run physical Vulkan tests and repeated-frame diagnostics. |
+| Windows x86_64 | PowerShell harness. Historical main/old branch acceptance is documented separately. | Rerun new decoder and cancellation cases, DX12/AMD isolation and forced CPU on a GPU-equipped host. |
+| macOS and ARM64 | Pending | Build and test CPU export, codecs, local font shaping and Metal where applicable. |
+
+SwiftShader's FFmpeg probe listed NVENC and QSV but only libx264 passed the short encode test on this host. The probe separates encoders listed by the installed binary from encoders that initialize. The current video decoder indexes the source before streaming frames. A 30-second indexing/decode deadline and bounded caches limit resource use, and long or unusually expensive inputs can exceed those limits. TSX, plugins and media paths are trusted-input interfaces.
+
+## Performance investigations
+
+The native encoder currently accepts CPU-visible RGBA over an FFmpeg pipe. A zero-copy GPU path would need GPU-native encoder input and interoperable device ownership, pixel format conversion and synchronization. Candidate paths include D3D11/D3D12 hardware frames on Windows, DRM PRIME/VA-API import on Linux, and VideoToolbox pixel buffers on macOS. Feasibility depends on the backend, driver and encoder and requires platform-specific prototypes and physical tests. The smoke probe here only establishes software rendering and software encoding. [FFmpeg hardware device options](https://ffmpeg.org/ffmpeg.html#Advanced-Video-options), [native export loop](../crates/rendrix-engine/src/main.rs)
+
+Start CPU optimization with the existing render-scoped source caches and profile data. Before reenabling the old static RGBA shortcut, exercise changing local assets, authored CSS time, font registration and GPU replay with caching toggled. For retained DOM and asynchronous GPU transfer, compare unencoded RGBA and decoded video PTS across repeated seeks and slices. Add exact PCM checks before AAC and decoded cue/drift checks after encode. The current one-frame acknowledgement keeps encoder order and backpressure straightforward. A deeper pipeline needs bounded queues and repeatable cancellation under load.
