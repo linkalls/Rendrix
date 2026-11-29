@@ -1,6 +1,6 @@
 # Rendrix integration audit
 
-Baseline recorded 2026-11-28 UTC (2026-11-29 JST), `origin/main` at `c4828ce`, development v0.1.7. Counts use `git rev-list --left-right --count origin/main...REF`.
+Baseline recorded 2026-11-28 UTC (2026-11-29 JST), `origin/main` at `c4828ce`, development v0.1.7. Counts use `git rev-list --left-right --count origin/main...REF`. All six PRs were open at inspection. Their actual bases were the production-ready branch (#3), plugin branch (#4), scene-cache branch (#5 and #6), CPU lifecycle branch (#8), and main (#34).
 
 | Source | Behind / ahead | Integration decision |
 | --- | ---: | --- |
@@ -33,6 +33,13 @@ Baseline recorded 2026-11-28 UTC (2026-11-29 JST), `origin/main` at `c4828ce`, d
 
 The former decoder indexes real frame timestamps and limits each export to four local sources. Old evidence describes Windows and actual media runs at the older commit. It is retained in the source refs as historical evidence. Current integration evidence is listed in [local results](integration-results.md).
 
-The JSON adapter uses a default export and config overridden by `render()`, expects `AudioClip` and expects `RenderOptions.onProgress` and `overwrite`. The current Rendrix public contract takes a named `root` for `inputProps` and supports dimension/timing overrides with `Composition.calculateMetadata`. For a WAV-only adapter, resolve scene voice and music into composition-absolute `audioTracks` after validating the two-track limit; a complete migration requires wider mixing and equivalent no-clobber and progress semantics.
+The checked-out adapter's JSON validation passed. Native tests and the render command failed when importing the missing AudioClip export. [JSON validation and compatibility log](../artifacts/integration/json-video-live.log)
+
+The JSON adapter uses a default export and config overridden by `render()`, expects `AudioClip` and expects `RenderOptions.onProgress`, `overwrite` and the `frameData` test helper. The current Rendrix public contract takes a named `root` for `inputProps` and supports dimension/timing overrides with `Composition.calculateMetadata`. For a WAV-only adapter, resolve scene voice and music into composition-absolute `audioTracks` after validating the two-track limit; a complete migration requires wider mixing and equivalent no-clobber and progress semantics.
 
 Next priorities are shared audio declaration and streaming support for the JSON adapter, timeout and process-tree recovery, static caching parity, then Studio and the full benchmark matrix. Extend WebVTT layout support, codec/container capability detection and cross-platform acceptance as those components land.
+
+
+## Distribution inventory
+
+The Linux Cargo metadata inventory lists the pinned CPU/GPU dependency licenses and the installed React and Remotion package metadata. The vendor Blitz tree carries upstream licenses, and the bundled Roboto font carries an Apache 2.0 notice. The repository has no selected project license. FFmpeg is an external executable whose redistribution obligations depend on its build, and the pinned Remotion packages are used for local evaluation. Review the distribution license, dependency notices across targets and any redistributed FFmpeg build before packaging. [Local license inventory](../artifacts/integration/license-inventory.json)
