@@ -12,8 +12,52 @@ function toCaptions(cues: Subtitle[]): { captions: Caption[] } {
   })) };
 }
 
-export function parseSrt({ input }: { input: string }) {
-  return toCaptions(readSrt(input));
+function parseStrictSrt(input: string): Subtitle[] {
+  const numberedLines = input.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/);
+  const cues: Subtitle[] = [];
+  let first = 0;
+  while (first < numberedLines.length) {
+    if (!numberedLines[first].trim()) {
+      first++;
+      continue;
+    }
+    const index = cues.length + 1;
+    const fail = (line: number, reason: string): never => {
+      throw new Error("SRT cue " + index + ", line " + (line + 1) + ": " + reason);
+    };
+    if (!/^\d+$/.test(numberedLines[first].trim())) fail(first, "expected a numeric cue index");
+    const timingIndex = first + 1;
+    const words = (numberedLines[timingIndex] ?? "").trim().split(/\s+/);
+    if (words.length < 3 || words[1] !== "-->") fail(timingIndex, "expected start --> end timestamps");
+    const readTime = (token: string) => {
+      const fields = /^(\d+):([0-5]\d):([0-5]\d)[,.](\d{3})$/.exec(token);
+      if (!fields) return fail(timingIndex, "invalid timestamp " + JSON.stringify(token));
+      const [, hours, minutes, seconds, milliseconds] = fields;
+      const value = Number(hours) * 3_600_000 + Number(minutes) * 60_000 + Number(seconds) * 1000 + Number(milliseconds);
+      if (!Number.isSafeInteger(value)) fail(timingIndex, "timestamp exceeds the safe integer range");
+      return value;
+    };
+    const startMs = readTime(words[0]);
+    const endMs = readTime(words[2]);
+    if (endMs < startMs) fail(timingIndex, "end must not be earlier than start");
+    for (const setting of words.slice(3)) {
+      if (!/^(?:[XY][12]:\d+|(?:align|position|line|size|vertical):\S+)$/.test(setting)) {
+        fail(timingIndex, "unexpected cue setting " + JSON.stringify(setting));
+      }
+    }
+    const textIndex = timingIndex + 1;
+    let after = textIndex;
+    while (after < numberedLines.length && numberedLines[after].trim()) after++;
+    if (after === textIndex) fail(textIndex, "expected cue text");
+    cues.push({ startMs, endMs, text: numberedLines.slice(textIndex, after).join("\n").trimEnd() });
+    first = after;
+  }
+  if (!cues.length) throw new Error("SRT: no timed captions found");
+  return cues;
+}
+
+export function parseSrt({ input, strict = false }: { input: string; strict?: boolean }) {
+  return toCaptions(strict ? parseStrictSrt(input) : readSrt(input));
 }
 
 export function parseVtt({ input }: { input: string }) {
