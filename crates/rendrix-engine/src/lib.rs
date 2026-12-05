@@ -155,13 +155,18 @@ impl NetProvider for Assets {
         if request.url.scheme() == "rendrix-video" {
             let result = {
                 let _span = blitz_dom::profile::Span::new("video_decode_ms");
-                self.media.lock().unwrap().image(&request.url, &self.base_url)
+                self.media
+                    .lock()
+                    .unwrap()
+                    .image(&request.url, &self.base_url)
             };
             drop(read_span);
             let url = request.url.to_string();
             match result {
                 Ok(media::VideoFrame::Png(bytes)) => handler.bytes(url, bytes),
-                Ok(media::VideoFrame::Rgba(raster)) => blitz_dom::net::respond_with_raster(handler, url, raster),
+                Ok(media::VideoFrame::Rgba(raster)) => {
+                    blitz_dom::net::respond_with_raster(handler, url, raster)
+                }
                 Err(err) => self.errors.lock().unwrap().push(format!("{url}: {err:#}")),
             }
             return;

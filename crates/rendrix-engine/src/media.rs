@@ -10,7 +10,10 @@ use std::{
     io::Read,
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::{Arc, mpsc::{self, Receiver}},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver},
+    },
     thread::JoinHandle,
     time::{Duration, Instant, SystemTime},
 };
@@ -493,7 +496,11 @@ impl Media {
         self.timings.frame_read += started.elapsed();
         self.decoded += (decoder.next - start) as u64;
         let frame = if self.raw_rgba {
-            VideoFrame::Rgba(RasterImageData::new(source.width, source.height, Arc::new(pixels)))
+            VideoFrame::Rgba(RasterImageData::new(
+                source.width,
+                source.height,
+                Arc::new(pixels),
+            ))
         } else {
             let started = Instant::now();
             let mut png = Vec::new();
@@ -502,7 +509,12 @@ impl Media {
                 image::codecs::png::CompressionType::Fast,
                 image::codecs::png::FilterType::NoFilter,
             )
-            .write_image(&pixels, source.width, source.height, image::ExtendedColorType::Rgba8)?;
+            .write_image(
+                &pixels,
+                source.width,
+                source.height,
+                image::ExtendedColorType::Rgba8,
+            )?;
             self.timings.png_encode += started.elapsed();
             VideoFrame::Png(Bytes::from(png))
         };
