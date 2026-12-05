@@ -39,8 +39,44 @@ struct Config {
     #[serde(default = "default_encoder")]
     encoder: String,
     #[serde(default)]
+    crf: Option<u8>,
+    #[serde(default)]
+    x264_preset: Option<X264Preset>,
+    #[serde(default)]
     fonts: Vec<PathBuf>,
 }
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum X264Preset {
+    Ultrafast,
+    Superfast,
+    Veryfast,
+    Faster,
+    Fast,
+    Medium,
+    Slow,
+    Slower,
+    Veryslow,
+    Placebo,
+}
+
+impl X264Preset {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Ultrafast => "ultrafast",
+            Self::Superfast => "superfast",
+            Self::Veryfast => "veryfast",
+            Self::Faster => "faster",
+            Self::Fast => "fast",
+            Self::Medium => "medium",
+            Self::Slow => "slow",
+            Self::Slower => "slower",
+            Self::Veryslow => "veryslow",
+            Self::Placebo => "placebo",
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AudioTrackConfig {
@@ -461,6 +497,14 @@ fn run() -> Result<()> {
         config.audio_tracks.len() <= 2,
         "At most two audio tracks are supported"
     );
+    ensure!(
+        config.crf.is_none_or(|value| value <= 51),
+        "CRF must be 0..51"
+    );
+    ensure!(
+        (config.crf.is_none() && config.x264_preset.is_none()) || config.encoder == "libx264",
+        "CRF and x264 preset require the libx264 encoder"
+    );
     if config.no_overwrite {
         match fs::symlink_metadata(&config.out) {
             Ok(_) => anyhow::bail!("Output already exists: {}", config.out.display()),
@@ -570,7 +614,12 @@ fn run() -> Result<()> {
         "+faststart",
     ]);
     if selected_encoder == "libx264" {
-        command.args(["-preset", "veryfast", "-crf", "18"]);
+        command.args([
+            "-preset",
+            config.x264_preset.unwrap_or(X264Preset::Veryfast).as_str(),
+            "-crf",
+            &config.crf.unwrap_or(18).to_string(),
+        ]);
     }
     let mut encoder = Encoder(
         command

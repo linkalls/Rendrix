@@ -30,7 +30,10 @@ export type RenderProgress = Readonly<{
   elapsedMs: number;
   fps: number;
 }>;
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+const x264Presets = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"] as const;
+export type X264Preset = typeof x264Presets[number];
+
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -66,6 +69,15 @@ export async function selectComposition(options: CompositionEntryOptions & {
 }
 
 export async function render(options: RenderOptions) {
+  if (options.crf !== undefined && (!Number.isInteger(options.crf) || options.crf < 0 || options.crf > 51)) {
+    throw new Error("--crf requires an integer from 0 to 51");
+  }
+  if (options.x264Preset !== undefined && !(x264Presets as readonly string[]).includes(options.x264Preset)) {
+    throw new Error("--x264-preset requires a standard x264 preset");
+  }
+  if ((options.crf !== undefined || options.x264Preset !== undefined) && (options.encoder ?? "libx264") !== "libx264") {
+    throw new Error("--crf and --x264-preset require the libx264 encoder");
+  }
   options.signal?.throwIfAborted();
   const input = inputPath(options.input);
   const started = performance.now();
@@ -354,7 +366,10 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     }
     try {
       await send({ width: config.width, height: config.height, fps: config.fps, frames, ...(startFrame ? { start_frame: startFrame } : {}),
-        renderer, encoder: options.encoder ?? "libx264", ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,
+        renderer, encoder: options.encoder ?? "libx264",
+        ...(options.crf === undefined ? {} : { crf: options.crf }),
+        ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),
+        ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,
         ...(audioWav === undefined ? {} : { audio_wav: audioWav }),
         ...(audioTracks === undefined ? {} : { audio_tracks: audioTracks }),
         ...(options.overwrite === false ? { no_overwrite: true } : {}),
