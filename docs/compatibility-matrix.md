@@ -47,3 +47,16 @@ bun benchmarks/color-interpolation.ts /tmp/rendrix-baseline-interpolation.ts
 The benchmark compares a reusable four-stop palette and a worst case with
 four new colors each call. Both use 100,000 calls, two warmups, and the median
 of seven timed trials. These numbers do not measure rendering or encoding.
+
+## Paired media export benchmark
+
+Run `RENDRIX_WORKLOAD=media bun benchmarks/run.ts` on a CPU build with FFmpeg
+and FFprobe available. The six-second 720p/30 edit uses the same Remotion
+entry, two generated H.264/AAC sources, the same trim and cut, and a moving
+text overlay. Compare elapsed time within one runner after one warmup each;
+source generation, Remotion bundling and output checks are outside timings.
+The software H.264 output settings are CRF 18, veryfast, yuv420p and two
+encoder threads. Both exports carry AAC; audio bitrates and pixel output
+are not required to match byte-for-byte. The
+[media workflow](../.github/workflows/cpu-media-benchmark.yml) verifies video
+metadata, sampled cut colors and distinct audio tones and keeps raw timings.

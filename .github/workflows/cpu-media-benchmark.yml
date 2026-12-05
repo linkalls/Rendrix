@@ -1,0 +1,58 @@
+name: CPU media benchmark (Rendrix / Remotion)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['bench/cpu-media-*']
+    paths:
+      - '.github/workflows/cpu-media-benchmark.yml'
+      - 'benchmarks/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cpu-media-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RENDRIX_ENGINE: ${{ github.workspace }}/target/release/rendrix-engine
+      VK_DRIVER_FILES: /nonexistent/no-gpu.json
+      RENDRIX_WORKLOAD: media
+      RENDRIX_BENCH_SIZE: 1280x720@30
+      RENDRIX_BENCH_RUNS: '3'
+      RENDRIX_BENCH_DIR: artifacts/ci-media
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Install and build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          bun install --frozen-lockfile
+          cargo build --release --locked
+          bun run typecheck
+      - name: Run paired exports and verify every timed output
+        run: |
+          bun benchmarks/run.ts
+          python3 benchmarks/verify-media-workload.py "$RENDRIX_BENCH_DIR" | tee "$RENDRIX_BENCH_DIR/verification.json"
+          python3 benchmarks/report-cpu-ci.py "$RENDRIX_BENCH_DIR" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "- Actual video cut markers and 440/660 Hz audio verified in all six files." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: media-benchmark-results
+          path: |
+            artifacts/ci-media/results.json
+            artifacts/ci-media/verification.json
+          retention-days: 7
+          if-no-files-found: ignore
