@@ -1,8 +1,34 @@
 #!/usr/bin/env bun
+import { readFile, stat } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { listCompositions, render, renderStill, resolveEngine, type Encoder } from "./render";
 import { withPreviewServer } from "./player";
 import type { Renderer } from "./index";
+import { propsObject } from "./compositions";
+
+async function readInputProps(value: string | undefined) {
+  if (value === undefined) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    // Preserve inline JSON behavior. Otherwise treat the argument as a local file.
+    const info = await stat(value).catch(() => undefined);
+    if (!info?.isFile()) {
+      throw new Error("--props expects a JSON object or a path to a readable JSON file");
+    }
+    const contents = await readFile(value, "utf8").catch(() => {
+      throw new Error("Could not read the --props file");
+    });
+    try {
+      parsed = JSON.parse(contents.replace(/^\uFEFF/, ""));
+    } catch {
+      throw new Error("The --props file does not contain valid JSON");
+    }
+  }
+  return propsObject(parsed, "inputProps");
+}
+
 try {
   const { positionals, values } = parseArgs({ args: Bun.argv.slice(2), allowPositionals: true, strict: true,
     options: { progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, audio: { type: "boolean" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
@@ -18,11 +44,11 @@ try {
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.issues.length ? 1 : 0;
   } else if (positionals[0] === "compositions" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer" || key === "remotion-entry" || key === "public-dir" || key === "props")) {
-    console.log(JSON.stringify(await listCompositions(positionals[1]!, { remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], inputProps: values.props === undefined ? undefined : JSON.parse(values.props) }), null, 2));
+    console.log(JSON.stringify(await listCompositions(positionals[1]!, { remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], inputProps: await readInputProps(values.props) }), null, 2));
   } else if (positionals[0] === "preview") {
     const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props", "audio", "audio-wav", "timeout-ms"];
     if (positionals.length !== 2 || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix preview INPUT [--audio] [--audio-wav PATH] [--timeout-ms N] [--composition ID] [--props JSON] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix preview INPUT [--audio] [--audio-wav PATH] [--timeout-ms N] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
     }
     const stop = new AbortController();
     const cancel = () => stop.abort();
@@ -34,7 +60,7 @@ try {
         audio: values.audio || values["audio-wav"] !== undefined, audioWav: values["audio-wav"], signal: stop.signal,
         timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]),
         remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
-        composition: values.composition, inputProps: values.props === undefined ? undefined : JSON.parse(values.props),
+        composition: values.composition, inputProps: await readInputProps(values.props),
       }, async ({ url }) => {
         console.log(url.href);
         if (!stop.signal.aborted) await new Promise<void>(resolve => stop.signal.addEventListener("abort", () => resolve(), { once: true }));
@@ -49,17 +75,17 @@ try {
     const { frame, out } = values;
     const allowed = ["frame", "out", "renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props"];
     if (positionals.length !== 2 || !out || frame === undefined || !/^\d+$/.test(frame) || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix still INPUT --out FILE.png --frame N [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix still INPUT --out FILE.png --frame N [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
     }
     console.log(JSON.stringify(await renderStill({ input: positionals[1]!, out, frame: Number(frame),
       renderer: values.renderer as Renderer, remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
-      composition: values.composition, inputProps: values.props === undefined ? undefined : JSON.parse(values.props),
+      composition: values.composition, inputProps: await readInputProps(values.props),
       fonts: values.font, engine: values.engine,
     }), null, 2));
   } else {
   if (values.audio) throw new Error("--audio is only supported by rendrix preview");
   if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still; use --frames with rendrix render");
-  if (positionals[0] !== "render" || positionals.length !== 2 || !values.out) throw new Error("Usage: bun run render INPUT.tsx --out FILE.mp4 [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv] [--font PATH] [--stills DIR] [--start N] [--end N | --frames N] [--timeout-ms N] [--no-overwrite] [--progress] [--audio-wav PATH] [--composition ID] [--props JSON] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
+  if (positionals[0] !== "render" || positionals.length !== 2 || !values.out) throw new Error("Usage: bun run render INPUT.tsx --out FILE.mp4 [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv] [--font PATH] [--stills DIR] [--start N] [--end N | --frames N] [--timeout-ms N] [--no-overwrite] [--progress] [--audio-wav PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
   for (const value of [values.frames, values.start, values.end]) {
     if (value !== undefined && !/^\d+$/.test(value)) throw new Error("Frame range options require nonnegative integers");
   }
@@ -69,7 +95,7 @@ try {
   process.on("SIGTERM", cancel);
   try {
     const result = await render({ input: positionals[1], out: values.out, signal: controller.signal, timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), renderer: values.renderer as Renderer,
-      remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition: values.composition, inputProps: values.props === undefined ? undefined : JSON.parse(values.props),
+      remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition: values.composition, inputProps: await readInputProps(values.props),
       onProgress: values.progress ? event => console.error(`Rendrix progress ${JSON.stringify(event)}`) : undefined,
       overwrite: values["no-overwrite"] ? false : undefined, audioWav: values["audio-wav"], encoder: values.encoder as Encoder | undefined, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, startFrame: values.start === undefined ? undefined : Number(values.start), endFrame: values.end === undefined ? undefined : Number(values.end), frames: values.frames === undefined ? undefined : Number(values.frames) });
     console.log(JSON.stringify(result, null, 2));

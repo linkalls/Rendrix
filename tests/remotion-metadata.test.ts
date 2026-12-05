@@ -72,6 +72,32 @@ test("CLI compositions passes inline raw props to the root and metadata", () => 
   expect(bad.stderr.toString()).toContain("inputProps must be a plain object");
 });
 
+test("CLI compositions reads a relative UTF-8 props file with BOM and rejects invalid input", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-props-file-"));
+  const name = "入力 props.data";
+  const args = [process.execPath, cli, "compositions", rawInput, "--remotion-entry"];
+  try {
+    await writeFile(join(dir, name), '\uFEFF{"profile":"File","size":26}');
+    const ok = Bun.spawnSync([...args, `--props=${name}`], {cwd: dir});
+    expect(ok.exitCode).toBe(0);
+    expect(JSON.parse(ok.stdout.toString())).toEqual([
+      { id: "File", width: 26, height: 16, fps: 24, durationInFrames: 1, folder: [] },
+    ]);
+    for (const [value, contents, message] of [
+      [name, "{bad", "does not contain valid JSON"],
+      [name, "null", "inputProps must be a plain object"],
+      ["missing.json", "", "path to a readable JSON file"],
+      [".", "", "path to a readable JSON file"],
+    ] as const) {
+      if (value === name) await writeFile(join(dir, name), contents);
+      const bad = Bun.spawnSync([...args, "--props", value], {cwd: dir});
+      expect(bad.exitCode).toBe(1);
+      expect(bad.stderr.toString()).toContain(message);
+      expect(bad.stdout.toString()).toBe("");
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test.skipIf(process.platform === "win32")("CLI still sees raw props separately from computed props", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-props-"));
   try {
@@ -94,12 +120,14 @@ console.log(JSON.stringify({complete:true, format:"png", frame:request.frame,
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test.skipIf(!process.env.RENDRIX_ENGINE)("native export paints a color read from the authored raw inputs", async () => {
+test.skipIf(!process.env.RENDRIX_ENGINE)("CLI export paints a color read from a props file", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-raw-props-native-"));
   try {
     const out = join(dir, "raw-props.mp4"), raw = join(dir, "frames.rgba");
-    await render({ input: rawInput, remotionEntry, renderer: "cpu", out, rawFrames: raw,
-      composition: "Native", inputProps: { profile: "Native", color: "#123456", size: 18 } });
+    const props = join(dir, "動画 props.json");
+    await writeFile(props, JSON.stringify({ profile: "Native", color: "#123456", size: 18 }));
+    runCli("render", rawInput, "--remotion-entry", "--renderer", "cpu",
+      "--out", out, "--raw-frames", raw, "--composition", "Native", "--props", props);
     const bytes = await readFile(raw);
     expect(bytes.length).toBe(18 * 16 * 4);
     expect([...bytes.subarray(bytes.length - 4)]).toEqual([18, 52, 86, 255]);
