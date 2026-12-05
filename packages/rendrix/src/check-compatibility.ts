@@ -92,7 +92,42 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     }
     return [];
   }
+  const namespaceImports = new Map<ts.NamespaceImport, string>();
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteralLike(statement.moduleSpecifier) ||
+        !exportsByModule.has(statement.moduleSpecifier.text) || statement.importClause?.isTypeOnly) continue;
+    const binding = statement.importClause?.namedBindings;
+    if (binding && ts.isNamespaceImport(binding)) namespaceImports.set(binding, statement.moduleSpecifier.text);
+  }
+  let bindingChecker: ts.TypeChecker | undefined;
+  function namespaceModule(expression: ts.Expression) {
+    if (!namespaceImports.size) return undefined;
+    while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
+    if (!ts.isIdentifier(expression)) return undefined;
+    if (!bindingChecker) {
+      // Bind only the already parsed source. Do not resolve dependencies or load project settings.
+      const options: ts.CompilerOptions = { noLib: true, noResolve: true, types: [], allowJs: true };
+      const host = ts.createCompilerHost(options);
+      host.getSourceFile = (path) => path === file.fileName ? file : undefined;
+      host.fileExists = (path) => path === file.fileName;
+      host.readFile = (path) => path === file.fileName ? file.text : undefined;
+      host.directoryExists = () => false;
+      host.getDirectories = () => [];
+      bindingChecker = ts.createProgram([file.fileName], options, host).getTypeChecker();
+    }
+    for (const declaration of bindingChecker.getSymbolAtLocation(expression)?.declarations ?? []) {
+      if (ts.isNamespaceImport(declaration)) return namespaceImports.get(declaration);
+    }
+    return undefined;
+  }
   function visit(node: ts.Node) {
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const member = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
+      if ((ts.isIdentifier(member) && ts.isPropertyAccessExpression(node)) || ts.isStringLiteralLike(member)) {
+        const module = namespaceModule(node.expression);
+        if (module) checkImport(module, member, [member.text]);
+      }
+    }
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier &&
         ts.isStringLiteralLike(node.moduleSpecifier)) {
       const names: string[] = [];

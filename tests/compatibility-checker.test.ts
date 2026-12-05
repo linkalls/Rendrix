@@ -83,3 +83,36 @@ test("checker detects directly extracted dynamic and CommonJS exports without ex
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("checker resolves static namespace members without confusing shadowed names", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-namespace-"));
+  try {
+    const scene = join(root, "scene.tsx");
+    await Bun.write(scene, [
+      'import * as R from "remotion";',
+      'import * as M from "@remotion/media";',
+      'import type * as T from "remotion";',
+      'const good = <R.Sequence />;',
+      'const bad = <R.Unknown />;',
+      'const wait = (R).delayRender;',
+      'const another = M?.["Unknown"];',
+      'function local(R: any) { return R.delayRender; }',
+      '{ const M = { Unknown: true }; void M.Unknown; }',
+      'const computed = "Unknown"; void M[computed];',
+      'type Props = T.Unknown;',
+      'throw new Error("must never be executed");',
+    ].join("\n"));
+    const report = await checkCompatibility(scene);
+    expect(report.issues.map(({ line, column, api }) => [line, column, api])).toEqual([
+      [5, 16, "remotion:Unknown"],
+      [6, 18, "remotion:delayRender"],
+      [7, 21, "@remotion/media:Unknown"],
+    ]);
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", scene],
+      { stdout: "pipe", stderr: "inherit" });
+    expect(await new Response(cli.stdout).json()).toEqual(report);
+    expect(await cli.exited).toBe(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
