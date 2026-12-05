@@ -19,7 +19,7 @@ blitz-dom = { version = "=0.3.0-beta.3", default-features = false }
 blitz-html = { version = "=0.3.0-beta.3", default-features = false }
 blitz-paint = { version = "=0.3.0-beta.3", default-features = false, features = ["svg"] }
 blitz-traits = "=0.3.0-beta.3"
-parley = { version = "0.12", default-features = false, features = ["std"] }
+parley = { version = "0.12", default-features = false, features = ["std", "complex-scripts"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 data-url = "0.3"
 url = "2"
