@@ -74,3 +74,53 @@ test.skipIf(!engine)("CLI export overrides update actual MP4 layout, frame timin
     await rm(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("x264 flags reject invalid values and non-libx264 encoders before output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-encoding-invalid-"));
+  try {
+    for (const [flags, message] of [
+      [["--crf=2.5"], "integer from 0 to 51"],
+      [["--crf=52"], "integer from 0 to 51"],
+      [["--crf=-1"], "integer from 0 to 51"],
+      [["--x264-preset", "unknown"], "standard x264 preset"],
+      [["--crf=20", "--encoder", "h264_nvenc"], "require the libx264 encoder"],
+      [["--x264-preset", "fast", "--encoder", "auto"], "require the libx264 encoder"],
+    ] as const) {
+      const result = await cli(["render", "tests/fixture.tsx", "--out", join(dir, "bad.mp4"), ...flags]);
+      expect(result.exit).not.toBe(0);
+      expect(result.stderr).toContain(message);
+    }
+    const still = await cli(["still", "tests/fixture.tsx", "--out", join(dir, "bad.png"), "--frame", "0", "--crf=12"]);
+    expect(still.stderr).toContain("only supported by rendrix render");
+    expect(await readdir(dir)).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test.skipIf(!engine)("software H.264 MP4 embeds chosen CRF and preset, with unchanged defaults", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-encoding-"));
+  try {
+    const exportVideo = async (name: string, flags: string[] = []) => {
+      const out = join(dir, name + ".mp4");
+      const result = await cli(["render", "tests/fixture.tsx", "--engine", engine!,
+        "--renderer", "cpu", "--frames", "3", "--out", out, ...flags]);
+      if (result.exit !== 0) throw new Error(result.stderr);
+      expect(JSON.parse(result.stdout).probe.streams[0]).toMatchObject({ codec_name: "h264", nb_read_frames: "3" });
+      return new TextDecoder().decode(await Bun.file(out).arrayBuffer());
+    };
+    const baseline = await exportVideo("default");
+    const custom = await exportVideo("custom", ["--crf", "32", "--x264-preset", "ultrafast"]);
+    const lossless = await exportVideo("zero", ["--crf", "0", "--x264-preset", "ultrafast"]);
+    expect(baseline).toContain("rc=crf");
+    expect(baseline).toContain("crf=18.0");
+    expect(baseline).toContain("cabac=1");
+    expect(custom).toContain("rc=crf");
+    expect(custom).toContain("crf=32.0");
+    expect(custom).toContain("cabac=0");
+    expect(lossless).toContain("rc=cqp");
+    expect(lossless).toMatch(/\bqp=0\b/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
