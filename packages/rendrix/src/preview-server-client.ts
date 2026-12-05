@@ -18,6 +18,7 @@ try {
       }
       return bitmap;
     },
+    discard: bitmap => bitmap.close(),
     display(surface, bitmap) {
       try {
         canvas.width = bitmap.width;

@@ -6,6 +6,8 @@ export interface BrowserPlayerOptions<T> {
   label: string;
   load(frame: number, signal: AbortSignal): Promise<T>;
   display(surface: HTMLElement, value: T, frame: number): void;
+  /** Releases a loaded value that never reached display, not a displayed value. */
+  discard?(value: T): void;
   clock?: FrameClock;
 }
 
@@ -19,7 +21,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
     request: (callback: FrameRequestCallback) => view!.requestAnimationFrame(callback),
     cancel: (id: number) => view!.cancelAnimationFrame(id),
   };
-  const controller = createPreviewController(options.durationInFrames, options.load);
+  const controller = createPreviewController(options.durationInFrames, options.load, options.discard);
   const playback = createPreviewPlayback(
     {durationInFrames: options.durationInFrames, request: controller.request}, options.fps, clock,
   );

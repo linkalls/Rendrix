@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createPreviewPlayback, type FrameClock, type PreviewOutcome } from "../packages/rendrix/src/preview";
+import { createPreviewController, createPreviewPlayback, type FrameClock, type PreviewOutcome } from "../packages/rendrix/src/preview";
 
 function fixture(durationInFrames = 12) {
   let now = 0;
@@ -95,4 +95,34 @@ test("a subscriber can pause synchronously during play without starting a load",
   expect(p.getSnapshot().mode).toBe("paused");
   expect(sent).toHaveLength(0);
   expect(callbacks.size).toBe(0);
+});
+
+test("the controller discards settled stale frames and late values on teardown exactly once", async () => {
+  const pending: ((value: string) => void)[] = [];
+  const discarded: string[] = [];
+  const controller = createPreviewController<string>(
+    4,
+    () => new Promise(resolve => { pending.push(resolve); }),
+    value => { discarded.push(value); },
+  );
+  const stale = controller.request(0);
+  await Promise.resolve();
+  const skipped = controller.request(1);
+  const latest = controller.request(2);
+  expect(await stale).toEqual({ status: "superseded" });
+  expect(await skipped).toEqual({ status: "superseded" });
+  pending[0]!("stale");
+  for (let i = 0; pending.length < 2 && i < 15; i++) await Promise.resolve();
+  expect(pending).toHaveLength(2);
+  pending[1]!("shown");
+  expect(await latest).toEqual({ status: "ready", frame: 2, value: "shown" });
+  const draining = controller.request(3);
+  for (let i = 0; pending.length < 3 && i < 15; i++) await Promise.resolve();
+  expect(pending).toHaveLength(3);
+  const disposed = controller.dispose();
+  expect(await draining).toEqual({ status: "closed" });
+  pending[2]!("late");
+  await disposed;
+  await controller.dispose();
+  expect(discarded).toEqual(["stale", "late"]);
 });

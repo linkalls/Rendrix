@@ -22,6 +22,7 @@ type Task<T> = {
 export function createPreviewController<T>(
   durationInFrames: number,
   load: (frame: number, signal: AbortSignal) => Promise<T>,
+  discard?: (value: T) => void,
 ) {
   if (!Number.isSafeInteger(durationInFrames) || durationInFrames < 1) {
     throw new Error("Preview duration must be a positive integer");
@@ -52,7 +53,12 @@ export function createPreviewController<T>(
       if (closed || task.stale) return;
       try {
         const value = await load(task.frame, task.signal.signal);
-        if (closed || task.stale) return;
+        if (closed || task.stale) {
+          // A load may finish even after cancellation. The renderer never
+          // receives ownership, so close resources on this path too.
+          try { discard?.(value); } catch { /* Cleanup must not interrupt scrubbing. */ }
+          return;
+        }
         task.fulfill({ status: "ready", frame: task.frame, value });
         publish({ status: "ready", requested: task.frame, displayed: { frame: task.frame, value } });
       } catch (error) {

@@ -49,6 +49,39 @@ void (async () => {
   q.play(); good(q.isPlaying(),"API play");
   q.pause(); good(!q.isPlaying() && events.join(",")==="1,play,pause","API events");
   await p.dispose();good(a.innerHTML==="<i>host</i>" && q.root.isConnected,"independent teardown");await q.dispose();
+  const bitmapHost = document.createElement("div");
+  document.body.append(bitmapHost);
+  const pixels = new OffscreenCanvas(1, 1);
+  pixels.getContext("2d").fillRect(0, 0, 1, 1);
+  const [initialBitmap, staleBitmap, lastBitmap, closedBitmap] =
+    Array.from({length:4}, () => pixels.transferToImageBitmap());
+  let releaseBitmap;
+  const bitmapPaints = [];
+  const bitmaps = mountBrowserPlayer(bitmapHost, { label: "bitmap", durationInFrames: 4, fps: 10, clock,
+    async load(frame) {
+      if(frame===1 || frame===3)return await new Promise(resolve=>{releaseBitmap=resolve});
+      return frame===0 ? initialBitmap : lastBitmap;
+    },
+    display(el, bitmap, frame) {
+      bitmapPaints.push(frame);
+      bitmap.close();
+    },
+    discard(bitmap) { bitmap.close(); },
+  });
+  await settle();
+  const staleSeek = bitmaps.seekTo(1);
+  await settle();
+  const lastSeek = bitmaps.seekTo(2);
+  releaseBitmap(staleBitmap);
+  await lastSeek;
+  good((await staleSeek).status==="superseded" && staleBitmap.width===0 && bitmapPaints.join(",")==="0,2","bitmap released when scrub supersedes it");
+  const closingSeek = bitmaps.seekTo(3);
+  await settle();
+  const closing = bitmaps.dispose();
+  releaseBitmap(closedBitmap);
+  await closing;
+  good((await closingSeek).status==="closed" && closedBitmap.width===0,"bitmap released during teardown");
+  bitmapHost.remove();
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
