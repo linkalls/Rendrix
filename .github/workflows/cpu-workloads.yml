@@ -1,0 +1,65 @@
+name: CPU workload benchmark (Rendrix / Remotion)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['bench/cpu-workloads-*']
+    paths:
+      - '.github/workflows/cpu-workloads.yml'
+      - 'benchmarks/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cpu-workloads-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      RENDRIX_ENGINE: ${{ github.workspace }}/target/release/rendrix-engine
+      VK_DRIVER_FILES: /nonexistent/no-gpu.json
+      RENDRIX_BENCH_SIZE: 1280x720@30
+      RENDRIX_BENCH_RUNS: '3'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Build renderer and verify encoder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version
+          ffprobe -version
+          bun install --frozen-lockfile
+          cargo build --release --locked
+      - name: Paired exports and MP4 verification
+        shell: bash
+        run: |
+          result=0
+          for workload in typography gallery dashboard; do
+            export RENDRIX_WORKLOAD="$workload"
+            export RENDRIX_BENCH_DIR="artifacts/ci-workloads/$workload"
+            if bun benchmarks/run.ts; then
+              printf "\n## %s\n" "$workload" >> "$GITHUB_STEP_SUMMARY"
+              python3 benchmarks/report-cpu-ci.py "$RENDRIX_BENCH_DIR" | tee -a "$GITHUB_STEP_SUMMARY" || result=1
+            else
+              result=1
+            fi
+          done
+          exit "$result"
+      - name: Preserve workload timings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpu-workload-results
+          path: artifacts/ci-workloads/*/results.json
+          retention-days: 7
+          if-no-files-found: ignore
