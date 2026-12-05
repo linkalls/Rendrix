@@ -87,6 +87,13 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^@remotion\/transitions(?:\/(?:fade|slide|wipe|none|iris|clock-wipe))?$/ }, () => ({
             path: import.meta.resolve("./remotion-transitions.tsx"), external: true,
           }));
+          build.onResolve({ filter: /^@remotion\/studio$/ }, () => ({
+            path: "studio", namespace: "rendrix-remotion-studio",
+          }));
+          build.onLoad({ filter: /.*/, namespace: "rendrix-remotion-studio" }, () => ({
+            loader: "ts",
+            contents: `export { getStaticFiles } from ${JSON.stringify(facade)};`,
+          }));
           build.onResolve({ filter: /^@remotion\/media$/ }, () => ({
             path: "media", namespace: "rendrix-remotion-media",
           }));
@@ -138,8 +145,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               export { AbsoluteFill, Folder, Freeze, Sequence, Series, Loop, useCurrentFrame,
                 useVideoConfig, Easing } from ${JSON.stringify(runtime)};
               export { spring, measureSpring } from ${JSON.stringify(motion)};
-              import { createRemotionStaticFile } from ${JSON.stringify(assets)};
+              import { createRemotionStaticFile, createRemotionStaticFiles } from ${JSON.stringify(assets)};
               export const staticFile = createRemotionStaticFile(${JSON.stringify(directory)});
+              export const getStaticFiles = createRemotionStaticFiles(${JSON.stringify(directory)});
               import { RemotionAudio } from ${JSON.stringify(audio)};
               import { RemotionVideo } from ${JSON.stringify(video)};
               export const Img = withSource("img");

@@ -1,17 +1,22 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { listCompositions, render } from "../packages/rendrix/src/render";
-import { createRemotionStaticFile } from "../packages/rendrix/src/remotion-assets";
+import { createRemotionStaticFile, createRemotionStaticFiles } from "../packages/rendrix/src/remotion-assets";
 
 // Two by two opaque green PNG, generated for this test.
 const green = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGNk+M/wn4GBgYGJAQoAHhgCAu/QjeYAAAAASUVORK5CYII=", "base64");
 const source = `
 import React from "react";
-import { Composition, Img, registerRoot, staticFile } from "remotion";
-const image = staticFile("/画像/緑 #%.png");
+import { Composition, Img, getStaticFiles as fromCore, registerRoot, staticFile } from "remotion";
+import { getStaticFiles } from "@remotion/studio";
+const asset = getStaticFiles().find(({name}) => name === "画像/緑 #%.png");
+const image = asset?.src ?? staticFile("/画像/緑 #%.png");
+if (image !== staticFile("/画像/緑 #%.png") || fromCore()[0]?.src !== image) {
+  throw new Error("Static file inventory does not match staticFile");
+}
 const Scene = () => <Img src={image} width={80} height={48} style={{ display: "block" }} />;
 function Root() { return <Composition id="Asset" component={Scene} width={80} height={48} fps={10} durationInFrames={1} />; }
 registerRoot(Root);`;
@@ -44,6 +49,29 @@ test("Remotion entry resolves a nearest package public dir and an explicit alter
     expect(() => createRemotionStaticFile(custom)("../not-public.png")).toThrow("inside the public directory");
     expect(() => createRemotionStaticFile(custom)("画像")).toThrow("must be a file");
     await expect(listCompositions(input, { publicDir: custom })).rejects.toThrow("publicDir requires Remotion entry mode");
+  });
+});
+
+test("static file snapshots are sorted, isolated, and skip outside links", async () => {
+  await project(async ({ dest, custom, root }) => {
+    await writeFile(join(dest, "a.json"), "{}");
+    if (process.platform !== "win32") {
+      await symlink(join(custom, "画像", "緑 #%.png"), join(dest, "outside.png"));
+      await symlink(dest, join(dest, "cycle"));
+    }
+    const getFiles = createRemotionStaticFiles(dest);
+    const files = getFiles();
+    expect(files.map(x => x.name)).toEqual(["a.json", "画像/緑 #%.png"]);
+    expect(files[1]).toMatchObject({
+      src: createRemotionStaticFile(dest)("画像/緑 #%.png"),
+      sizeInBytes: green.length,
+      lastModified: expect.any(Number),
+    });
+    files[0].name = "changed";
+    await writeFile(join(dest, "new.txt"), "");
+    expect(getFiles().map(x => x.name)).toEqual(["a.json", "画像/緑 #%.png"]);
+    expect(createRemotionStaticFiles(dest)().map(x => x.name)).toEqual(["a.json", "new.txt", "画像/緑 #%.png"]);
+    expect(createRemotionStaticFiles(join(root, "missing"))()).toEqual([]);
   });
 });
 

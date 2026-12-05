@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -14,6 +14,50 @@ export function remotionPublicDirectory(entry: string, publicDir?: string): stri
     if (parent === directory) return join(fallback, "public");
     directory = parent;
   }
+}
+
+export type StaticFile = {
+  name: string;
+  src: string;
+  sizeInBytes: number;
+  lastModified: number;
+};
+
+/** Lazily snapshot ordinary public files once per scoped entry, not once per frame. */
+export function createRemotionStaticFiles(directory: string): () => StaticFile[] {
+  let snapshot: StaticFile[] | undefined;
+  return () => {
+    if (!snapshot) {
+      const files: StaticFile[] = [];
+      let root: string;
+      try {
+        root = realpathSync(directory);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        snapshot = [];
+        return [];
+      }
+      function visit(folder: string, prefix: string) {
+        const entries = readdirSync(folder, { withFileTypes: true });
+        entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+        for (const entry of entries) {
+          if (files.length >= 10_000) break;
+          // Match staticFile's portable path rules and never traverse symlinks.
+          if (/[\\:\x00-\x1f]/u.test(entry.name)) continue;
+          const path = join(folder, entry.name);
+          const name = prefix + entry.name;
+          if (entry.isDirectory()) visit(path, name + "/");
+          else if (entry.isFile()) {
+            const stat = statSync(path);
+            files.push({ name, src: pathToFileURL(path).href, sizeInBytes: stat.size, lastModified: stat.mtimeMs });
+          }
+        }
+      }
+      visit(root, "");
+      snapshot = files;
+    }
+    return snapshot.map(file => ({ ...file }));
+  };
 }
 
 /** Resolve exactly one existing local asset; URL escapes are encoding, not path syntax. */
