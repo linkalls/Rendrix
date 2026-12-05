@@ -58,7 +58,7 @@ test("checker detects directly extracted dynamic and CommonJS exports without ex
       'const { Sequence, delayRender: wait, ...rest } = require("remotion");',
       'const { Audio, Unknown } = await import("@remotion/media");',
       'const fn = (await import("remotion")).continueRender;',
-      'const canvas = require("remotion")["random"];',
+      'const canvas = require("remotion")["useBufferState"];',
       'const { "spring": motion } = (require("remotion"));',
       'const ok = (await import("remotion")).spring;',
       'const unknown = require("remotion")[computed];',
@@ -74,7 +74,7 @@ test("checker detects directly extracted dynamic and CommonJS exports without ex
       [1, "remotion:delayRender"],
       [2, "@remotion/media:Unknown"],
       [3, "remotion:continueRender"],
-      [4, "remotion:random"],
+      [4, "remotion:useBufferState"],
       [9, "@remotion/player"],
     ]);
     expect(report.issues[0]?.migration).toContain("calculateMetadata");

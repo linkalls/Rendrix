@@ -69,6 +69,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^rendrix-shared-remotion-interpolation$/ }, () => ({
             path: import.meta.resolve("./interpolation.ts"), external: true,
           }));
+          build.onResolve({ filter: /^rendrix-shared-remotion-random$/ }, () => ({
+            path: import.meta.resolve("./remotion-random.ts"), external: true,
+          }));
           build.onResolve({ filter: /^rendrix-shared-remotion-motion$/ }, () => ({
             path: import.meta.resolve("./remotion-spring.ts"), external: true,
           }));
@@ -144,6 +147,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               export { remotionInterpolate as interpolate, interpolateColors } from "rendrix-shared-remotion-interpolation";
               export { AbsoluteFill, Folder, Freeze, Sequence, Series, Loop, useCurrentFrame,
                 useVideoConfig, Easing } from ${JSON.stringify(runtime)};
+              export { random } from "rendrix-shared-remotion-random";
               export { spring, measureSpring } from ${JSON.stringify(motion)};
               import { createRemotionStaticFile, createRemotionStaticFiles } from ${JSON.stringify(assets)};
               export const staticFile = createRemotionStaticFile(${JSON.stringify(directory)});
