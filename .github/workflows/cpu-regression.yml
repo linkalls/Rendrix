@@ -1,0 +1,70 @@
+name: Paired CPU regression benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cpu-regression.yml'
+      - 'benchmarks/paired-revision-ci.py'
+permissions:
+  contents: read
+concurrency:
+  group: paired-cpu-regression-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pair:
+    name: October vs current / ${{ matrix.size }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [1280x720@30, 1920x1080@30, 1920x1080@60, 3840x2160@30]
+    env:
+      OCTOBER_SHA: 78628246ae69429cc9e05ed37caf67e5da06102e
+      VK_DRIVER_FILES: /nonexistent/no-gpu.json
+      CASE: ${{ matrix.size }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: current
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 78628246ae69429cc9e05ed37caf67e5da06102e
+          path: october
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Install FFmpeg and build both versions
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version
+          rustc --version
+          for tree in october current; do
+            if [[ "$tree" == october ]]; then expected="$OCTOBER_SHA"; else expected="$GITHUB_SHA"; fi
+            test "$(git -C "$tree" rev-parse HEAD)" = "$expected"
+            (
+              cd "$tree"
+              bun install --frozen-lockfile
+              cargo build --release --locked
+              cp target/release/rendrix-engine "$RUNNER_TEMP/rendrix-${tree}"
+              cargo clean
+            )
+          done
+      - name: Run paired exports and verify MP4s
+        shell: bash
+        run: |
+          python3 current/benchmarks/paired-revision-ci.py             "$CASE" "$RUNNER_TEMP" "$RUNNER_TEMP/paired-results.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Preserve timings, not the videos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paired-${{ matrix.size }}-results
+          path: ${{ runner.temp }}/paired-results.json
+          retention-days: 3
+          if-no-files-found: ignore
