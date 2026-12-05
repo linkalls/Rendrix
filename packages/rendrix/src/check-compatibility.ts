@@ -6,7 +6,7 @@ const transitions = new Set(["fade", "slide", "wipe", "none", "iris", "clock-wip
 const exportsByModule = new Map<string, Set<string>>([
   ["remotion", new Set(["AbsoluteFill", "Audio", "Composition", "Easing", "Folder", "Freeze", "Img",
     "Loop", "OffthreadVideo", "Sequence", "Series", "Video", "interpolate", "interpolateColors", "measureSpring", "random", "registerRoot",
-    "getInputProps", "getStaticFiles", "spring", "staticFile", "useCurrentFrame", "useVideoConfig"])],
+    "getInputProps", "getRemotionEnvironment", "getStaticFiles", "spring", "staticFile", "useCurrentFrame", "useRemotionEnvironment", "useVideoConfig"])],
   ["@remotion/studio", new Set(["getStaticFiles"])],
   ["@remotion/media", new Set(["Audio", "Video"])],
   ["@remotion/captions", new Set(["parseSrt", "parseVtt", "serializeSrt", "createTikTokStyleCaptions"])],

@@ -61,7 +61,7 @@ export async function selectComposition(options: CompositionEntryOptions & {
 }) {
   const input = inputPath(options.input);
   const select = async (root: ComponentType) => (await selectRoot(root, options.id, options.inputProps)).info;
-  if (options.remotionEntry) return withRemotionRoot(input, select, options);
+  if (options.remotionEntry) return withRemotionRoot(input, select, { ...options, isRendering: true });
   return select(await loadNamedRoot(input, options.publicDir));
 }
 
@@ -70,7 +70,7 @@ export async function render(options: RenderOptions) {
   const input = inputPath(options.input);
   const started = performance.now();
   if (options.remotionEntry) {
-    return withRemotionRoot(input, root => renderInput(options, input, { root }, started), options);
+    return withRemotionRoot(input, root => renderInput(options, input, { root }, started), { ...options, isRendering: true });
   }
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   return renderInput(options, input, await import(pathToFileURL(input).href), started);
@@ -156,7 +156,7 @@ export async function withPreviewSession<T>(
   options.signal?.throwIfAborted();
   const input = inputPath(options.input);
   if (options.remotionEntry) {
-    return withRemotionRoot(input, root => previewInput(options, input, { root }, use), options);
+    return withRemotionRoot(input, root => previewInput(options, input, { root }, use), { ...options, isRendering: true });
   }
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   return previewInput(options, input, await import(pathToFileURL(input).href), use);
@@ -190,7 +190,7 @@ export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer
 export async function renderStill(options: RenderStillOptions) {
   const input = inputPath(options.input);
   if (options.remotionEntry) {
-    return withRemotionRoot(input, root => renderStillInput(options, input, { root }), options);
+    return withRemotionRoot(input, root => renderStillInput(options, input, { root }), { ...options, isRendering: true });
   }
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   return renderStillInput(options, input, await import(pathToFileURL(input).href));

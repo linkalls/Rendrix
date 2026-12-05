@@ -17,7 +17,7 @@ const outsideScope = /^(?:@?remotion\/|.*\.(?:scss|sass|less)(?:\?|$))/i;
 
 /** Evaluate an explicitly opted-in Remotion entry with a bundle-local catalog slot. */
 export async function withRemotionRoot<R>(entry: string, use: (root: ComponentType) => Promise<R> | R,
-  options: { publicDir?: string; inputProps?: InputProps } = {},
+  options: { publicDir?: string; inputProps?: InputProps; isRendering?: boolean } = {},
 ): Promise<R> {
   const initialProps = propsObject(options.inputProps, "inputProps");
   const directory = remotionPublicDirectory(entry, options.publicDir);
@@ -117,9 +117,16 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               import { Composition as NativeComposition } from ${JSON.stringify(runtime)};
               let inputProps = {};
               export function getInputProps() { return inputProps; }
+              let rendering = false;
+              export function getRemotionEnvironment() {
+                return { isRendering: rendering, isStudio: false, isPlayer: false,
+                  isReadOnlyStudio: false, isClientSideRendering: false };
+              }
+              export const useRemotionEnvironment = getRemotionEnvironment;
               let stylesheets = "";
               let assetMap = new Map();
-              export function configure(css, sources, props) {
+              export function configure(css, sources, props, isRendering) {
+                rendering = isRendering;
                 inputProps = props;
                 stylesheets = css;
                 assetMap = new Map(Object.entries(sources));
@@ -186,11 +193,11 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
     }
     const scoped = await import(pathToFileURL(script.path).href) as {
       requireRoot(): ComponentType;
-      configure(css: string, sources: Record<string, string>, inputProps: InputProps): void;
+      configure(css: string, sources: Record<string, string>, inputProps: InputProps, isRendering: boolean): void;
       loadEntry(): Promise<void>;
     };
     // Configure the isolated facade before authored top-level code runs.
-    scoped.configure(stylesheets, assetMap, initialProps);
+    scoped.configure(stylesheets, assetMap, initialProps, options.isRendering === true);
     await scoped.loadEntry();
     return await use(scoped.requireRoot());
   } finally {

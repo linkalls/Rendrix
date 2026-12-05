@@ -134,3 +134,25 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("CLI export paints a color read from a 
     expect((await readFile(out)).subarray(4, 8).toString()).toBe("ftyp");
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 25000);
+
+const modeInput = fileURLToPath(new URL("./fixtures/remotion-scope/environment.jsx", import.meta.url));
+test("environment flags distinguish a concurrent catalog from render metadata", async () => {
+  const [catalog, selected] = await Promise.all([
+    listCompositions(modeInput, { remotionEntry }),
+    selectComposition({input: modeInput, id: "Environment", remotionEntry}),
+  ]);
+  expect(catalog[0].width).toBe(16);
+  expect(selected.width).toBe(18);
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native CLI render sees the environment in entry, metadata and scene", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-env-native-"));
+  try {
+    const out = join(dir, "env.mp4"), raw = join(dir, "env.rgba");
+    runCli("render", modeInput, "--remotion-entry", "--renderer", "cpu", "--out", out, "--raw-frames", raw);
+    const frame = await readFile(raw);
+    expect(frame.length).toBe(18 * 16 * 4);
+    expect([...frame.subarray(0, 4)]).toEqual([0, 255, 0, 255]);
+    expect((await readFile(out)).subarray(4, 8).toString()).toBe("ftyp");
+  } finally { await rm(dir, {recursive: true, force: true}); }
+}, 25000);
