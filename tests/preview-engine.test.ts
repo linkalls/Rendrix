@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -86,3 +88,66 @@ test.skipIf(process.platform === "win32")("silent preview CLI applies the native
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+
+for (const phase of ["startup", "seek"] as const) {
+  test.skipIf(process.platform === "win32")(`preview CLI SIGINT stops a stalled worker during ${phase}`, async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-cancel-"));
+    const worker = join(dir, "worker");
+    // No subprocesses: the worker acknowledges configuration only in the seek case.
+    await writeFile(worker, `#!${process.execPath}
+import { createInterface } from "node:readline";
+for await (const line of createInterface({ input: process.stdin })) {
+  const request = JSON.parse(line);
+  if ("${phase}" === "seek" && request.id === undefined) {
+    console.log(JSON.stringify({ ready: true, width: request.width, height: request.height }));
+  } else {
+    console.error("stalled " + process.pid + " " + (request.out ?? ""));
+    await Bun.sleep(60000);
+  }
+}
+`, { mode: 0o700 });
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const input = fileURLToPath(new URL("./fixture.tsx", import.meta.url));
+    const child = spawn(process.execPath, [cli, "preview", input, "--engine", worker,
+      "--timeout-ms", "10000"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TMPDIR: dir } });
+    const exit = new Promise<number | null>(resolve => child.once("close", resolve));
+    const stderr = createInterface({ input: child.stderr });
+    const stdout = createInterface({ input: child.stdout });
+    const out = stdout[Symbol.asyncIterator]();
+    const err = stderr[Symbol.asyncIterator]();
+    let url: URL | undefined;
+    let pid: number | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (phase === "seek") {
+        const line = await out.next();
+        url = new URL(line.value!);
+        void fetch(new URL("frame/0", url)).catch(() => undefined);
+      }
+      const line = await err.next();
+      expect(line.value).toMatch(/^stalled \d+/);
+      pid = Number(line.value!.split(" ")[1]);
+      child.kill("SIGINT");
+      const code = await Promise.race([exit, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("SIGINT waited for the worker reply timeout")), 2000);
+      })]);
+      expect(code).toBe(0);
+      expect((await out.next()).done).toBe(true);
+      expect((await err.next()).done).toBe(true);
+      expect(() => process.kill(pid!, 0)).toThrow(/ESRCH|no such process/i);
+      expect(await readdir(dir)).toEqual(["worker"]);
+      if (url) await expect(fetch(url)).rejects.toThrow();
+    } finally {
+      clearTimeout(timer);
+      if (typeof pid === "number") {
+        try { process.kill(pid, "SIGKILL"); } catch { /* Already reaped. */ }
+      }
+      if (child.exitCode === null) child.kill("SIGKILL");
+      await exit;
+      stdout.close();
+      stderr.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 8000);
+}

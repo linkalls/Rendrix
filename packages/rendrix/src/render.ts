@@ -139,7 +139,7 @@ function previewRenderer(requested: Renderer | undefined): Renderer {
   return renderer;
 }
 
-export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame"> & Pick<RenderOptions, "timeoutMs">;
+export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame"> & Pick<RenderOptions, "timeoutMs" | "signal">;
 export type PreviewFrame = { readonly frame: number; readonly format: "png"; readonly out: string };
 export type PreviewSession = {
   readonly durationInFrames: number;
@@ -152,6 +152,7 @@ export async function withPreviewSession<T>(
   options: PreviewSessionOptions,
   use: (session: PreviewSession) => Promise<T>,
 ): Promise<T> {
+  options.signal?.throwIfAborted();
   const input = inputPath(options.input);
   if (options.remotionEntry) {
     return withRemotionRoot(input, root => previewInput(options, input, { root }, use), options.publicDir);
@@ -177,10 +178,11 @@ async function previewInput<T>(
     duration_in_frames: duration, renderer, fonts,
     base_url: pathToFileURL(dirname(input) + sep).href,
   };
+  options.signal?.throwIfAborted();
   return withPreviewProtocol(launchPreviewTransport(engine, ["preview"], options.timeoutMs), request, async ({frame, out}) => ({
     out: await resolveStillDestination(out, [input, ...fonts]),
     html: frameHtml(Component, config, frame, props),
-  }), use);
+  }), use, options.signal);
 }
 
 export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir"> & { frame: number };

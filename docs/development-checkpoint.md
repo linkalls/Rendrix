@@ -100,3 +100,7 @@ The native layout build enables Parley's complex-script segmentation. On Linux, 
 ## Follow-up: standalone Audio loops to source end at changed speeds
 
 When no explicit trim end is present, the mixer measures the normalized source sample count before applying tempo. Loop restarts use that length minus the input trim, divided by the exact playback rate. This avoids accumulating FFmpeg tempo-filter output-length rounding. Numeric volumes and extended callbacks work without an explicit trim end; repeating volume callbacks still require a bound.
+
+## Follow-up: cancelling a stalled silent preview
+
+`rendrix preview` now uses its shutdown signal during native startup and frame seeks. Ctrl+C terminates the worker and closes the loopback server without waiting for the per-operation timeout. Linux CLI tests deliberately stall startup and an HTTP frame seek, then verify a clean exit, worker termination, and temporary-file cleanup. The normal timeout still fails when no cancellation was requested. This does not interrupt arbitrary synchronous author code or add Windows process-tree coverage.

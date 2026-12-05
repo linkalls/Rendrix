@@ -24,15 +24,21 @@ export async function withPreviewProtocol<T>(
     readonly fps: number;
     seek(input: PreviewSeek): Promise<{ frame: number; format: "png"; out: string }>;
   }) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
   let open = false;
   let pending: Promise<{ frame: number; format: "png"; out: string }> | undefined;
   let nextId = 1;
   let failed = false;
+  const cancel = () => {
+    open = false;
+    transport.abort();
+  };
   const session = Object.freeze({
     durationInFrames: config.duration_in_frames,
     fps: config.fps,
     seek(input: PreviewSeek) {
+      if (signal?.aborted) return Promise.reject(signal.reason);
       if (!open || failed) return Promise.reject(new Error("Preview session is closed"));
       if (pending) return Promise.reject(new Error("Preview seek is already pending"));
       const { frame, out: requestedOut } = input;
@@ -42,11 +48,13 @@ export async function withPreviewProtocol<T>(
       // Let preparation finish locally (e.g. stat checks) before counting a wire request.
       const seek = (async () => {
         const { html, out } = await prepare({ frame, out: requestedOut });
+        signal?.throwIfAborted();
         if (!open || failed) throw new Error("Preview session is closed");
         const id = nextId++;
         try {
           await transport.write({ id, frame, html, out });
           const reply = await transport.read();
+          signal?.throwIfAborted();
           if (reply.id !== id) throw new Error("Mismatched preview seek acknowledgement");
           if (reply.complete === false && typeof reply.error === "string") {
             return { error: reply.error } as const;
@@ -58,7 +66,7 @@ export async function withPreviewProtocol<T>(
         } catch (error) {
           failed = true;
           transport.abort();
-          throw error;
+          throw signal?.aborted ? signal.reason : error;
         }
       })().then(result => {
         if ("error" in result) throw new Error(result.error);
@@ -73,15 +81,19 @@ export async function withPreviewProtocol<T>(
     },
   });
 
+  signal?.addEventListener("abort", cancel, { once: true });
   try {
+    signal?.throwIfAborted();
     await transport.write(config);
     const ready = await transport.read();
+    signal?.throwIfAborted();
     if (ready.ready !== true || ready.width !== config.width || ready.height !== config.height) {
       throw new Error("Invalid preview ready acknowledgement");
     }
     open = true;
     const result = await use(session);
     open = false;
+    signal?.throwIfAborted();
     if (pending) {
       // An unawaited seek must not outlive the callback or its temporary bundle.
       transport.abort();
@@ -92,12 +104,15 @@ export async function withPreviewProtocol<T>(
     await transport.end();
     const closed = await transport.read();
     if (closed.closed !== true || await transport.exit() !== 0) throw new Error("Preview engine did not close cleanly");
+    signal?.throwIfAborted();
     return result;
   } catch (error) {
     open = false;
     transport.abort();
     if (pending) await pending.catch(() => undefined);
     await transport.exit().catch(() => undefined);
-    throw error;
+    throw signal?.aborted ? signal.reason : error;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
   }
 }

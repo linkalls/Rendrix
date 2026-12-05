@@ -39,6 +39,8 @@ try {
         console.log(url.href);
         if (!stop.signal.aborted) await new Promise<void>(resolve => stop.signal.addEventListener("abort", () => resolve(), { once: true }));
       });
+    } catch (error) {
+      if (!stop.signal.aborted || error !== stop.signal.reason) throw error;
     } finally {
       process.off("SIGINT", cancel);
       process.off("SIGTERM", cancel);

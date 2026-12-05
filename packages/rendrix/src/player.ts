@@ -46,7 +46,7 @@ export async function withPreviewPlayer<T>(
 
 
 export type PreviewServerOptions = PreviewSessionOptions &
-  Pick<RenderOptions, "audioWav" | "audioTracks" | "signal"> & { audio?: boolean };
+  Pick<RenderOptions, "audioWav" | "audioTracks"> & { audio?: boolean };
 
 type PreviewSite = { readonly url: URL };
 type PreviewRoute = (route: string, request: Request) => Response | Promise<Response>;
