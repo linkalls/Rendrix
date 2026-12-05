@@ -153,6 +153,8 @@ await render({
 
 Paths are local or `file:` URLs; relative paths resolve from the working directory. `startFrame` defaults to zero, `durationFrames` to the remaining authored composition, and `gain` to 1. `audioTracks` and `audioWav` are mutually exclusive. Both tracks use local 48 kHz stereo PCM16 WAV input. `trimSamples` skips samples from the start of the 48 kHz source, independently of `startFrame`. `fadeInFrames` and `fadeOutFrames` set linear fades at the clip boundaries; each defaults to zero and cannot exceed `durationFrames`. Where fades overlap their gains multiply. A trim at or beyond the source length is rejected. Compressed audio, audio from video clips, and component-declared tracks are not supported yet.
 
+Override the selected video at export with `--width N --height N --fps N --duration N` or API `configOverrides`. Duration is in frames. Overrides are applied after composition metadata and before frame-range selection and scene layout. H.264 dimensions must be even; FPS must be an integer.
+
 CLI options: `--renderer`, `--encoder`, repeatable `--font PATH`, `--engine PATH`, `--frames N` (count), `--frames START-END` (inclusive range) or `--frames START-` (to the end), `--stills DIR` (PNG for each frame), `--raw-frames FILE` (raw RGBA diagnostic stream), `--audio-wav PATH` (optional soundtrack), `--muted` (no audio stream). `RENDRIX_ENGINE` selects the Rust executable. `bunx rendrix` is not a published package command; use the local commands above.
 
 ## Verify

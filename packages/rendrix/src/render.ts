@@ -30,7 +30,7 @@ export type RenderProgress = Readonly<{
   elapsedMs: number;
   fps: number;
 }>;
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -239,7 +239,15 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
 }
 
 async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number) {
-  const { Component, config, props } = await selectRenderScene(options, module);
+  const { Component, config: authored, props } = await selectRenderScene(options, module);
+  // Resolve authored metadata first; overrides affect this export, not the catalog.
+  const overrides = options.configOverrides;
+  const config = { ...authored };
+  for (const key of ["width", "height", "fps", "durationInFrames"] as const) {
+    const value = overrides?.[key];
+    if (value !== undefined) config[key] = value;
+  }
+  validateConfig(config);
   const startFrame = options.startFrame ?? 0;
   if (options.frames !== undefined && options.endFrame !== undefined) {
     throw new Error("Choose either frames or endFrame");
