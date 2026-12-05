@@ -658,12 +658,24 @@ fn run() -> Result<()> {
                         .transpose()?;
                     if clip.video_audio {
                         let origin = layout.video_audio_origin(&path)?;
-                        return decoded_sources.load_video(path, origin, tempo);
+                        return Ok((decoded_sources.load_video(path, origin, tempo)?, None));
                     }
-                    decoded_sources.load_normalized(path, tempo).map(Some)
+                    let source_length = if clip
+                        .repeat
+                        .as_ref()
+                        .is_some_and(|repeat| repeat.rate.is_some() && repeat.end.is_none())
+                    {
+                        Some(decoded_sources.normalized_sample_count(&path)?)
+                    } else {
+                        None
+                    };
+                    Ok((
+                        Some(decoded_sources.load_normalized(path, tempo)?),
+                        source_length,
+                    ))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            if pcm.is_none() && sources.iter().any(Option::is_some) {
+            if pcm.is_none() && sources.iter().any(|(source, _)| source.is_some()) {
                 let samples = audio_clock.sample_offset(end_frame)
                     - audio_clock.sample_offset(config.start_frame);
                 ensure!(
@@ -683,8 +695,10 @@ fn run() -> Result<()> {
                     .audio
                     .iter()
                     .zip(&sources)
-                    .filter_map(|(clip, source)| source.as_ref().map(|source| (clip, source)))
-                    .filter(|(clip, source)| {
+                    .filter_map(|(clip, (source, length))| {
+                        source.as_ref().map(|source| (clip, source, *length))
+                    })
+                    .filter(|(clip, source, _)| {
                         !clip.video_audio
                             || clip.tempo.is_some()
                             || clip
@@ -692,36 +706,45 @@ fn run() -> Result<()> {
                                 .samples()
                                 .map_or(true, |trim| trim < source.sample_count())
                     })
-                    .map(|(clip, source)| {
+                    .map(|(clip, source, source_length)| {
                         let mut repeat_frames = None;
                         let mut repeat_end = None;
                         if let Some(repeat) = &clip.repeat {
                             if clip.video_audio || repeat.rate.is_some() {
-                                let end = repeat
-                                    .end
-                                    .as_ref()
-                                    .context("Frame-based audio loop requires a trim end")?;
-                                ensure!(
-                                    end.denominator == config.fps
-                                        && clip.trim.denominator == config.fps
-                                        && end.numerator > clip.trim.numerator,
-                                    "Frame-based audio loop requires trim bounds in composition frames"
-                                );
-                                let frames = u64::from(end.numerator - clip.trim.numerator);
-                                let duration = if let Some(rate) = &repeat.rate {
+                                let rate = repeat.rate.as_ref();
+                                if let Some(rate) = rate {
                                     ensure!(
                                         (1..=1_000_000).contains(&rate.numerator)
                                             && (1..=1_000_000).contains(&rate.denominator)
                                             && clip.tempo.as_ref().is_some_and(|tempo|
                                                 tempo.rate == f64::from(rate.numerator) / f64::from(rate.denominator)
-                                                && tempo.end.as_ref().is_some_and(|bound|
-                                                    bound.numerator == end.numerator && bound.denominator == end.denominator)),
+                                                && tempo.end.as_ref().map(|bound| (bound.numerator, bound.denominator))
+                                                    == repeat.end.as_ref().map(|bound| (bound.numerator, bound.denominator))),
                                         "Audio loop and tempo must share speed and trim bounds"
                                     );
-                                    (frames * u64::from(rate.denominator), rate.numerator)
                                 } else {
                                     ensure!(clip.tempo.is_none(), "Audio loop is missing its playback rate");
-                                    (frames, 1)
+                                }
+                                let (speed, scale) = rate.map_or((1, 1), |rate| {
+                                    (u64::from(rate.numerator), u64::from(rate.denominator))
+                                });
+                                let duration = if let Some(end) = &repeat.end {
+                                    ensure!(
+                                        end.denominator == config.fps
+                                            && clip.trim.denominator == config.fps
+                                            && end.numerator > clip.trim.numerator,
+                                        "Frame-based audio loop requires trim bounds in composition frames"
+                                    );
+                                    (u64::from(end.numerator - clip.trim.numerator) * scale, speed)
+                                } else {
+                                    let end = source_length.context("Frame-based audio loop requires a trim end or a standalone source length")?;
+                                    let remaining = end.checked_sub(clip.trim.samples()?)
+                                        .filter(|&samples| samples > 0)
+                                        .context("Audio trim is past the source")?;
+                                    // Schedule restarts from the pre-tempo sample count: the
+                                    // filter's output can run short at EOF.
+                                    (u64::from(remaining) * u64::from(config.fps) * scale,
+                                        u64::from(rendrix_engine::audio_pcm::SAMPLE_RATE) * speed)
                                 };
                                 repeat_frames = Some(duration);
                             } else {

@@ -34,7 +34,13 @@ test("scoped Audio repeats the volume callback on the fractional output timeline
   expect(frameData(scene, config, 4).audio[0]?.gain).toBe(0);
   expect(frameData(scene, config, 7).audio[0]?.gain).toBe(0);
   const noTrimEnd = () => <RemotionAudio src="cue.wav" loop playbackRate={1.5} />;
-  expect(() => frameData(noTrimEnd, config, 3)).toThrow("requires trimAfter or endAt");
+  expect(frameData(noTrimEnd, config, 3).audio[0]).toMatchObject({
+    repeat: { rate: { numerator: 3, denominator: 2 } },
+    tempo: { rate: 1.5 },
+  });
+  const extend = () => <RemotionAudio src="cue.wav" loop playbackRate={1.5}
+    loopVolumeCurveBehavior="extend" volume={frame => frame / 4} />;
+  expect(frameData(extend, config, 7).audio[0]?.gain).toBe(1.75);
 });
 
 test.skipIf(!engine)("AudioClip mixes with a static bed on a cropped timeline and preserves previous outputs on failure", async () => {
@@ -174,3 +180,55 @@ test.skipIf(!engine)("scoped Remotion Audio supports trim, loop volume curves, a
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test.skipIf(!engine)("scoped Audio loops at changed speed to the decoded source end on cropped export", async () => {
+  await mkdir("artifacts", { recursive: true });
+  const dir = await mkdtemp(resolve("artifacts/rendrix-audio-eof-"));
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  async function command(args: string[]) {
+    const child = Bun.spawn([ffmpeg, "-v", "error", ...args], { stdout: "pipe", stderr: "inherit" });
+    const bytes = await new Response(child.stdout).arrayBuffer();
+    expect(await child.exited).toBe(0);
+    return bytes;
+  }
+  try {
+    const assets = join(dir, "public");
+    await mkdir(assets);
+    await command(["-f", "lavfi", "-i",
+      "aevalsrc=0.35*sin(2*PI*900*t)*between(t\\,0.16\\,0.29):s=48000:d=0.41",
+      "-c:a", "pcm_s16le", join(assets, "cue.wav")]);
+    const input = join(dir, "entry.tsx");
+    const out = join(dir, "loop.mp4");
+    await Bun.write(input, `import {Composition, Sequence, registerRoot, staticFile} from "remotion";
+      import {Audio} from "@remotion/media";
+      const Scene = () => <Sequence from={3}><Audio src={staticFile("cue.wav")}
+        trimBefore={2} playbackRate={1.5} loop/></Sequence>;
+      registerRoot(() => <Composition id="Sound" component={Scene} width={64} height={48} fps={29} durationInFrames={125} />);`);
+    const result = await render({ input, out, engine, renderer: "cpu", remotionEntry: true, publicDir: assets, startFrame: 6 });
+    expect(result.probe.streams[0].nb_read_frames).toBe("119");
+    expect(result.probe.streams[1].codec_name).toBe("aac");
+    const pcm = new DataView(await command(["-i", out, "-map", "0:a:0", "-f", "f32le", "pipe:1"]));
+    const sample = (i: number) => pcm.getFloat32(i * 8, true);
+    const power = (first: number, length: number) => {
+      let sum = 0;
+      for (let i = first; i < first + length; i++) sum += sample(i) ** 2;
+      return sum / length;
+    };
+    const trim = Math.floor(2 * 48000 / 29);
+    const duration = (19680 - trim) / 1.5;
+    for (const cycle of [1, 3, 9, 15]) {
+      const start = Math.floor(3 * 48000 / 29 + cycle * duration) - Math.floor(6 * 48000 / 29);
+      const center = start + Math.round((7680 - trim) / 1.5) + 1150;
+      expect(power(start + 160, 1300)).toBeLessThan(0.001);
+      expect(power(center, 1500)).toBeGreaterThan(0.022);
+      let crossings = 0;
+      for (let i = center + 1; i < center + 1500; i++) {
+        if (sample(i - 1) <= 0 && sample(i) > 0) crossings++;
+      }
+      expect(crossings).toBeGreaterThanOrEqual(26);
+      expect(crossings).toBeLessThanOrEqual(30);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);

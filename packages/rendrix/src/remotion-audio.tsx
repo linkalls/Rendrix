@@ -38,7 +38,6 @@ export function RemotionAudio({
   }
   const trimEnd = end === undefined ? undefined : { numerator: end, denominator: fps };
   const loopRate = loop && playbackRate !== 1 ? rationalPlaybackRate(playbackRate) : undefined;
-  if (loopRate && end === undefined) throw new Error("Remotion Audio requires trimAfter or endAt when looping at a changed speed");
   let nativeVolume = volume;
   if (!muted && loop && loopVolumeCurveBehavior === "repeat" && typeof volume === "function") {
     if (end === undefined) {

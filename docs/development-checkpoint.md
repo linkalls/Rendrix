@@ -55,7 +55,7 @@ Scoped local video can combine 0.5×–2× pitch-preserving playback with an exp
 
 ## Follow-up: standalone Audio tempo with loops
 
-Scoped `Audio` and `@remotion/media` Audio can combine an explicit trim end with 0.5×–2× pitch-preserving loops. They share the sample-clock scheduling introduced for video. Regression coverage verifies repeated volume callback timing and the pitch of three AAC repetitions in a cropped 29 fps export at 1.5×. The release-native Bun suite passed 98 tests with three GPU-gated skips. Locked Rust CPU/GPU checks, Clippy, tests, and a CPU release build passed. Physical GPU and non-Linux testing were outside this pass. Tempo loops without an explicit end remain open. [Supported options](compatibility-matrix.md)
+Scoped `Audio` and `@remotion/media` Audio can combine an explicit trim end with 0.5×–2× pitch-preserving loops. They share the sample-clock scheduling introduced for video. Regression coverage verifies repeated volume callback timing and the pitch of three AAC repetitions in a cropped 29 fps export at 1.5×. The release-native Bun suite passed 98 tests with three GPU-gated skips. Locked Rust CPU/GPU checks, Clippy, tests, and a CPU release build passed. Physical GPU and non-Linux testing were outside this pass. [Supported options](compatibility-matrix.md)
 
 ## Follow-up: scoped spring at high damping
 
@@ -80,7 +80,7 @@ The CLI and session API pass an optional timeout to the silent preview worker tr
 ## Next work
 
 - Use the GPU stage reports on AMD DX12 and Vulkan, then compare the same raw RGBA through software and hardware encoders and inspect decoded pixels and PTS.
-- Support standalone Audio tempo loops without an explicit trim end. Investigate reference rest detection for low damping at high FPS.
+- Resolve repeating standalone Audio volume callbacks without an explicit trim end. Investigate reference rest detection for low damping at high FPS.
 - Profile animated and video-heavy compositions before changing DOM or AnyRender caching. Check byte-exact RGBA, output PTS and cache invalidation across preview seeks.
 - Continue the optional Studio from the existing native preview and composition discovery. Props editing, reload, live audio, and render job recovery need acceptance cases.
 - Evaluate native graphics through constrained plugins or prepared assets. Canvas, GPU APIs, Three.js/R3F and Lottie integrations still need a scoped prototype.
@@ -95,3 +95,8 @@ For Linux, prototype a container with namespaces, a syscall policy, cgroup v2 an
 ## Follow-up: Japanese text segmentation
 
 The native layout build enables Parley's complex-script segmentation. On Linux, the existing 60-second Japanese-caption CPU fixture produced 3,480 missing-segmentation-model diagnostics before and none after. The decoded caption pixel counts, visual cue frames, and audio timing were unchanged for that fixture (1,740 frames, maximum absolute cue offset 4.483 ms). This does not establish line-breaking parity for arbitrary Japanese text. The stripped debug engine grew from 49,271,360 to 53,138,096 bytes with the same toolchain and build options; release size was not measured.
+
+
+## Follow-up: standalone Audio loops to source end at changed speeds
+
+When no explicit trim end is present, the mixer measures the normalized source sample count before applying tempo. Loop restarts use that length minus the input trim, divided by the exact playback rate. This avoids accumulating FFmpeg tempo-filter output-length rounding. Numeric volumes and extended callbacks work without an explicit trim end; repeating volume callbacks still require a bound.

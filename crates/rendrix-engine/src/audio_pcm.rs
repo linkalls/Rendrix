@@ -46,7 +46,7 @@ pub struct Track<'a> {
     pub duration_frames: u32,
     pub trim_samples: u32,
     pub repeat_end: Option<u32>,
-    pub repeat_frames: Option<(u64, u32)>,
+    pub repeat_frames: Option<(u64, u64)>,
     pub gain: f32,
     pub fade_in_frames: u32,
     pub fade_out_frames: u32,
@@ -114,12 +114,13 @@ impl CompositionClock {
             if let Some((numerator, denominator)) = track.repeat_frames {
                 ensure!(
                     denominator > 0
-                        && u64::from(denominator).div_ceil(2) <= numerator
+                        && i128::from(numerator) * i128::from(SAMPLE_RATE)
+                            >= i128::from(denominator) * i128::from(self.fps)
                         && period.is_none(),
                     "Invalid frame-based audio loop"
                 );
-                if numerator.is_multiple_of(u64::from(denominator)) {
-                    let frames = numerator / u64::from(denominator);
+                if numerator.is_multiple_of(denominator) {
+                    let frames = numerator / denominator;
                     source_start = self
                         .signed_boundary(frame - (u64::from(track.frame_in_clip) % frames) as i64);
                 } else {
@@ -259,6 +260,34 @@ mod tests {
         let samples = clock.mix_frame(1502, &[track])?.samples;
         assert!(samples[..offset].iter().all(|sample| *sample == [0.0; 2]));
         assert_eq!(samples[offset..offset + 20], [[0.5; 2]; 20]);
+        Ok(())
+    }
+
+    #[test]
+    fn sample_derived_fractional_loop_restarts_multiple_times_per_frame() -> Result<()> {
+        let clock = CompositionClock::new(59)?;
+        let mut pcm = vec![[0.0; 2]; 9];
+        pcm[0] = [0.5; 2];
+        let source = StereoPcm::new(pcm)?;
+        let track = Track {
+            frame_in_clip: 1,
+            repeat_frames: Some((17 * 59, 2 * 48_000)),
+            ..base_track(&source)
+        };
+        let frame_start = clock.sample_offset(2) as usize;
+        let actual: Vec<_> = clock
+            .mix_frame(2, &[track])?
+            .samples
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &sample)| (sample == [0.5; 2]).then_some(index))
+            .collect();
+        let expected: Vec<_> = (0..250)
+            .map(|cycle| (2 * 48_000 + 17 * 59 * cycle) / (2 * 59))
+            .filter(|&sample| (frame_start..clock.sample_offset(3) as usize).contains(&sample))
+            .map(|sample| sample - frame_start)
+            .collect();
+        assert_eq!(actual, expected);
         Ok(())
     }
 

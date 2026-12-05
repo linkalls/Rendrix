@@ -87,8 +87,8 @@ function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero
       fadeInFrames > durationInFrames || fadeOutFrames > durationInFrames)
     throw new Error("AudioClip requires valid src and integer timeline/fades");
   if (tempo) {
-    if (!Number.isFinite(tempo.rate) || tempo.rate < 0.5 || tempo.rate > 2 || (loop && (!loop.rate || !loop.end || !tempo.end))) {
-      throw new Error("AudioClip tempo requires a rate from 0.5 to 2 and explicit loop bounds and rate when looping");
+    if (!Number.isFinite(tempo.rate) || tempo.rate < 0.5 || tempo.rate > 2 || (loop && (!loop.rate || (videoAudio && !loop.end)))) {
+      throw new Error("AudioClip tempo requires a rate from 0.5 to 2, a rational loop rate, and explicit trim bounds for video audio loops");
     }
     if (tempo.end) validateRational(tempo.end);
   }

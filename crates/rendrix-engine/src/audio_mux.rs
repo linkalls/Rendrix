@@ -49,6 +49,7 @@ enum Decode {
 pub(crate) struct DecodedSources {
     entries: HashMap<(PathBuf, Decode), Arc<StereoPcm>>,
     decoded_bytes: usize,
+    normalized_lengths: HashMap<PathBuf, u32>,
     silent_videos: HashSet<PathBuf>,
 }
 
@@ -73,6 +74,26 @@ impl DecodedSources {
         self.load_with(path, Decode::Normalized(tempo), |path| {
             decode_with_ffmpeg(path, tempo, None)
         })
+    }
+
+    pub(crate) fn normalized_sample_count(&mut self, path: &Path) -> Result<u32> {
+        if let Some(source) = self
+            .entries
+            .get(&(path.to_path_buf(), Decode::Normalized(None)))
+        {
+            return Ok(source.sample_count());
+        }
+        if let Some(&count) = self.normalized_lengths.get(path) {
+            return Ok(count);
+        }
+        ensure!(
+            self.normalized_lengths.len() < 16,
+            "Audio export exceeds 16 source lengths"
+        );
+        // Keep only the length, not a duplicate unmodified PCM buffer.
+        let count = decode_with_ffmpeg(path, None, None)?.sample_count();
+        self.normalized_lengths.insert(path.to_path_buf(), count);
+        Ok(count)
     }
 
     pub(crate) fn load_video(
