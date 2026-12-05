@@ -84,6 +84,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^rendrix-shared-remotion-video$/ }, () => ({
             path: import.meta.resolve("./remotion-video.tsx"), external: true,
           }));
+          build.onResolve({ filter: /^@remotion\/animation-utils$/ }, () => ({
+            path: import.meta.resolve("./remotion-transform.ts"), external: true,
+          }));
           build.onResolve({ filter: /^@remotion\/captions$/ }, () => ({
             path: import.meta.resolve("./remotion-captions.ts"), external: true,
           }));

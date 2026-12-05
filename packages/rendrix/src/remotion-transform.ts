@@ -1,0 +1,29 @@
+// These helpers generate CSS; the renderer still determines which CSS units
+// and transforms it can paint. Keep unsupported 3D APIs out of the facade.
+type Angle = "deg" | "grad" | "rad" | "turn";
+type Length = "px" | "%" | "em" | "rem" | "pt" | "cap" | "ch" | "ex" | "ic" | "lh" | "rlh"
+  | "vmax" | "vmin" | "vb" | "vi" | "vh" | "vw" | "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax"
+  | "cm" | "mm" | "Q" | "in" | "pc";
+type LengthValue = number | `${number}${Length}`;
+type AngleValue = number | `${number}${Angle}`;
+const cssLength = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:px|%|em|rem|pt|cap|ch|ex|ic|lh|rlh|vmax|vmin|vb|vi|vh|vw|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|Q|in|pc)$/i;
+const cssAngle = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)$/i;
+
+function finite(api: string, value: number) {
+  if (typeof value !== "number" || !Number.isFinite(value)) throw new TypeError(`${api} expects a finite number`);
+  return value;
+}
+
+function dimension(api: string, value: LengthValue | AngleValue, unit: Length | Angle, pattern: RegExp) {
+  return typeof value === "string" && pattern.test(value) ? value : `${finite(api, value as number)}${unit}`;
+}
+
+export const makeTransform = (transforms: readonly string[]) => transforms.join(" ");
+export const translateX = (value: LengthValue, unit: Length = "px") => `translateX(${dimension("translateX", value, unit, cssLength)})`;
+export const translateY = (value: LengthValue, unit: Length = "px") => `translateY(${dimension("translateY", value, unit, cssLength)})`;
+export const rotate = (value: AngleValue, unit: Angle = "deg") => `rotate(${dimension("rotate", value, unit, cssAngle)})`;
+export const scale = (x: number, y = x) => `scale(${finite("scale", x)}, ${finite("scale", y)})`;
+export const scaleX = (x: number) => `scaleX(${finite("scaleX", x)})`;
+export const scaleY = (y: number) => `scaleY(${finite("scaleY", y)})`;
+export const matrix = (a: number, b: number, c: number, d: number, x: number, y: number) =>
+  `matrix(${[a, b, c, d, x, y].map(value => finite("matrix", value)).join(", ")})`;
