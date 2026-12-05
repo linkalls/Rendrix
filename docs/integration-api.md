@@ -17,7 +17,7 @@ await render({
 });
 ```
 
-`startFrame` is inclusive and defaults to zero. `endFrame` is exclusive and defaults to the composition duration. Alternatively, set `frames` to a positive count from `startFrame`. The CLI equivalents are `--start`, `--end` and `--frames`.
+`startFrame` is inclusive and defaults to zero. `endFrame` is exclusive and defaults to the composition duration. Alternatively, set `frames` to a positive count from `startFrame`. The CLI equivalents are `--start`, `--end` and `--frames N` (count). `--frames START-END` is an alternative with an **inclusive** last frame; `--frames START-` runs to the end. Do not combine these range forms with `--start` or `--end`.
 
 Composition hooks, CSS time and soundtrack positions use the authored frame number. The output video begins at zero, including raw frame and still indexing. Audio samples use the existing 48 kHz composition clock before the MP4 is rebased. A WAV passed as `audioWav` is anchored at composition frame zero. `audioTracks` accepts up to two 48 kHz stereo PCM16 WAV inputs and keeps their trims, gains, fades and timing independent. Canonical paths share one decoded source per export and decoding mode. Use `normalize: true` on an audio track to have FFmpeg decode its first audio stream and resample it to 48 kHz stereo. Normalized PCM is bounded to 64 MiB per source with a 30-second decode deadline. Trim offsets use the resampled 48 kHz clock.
 

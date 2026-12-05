@@ -29,6 +29,38 @@ async function readInputProps(value: string | undefined) {
   return propsObject(parsed, "inputProps");
 }
 
+function cliFrameRange({ frames, start, end }: { frames?: string; start?: string; end?: string }) {
+  const number = (value: string) => {
+    const parsed = Number(value);
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(parsed)) {
+      throw new Error("Frame range options require nonnegative safe integers");
+    }
+    return parsed;
+  };
+  const range = frames?.match(/^(\d+)-(\d*)$/);
+  if (range) {
+    if (start !== undefined || end !== undefined) {
+      throw new Error("Do not combine --frames START-END with --start or --end");
+    }
+    const startFrame = number(range[1]!);
+    if (range[2] === "") return { startFrame };
+    const lastFrame = number(range[2]!);
+    if (lastFrame < startFrame || !Number.isSafeInteger(lastFrame + 1)) {
+      throw new Error("--frames START-END requires an inclusive end at or after the start");
+    }
+    return { startFrame, endFrame: lastFrame + 1 };
+  }
+  if (frames?.includes(",") || (frames?.includes("-") && !/^-\d+$/.test(frames))) {
+    throw new Error("--frames expects a count or one contiguous range, such as 10-29 or 10-");
+  }
+  if (frames !== undefined && end !== undefined) throw new Error("Choose either --frames or --end");
+  return {
+    startFrame: start === undefined ? undefined : number(start),
+    endFrame: end === undefined ? undefined : number(end),
+    frames: frames === undefined ? undefined : number(frames),
+  };
+}
+
 try {
   const { positionals, values } = parseArgs({ args: Bun.argv.slice(2), allowPositionals: true, strict: true,
     options: { progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, audio: { type: "boolean" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
@@ -85,10 +117,8 @@ try {
   } else {
   if (values.audio) throw new Error("--audio is only supported by rendrix preview");
   if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still; use --frames with rendrix render");
-  if (positionals[0] !== "render" || positionals.length !== 2 || !values.out) throw new Error("Usage: bun run render INPUT.tsx --out FILE.mp4 [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv] [--font PATH] [--stills DIR] [--start N] [--end N | --frames N] [--timeout-ms N] [--no-overwrite] [--progress] [--audio-wav PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
-  for (const value of [values.frames, values.start, values.end]) {
-    if (value !== undefined && !/^\d+$/.test(value)) throw new Error("Frame range options require nonnegative integers");
-  }
+  if (positionals[0] !== "render" || positionals.length !== 2 || !values.out) throw new Error("Usage: bun run render INPUT.tsx --out FILE.mp4 [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv] [--font PATH] [--stills DIR] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--no-overwrite] [--progress] [--audio-wav PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
+  const frameRange = cliFrameRange(values);
   const controller = new AbortController();
   const cancel = () => controller.abort(new Error("Render cancelled"));
   process.on("SIGINT", cancel);
@@ -97,7 +127,7 @@ try {
     const result = await render({ input: positionals[1], out: values.out, signal: controller.signal, timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), renderer: values.renderer as Renderer,
       remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition: values.composition, inputProps: await readInputProps(values.props),
       onProgress: values.progress ? event => console.error(`Rendrix progress ${JSON.stringify(event)}`) : undefined,
-      overwrite: values["no-overwrite"] ? false : undefined, audioWav: values["audio-wav"], encoder: values.encoder as Encoder | undefined, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, startFrame: values.start === undefined ? undefined : Number(values.start), endFrame: values.end === undefined ? undefined : Number(values.end), frames: values.frames === undefined ? undefined : Number(values.frames) });
+      overwrite: values["no-overwrite"] ? false : undefined, audioWav: values["audio-wav"], encoder: values.encoder as Encoder | undefined, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, ...frameRange });
     console.log(JSON.stringify(result, null, 2));
   } finally {
     process.off("SIGINT", cancel);

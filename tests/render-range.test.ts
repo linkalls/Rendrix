@@ -135,3 +135,59 @@ test.skipIf(!engine)("CLI progress emits acknowledgements on stderr and retains 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+const renderCli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+
+test("CLI rejects ambiguous, unsafe, reversed and comma-separated ranges before opening an entry", () => {
+  for (const [flags, message] of [
+    [["--frames", "1-2", "--start", "0"], "Do not combine"],
+    [["--frames", "1-", "--end", "2"], "Do not combine"],
+    [["--frames", "2", "--end", "3"], "Choose either"],
+    [["--frames", "3-1"], "inclusive end"],
+    [["--frames", "1-9007199254740991"], "inclusive end"],
+    [["--frames", "9007199254740992-"], "safe integers"],
+    [["--frames", "0,2-4"], "one contiguous range"],
+  ] as const) {
+    const result = Bun.spawnSync([process.execPath, renderCli, "render", "entry-not-read.tsx", "--out", "unused.mp4", ...flags]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain(message);
+  }
+});
+
+test.skipIf(!engine)("Remotion-style inclusive and open CLI ranges produce the exact authored frames", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-frames-"));
+  try {
+    const entry = join(dir, "entry.jsx");
+    await Bun.write(entry, `
+      import React from "react";
+      import {AbsoluteFill, Composition, registerRoot, useCurrentFrame} from "remotion";
+      function Scene() {
+        const backgroundColor = ["black", "red", "lime", "blue"][useCurrentFrame()];
+        return <AbsoluteFill style={{backgroundColor}} />;
+      }
+      registerRoot(() => <Composition id="Ranges" width={16} height={16} fps={10} durationInFrames={4} component={Scene} />);
+    `);
+    const command = [process.execPath, renderCli, "render", entry, "--renderer", "cpu", "--engine", engine!, "--remotion-entry"];
+    const red = [255, 0, 0, 255], green = [0, 255, 0, 255], blue = [0, 0, 255, 255], black = [0, 0, 0, 255];
+    for (const [range, pixels] of [
+      ["1-2", [red, green]], ["2-", [green, blue]], ["2-2", [green]], ["2", [black, red]],
+    ] as const) {
+      const rgba = join(dir, `${range}.rgba`);
+      const result = Bun.spawnSync([...command, "--out", join(dir, `${range}.mp4`), "--raw-frames", rgba, "--frames=" + range]);
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      const stream = JSON.parse(result.stdout.toString()).probe.streams[0];
+      expect(stream.nb_read_frames).toBe(String(pixels.length));
+      expect(Number(stream.start_time)).toBe(0);
+      const raw = new Uint8Array(await Bun.file(rgba).arrayBuffer());
+      expect(raw.length).toBe(pixels.length * 1024);
+      for (const [index, pixel] of pixels.entries()) {
+        expect([...raw.subarray(index * 1024, index * 1024 + 4)]).toEqual(pixel);
+      }
+    }
+    const rejected = Bun.spawnSync([...command, "--out", join(dir, "unused.mp4"), "--frames=3-4"]);
+    expect(rejected.exitCode).toBe(1);
+    expect(await Bun.file(join(dir, "unused.mp4")).exists()).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
