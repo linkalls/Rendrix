@@ -47,3 +47,54 @@ function interpolateRange(frame: number, input: readonly number[], output: reado
   const t = (frame - input[index]) / (input[index + 1] - input[index]);
   return output[index] + (output[index + 1] - output[index]) * (options.easing?.(t) ?? t);
 }
+
+type EasingFunction = (progress: number) => number;
+type ColorInterpolationOptions = {
+  easing?: EasingFunction | readonly EasingFunction[];
+  posterize?: number;
+};
+
+type RGBA = { r: number; g: number; b: number; a: number };
+function cssColor(value: string): RGBA {
+  const color = Bun.color(value, "{rgba}");
+  if (!color || typeof color !== "object") {
+    throw new Error(`Unsupported interpolation color: ${value}. Use hex, CSS names, rgb(a), or hsl(a).`);
+  }
+  // Bun returns alpha as a float from an 8-bit channel. Recover the exact
+  // byte before interpolating so float32 quantization cannot skew midpoints.
+  return { r: color.r, g: color.g, b: color.b, a: Math.round(color.a * 255) };
+}
+
+/** Remotion-compatible color stops for Bun-hosted, scoped compositions. */
+export function interpolateColors(
+  frame: number, input: readonly number[], output: readonly string[], options: ColorInterpolationOptions = {},
+): string {
+  if (!Number.isFinite(frame) || input.length === 0 || input.length !== output.length ||
+      input.some((value, i) => !Number.isFinite(value) || (i > 0 && value <= input[i - 1]!))) {
+    throw new Error("Color interpolation requires finite, matching ranges and increasing input");
+  }
+  const { easing, posterize } = options;
+  if (posterize !== undefined) {
+    if (!Number.isFinite(posterize) || posterize <= 0) throw new Error("posterize must be a positive finite number");
+    frame = Math.floor(frame / posterize) * posterize;
+  }
+  if (easing && typeof easing !== "function" && easing.length !== input.length - 1) {
+    throw new Error("Color interpolation needs one easing function per segment");
+  }
+  const stops = output.map(cssColor);
+  const format = (r: number, g: number, b: number, a: number) =>
+    `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${Math.round(a / 255 * 1000) / 1000})`;
+  if (stops.length === 1) {
+    const { r, g, b, a } = stops[0]!;
+    return format(r, g, b, a);
+  }
+  const last = input.length - 1;
+  const bounded = Math.max(input[0]!, Math.min(frame, input[last]!));
+  let i = 0;
+  while (i < last - 1 && bounded > input[i + 1]!) i++;
+  const linear = (bounded - input[i]!) / (input[i + 1]! - input[i]!);
+  const progress = (typeof easing === "function" ? easing : easing?.[i])?.(linear) ?? linear;
+  const l = stops[i]!, r = stops[i + 1]!;
+  const mix = (from: number, to: number) => from === to ? from : from + (to - from) * progress;
+  return format(mix(l.r, r.r), mix(l.g, r.g), mix(l.b, r.b), mix(l.a, r.a));
+}

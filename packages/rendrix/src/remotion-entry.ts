@@ -124,7 +124,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
                 }
                 return createElement(NativeComposition, { ...props, component: StyledScene });
               }
-              export { remotionInterpolate as interpolate } from "rendrix-shared-remotion-interpolation";
+              export { remotionInterpolate as interpolate, interpolateColors } from "rendrix-shared-remotion-interpolation";
               export { AbsoluteFill, Folder, Freeze, Sequence, Series, Loop, useCurrentFrame,
                 useVideoConfig, Easing } from ${JSON.stringify(runtime)};
               export { spring, measureSpring } from ${JSON.stringify(motion)};

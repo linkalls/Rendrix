@@ -1,0 +1,82 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { interpolateColors as reference } from "remotion";
+import { interpolateColors } from "../packages/rendrix/src/interpolation";
+import { render } from "../packages/rendrix/src/render";
+
+const fixture = fileURLToPath(new URL("fixtures/remotion-scope/colors.jsx", import.meta.url));
+const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+function run(...args: string[]) {
+  const child = Bun.spawnSync([process.execPath, cli, ...args]);
+  return { code: child.exitCode, out: child.stdout.toString(), err: child.stderr.toString() };
+}
+
+test("Remotion migration preflight accepts the same source used by the scoped compositor", () => {
+  const result = run("check-compatibility", fixture);
+  expect(result.code).toBe(0);
+  expect(JSON.parse(result.out)).toEqual({ scannedFiles: 1, issues: [] });
+});
+
+test("scoped color interpolation matches the pinned reference", () => {
+  const ranges = [
+    { input: [0], colors: ["#1234"] },
+    { input: [-3, 20], colors: ["rebeccapurple", "transparent"] },
+    { input: [-3, 20], colors: ["rgba(14,1,5,.13)", "hsl(60,100%,50%)"] },
+    { input: [-3, 0, 8, 20], colors: ["red", "#123", "rgb(10, 20, 30)", "#eeeeffaa"] },
+  ];
+  const frames = [-40, -4, -3, -2.5, 0, 0.1, 1, 4, 7.9, 8, 8.1, 10, 15, 19.9, 20, 80];
+  for (const { input, colors } of ranges) {
+    const easing = input.slice(1).map((_, i) => i === 0 ? (t: number) => t * t : (t: number) => 0.1 + t * 0.9);
+    for (const options of [{}, { posterize: 3.5 }, { easing: (t: number) => 1.5 * t }, { easing, posterize: 2 }]) {
+      for (const frame of frames) expect(interpolateColors(frame, input, colors, options)).toBe(
+        reference(frame, input, colors, options));
+    }
+  }
+});
+
+test("scoped colors reject unsupported colors and invalid keyframes explicitly", () => {
+  expect(() => interpolateColors(0, [0, 1], ["black", "var(--accent)"])).toThrow("var(--accent)");
+  expect(() => interpolateColors(0, [2, 1], ["black", "white"])).toThrow("increasing");
+  expect(() => interpolateColors(0, [0, 1], ["black"])).toThrow("matching");
+  expect(() => interpolateColors(0, [0, 1], ["black", "white"], { easing: [] })).toThrow("one easing");
+  expect(() => interpolateColors(0, [0, 1], ["black", "white"], { posterize: 0 })).toThrow("positive");
+});
+
+test.skipIf(process.platform === "win32")("unchanged Remotion color animation reaches the CLI render worker", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-colors-"));
+  try {
+    const worker = join(dir, "still-worker");
+    const out = join(dir, "captured.png");
+    // Capture exactly the markup sent by the CLI to the native still protocol.
+    await writeFile(worker, `#!${process.execPath}
+const request = JSON.parse(await new Response(Bun.stdin.stream()).text());
+await Bun.write(request.out, request.html);
+console.log(JSON.stringify({complete:true, format:"png", frame:request.frame,
+  width:request.width, height:request.height}));
+`, {mode: 0o700});
+    const still = run("still", fixture, "--engine", worker, "--composition", "Palette", "--frame", "3",
+      "--out", out, "--remotion-entry", "--renderer", "cpu");
+    if (still.code !== 0) throw new Error(still.err);
+    expect(await Bun.file(out).text()).toContain("background-color:rgba(0, 128, 128, 1)");
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("CPU export paints the scoped color ramp", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-color-pixels-"));
+  try {
+    const raw = join(dir, "palette.rgba");
+    await render({ input: fixture, out: join(dir, "palette.mp4"), rawFrames: raw, renderer: "cpu",
+      composition: "Palette", remotionEntry: true });
+    const pixels = new Uint8Array(await Bun.file(raw).arrayBuffer());
+    expect(pixels.length).toBe(16 * 16 * 4 * 5);
+    const colors = Array.from({length: 5}, (_, i) => Array.from(pixels.slice(i * 1024, i * 1024 + 4)));
+    expect(colors).toEqual([[255,0,0,255], [128,128,0,255], [0,255,0,255], [0,128,128,255], [0,0,255,255]]);
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
+}, 30000);

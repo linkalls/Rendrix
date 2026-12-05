@@ -5,7 +5,7 @@ import ts from "typescript";
 const transitions = new Set(["fade", "slide", "wipe", "none", "iris", "clock-wipe"]);
 const exportsByModule = new Map<string, Set<string>>([
   ["remotion", new Set(["AbsoluteFill", "Audio", "Composition", "Easing", "Folder", "Freeze", "Img",
-    "Loop", "OffthreadVideo", "Sequence", "Series", "Video", "interpolate", "measureSpring", "registerRoot",
+    "Loop", "OffthreadVideo", "Sequence", "Series", "Video", "interpolate", "interpolateColors", "measureSpring", "registerRoot",
     "spring", "staticFile", "useCurrentFrame", "useVideoConfig"])],
   ["@remotion/media", new Set(["Audio", "Video"])],
   ["@remotion/captions", new Set(["parseSrt", "parseVtt", "serializeSrt", "createTikTokStyleCaptions"])],
