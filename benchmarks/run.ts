@@ -19,6 +19,8 @@ if (!match) throw new Error("Use RENDRIX_BENCH_SIZE=1280x720@30, 1920x1080@60, e
 const [width, height] = match[1].split("x").map(Number);
 const fps = Number(match[2]);
 const media = workload === "media";
+const compareRaw = media && process.env.RENDRIX_COMPARE_RAW_VIDEO === "1";
+const nativeEnv = (raw: boolean) => ({...process.env, RENDRIX_EXPERIMENT_RAW_VIDEO: raw ? "1" : "0"});
 const defaultFrames = fps * (workload === "dashboard" ? 15 : media ? 6 : 5);
 const frames = Number(process.env.RENDRIX_BENCH_FRAMES ?? defaultFrames);
 if (!Number.isSafeInteger(frames) || frames < 1) throw new Error("Invalid RENDRIX_BENCH_FRAMES");
@@ -65,10 +67,14 @@ const composition = { ...selected, width, height, fps, durationInFrames: frames 
 if (!media) await renderStill({serveUrl,composition,output: `${output}/remotion-first.png`,frame:0,
   browserExecutable:browser.path,chromiumOptions});
 const results: Record<string, unknown>[] = [];
-const warmupChild = Bun.spawn([process.execPath,"packages/rendrix/src/cli.ts","render",nativeEntry,
-  "--out",`${output}/rendrix-warmup.mp4`,"--renderer","cpu","--encoder","libx264", ...nativeFlags], { env:{...process.env}, stdout:"pipe",stderr:"inherit" });
-const warmupMetrics = JSON.parse(await new Response(warmupChild.stdout).text());
-if (await warmupChild.exited !== 0) throw new Error("Rendrix warmup failed");
+const warmupMetrics: Record<string, unknown> = {};
+for (const name of compareRaw ? ["rendrix", "rendrix-rgba"] : ["rendrix"]) {
+  const warmupChild = Bun.spawn([process.execPath,"packages/rendrix/src/cli.ts","render",nativeEntry,
+    "--out",`${output}/${name}-warmup.mp4`,"--renderer","cpu","--encoder","libx264", ...nativeFlags],
+    { env:nativeEnv(name === "rendrix-rgba"), stdout:"pipe",stderr:"inherit" });
+  warmupMetrics[name] = JSON.parse(await new Response(warmupChild.stdout).text());
+  if (await warmupChild.exited !== 0) throw new Error(`${name} warmup failed`);
+}
 const warmupErrors: string[] = [];
 await renderMedia({serveUrl,composition,codec:"h264",outputLocation:`${output}/remotion-warmup.mp4`,
   browserExecutable:browser.path,chromiumOptions,concurrency,imageFormat:"png",crf:18,x264Preset:"veryfast",pixelFormat:"yuv420p",
@@ -78,17 +84,20 @@ const report = {date:new Date().toISOString(),bun:Bun.version,remotion:"4.0.547"
   hardware:{cpu:cpus()[0]?.model,logical_cpus:cpus().length,available_parallelism:availableParallelism(),mem_bytes:totalmem(),cpu_quota:await Bun.file("/sys/fs/cgroup/cpu.max").text().catch(()=>"unknown"),platform:platform(),arch:arch()},
   config:{workload,width,height,fps,frames,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency,encoder_threads:encoderThreads},
   memory_boundary:"Linux sampled sum of RSS for the Bun benchmark process and its live descendants. Shared pages may be counted more than once and short-lived peaks can fall between samples.",
-  bundle_ms:bundleMs,warmups:{rendrix: warmupMetrics, remotion:"one full export excluded"},results};
+  bundle_ms:bundleMs,warmups:{...warmupMetrics, remotion:"one full export excluded"},results};
 const saveReport = () => Bun.write(`${output}/results.json`,JSON.stringify(report,null,2));
 await saveReport();
-const order = Array.from({length:runs}, (_,i) => i % 2 ? ["remotion","rendrix"] : ["rendrix","remotion"]).flat();
+const variants = ["rendrix", "rendrix-rgba", "remotion"];
+const order = compareRaw
+  ? Array.from({length:runs}, (_,i) => variants.map((_, j) => variants[(i+j)%3])).flat()
+  : Array.from({length:runs}, (_,i) => i % 2 ? ["remotion","rendrix"] : ["rendrix","remotion"]).flat();
 for (const [index, name] of order.entries()) {
   const out = `${output}/${name}-${index}.mp4`;
   const finishMemory = sampleProcessTreeMemory();
   const t = performance.now();
-  if (name === "rendrix") {
+  if (name === "rendrix" || name === "rendrix-rgba") {
     // New Bun and Rust process each run, matching the public CLI boundary.
-    const child = Bun.spawn([process.execPath,"packages/rendrix/src/cli.ts","render",nativeEntry,"--out",out,"--renderer","cpu","--encoder","libx264", ...nativeFlags], {stdout:"pipe",stderr:"inherit"});
+    const child = Bun.spawn([process.execPath,"packages/rendrix/src/cli.ts","render",nativeEntry,"--out",out,"--renderer","cpu","--encoder","libx264", ...nativeFlags], {env:nativeEnv(name === "rendrix-rgba"),stdout:"pipe",stderr:"inherit"});
     const data = await new Response(child.stdout).text();
     const status = await child.exited;
     const wall_ms = performance.now()-t;

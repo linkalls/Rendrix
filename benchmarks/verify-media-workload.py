@@ -51,7 +51,26 @@ def verify(path: Path) -> dict:
 if __name__ == "__main__":
     output = Path(sys.argv[1])
     data = json.loads((output / "results.json").read_text())
-    if len(data["results"]) != 6:
-        raise ValueError("Expected six timed outputs")
-    print(json.dumps([verify(output / f"{entry['name']}-{idx}.mp4")
-                      for idx, entry in enumerate(data["results"])], indent=2))
+    results = data["results"]
+    comparison = any(e["name"] == "rendrix-rgba" for e in results)
+    if len(results) != (9 if comparison else 6):
+        raise ValueError("Wrong number of timed outputs")
+    baseline = None
+    verified = []
+    for idx, entry in enumerate(results):
+        path = output / f"{entry['name']}-{idx}.mp4"
+        item = verify(path)
+        if comparison and entry["name"] in ("rendrix", "rendrix-rgba"):
+            decoded_hashes = {
+                stream: capture("ffmpeg", "-v", "error", "-threads", "1", "-i", str(path),
+                                "-map", f"0:{stream}:0", "-c:v", "rawvideo", "-threads", "1",
+                                "-f", "hash", "-hash", "sha256", "pipe:1").decode().strip()
+                for stream in ("v", "a")
+            }
+            if baseline is None:
+                baseline = decoded_hashes
+            if baseline != decoded_hashes:
+                raise ValueError(f"{path}: decoded A/V differs from PNG baseline: {decoded_hashes}")
+            item["decoded_hashes"] = decoded_hashes
+        verified.append(item)
+    print(json.dumps(verified, indent=2))

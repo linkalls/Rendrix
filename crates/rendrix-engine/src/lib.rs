@@ -152,14 +152,21 @@ struct Assets {
 impl NetProvider for Assets {
     fn fetch(&self, _: usize, request: Request, handler: Box<dyn NetHandler>) {
         let read_span = blitz_dom::profile::Span::new("asset_read_ms");
-        let result: Result<Bytes> = (|| match request.url.scheme() {
-            "rendrix-video" => {
+        if request.url.scheme() == "rendrix-video" {
+            let result = {
                 let _span = blitz_dom::profile::Span::new("video_decode_ms");
-                self.media
-                    .lock()
-                    .unwrap()
-                    .image(&request.url, &self.base_url)
+                self.media.lock().unwrap().image(&request.url, &self.base_url)
+            };
+            drop(read_span);
+            let url = request.url.to_string();
+            match result {
+                Ok(media::VideoFrame::Png(bytes)) => handler.bytes(url, bytes),
+                Ok(media::VideoFrame::Rgba(raster)) => blitz_dom::net::respond_with_raster(handler, url, raster),
+                Err(err) => self.errors.lock().unwrap().push(format!("{url}: {err:#}")),
             }
+            return;
+        }
+        let result: Result<Bytes> = (|| match request.url.scheme() {
             "data" => Ok(data_url::DataUrl::process(request.url.as_str())
                 .map_err(|e| anyhow::anyhow!("{e:?}"))?
                 .decode_to_vec()
@@ -225,7 +232,7 @@ impl Layout {
             fonts,
             profile: Default::default(),
             resources: Arc::new(blitz_dom::resources::Resources::new(64 * 1024 * 1024)),
-            media: Default::default(),
+            media: Arc::new(Mutex::new(media::Media::new())),
         })
     }
     pub fn profile(&self) -> blitz_dom::profile::Timings {

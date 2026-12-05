@@ -1,6 +1,7 @@
 //! Export-owned local video decoding. Independent of the layout/raster backend.
 use crate::tool_probe::{capture, executable};
 use anyhow::{Context, Result, ensure};
+use blitz_dom::node::RasterImageData;
 use blitz_traits::net::Bytes;
 use image::ImageEncoder;
 use serde::Deserialize;
@@ -9,7 +10,7 @@ use std::{
     io::Read,
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::mpsc::{self, Receiver},
+    sync::{Arc, mpsc::{self, Receiver}},
     thread::JoinHandle,
     time::{Duration, Instant, SystemTime},
 };
@@ -352,10 +353,25 @@ struct DecodeTimings {
     png_encode: Duration,
 }
 
+#[derive(Clone)]
+pub enum VideoFrame {
+    Png(Bytes),
+    Rgba(RasterImageData),
+}
+impl VideoFrame {
+    fn len(&self) -> usize {
+        match self {
+            Self::Png(bytes) => bytes.len(),
+            Self::Rgba(raster) => raster.width as usize * raster.height as usize * 4,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Media {
     sources: Vec<Source>,
-    cache: VecDeque<(usize, usize, Bytes)>,
+    cache: VecDeque<(usize, usize, VideoFrame)>,
+    raw_rgba: bool,
     bytes: usize,
     pub hits: u64,
     pub decoded: u64,
@@ -363,11 +379,21 @@ pub struct Media {
     timings: DecodeTimings,
 }
 impl Media {
+    pub fn new() -> Self {
+        Self {
+            // Private opt-in until matched exports demonstrate a net win.
+            raw_rgba: std::env::var_os("RENDRIX_EXPERIMENT_RAW_VIDEO").is_some_and(|v| v == "1"),
+            ..Self::default()
+        }
+    }
+
     pub fn stats(&self) -> serde_json::Value {
         let ms = |elapsed: Duration| elapsed.as_secs_f64() * 1000.0;
         serde_json::json!({
             "sources": self.sources.len(),
-            "cached_png_bytes": self.bytes,
+            "frame_transport": if self.raw_rgba { "rgba" } else { "png" },
+            "cached_png_bytes": if self.raw_rgba { 0 } else { self.bytes },
+            "cached_rgba_bytes": if self.raw_rgba { self.bytes } else { 0 },
             "limit_bytes": CACHE_LIMIT,
             "cache_hits": self.hits,
             "decoded_frames": self.decoded,
@@ -410,7 +436,7 @@ impl Media {
         i64::try_from(rounded).context("Video audio origin exceeds the sample clock")
     }
 
-    pub fn image(&mut self, url: &url::Url, base: &str) -> Result<Bytes> {
+    pub fn image(&mut self, url: &url::Url, base: &str) -> Result<VideoFrame> {
         let request: VideoRequest = serde_json::from_str(
             &url.query_pairs()
                 .find(|(key, _)| key == "request")
@@ -466,40 +492,37 @@ impl Media {
         let pixels = decoder.read(index)?;
         self.timings.frame_read += started.elapsed();
         self.decoded += (decoder.next - start) as u64;
-        let started = Instant::now();
-        let mut png = Vec::new();
-        image::codecs::png::PngEncoder::new_with_quality(
-            &mut png,
-            image::codecs::png::CompressionType::Fast,
-            image::codecs::png::FilterType::NoFilter,
-        )
-        .write_image(
-            &pixels,
-            source.width,
-            source.height,
-            image::ExtendedColorType::Rgba8,
-        )?;
-        self.timings.png_encode += started.elapsed();
-        // NetHandler accepts Bytes directly, so cached frames can share the
-        // encoded allocation across requests for the same presentation time.
-        let png = Bytes::from(png);
-        while self.bytes + png.len() > CACHE_LIMIT {
+        let frame = if self.raw_rgba {
+            VideoFrame::Rgba(RasterImageData::new(source.width, source.height, Arc::new(pixels)))
+        } else {
+            let started = Instant::now();
+            let mut png = Vec::new();
+            image::codecs::png::PngEncoder::new_with_quality(
+                &mut png,
+                image::codecs::png::CompressionType::Fast,
+                image::codecs::png::FilterType::NoFilter,
+            )
+            .write_image(&pixels, source.width, source.height, image::ExtendedColorType::Rgba8)?;
+            self.timings.png_encode += started.elapsed();
+            VideoFrame::Png(Bytes::from(png))
+        };
+        while self.bytes + frame.len() > CACHE_LIMIT {
             if let Some((_, _, old)) = self.cache.pop_front() {
                 self.bytes -= old.len();
             } else {
                 break;
             }
         }
-        if png.len() <= CACHE_LIMIT {
+        if frame.len() <= CACHE_LIMIT {
             while self.cache.len() >= 128 {
                 if let Some((_, _, old)) = self.cache.pop_front() {
                     self.bytes -= old.len();
                 }
             }
-            self.bytes += png.len();
-            self.cache.push_back((source_id, index, png.clone()));
+            self.bytes += frame.len();
+            self.cache.push_back((source_id, index, frame.clone()));
         }
-        Ok(png)
+        Ok(frame)
     }
 }
 

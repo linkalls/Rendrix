@@ -1323,6 +1323,11 @@ impl BaseDocument {
 
                 self.apply_loaded_image(url, image);
             }
+            Resource::PredecodedImage(raster) => {
+                if let Some(url) = res.resolved_url.as_ref() {
+                    self.apply_loaded_image(url, ImageData::Raster(raster));
+                }
+            }
             #[cfg(feature = "svg")]
             Resource::Svg(_kind, svg) => {
                 // Create the ImageData and cache it

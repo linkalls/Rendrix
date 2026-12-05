@@ -25,6 +25,7 @@ jobs:
       VK_DRIVER_FILES: /nonexistent/no-gpu.json
       RENDRIX_WORKLOAD: media
       RENDRIX_BENCH_SIZE: 1280x720@30
+      RENDRIX_COMPARE_RAW_VIDEO: "1"
       RENDRIX_BENCH_RUNS: '3'
       RENDRIX_BENCH_DIR: artifacts/ci-media
     steps:
@@ -44,10 +45,11 @@ jobs:
           bun run typecheck
       - name: Run paired exports and verify every timed output
         run: |
+          RENDRIX_EXPERIMENT_RAW_VIDEO=1 bun test tests/media.test.tsx
           bun benchmarks/run.ts
           python3 benchmarks/verify-media-workload.py "$RENDRIX_BENCH_DIR" | tee "$RENDRIX_BENCH_DIR/verification.json"
           python3 benchmarks/report-cpu-ci.py "$RENDRIX_BENCH_DIR" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "- Actual video cut markers and 440/660 Hz audio verified in all six files." >> "$GITHUB_STEP_SUMMARY"
+          echo "- Actual video cut markers and 440/660 Hz audio verified in all nine files. Decoded video/audio hashes match across both Rendrix paths." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

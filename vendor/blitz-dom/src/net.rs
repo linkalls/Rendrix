@@ -57,6 +57,7 @@ pub struct FontFaceOverrides {
 #[derive(Clone, Debug)]
 pub enum Resource {
     Image(ImageType, u32, u32, Arc<Vec<u8>>),
+    PredecodedImage(crate::node::RasterImageData),
     #[cfg(feature = "svg")]
     Svg(ImageType, crate::node::SvgImageData),
     Css(DocumentStyleSheet),
@@ -564,9 +565,43 @@ impl ImageHandler {
     }
 }
 
+thread_local! {
+    static SYNCHRONOUS_IMAGE: std::cell::RefCell<Option<(String, crate::node::RasterImageData)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Deliver an in-process raster through an erased, synchronous image handler.
+/// Normal byte responses do not see this payload, and nothing is serialized.
+pub fn respond_with_raster(handler: Box<dyn NetHandler>, url: String, raster: crate::node::RasterImageData) {
+    debug_assert!(url.starts_with("rendrix-video:"));
+    struct Restore(Option<(String, crate::node::RasterImageData)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SYNCHRONOUS_IMAGE.with(|slot| slot.replace(self.0.take()));
+        }
+    }
+    let _guard = Restore(SYNCHRONOUS_IMAGE.with(|slot| slot.replace(Some((url.clone(), raster)))));
+    handler.bytes(url, Bytes::new());
+}
+
 impl NetHandler for ResourceHandler<ImageHandler> {
     fn bytes(self: Box<Self>, resolved_url: String, bytes: Bytes) {
-        let result = self.data.parse(bytes);
+        let raster = if bytes.is_empty() && resolved_url.starts_with("rendrix-video:") {
+            SYNCHRONOUS_IMAGE.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                if slot.as_ref().is_some_and(|(url, _)| url == &resolved_url) {
+                    slot.take().map(|(_, raster)| raster)
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
+        let result = match raster {
+            Some(raster) => Ok(Resource::PredecodedImage(raster)),
+            None => self.data.parse(bytes),
+        };
         self.respond(resolved_url, result)
     }
 }
