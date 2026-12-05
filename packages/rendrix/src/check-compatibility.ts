@@ -63,6 +63,35 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       add(node, module, "Compile the stylesheet to CSS before importing it.");
     }
   }
+  // Inspect names extracted directly from a literal require() or awaited import().
+  // Do not guess computed properties, rest bindings, or aliases used later.
+  function directImportNames(call: ts.CallExpression): string[] {
+    let value: ts.Expression = call;
+    let awaited = false;
+    while (ts.isParenthesizedExpression(value.parent) || ts.isAwaitExpression(value.parent)) {
+      if (ts.isAwaitExpression(value.parent)) awaited = true;
+      value = value.parent;
+    }
+    if (call.expression.kind === ts.SyntaxKind.ImportKeyword && !awaited) return [];
+    const parent = value.parent;
+    if (ts.isPropertyAccessExpression(parent) && parent.expression === value) {
+      return [parent.name.text];
+    }
+    if (ts.isElementAccessExpression(parent) && parent.expression === value &&
+        ts.isStringLiteralLike(parent.argumentExpression)) {
+      return [parent.argumentExpression.text];
+    }
+    if (ts.isVariableDeclaration(parent) && parent.initializer === value &&
+        ts.isObjectBindingPattern(parent.name)) {
+      return parent.name.elements.flatMap(element => {
+        if (element.dotDotDotToken) return [];
+        const key = element.propertyName ?? element.name;
+        if (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) return [key.text];
+        return [];
+      });
+    }
+    return [];
+  }
   function visit(node: ts.Node) {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier &&
         ts.isStringLiteralLike(node.moduleSpecifier)) {
@@ -90,7 +119,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     } else if (ts.isCallExpression(node) && node.arguments.length && ts.isStringLiteralLike(node.arguments[0]) &&
       (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
         (ts.isIdentifier(node.expression) && node.expression.text === "require"))) {
-      checkImport(node.arguments[0].text, node.arguments[0], []);
+      checkImport(node.arguments[0].text, node.arguments[0], directImportNames(node));
     } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
         node.expression.name.text === "getContext" && node.arguments.length &&
         ts.isStringLiteralLike(node.arguments[0]) && /^(2d|webgl2?|experimental-webgl|webgpu)$/.test(node.arguments[0].text)) {

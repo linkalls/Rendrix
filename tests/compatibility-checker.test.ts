@@ -49,3 +49,37 @@ test("compatibility checker scans source without executing it and emits migratio
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("checker detects directly extracted dynamic and CommonJS exports without executing them", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-dynamic-"));
+  try {
+    const scene = join(root, "scene.ts");
+    await Bun.write(scene, [
+      'const { Sequence, delayRender: wait, ...rest } = require("remotion");',
+      'const { Audio, Unknown } = await import("@remotion/media");',
+      'const fn = (await import("remotion")).continueRender;',
+      'const canvas = require("remotion")["random"];',
+      'const { "spring": motion } = (require("remotion"));',
+      'const ok = (await import("remotion")).spring;',
+      'const unknown = require("remotion")[computed];',
+      'const pending = import("remotion");',
+      'const { unsupported } = require("@remotion/player");',
+      'const { Sequence: { nested } } = require("remotion");',
+      'const { [computed]: x } = require("remotion");',
+      'throw new Error("must never execute");',
+    ].join("\n"));
+    const report = await checkCompatibility(scene);
+    expect(report.scannedFiles).toBe(1);
+    expect(report.issues.map(({ line, api }) => [line, api])).toEqual([
+      [1, "remotion:delayRender"],
+      [2, "@remotion/media:Unknown"],
+      [3, "remotion:continueRender"],
+      [4, "remotion:random"],
+      [9, "@remotion/player"],
+    ]);
+    expect(report.issues[0]?.migration).toContain("calculateMetadata");
+    expect(report.issues[2]?.migration).toContain("calculateMetadata");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

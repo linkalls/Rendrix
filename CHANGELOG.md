@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Detect unsupported exports directly extracted from literal CommonJS require calls and awaited dynamic imports in the migration checker.
+
 - Loop scoped audio at sample boundaries on the native PCM clock.
 - Support repeating and extended volume curves for scoped audio loops with authored trim endpoints.
 - Add scoped pitch-preserving audio playback rates for non-looped clips.
