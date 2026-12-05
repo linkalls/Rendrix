@@ -55,14 +55,33 @@ type ColorInterpolationOptions = {
 };
 
 type RGBA = { r: number; g: number; b: number; a: number };
+const colorCache = new Map<string, RGBA>();
+const colorCacheLimit = 256;
+const colorCacheKeyLimit = 128;
+const colorCacheResetMisses = 4096;
+let colorCacheMisses = 0;
 function cssColor(value: string): RGBA {
+  // Key by color string rather than stop-array identity: callers often build
+  // new arrays each frame, and may also mutate and reuse one array.
+  const cached = colorCache.get(value);
+  if (cached !== undefined) return cached;
   const color = Bun.color(value, "{rgba}");
   if (!color || typeof color !== "object") {
     throw new Error(`Unsupported interpolation color: ${value}. Use hex, CSS names, rgb(a), or hsl(a).`);
   }
   // Bun returns alpha as a float from an 8-bit channel. Recover the exact
   // byte before interpolating so float32 quantization cannot skew midpoints.
-  return { r: color.r, g: color.g, b: color.b, a: Math.round(color.a * 255) };
+  const parsed = { r: color.r, g: color.g, b: color.b, a: Math.round(color.a * 255) };
+  if (value.length <= colorCacheKeyLimit) {
+    // Once full, don't evict on every miss: generated colors may never
+    // repeat. A later miss-heavy interval lets a new scene seed the cache.
+    if (colorCache.size === colorCacheLimit && ++colorCacheMisses === colorCacheResetMisses) {
+      colorCache.clear();
+      colorCacheMisses = 0;
+    }
+    if (colorCache.size < colorCacheLimit) colorCache.set(value, parsed);
+  }
+  return parsed;
 }
 
 /** Remotion-compatible color stops for Bun-hosted, scoped compositions. */

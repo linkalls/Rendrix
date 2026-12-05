@@ -37,6 +37,25 @@ test("scoped color interpolation matches the pinned reference", () => {
   }
 });
 
+test("cached color parsing respects palette edits and retains validation outside the active segment", () => {
+  const input = [0, 10, 20];
+  const colors = ["red", "blue", "white"];
+  const check = () => expect(interpolateColors(5, input, colors)).toBe(reference(5, input, colors));
+  check();
+  check();
+  colors[0] = "rgba(30, 200, 10, .3)";
+  check();
+  colors[2] = "var(--untouched-stop)";
+  expect(() => interpolateColors(5, input, colors)).toThrow("var(--untouched-stop)");
+  colors[2] = "white";
+  for (let i = 0; i < 4500; i++) {
+    const unique = `#${i.toString(16).padStart(6, "0")}`;
+    expect(interpolateColors(5, [0, 10], [unique, "blue"]))
+      .toBe(reference(5, [0, 10], [unique, "blue"]));
+  }
+  check();
+});
+
 test("scoped colors reject unsupported colors and invalid keyframes explicitly", () => {
   expect(() => interpolateColors(0, [0, 1], ["black", "var(--accent)"])).toThrow("var(--accent)");
   expect(() => interpolateColors(0, [2, 1], ["black", "white"])).toThrow("increasing");
