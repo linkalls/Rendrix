@@ -17,8 +17,8 @@ try {
     const report = await checkCompatibility(positionals[1]!);
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.issues.length ? 1 : 0;
-  } else if (positionals[0] === "compositions" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer" || key === "remotion-entry" || key === "public-dir")) {
-    console.log(JSON.stringify(await listCompositions(positionals[1]!, { remotionEntry: values["remotion-entry"], publicDir: values["public-dir"] }), null, 2));
+  } else if (positionals[0] === "compositions" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer" || key === "remotion-entry" || key === "public-dir" || key === "props")) {
+    console.log(JSON.stringify(await listCompositions(positionals[1]!, { remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], inputProps: values.props === undefined ? undefined : JSON.parse(values.props) }), null, 2));
   } else if (positionals[0] === "preview") {
     const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props", "audio", "audio-wav", "timeout-ms"];
     if (positionals.length !== 2 || Object.keys(values).some(key => !allowed.includes(key))) {
@@ -59,7 +59,7 @@ try {
   } else {
   if (values.audio) throw new Error("--audio is only supported by rendrix preview");
   if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still; use --frames with rendrix render");
-  if (positionals[0] !== "render" || positionals.length !== 2 || !values.out) throw new Error("Usage: bun run render INPUT.tsx --out FILE.mp4 [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv] [--font PATH] [--stills DIR] [--start N] [--end N | --frames N] [--timeout-ms N] [--no-overwrite] [--progress] [--audio-wav PATH] [--composition ID] [--props JSON] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
+  if (positionals[0] !== "render" || positionals.length !== 2 || !values.out) throw new Error("Usage: bun run render INPUT.tsx --out FILE.mp4 [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv] [--font PATH] [--stills DIR] [--start N] [--end N | --frames N] [--timeout-ms N] [--no-overwrite] [--progress] [--audio-wav PATH] [--composition ID] [--props JSON] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
   for (const value of [values.frames, values.start, values.end]) {
     if (value !== undefined && !/^\d+$/.test(value)) throw new Error("Frame range options require nonnegative integers");
   }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,6 +40,69 @@ if (process.env.RENDRIX_ENGINE) test("resolved input props and duration reach na
     for (let i = 1; i <= 3; i += 1) {
       expect([...bytes.subarray(i * stride - 4, i * stride)]).toEqual([255, 0, 0, 255]);
     }
+    expect((await readFile(out)).subarray(4, 8).toString()).toBe("ftyp");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 25000);
+
+const rawInput = fileURLToPath(new URL("./fixtures/remotion-scope/input-props.jsx", import.meta.url));
+const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+function runCli(...args: string[]) {
+  const child = Bun.spawnSync([process.execPath, cli, ...args]);
+  if (child.exitCode !== 0) throw new Error(child.stderr.toString());
+  return JSON.parse(child.stdout.toString());
+}
+
+test("scoped raw props isolate concurrent bundles and drive root/metadata selection", async () => {
+  const options = { input: rawInput, remotionEntry };
+  const [left, right, missing] = await Promise.all([
+    selectComposition({ ...options, id: "Left", inputProps: { profile: "Left", size: 20 } }),
+    selectComposition({ ...options, id: "Right", inputProps: { profile: "Right", size: 28 } }),
+    listCompositions(rawInput, { remotionEntry }),
+  ]);
+  expect([left.id, left.width, right.id, right.width, missing[0]?.id])
+    .toEqual(["Left", 20, "Right", 28, "Default"]);
+});
+
+test("CLI compositions passes inline raw props to the root and metadata", () => {
+  const args = ["compositions", rawInput, "--remotion-entry"];
+  const parse = runCli(...args, "--props", '{"profile":"Cli","size":22}');
+  expect(parse).toEqual([{ id: "Cli", width: 22, height: 16, fps: 24, durationInFrames: 1, folder: [] }]);
+  const bad = Bun.spawnSync([process.execPath, cli, ...args, "--props", "[]"]);
+  expect(bad.exitCode).not.toBe(0);
+  expect(bad.stderr.toString()).toContain("inputProps must be a plain object");
+});
+
+test.skipIf(process.platform === "win32")("CLI still sees raw props separately from computed props", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-props-"));
+  try {
+    const worker = join(dir, "still-worker");
+    const out = join(dir, "capture.png");
+    await writeFile(worker, `#!${process.execPath}
+const request = JSON.parse(await new Response(Bun.stdin.stream()).text());
+await Bun.write(request.out, request.html);
+console.log(JSON.stringify({complete:true, format:"png", frame:request.frame,
+  width:request.width, height:request.height}));
+`, { mode: 0o700 });
+    runCli("still", rawInput, "--engine", worker, "--composition", "StillProfile",
+      "--props", '{"profile":"StillProfile","size":24}', "--out", out, "--frame", "0",
+      "--remotion-entry", "--renderer", "cpu");
+    const html = await Bun.file(out).text();
+    for (const value of ['data-raw="StillProfile"', 'data-module="StillProfile"', 'data-scene="computed"',
+                        'data-raw-default="false"', 'data-default="from-default"']) {
+      expect(html).toContain(value);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native export paints a color read from the authored raw inputs", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-raw-props-native-"));
+  try {
+    const out = join(dir, "raw-props.mp4"), raw = join(dir, "frames.rgba");
+    await render({ input: rawInput, remotionEntry, renderer: "cpu", out, rawFrames: raw,
+      composition: "Native", inputProps: { profile: "Native", color: "#123456", size: 18 } });
+    const bytes = await readFile(raw);
+    expect(bytes.length).toBe(18 * 16 * 4);
+    expect([...bytes.subarray(bytes.length - 4)]).toEqual([18, 52, 86, 255]);
     expect((await readFile(out)).subarray(4, 8).toString()).toBe("ftyp");
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 25000);

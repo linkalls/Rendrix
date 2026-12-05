@@ -25,7 +25,7 @@ function useCatalog() {
   if (!state) throw new Error("Composition and Folder must be inside the Rendrix root catalog");
   return state;
 }
-function propsObject(value: unknown, name: string): InputProps {
+export function propsObject(value: unknown, name: string): InputProps {
   if (value === undefined) return {};
   if (value === null || typeof value !== "object" || Array.isArray(value)
       || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) {
@@ -86,9 +86,9 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
   return { info, component: entry.component, props };
 }
 
-export async function listRoot(Root: ComponentType) {
+export async function listRoot(Root: ComponentType, inputProps?: InputProps) {
   const result: CompositionInfo[] = [];
-  for (const entry of discoverRoot(Root).values()) result.push((await resolveEntry(entry, false)).info);
+  for (const entry of discoverRoot(Root).values()) result.push((await resolveEntry(entry, false, inputProps)).info);
   return result;
 }
 

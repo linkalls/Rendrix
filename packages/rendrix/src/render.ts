@@ -40,7 +40,7 @@ export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target
 }
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
-type CompositionEntryOptions = { remotionEntry?: boolean; publicDir?: string };
+type CompositionEntryOptions = { remotionEntry?: boolean; publicDir?: string; inputProps?: InputProps };
 async function loadNamedRoot(input: string, publicDir?: string): Promise<ComponentType> {
   if (publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   const module = await import(pathToFileURL(input).href);
@@ -50,17 +50,18 @@ async function loadNamedRoot(input: string, publicDir?: string): Promise<Compone
 
 export async function listCompositions(file: string, options: CompositionEntryOptions = {}) {
   const input = inputPath(file);
-  if (options.remotionEntry) return withRemotionRoot(input, listRoot, options.publicDir);
-  return listRoot(await loadNamedRoot(input, options.publicDir));
+  const list = (root: ComponentType) => listRoot(root, options.inputProps);
+  if (options.remotionEntry) return withRemotionRoot(input, list, options);
+  return list(await loadNamedRoot(input, options.publicDir));
 }
 
 /** Resolve one named composition's metadata for the supplied props before rendering. */
 export async function selectComposition(options: CompositionEntryOptions & {
-  input: string; id: string; inputProps?: InputProps;
+  input: string; id: string;
 }) {
   const input = inputPath(options.input);
   const select = async (root: ComponentType) => (await selectRoot(root, options.id, options.inputProps)).info;
-  if (options.remotionEntry) return withRemotionRoot(input, select, options.publicDir);
+  if (options.remotionEntry) return withRemotionRoot(input, select, options);
   return select(await loadNamedRoot(input, options.publicDir));
 }
 
@@ -69,7 +70,7 @@ export async function render(options: RenderOptions) {
   const input = inputPath(options.input);
   const started = performance.now();
   if (options.remotionEntry) {
-    return withRemotionRoot(input, root => renderInput(options, input, { root }, started), options.publicDir);
+    return withRemotionRoot(input, root => renderInput(options, input, { root }, started), options);
   }
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   return renderInput(options, input, await import(pathToFileURL(input).href), started);
@@ -155,7 +156,7 @@ export async function withPreviewSession<T>(
   options.signal?.throwIfAborted();
   const input = inputPath(options.input);
   if (options.remotionEntry) {
-    return withRemotionRoot(input, root => previewInput(options, input, { root }, use), options.publicDir);
+    return withRemotionRoot(input, root => previewInput(options, input, { root }, use), options);
   }
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   return previewInput(options, input, await import(pathToFileURL(input).href), use);
@@ -189,7 +190,7 @@ export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer
 export async function renderStill(options: RenderStillOptions) {
   const input = inputPath(options.input);
   if (options.remotionEntry) {
-    return withRemotionRoot(input, root => renderStillInput(options, input, { root }), options.publicDir);
+    return withRemotionRoot(input, root => renderStillInput(options, input, { root }), options);
   }
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   return renderStillInput(options, input, await import(pathToFileURL(input).href));

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ComponentType } from "react";
+import { propsObject, type InputProps } from "./compositions";
 import { readRemotionAssetMap, remotionPublicDirectory } from "./remotion-assets";
 
 const facade = "rendrix-scoped-remotion-facade";
@@ -15,8 +16,11 @@ const reactPaths = /^(?:react(?:\/jsx(?:-dev)?-runtime)?|react-dom(?:\/server)?)
 const outsideScope = /^(?:@?remotion\/|.*\.(?:scss|sass|less)(?:\?|$))/i;
 
 /** Evaluate an explicitly opted-in Remotion entry with a bundle-local catalog slot. */
-export async function withRemotionRoot<R>(entry: string, use: (root: ComponentType) => Promise<R> | R, publicDir?: string): Promise<R> {
-  const directory = remotionPublicDirectory(entry, publicDir);
+export async function withRemotionRoot<R>(entry: string, use: (root: ComponentType) => Promise<R> | R,
+  options: { publicDir?: string; inputProps?: InputProps } = {},
+): Promise<R> {
+  const initialProps = propsObject(options.inputProps, "inputProps");
+  const directory = remotionPublicDirectory(entry, options.publicDir);
   const assetMap = process.env.RENDRIX_ASSET_MAP ? readRemotionAssetMap(process.env.RENDRIX_ASSET_MAP) : {};
   const plugins: Bun.BunPlugin[] = [];
   if (process.env.RENDRIX_TAILWIND === "1") {
@@ -34,7 +38,10 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
     const wrapper = join(dir, "entry.ts");
     // Bun's disk resolver handles absolute local paths natively, including
     // Windows drive letters. The generated import is escaped as a JS string.
-    await Bun.write(wrapper, `import ${JSON.stringify(entry)}; export { requireRoot, configure } from ${JSON.stringify(facade)};`);
+    await Bun.write(wrapper, `
+      export { requireRoot, configure } from ${JSON.stringify(facade)};
+      export async function loadEntry() { await import(${JSON.stringify(entry)}); }
+    `);
     const bundle = await Bun.build({
       entrypoints: [wrapper],
       target: "bun",
@@ -98,9 +105,12 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
             contents: `
               import { createElement, Fragment } from "react";
               import { Composition as NativeComposition } from ${JSON.stringify(runtime)};
+              let inputProps = {};
+              export function getInputProps() { return inputProps; }
               let stylesheets = "";
               let assetMap = new Map();
-              export function configure(css, sources) {
+              export function configure(css, sources, props) {
+                inputProps = props;
                 stylesheets = css;
                 assetMap = new Map(Object.entries(sources));
               }
@@ -164,9 +174,12 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
     }
     const scoped = await import(pathToFileURL(script.path).href) as {
       requireRoot(): ComponentType;
-      configure(css: string, sources: Record<string, string>): void;
+      configure(css: string, sources: Record<string, string>, inputProps: InputProps): void;
+      loadEntry(): Promise<void>;
     };
-    scoped.configure(stylesheets, assetMap);
+    // Configure the isolated facade before authored top-level code runs.
+    scoped.configure(stylesheets, assetMap, initialProps);
+    await scoped.loadEntry();
     return await use(scoped.requireRoot());
   } finally {
     await rm(dir, { recursive: true, force: true });
