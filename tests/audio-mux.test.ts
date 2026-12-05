@@ -266,3 +266,55 @@ test.skipIf(!engine)("normalize decodes local FLAC, AAC and MP3 through FFmpeg",
     await rm(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test.skipIf(!engine)("CLI --muted removes Audio, video sound and an explicit WAV without changing the video", async () => {
+  const { mkdir } = await import("node:fs/promises");
+  const { resolve } = await import("node:path");
+  await mkdir("artifacts", { recursive: true });
+  const dir = await mkdtemp(resolve("artifacts/rendrix-muted-"));
+  try {
+    const av = join(dir, "pattern.mp4");
+    const wav = join(dir, "cue.wav");
+    await Bun.write(wav, waveform());
+    const generator = Bun.spawn([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error",
+      "-f", "lavfi", "-i", "testsrc2=s=64x48:r=30:d=0.4",
+      "-f", "lavfi", "-i", "sine=frequency=800:sample_rate=48000:duration=0.4",
+      "-c:v", "libx264", "-c:a", "aac", "-shortest", av], { stderr: "inherit" });
+    expect(await generator.exited).toBe(0);
+
+    const input = join(dir, "entry.tsx");
+    await Bun.write(input, `import {Composition, registerRoot, staticFile, useCurrentFrame} from "remotion";
+      import {Audio, Video} from "@remotion/media";
+      const Scene = () => <><Video src={staticFile("pattern.mp4")} style={{width:64,height:48}} />
+        <Audio src={staticFile("cue.wav")} />
+        <div style={{position:"absolute",left:useCurrentFrame()*7,top:0,width:8,height:8,background:"white"}} /></>;
+      registerRoot(() => <Composition id="Mute" component={Scene} width={64} height={48} fps={30} durationInFrames={8} />);`);
+    async function cli(out: string, rgba: string, extra: string[]) {
+      const child = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "render", input,
+        "--remotion-entry", "--public-dir", dir, "--composition", "Mute",
+        "--frames=2-5", "--renderer", "cpu", "--out", out, "--raw-frames", rgba, ...extra],
+        { stdout: "pipe", stderr: "pipe" });
+      const [exit, stdout, stderr] = await Promise.all([child.exited,
+        new Response(child.stdout).text(), new Response(child.stderr).text()]);
+      if (exit !== 0) throw new Error(stderr);
+      return JSON.parse(stdout).probe.streams;
+    }
+    const raw = join(dir, "audible.rgba"), mutedRaw = join(dir, "muted.rgba");
+    const audible = await cli(join(dir, "audible.mp4"), raw, []);
+    const missingWav = join(dir, "not-read.wav");
+    const muted = await cli(join(dir, "muted.mp4"), mutedRaw, ["--muted", "--audio-wav", missingWav]);
+    expect(audible.map((s: {codec_name: string}) => s.codec_name)).toEqual(["h264", "aac"]);
+    expect(muted.map((s: {codec_name: string}) => s.codec_name)).toEqual(["h264"]);
+    expect(muted[0].nb_read_frames).toBe("4");
+    const pixels = await Bun.file(mutedRaw).arrayBuffer();
+    expect(pixels.byteLength).toBe(64 * 48 * 4 * 4);
+    expect(pixels).toEqual(await Bun.file(raw).arrayBuffer());
+    expect(new Uint8Array(pixels.slice(0, 64 * 48 * 4))).not.toEqual(new Uint8Array(pixels.slice(64 * 48 * 4, 64 * 48 * 8)));
+
+    const api = await render({ input, out: join(dir, "api.mp4"), engine, renderer: "cpu",
+      remotionEntry: true, publicDir: dir, muted: true, audioTracks: [{ path: missingWav }] });
+    expect(api.probe.streams.map((s: {codec_name: string}) => s.codec_name)).toEqual(["h264"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);

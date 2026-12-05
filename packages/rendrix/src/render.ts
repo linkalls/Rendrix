@@ -30,7 +30,7 @@ export type RenderProgress = Readonly<{
   elapsedMs: number;
   fps: number;
 }>;
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; rawFrames?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -254,15 +254,18 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
   const renderer = options.renderer ?? "auto";
   const fonts = renderFonts(options, input, module);
   if (!["auto", "cpu", "gpu", "hybrid"].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
-  const audioWav = options.audioWav === undefined ? undefined
-    : options.audioWav.startsWith("file:") ? fileURLToPath(options.audioWav) : resolve(options.audioWav);
-  if (options.audioTracks !== undefined && options.audioWav !== undefined) {
+  // Mute before declaring or opening any soundtrack; video frames still render.
+  const wavInput = options.muted ? undefined : options.audioWav;
+  const tracksInput = options.muted ? undefined : options.audioTracks;
+  const audioWav = wavInput === undefined ? undefined
+    : wavInput.startsWith("file:") ? fileURLToPath(wavInput) : resolve(wavInput);
+  if (tracksInput !== undefined && wavInput !== undefined) {
     throw new Error("Choose either audioWav or audioTracks");
   }
-  if (options.audioTracks !== undefined && (!Array.isArray(options.audioTracks) || options.audioTracks.length > 2)) {
+  if (tracksInput !== undefined && (!Array.isArray(tracksInput) || tracksInput.length > 2)) {
     throw new Error("audioTracks must contain at most two tracks");
   }
-  const audioTracks = options.audioTracks?.map(({
+  const audioTracks = tracksInput?.map(({
     path, normalize = false, startFrame = 0, durationFrames, gain = 1, trimSamples = 0, fadeInFrames = 0, fadeOutFrames = 0,
   }) => {
     const duration = durationFrames ?? config.durationInFrames - startFrame;
@@ -356,7 +359,9 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         options.signal?.throwIfAborted();
         const t = performance.now();
         const compositionFrame = startFrame + frame;
-        let { html, audio } = frameData(Component, config, compositionFrame, props);
+        let { html, audio } = options.muted
+          ? { html: frameHtml(Component, config, compositionFrame, props), audio: [] }
+          : frameData(Component, config, compositionFrame, props);
         js_ms += performance.now() - t;
         if (pipeline?.transformFrame) {
           ({ html } = await pipeline.transformFrame({ html, compositionFrame, outputFrame: frame }));
