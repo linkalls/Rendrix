@@ -116,3 +116,29 @@ test("checker resolves static namespace members without confusing shadowed names
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("checker reports static keys destructured from imported namespaces", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-binding-"));
+  try {
+    const scene = join(root, "scene.ts");
+    await Bun.write(scene, [
+      'import * as R from "remotion";',
+      'const { Sequence, delayRender: start, ["continueRender"]: finish, ...rest } = (R);',
+      'const { NotAnExport: { child = 0 } } = R;',
+      'const computed = "NotAnExport"; const { [computed]: ignored } = R;',
+      'function local(R: any) { const { delayRender } = R; return delayRender; }',
+      'throw new Error("must never be executed");',
+    ].join("\n"));
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", scene],
+      { stdout: "pipe", stderr: "inherit" });
+    const report = await new Response(cli.stdout).json() as Awaited<ReturnType<typeof checkCompatibility>>;
+    expect(report.issues.map(({ line, api }) => [line, api])).toEqual([
+      [2, "remotion:delayRender"],
+      [2, "remotion:continueRender"],
+      [3, "remotion:NotAnExport"],
+    ]);
+    expect(await cli.exited).toBe(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

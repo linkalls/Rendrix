@@ -82,15 +82,16 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       return [parent.argumentExpression.text];
     }
     if (ts.isVariableDeclaration(parent) && parent.initializer === value &&
-        ts.isObjectBindingPattern(parent.name)) {
-      return parent.name.elements.flatMap(element => {
-        if (element.dotDotDotToken) return [];
-        const key = element.propertyName ?? element.name;
-        if (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) return [key.text];
-        return [];
-      });
-    }
+        ts.isObjectBindingPattern(parent.name)) return bindingKeys(parent.name).map(key => key.text);
     return [];
+  }
+  function bindingKeys(pattern: ts.ObjectBindingPattern) {
+    return pattern.elements.flatMap(element => {
+      if (element.dotDotDotToken) return [];
+      let key = element.propertyName ?? element.name;
+      if (ts.isComputedPropertyName(key) && ts.isStringLiteralLike(key.expression)) key = key.expression;
+      return ts.isIdentifier(key) || ts.isStringLiteralLike(key) ? [key] : [];
+    });
   }
   const namespaceImports = new Map<ts.NamespaceImport, string>();
   for (const statement of file.statements) {
@@ -121,6 +122,12 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     return undefined;
   }
   function visit(node: ts.Node) {
+    // An object pattern reads its top-level keys from the namespace. A local
+    // rename, nested pattern or default value does not change those keys.
+    if (ts.isVariableDeclaration(node) && node.initializer && ts.isObjectBindingPattern(node.name)) {
+      const module = namespaceModule(node.initializer);
+      if (module) for (const key of bindingKeys(node.name)) checkImport(module, key, [key.text]);
+    }
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const member = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
       if ((ts.isIdentifier(member) && ts.isPropertyAccessExpression(node)) || ts.isStringLiteralLike(member)) {
