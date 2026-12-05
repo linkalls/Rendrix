@@ -1,5 +1,6 @@
 """Check timed outputs and summarize elapsed export time for a single runner."""
 import json
+import math
 import os
 from pathlib import Path
 import statistics
@@ -35,7 +36,7 @@ def summarize(root: Path) -> str:
         raise ValueError("Expected three verified runs per renderer")
 
     rnd, rem = (statistics.median(values) for values in runs.values())
-    return "\n".join([
+    summary = [
         f"### {config['width']}×{config['height']} @ {fps} fps, {frames} frames",
         f"- Commit: `{os.environ.get('GITHUB_SHA', 'local')}`",
         f"- CPU: {data['hardware']['cpu']}; Bun {data['bun']}; Remotion {data['remotion']}",
@@ -44,7 +45,25 @@ def summarize(root: Path) -> str:
         f"- Remotion / Rendrix elapsed ratio: **{rem / rnd:.2f}×**.",
         "- All six timed videos passed ffprobe. Build, setup and warmup excluded.",
         "- Compare within this run; independent sizes can land on different machines.",
-    ])
+    ]
+    if config.get("workload") == "media":
+        names = ("source_index", "decoder_start", "frame_read", "png_encode")
+        phases = {name: [] for name in names}
+        for entry in data["results"]:
+            if entry["name"] != "rendrix":
+                continue
+            media = entry["metrics"]["media"]
+            if media["sources"] != 2 or media["decoder_starts"] != 2 or media["decoded_frames"] < frames:
+                raise ValueError(f"Unexpected video decoder counters: {media}")
+            for name in names:
+                elapsed = float(media["timings_ms"][name])
+                if not math.isfinite(elapsed) or elapsed <= 0:
+                    raise ValueError(f"Invalid video decoder timing for {name}: {elapsed}")
+                phases[name].append(elapsed)
+        summary.append("- Rendrix media phases (median elapsed, not additive to wall time): " +
+                       "; ".join(f"{name}: {statistics.median(samples):.1f} ms"
+                                 for name, samples in phases.items()) + ".")
+    return "\n".join(summary)
 
 
 if __name__ == "__main__":

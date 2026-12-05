@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/cpu-media-benchmark.yml'
       - 'benchmarks/**'
+      - 'crates/rendrix-engine/src/media.rs'
 
 permissions:
   contents: read

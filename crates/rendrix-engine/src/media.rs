@@ -345,6 +345,14 @@ impl Source {
 }
 
 #[derive(Default)]
+struct DecodeTimings {
+    source_index: Duration,
+    decoder_start: Duration,
+    frame_read: Duration,
+    png_encode: Duration,
+}
+
+#[derive(Default)]
 pub struct Media {
     sources: Vec<Source>,
     cache: VecDeque<(usize, usize, Bytes)>,
@@ -352,10 +360,25 @@ pub struct Media {
     pub hits: u64,
     pub decoded: u64,
     pub starts: u64,
+    timings: DecodeTimings,
 }
 impl Media {
     pub fn stats(&self) -> serde_json::Value {
-        serde_json::json!({"sources":self.sources.len(),"cached_png_bytes":self.bytes,"limit_bytes":CACHE_LIMIT,"cache_hits":self.hits,"decoded_frames":self.decoded,"decoder_starts":self.starts})
+        let ms = |elapsed: Duration| elapsed.as_secs_f64() * 1000.0;
+        serde_json::json!({
+            "sources": self.sources.len(),
+            "cached_png_bytes": self.bytes,
+            "limit_bytes": CACHE_LIMIT,
+            "cache_hits": self.hits,
+            "decoded_frames": self.decoded,
+            "decoder_starts": self.starts,
+            "timings_ms": {
+                "source_index": ms(self.timings.source_index),
+                "decoder_start": ms(self.timings.decoder_start),
+                "frame_read": ms(self.timings.frame_read),
+                "png_encode": ms(self.timings.png_encode),
+            }
+        })
     }
     fn source_id(&mut self, path: &std::path::Path) -> Result<usize> {
         if let Some(index) = self.sources.iter().position(|source| source.path == path) {
@@ -369,7 +392,10 @@ impl Media {
             self.sources.len() < 4,
             "Video export exceeds four-source conservative limit"
         );
+        // Audio timing can request this index before the first frame is rendered.
+        let started = Instant::now();
         self.sources.push(Source::new(path.to_path_buf())?);
+        self.timings.source_index += started.elapsed();
         Ok(self.sources.len() - 1)
     }
 
@@ -425,17 +451,22 @@ impl Media {
             .as_ref()
             .is_none_or(|decoder| decoder.next > index)
         {
+            let started = Instant::now();
             source.decoder = None;
             source.decoder = Some(Decoder::new(
                 &source.path,
                 source.width as usize * source.height as usize * 4,
             )?);
+            self.timings.decoder_start += started.elapsed();
             self.starts += 1;
         }
         let decoder = source.decoder.as_mut().context("Missing decoder")?;
         let start = decoder.next;
+        let started = Instant::now();
         let pixels = decoder.read(index)?;
+        self.timings.frame_read += started.elapsed();
         self.decoded += (decoder.next - start) as u64;
+        let started = Instant::now();
         let mut png = Vec::new();
         image::codecs::png::PngEncoder::new_with_quality(
             &mut png,
@@ -448,6 +479,7 @@ impl Media {
             source.height,
             image::ExtendedColorType::Rgba8,
         )?;
+        self.timings.png_encode += started.elapsed();
         // NetHandler accepts Bytes directly, so cached frames can share the
         // encoded allocation across requests for the same presentation time.
         let png = Bytes::from(png);
