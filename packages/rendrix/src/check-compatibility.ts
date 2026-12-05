@@ -64,7 +64,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     }
   }
   // Inspect names extracted directly from a literal require() or awaited import().
-  // Do not guess computed properties, rest bindings, or aliases used later.
+  // Do not guess computed properties or rest bindings.
   function directImportNames(call: ts.CallExpression): string[] {
     let value: ts.Expression = call;
     let awaited = false;
@@ -100,11 +100,29 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     const binding = statement.importClause?.namedBindings;
     if (binding && ts.isNamespaceImport(binding)) namespaceImports.set(binding, statement.moduleSpecifier.text);
   }
+  const literalBindings = new Map<ts.VariableDeclaration, ts.CallExpression>();
+  function collectLiteralBindings(node: ts.Node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer &&
+        ts.isVariableDeclarationList(node.parent) && (node.parent.flags & ts.NodeFlags.Const)) {
+      let value = node.initializer;
+      let awaited = false;
+      while (ts.isParenthesizedExpression(value) || ts.isAwaitExpression(value)) {
+        if (ts.isAwaitExpression(value)) awaited = true;
+        value = value.expression;
+      }
+      if (ts.isCallExpression(value) && value.arguments.length && ts.isStringLiteralLike(value.arguments[0]) &&
+          exportsByModule.has(value.arguments[0].text) &&
+          (value.expression.kind === ts.SyntaxKind.ImportKeyword ? awaited :
+            ts.isIdentifier(value.expression) && value.expression.text === "require")) {
+        literalBindings.set(node, value);
+      }
+    }
+    ts.forEachChild(node, collectLiteralBindings);
+  }
+  collectLiteralBindings(file);
+
   let bindingChecker: ts.TypeChecker | undefined;
-  function namespaceModule(expression: ts.Expression) {
-    if (!namespaceImports.size) return undefined;
-    while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
-    if (!ts.isIdentifier(expression)) return undefined;
+  function getDeclarations(expression: ts.Identifier): readonly ts.Declaration[] {
     if (!bindingChecker) {
       // Bind only the already parsed source. Do not resolve dependencies or load project settings.
       const options: ts.CompilerOptions = { noLib: true, noResolve: true, types: [], allowJs: true };
@@ -116,10 +134,34 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       host.getDirectories = () => [];
       bindingChecker = ts.createProgram([file.fileName], options, host).getTypeChecker();
     }
-    for (const declaration of bindingChecker.getSymbolAtLocation(expression)?.declarations ?? []) {
+    return bindingChecker.getSymbolAtLocation(expression)?.declarations ?? [];
+  }
+  function isModuleLoader(call: ts.CallExpression) {
+    const callee = call.expression;
+    return callee.kind === ts.SyntaxKind.ImportKeyword ||
+      (ts.isIdentifier(callee) && callee.text === "require" && !getDeclarations(callee).length);
+  }
+  function namespaceModule(expression: ts.Expression) {
+    if (!namespaceImports.size && !literalBindings.size) return undefined;
+    const visited = new Set<ts.VariableDeclaration>();
+    while (true) {
+      while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
+      if (!ts.isIdentifier(expression)) return undefined;
+      const declarations = getDeclarations(expression);
+      if (declarations.length !== 1) return undefined;
+      const declaration = declarations[0]!;
       if (ts.isNamespaceImport(declaration)) return namespaceImports.get(declaration);
+      if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name) ||
+          !declaration.initializer || !ts.isVariableDeclarationList(declaration.parent) ||
+          !(declaration.parent.flags & ts.NodeFlags.Const) || visited.has(declaration)) return undefined;
+      const loader = literalBindings.get(declaration);
+      if (loader) {
+        const module = loader.arguments[0];
+        return isModuleLoader(loader) && ts.isStringLiteralLike(module) ? module.text : undefined;
+      }
+      visited.add(declaration);
+      expression = declaration.initializer;
     }
-    return undefined;
   }
   function visit(node: ts.Node) {
     // An object pattern reads its top-level keys from the namespace. A local
@@ -159,8 +201,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       }
       checkImport(node.moduleSpecifier.text, node.moduleSpecifier, names);
     } else if (ts.isCallExpression(node) && node.arguments.length && ts.isStringLiteralLike(node.arguments[0]) &&
-      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-        (ts.isIdentifier(node.expression) && node.expression.text === "require"))) {
+      isModuleLoader(node)) {
       checkImport(node.arguments[0].text, node.arguments[0], directImportNames(node));
     } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
         node.expression.name.text === "getContext" && node.arguments.length &&

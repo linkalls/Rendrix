@@ -2,6 +2,7 @@
 
 ## Unreleased integration branch
 
+- Find unsupported Remotion exports used through immutable CommonJS or awaited-import namespace bindings.
 - Detect unsupported exports directly extracted from literal CommonJS require calls and awaited dynamic imports in the migration checker.
 
 - Loop scoped audio at sample boundaries on the native PCM clock.

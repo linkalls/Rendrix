@@ -142,3 +142,37 @@ test("checker reports static keys destructured from imported namespaces", async 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("checker follows immutable module bindings but ignores promises and local loaders", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-module-binding-"));
+  try {
+    const scene = join(root, "scene.tsx");
+    await Bun.write(scene, [
+      'const C = require("remotion");',
+      'const R = (await import("remotion"));',
+      'const M = await (import("@remotion/media"));',
+      'const alias = (R);',
+      'const ok = <C.Sequence />; const bad = <C.Unknown />;',
+      'const wait = alias.delayRender;',
+      'const { Audio, ["Unknown"]: badMedia } = M;',
+      'const pending = import("remotion"); void pending.then;',
+      'let mutable = C; mutable = { random: () => 0 }; void mutable.random;',
+      'function local(require: any) { const r = require("remotion"); return r.delayRender; }',
+      'function parameter(C: any) { return C.delayRender; }',
+      'function direct(require: any) { return require("@remotion/player").fake; }',
+      'const cycleA = cycleB; const cycleB = cycleA; void cycleA.nope;',
+      'const key = "Unknown"; void C[key];',
+      'export {};', // Parse parenthesized top-level await in module context.
+      'throw new Error("must never execute");',
+    ].join("\n"));
+    const expected = [[5, "remotion:Unknown"], [6, "remotion:delayRender"], [7, "@remotion/media:Unknown"]];
+    const report = await checkCompatibility(scene);
+    expect(report.issues.map(({ line, api }) => [line, api])).toEqual(expected);
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", scene],
+      { stdout: "pipe", stderr: "inherit" });
+    expect(await new Response(cli.stdout).json()).toEqual(report);
+    expect(await cli.exited).toBe(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
