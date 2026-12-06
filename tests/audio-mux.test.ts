@@ -766,3 +766,62 @@ test("embedded-audio codec rejects unsupported combinations and invalid bitrate 
   await expect(render({ input, out: "no.mp4", audioCodec: "mp3", audioBitrate: "99k" })).rejects.toThrow("MP3 requires a standard");
   await expect(render({ input, out: "no.mov", audioCodec: "pcm-16", audioBitrate: "128k" })).rejects.toThrow("requires compressed audio");
 });
+
+test.skipIf(!engine)("disjoint range audio follows the source cuts with exact samples, including late scene audio", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-cut-audio-"));
+  const n = 1600; // 48 kHz at 30 fps.
+  const source = Buffer.alloc(44 + 6 * n * 4);
+  waveform().subarray(0, 44).copy(source);
+  source.writeUInt32LE(source.length - 8, 4);
+  source.writeUInt32LE(source.length - 44, 40);
+  for (let i = 0; i < 6 * n; i++) {
+    const frame = Math.floor(i / n);
+    const v = (frame + 1) * 750 + (i % 100);
+    source.writeInt16LE(v, 44 + 4 * i);
+    source.writeInt16LE(-v, 46 + 4 * i);
+  }
+  const select = [1, 2, 4, 5];
+  const segment = (frame: number) => source.subarray(44 + 4 * n * frame, 44 + 4 * n * (frame + 1));
+  const wav = join(dir, "input.wav");
+  const config = {width: 64, height: 32, fps: 30, durationInFrames: 6};
+  const frameRanges = [{startFrame: 4, endFrame: 6}, {startFrame: 1, endFrame: 3}];
+  const base = {input: "tests/fixture.tsx", engine, renderer: "cpu" as const, frameRanges};
+  const Solid = () => createElement("div", {style: {width: "100%", height: "100%", background: "#369"}});
+  const Late = () => [createElement(Solid, {key: "visual"}),
+    createElement(AudioClip, {key: "audio", src: wav, from: 4, durationInFrames: 2})];
+  try {
+    await Bun.write(wav, source);
+    for (const [name, Component, expected] of [
+      ["external", Solid, Buffer.concat(select.map(segment))],
+      ["overlap", Late, (() => {
+        const bytes = Buffer.concat(select.map(segment));
+        const clip = Buffer.concat([segment(0), segment(1)]);
+        for (let i = 0; i < clip.length; i += 2) {
+          const dest = 2 * n * 4 + i;
+          bytes.writeInt16LE(bytes.readInt16LE(dest) + clip.readInt16LE(i), dest);
+        }
+        return bytes;
+      })()],
+    ] as const) {
+      const out = join(dir, name + ".mov");
+      const result = await renderLoadedComponent({...base, out, audioWav: wav}, Component, config);
+      expect(result.probe.streams[0].nb_read_frames).toBe("4");
+      expect(result.probe.streams[1].codec_name).toBe("pcm_s16le");
+      const decoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", out,
+        "-map", "0:a:0", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]);
+      if (decoded.exitCode !== 0) throw new Error(decoded.stderr.toString());
+      expect(Buffer.from(decoded.stdout)).toEqual(expected);
+    }
+    const separateAudioTo = join(dir, "cut.wav");
+    const result = await renderLoadedComponent({...base, out: join(dir, "cut.mp4"), separateAudioTo}, Late, config);
+    expect(result.probe.streams).toHaveLength(1);
+    const separate = Buffer.from(await Bun.file(separateAudioTo).arrayBuffer());
+    expect(separate.readUInt32LE(40)).toBe(4 * n * 4);
+    expect(separate.subarray(44)).toEqual(Buffer.concat([Buffer.alloc(2 * n * 4), segment(0), segment(1)]));
+    await expect(renderLoadedComponent({...base, out: join(dir, "wrong.mp4")}, Solid, {...config, fps: 29}))
+      .rejects.toThrow("FPS that divides 48000");
+    expect(await Bun.file(join(dir, "wrong.mp4")).exists()).toBe(false);
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
+}, 30_000);

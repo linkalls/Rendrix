@@ -28,6 +28,7 @@ struct Config {
     frames: u32,
     #[serde(default)]
     start_frame: u32,
+    source_ranges: Option<Vec<std::ops::Range<u32>>>,
     #[serde(default)]
     no_overwrite: bool,
     #[serde(default)]
@@ -1091,11 +1092,45 @@ fn run() -> Result<()> {
         .start_frame
         .checked_add(sampling.source_frames)
         .context("Render frame range exceeds the native timeline")?;
+    let contiguous_range = config.start_frame..end_frame;
+    let ranges = config
+        .source_ranges
+        .as_deref()
+        .unwrap_or(std::slice::from_ref(&contiguous_range));
+    let disjoint = config.source_ranges.is_some();
+    let exact_audio_windows = SAMPLE_RATE.is_multiple_of(config.fps);
+    if disjoint {
+        ensure!(
+            !is_gif
+                && !audio_only
+                && !ranges.is_empty()
+                && ranges[0].start == config.start_frame
+                && ranges.iter().all(|range| !range.is_empty())
+                && ranges.windows(2).all(|pair| pair[0].end <= pair[1].start)
+                && ranges
+                    .iter()
+                    .map(|range| u64::from(range.end - range.start))
+                    .sum::<u64>()
+                    == u64::from(config.frames),
+            "Invalid video source ranges"
+        );
+        ensure!(
+            exact_audio_windows
+                || (config.audio_wav.is_none()
+                    && config.audio_tracks.is_empty()
+                    && !config.enforce_audio_track
+                    && config.separate_audio_to.is_none()),
+            "Audio across multiple ranges requires FPS that divides 48000"
+        );
+    }
+    let audio_frames = || ranges.iter().cloned().flatten();
+    let mut selected_frames = disjoint.then(audio_frames);
+    let source_end = ranges.last().context("Missing video source range")?.end;
     let legacy_track = config.audio_wav.as_ref().map(|path| AudioTrackConfig {
         path: path.clone(),
         normalize: false,
         start_frame: 0,
-        duration_frames: end_frame,
+        duration_frames: source_end,
         gain: 1.0,
         trim_samples: 0,
         fade_in_frames: 0,
@@ -1331,7 +1366,17 @@ fn run() -> Result<()> {
                 "Frame order mismatch: expected {expected}, received {}",
                 frame.frame
             );
-            let composition_frame = config.start_frame + expected * sampling.step;
+            let composition_frame = if let Some(frames) = selected_frames.as_mut() {
+                frames
+                    .next()
+                    .context("Missing source frame for video range")?
+            } else {
+                config.start_frame + expected * sampling.step
+            };
+            ensure!(
+                !disjoint || exact_audio_windows || frame.audio.is_empty(),
+                "Audio across multiple ranges requires FPS that divides 48000"
+            );
             ensure!(
                 !is_gif || frame.audio.is_empty(),
                 "GIF output does not accept AudioClips"
@@ -1406,7 +1451,7 @@ fn run() -> Result<()> {
                 let spool = fs::File::create_new(&pcm_path)?;
                 pcm_guard = Some(PendingOutput(pcm_path.clone()));
                 let mut writer = BufWriter::new(spool);
-                for preceding in config.start_frame..composition_frame {
+                for preceding in audio_frames().take(expected as usize) {
                     audio_mux::write_frame(
                         &mut writer,
                         &audio_clock,
@@ -1659,7 +1704,7 @@ fn run() -> Result<()> {
                     &muxed,
                     &soundtrack,
                     config.fps,
-                    config.start_frame..end_frame,
+                    ranges,
                     mux_audio,
                 )?;
                 &muxed

@@ -602,7 +602,7 @@ pub(crate) fn mux(
     output: &Path,
     sources: &[SoundTrack],
     fps: u32,
-    frames: std::ops::Range<u32>,
+    ranges: &[std::ops::Range<u32>],
     settings: MuxAudio,
 ) -> Result<()> {
     let clock = CompositionClock::new(fps)?;
@@ -610,11 +610,14 @@ pub(crate) fn mux(
         if sources.is_empty() {
             // A forced track without sources uses the same absolute sample
             // boundaries as the mixer, but needs no scratch file or per-frame allocation.
-            let samples = clock.sample_offset(frames.end) - clock.sample_offset(frames.start);
+            let samples = ranges
+                .iter()
+                .map(|range| clock.sample_offset(range.end) - clock.sample_offset(range.start))
+                .sum::<u64>();
             io::copy(&mut io::repeat(0).take(samples * 8), pipe)?;
             return Ok(());
         }
-        for frame in frames {
+        for frame in ranges.iter().cloned().flatten() {
             write_frame(pipe, &clock, frame, sources, &[], false)?;
         }
         Ok(())

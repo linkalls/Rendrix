@@ -156,14 +156,9 @@ function resolveVideoRateControl(options: RenderOptions) {
 }
 
 function validateEncoderOptions(options: RenderOptions) {
-  if (options.frameRanges !== undefined) {
-    if (!options.muted || !(isMp4Output(options.out) || isMovOutput(options.out) || isWebmOutput(options.out))) {
-      throw new Error("Multiple video frame ranges require --muted and MP4, MOV or WebM output");
-    }
-    if (options.audioWav !== undefined || options.audioTracks !== undefined || options.separateAudioTo !== undefined ||
-        options.audioCodec !== undefined || options.audioBitrate !== undefined || options.sampleRate !== undefined || options.enforceAudioTrack) {
-      throw new Error("Multiple video frame ranges do not support audio options");
-    }
+  if (options.frameRanges !== undefined &&
+      !(isMp4Output(options.out) || isMovOutput(options.out) || isWebmOutput(options.out))) {
+    throw new Error("Multiple video frame ranges require MP4, MOV or WebM output");
   }
   if (options.gopSize !== undefined) {
     if (!Number.isInteger(options.gopSize) || options.gopSize < 1 || options.gopSize > 0x7fffffff) {
@@ -682,6 +677,9 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     if (options.encoder === "libx265" && (width < 64 || height < 64)) throw new Error("H.265 requires at least 64×64 after scaling");
   }
   const multiRanges = options.frameRanges === undefined ? undefined : normalizeFrameRanges(options, config.durationInFrames);
+  if (multiRanges && !options.muted && 48_000 % config.fps !== 0) {
+    throw new Error("Audio across multiple ranges requires FPS that divides 48000; use --muted or choose an exact audio rate such as 24, 25, 30 or 60 fps");
+  }
   const { startFrame, endFrame } = multiRanges
     ? { startFrame: multiRanges[0]!.startFrame, endFrame: multiRanges.at(-1)!.endFrame }
     : renderFrameRange(options, config.durationInFrames);
@@ -789,6 +787,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     }
     try {
       await send({ width: config.width, height: config.height, fps: config.fps, frames, ...(startFrame ? { start_frame: startFrame } : {}),
+        ...(multiRanges ? { source_ranges: multiRanges.map(({ startFrame, endFrame }) => ({ start: startFrame, end: endFrame })) } : {}),
         ...(scale !== 1 ? { scale } : {}),
         ...(options.transparent ? { transparent: true } : {}),
         renderer, ...(!gif ? { encoder: options.encoder ?? (prores ? "prores_ks" : webm ? "libvpx-vp9" : "libx264") } : {}),
