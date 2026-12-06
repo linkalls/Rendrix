@@ -472,7 +472,7 @@ impl VideoFormat {
         }
     }
 
-    fn default_audio_codec(self) -> VideoAudioCodec {
+    pub(crate) fn default_audio_codec(self) -> VideoAudioCodec {
         match self {
             Self::Mp4 | Self::Hevc => VideoAudioCodec::Aac,
             Self::ProRes => VideoAudioCodec::Pcm16,
@@ -510,7 +510,7 @@ impl VideoAudioCodec {
     }
 }
 
-fn validate_bitrate(
+pub(crate) fn validate_bitrate(
     bps: u32,
     kind: Option<AudioFormat>,
     codec: VideoAudioCodec,

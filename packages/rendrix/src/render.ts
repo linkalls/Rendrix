@@ -55,7 +55,7 @@ export type X264Preset = typeof x264Presets[number];
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; audioBitrate?: string; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -93,8 +93,8 @@ export async function selectComposition(options: CompositionEntryOptions & {
 function resolveAudioBitrate(options: RenderOptions) {
   const value = options.audioBitrate;
   if (value === undefined) return undefined;
-  const format = audioFormatForOutput(options.out);
-  if (options.muted || isGifOutput(options.out) || (isMovOutput(options.out) && options.audioCodec !== "aac") || format === "wav") {
+  const format = audioFormatForOutput(options.separateAudioTo ?? options.out);
+  if (options.muted || isGifOutput(options.out) || (options.separateAudioTo === undefined && isMovOutput(options.out) && options.audioCodec !== "aac") || format === "wav") {
     throw new Error("--audio-bitrate requires compressed audio; it cannot be used with --muted, GIF or PCM");
   }
   const bps = bitrateInBits(value);
@@ -153,6 +153,17 @@ function validateEncoderOptions(options: RenderOptions) {
   }
   const webm = isWebmOutput(options.out);
   const gif = isGifOutput(options.out);
+  if (options.separateAudioTo !== undefined) {
+    if (typeof options.separateAudioTo !== "string" || !audioFormatForOutput(options.separateAudioTo)) {
+      throw new Error("--separate-audio-to requires a .wav, .mp3, .aac or .m4a destination");
+    }
+    if (!(isMp4Output(options.out) || webm || isMovOutput(options.out)) || options.muted) {
+      throw new Error("--separate-audio-to requires an unmuted MP4, MOV or WebM render");
+    }
+    if (options.audioCodec !== undefined || options.stills !== undefined || options.rawFrames !== undefined) {
+      throw new Error("--separate-audio-to uses the audio filename for codec selection and cannot be combined with audio-codec, stills or raw-frames");
+    }
+  }
   if (options.audioCodec !== undefined) {
     const choices: readonly VideoAudioCodec[] = webm ? ["opus"] : isMovOutput(options.out) ? ["pcm-16", "aac"]
       : isMp4Output(options.out) ? (options.encoder === "libx265" ? ["aac"] : ["aac", "mp3"]) : [];
@@ -600,6 +611,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
   if (gif && 100 * Math.min(sourceFrames, step) > 65535 * config.fps) {
     throw new Error("GIF frame delay exceeds 655.35 seconds; lower --every-nth-frame or shorten the range");
   }
+  const separateAudioTo = options.separateAudioTo === undefined ? undefined : resolve(options.separateAudioTo);
   const renderer = options.renderer ?? "auto";
   const fonts = audioOnly ? [] : renderFonts(options, input, module);
   if (!["auto", "cpu", "gpu", "hybrid"].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
@@ -704,6 +716,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         ...(options.numberOfGifLoops === undefined ? {} : { gif_loops: options.numberOfGifLoops }),
         ...(step === 1 ? {} : { gif_sampling: { step, source_frames: sourceFrames } }),
         ...(audioFormat ? { audio_format: audioFormat } : {}),
+        ...(separateAudioTo === undefined ? {} : { separate_audio_to: separateAudioTo }),
         ...(audioBitrate !== undefined ? { audio_bitrate: audioBitrate } : {}),
         ...(options.audioCodec !== undefined ? { audio_codec: options.audioCodec } : {}),
         ...(options.enforceAudioTrack && !options.muted && !audioOnly ? { enforce_audio_track: true } : {}),
@@ -759,7 +772,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       const engine_resources = usage ? { cpu_user_us: Number(usage.cpuTime.user),
         cpu_system_us: Number(usage.cpuTime.system), cpu_total_us: Number(usage.cpuTime.total),
         peak_rss_bytes: Number(usage.maxRSS) } : null;
-      return { ...result, js_ms, engine_resources, end_to_end_ms: performance.now() - started, out: resolve(options.out) };
+      return { ...result, js_ms, engine_resources, end_to_end_ms: performance.now() - started, out: resolve(options.out), ...(separateAudioTo === undefined ? {} : { separateAudioTo }) };
     } catch (error) {
       if (!finalizing && child.exitCode === null) {
         // Queue an invalid record before EOF so a fully submitted export is discarded.
@@ -769,7 +782,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         } catch { /* Pipe may already be closed. */ }
       }
       try {
-        await stopRenderWorker(child, out, rawFrames);
+        await stopRenderWorker(child, out, rawFrames, separateAudioTo);
       } catch (cleanupError) {
         throw new AggregateError([error, cleanupError], `Render failed and worker cleanup failed: ${String(error)}`);
       }

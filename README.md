@@ -223,6 +223,9 @@ To add container tags to MP4, ProRes MOV or WebM, repeat `--metadata KEY=VALUE` 
 
 ## Optional soundtrack
 
+Use `--separate-audio-to out/music.wav` (API: `separateAudioTo`) to export a video without an embedded soundtrack and mix the same selected frame range into a separate audio file. The audio path is resolved from the current directory and its extension selects WAV, MP3, AAC or M4A. A silent composition still gets an audio file. Both output paths must be new to prevent accidentally replacing one part of an existing pair. This is for unmuted MP4, ProRes MOV and WebM, not audio-only, GIF, image sequences or renders with raw-frame/still side outputs. For compressed separate audio use `--audio-bitrate`; omit the embedded-only `--audio-codec`.
+
+
 Use `--audio-codec` (API: `audioCodec`) to select embedded audio without changing the video codec. ProRes MOV accepts `aac` or `pcm-16` (default); H.264 MP4 accepts `aac` (default) or `mp3`. H.265 MP4 accepts AAC and WebM accepts Opus. AAC remains the safer MP4 choice for playback compatibility. Use the output suffix or `--codec` for audio-only formats.
 
 Use `--audio-bitrate 128k` (API: `audioBitrate: "128k"`) to set the target for AAC in MP4 or MOV, MP3 in H.264 MP4, AAC/M4A and MP3 audio-only exports, or Opus in WebM. Accepts 8k–512k in bits per second or with decimal K/M suffixes; MP3 requires a standard MPEG-1 rate from 32k to 320k. The actual rate depends on the encoder and audio. A silent video remains video-only; this does not change the mix, timing, or video encoder settings. WAV, ProRes PCM, GIF, and `--muted` do not accept a bitrate. Without this flag the existing defaults remain 192k for AAC/MP3 and 128k for Opus.

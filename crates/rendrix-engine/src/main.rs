@@ -33,6 +33,7 @@ struct Config {
     #[serde(default)]
     audio_format: Option<audio_mux::AudioFormat>,
     audio_bitrate: Option<u32>,
+    separate_audio_to: Option<PathBuf>,
     audio_codec: Option<audio_mux::VideoAudioCodec>,
     #[serde(default)]
     enforce_audio_track: bool,
@@ -945,11 +946,54 @@ fn run() -> Result<()> {
         ensure!(!is_gif && !audio_only, "Metadata requires video output");
         validate_metadata(&config.metadata)?;
     }
+    let separate_format = if let Some(path) = &config.separate_audio_to {
+        ensure!(
+            !audio_only
+                && !is_gif
+                && config.audio_codec.is_none()
+                && config.stills.is_none()
+                && config.raw_frames.is_none(),
+            "Separate audio requires a video render without embedded audio codec or image/raw side outputs"
+        );
+        ensure!(
+            !path.starts_with(&config.out) && !config.out.starts_with(path),
+            "Video and separate audio destinations cannot contain one another"
+        );
+        ensure_absent(path)?;
+        let format = match path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "wav" => audio_mux::AudioFormat::Wav,
+            "mp3" => audio_mux::AudioFormat::Mp3,
+            "aac" => audio_mux::AudioFormat::Aac,
+            "m4a" => audio_mux::AudioFormat::M4a,
+            _ => anyhow::bail!("Separate audio requires a WAV, MP3, AAC or M4A destination"),
+        };
+        if let Some(bitrate) = config.audio_bitrate {
+            audio_mux::validate_bitrate(
+                bitrate,
+                Some(format),
+                video_format.default_audio_codec(),
+                false,
+            )?;
+        }
+        Some(format)
+    } else {
+        None
+    };
     let mux_audio = MuxAudio::new(
         video_format,
         config.audio_format,
         config.audio_codec,
-        config.audio_bitrate,
+        if separate_format.is_some() {
+            None
+        } else {
+            config.audio_bitrate
+        },
         is_gif,
         !config.metadata.is_empty(),
     )?;
@@ -965,12 +1009,8 @@ fn run() -> Result<()> {
         !audio_only || (config.stills.is_none() && config.raw_frames.is_none()),
         "Audio-only output cannot produce video frames"
     );
-    if config.no_overwrite {
-        match fs::symlink_metadata(&config.out) {
-            Ok(_) => anyhow::bail!("Output already exists: {}", config.out.display()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error).context("Could not inspect render destination"),
-        }
+    if config.no_overwrite || separate_format.is_some() {
+        ensure_absent(&config.out)?;
     }
     let end_frame = config
         .start_frame
@@ -1177,6 +1217,25 @@ fn run() -> Result<()> {
             .with_extension(format!("{}.partial.pcm", std::process::id()));
         let mut pcm_guard = None;
         let mut wav_stage = None;
+        let mut separate_stage = if let Some(destination) = &config.separate_audio_to {
+            if let Some(parent) = destination
+                .parent()
+                .filter(|path| !path.as_os_str().is_empty())
+            {
+                fs::create_dir_all(parent)?;
+            }
+            let stage =
+                destination.with_extension(format!("{}.partial.sidecar.wav", std::process::id()));
+            let file = fs::File::create_new(&stage)?;
+            let guard = PendingOutput(stage);
+            let samples = audio_clock.sample_offset(end_frame)
+                - audio_clock.sample_offset(config.start_frame);
+            let mut writer = BufWriter::new(file);
+            audio_mux::write_wav_header(&mut writer, samples)?;
+            Some((guard, writer, samples))
+        } else {
+            None
+        };
         let mut pcm = if audio_only {
             let samples = audio_clock.sample_offset(end_frame)
                 - audio_clock.sample_offset(config.start_frame);
@@ -1259,7 +1318,10 @@ fn run() -> Result<()> {
                     ))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            if pcm.is_none() && sources.iter().any(|(source, _)| source.is_some()) {
+            if pcm.is_none()
+                && separate_stage.is_none()
+                && sources.iter().any(|(source, _)| source.is_some())
+            {
                 let samples = audio_clock.sample_offset(end_frame)
                     - audio_clock.sample_offset(config.start_frame);
                 ensure!(
@@ -1281,7 +1343,12 @@ fn run() -> Result<()> {
                 }
                 pcm = Some(writer);
             }
-            if let Some(writer) = &mut pcm {
+            let pcm16 = audio_only || separate_stage.is_some();
+            if let Some(writer) = separate_stage
+                .as_mut()
+                .map(|(_, writer, _)| writer)
+                .or(pcm.as_mut())
+            {
                 let clips = frame
                     .audio
                     .iter()
@@ -1368,7 +1435,7 @@ fn run() -> Result<()> {
                     composition_frame,
                     &soundtrack,
                     &clips,
-                    audio_only,
+                    pcm16,
                 )?;
             }
             let Some(backend) = &mut backend else {
@@ -1487,7 +1554,8 @@ fn run() -> Result<()> {
                 "FFmpeg encoding failed"
             );
             let encode_drain_ms = t.elapsed().as_secs_f64() * 1000.0;
-            let has_audio = config.enforce_audio_track || pcm.is_some() || !soundtrack.is_empty();
+            let has_audio = separate_stage.is_none()
+                && (config.enforce_audio_track || pcm.is_some() || !soundtrack.is_empty());
             let final_stage = if let Some(mut writer) = pcm {
                 writer.flush()?;
                 drop(writer);
@@ -1658,7 +1726,36 @@ fn run() -> Result<()> {
         if let Some((staging, destination)) = raw_guard.as_ref().zip(config.raw_frames.as_ref()) {
             fs::rename(&staging.0, destination).context("Could not publish raw frames")?;
         }
-        publish_render(final_stage, &config)?;
+        if let Some(((stage, mut writer, samples), (destination, format))) =
+            separate_stage.zip(config.separate_audio_to.as_ref().zip(separate_format))
+        {
+            writer.flush()?;
+            drop(writer);
+            ensure!(
+                fs::metadata(&stage.0)?.len() == 44 + samples * 4,
+                "Incorrect WAV sample count"
+            );
+            let mut encoded = None;
+            if format.compressed() {
+                let path = destination
+                    .with_extension(format!("{}.partial.sidecar.audio", std::process::id()));
+                drop(fs::File::create_new(&path)?);
+                let pending = PendingOutput(path);
+                format.encode(&stage.0, &pending.0, samples, config.audio_bitrate)?;
+                encoded = Some(pending);
+            }
+            let source = encoded.as_ref().unwrap_or(&stage);
+            // Never overwrite either member of a pair. Publish only verified stages.
+            fs::hard_link(&source.0, destination)
+                .context("Could not publish separate audio without overwriting")?;
+            if let Err(error) = fs::hard_link(final_stage, &config.out) {
+                fs::remove_file(destination)
+                    .context("Could not roll back separate audio after video publication failed")?;
+                return Err(error).context("Could not publish video without overwriting");
+            }
+        } else {
+            publish_render(final_stage, &config)?;
+        }
         emit(
             json!({"complete":true,"backend":backend_name,"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"startup_profile":{"font_registration_ms":font_registration_ms,"tool_encoder_probe_ms":tool_probe_ms},"layout_profile":layout.profile(),"resource_cache":layout.cache_stats(),"static_cache":{"enabled":static_cache_enabled,"reuses":static_reuses},"media":layout.media_stats(),"raster_ms":raster_ms,"transfer_ms":transfer_ms,"gpu_profile":gpu_phases,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
         )?;
@@ -1847,6 +1944,14 @@ fn spawn_video_encoder(
             .spawn()
             .context("Could not start FFmpeg")?,
     ))
+}
+
+fn ensure_absent(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => anyhow::bail!("Output already exists: {}", path.display()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).context("Could not inspect render destination"),
+    }
 }
 
 fn publish_render(final_stage: &Path, config: &Config) -> Result<()> {

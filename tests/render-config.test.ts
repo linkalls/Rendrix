@@ -312,3 +312,77 @@ test.skipIf(!engine)("video metadata survives native encoding and an audio mux",
     await rm(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("separate audio rejects unsupported combinations and formats", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-separate-invalid-"));
+  try {
+    const mp4 = join(dir, "out.mp4"), wav = join(dir, "track.wav");
+    for (const [output, sidecar, flags, message] of [
+      [mp4, join(dir, "track.flac"), [], "requires a .wav"],
+      [mp4, wav, ["--muted"], "requires an unmuted"],
+      [join(dir, "out.gif"), wav, [], "requires an unmuted"],
+      [join(dir, "out.mp3"), wav, [], "requires an unmuted"],
+      [mp4, wav, ["--audio-codec", "aac"], "cannot be combined"],
+      [mp4, wav, ["--audio-bitrate", "128k"], "requires compressed audio"],
+      [mp4, wav, ["--sequence"], "only applies to video renders"],
+    ] as const) {
+      const result = await cli(["render", "tests/fixture.tsx", output, "--separate-audio-to", sidecar, ...flags]);
+      expect(result.exit).not.toBe(0);
+      expect(result.stderr).toContain(message);
+    }
+    expect(await readdir(dir)).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test.skipIf(!engine)("separate audio exports premux video and matching cropped WAV, or silent compressed audio", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-separate-"));
+  try {
+    const input = "tests/fixture.tsx";
+    const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
+    const ffprobe = process.env.RENDRIX_FFPROBE ?? "ffprobe";
+    const tone = join(dir, "tone.wav");
+    expect(await Bun.spawn([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+      "sine=frequency=600:sample_rate=48000:duration=1", "-ac", "2", "-c:a", "pcm_s16le", tone],
+      { stderr: "inherit" }).exited).toBe(0);
+    const common = ["--engine", engine!, "--renderer", "cpu", "--frames=2-5", "--fps", "30", "--duration", "8"];
+    const out = join(dir, "out.mp4"), side = join(dir, "wav", "track.wav");
+    const rendered = await cli(["render", input, out, ...common, "--audio-wav", tone, "--separate-audio-to", side]);
+    if (rendered.exit !== 0) throw new Error(rendered.stderr);
+    expect(JSON.parse(rendered.stdout).probe.streams.map((stream: { codec_type: string }) => stream.codec_type)).toEqual(["video"]);
+    const wavOut = join(dir, "baseline.wav");
+    const baseline = await cli(["render", input, wavOut, ...common, "--audio-wav", tone]);
+    if (baseline.exit !== 0) throw new Error(baseline.stderr);
+    const wav = await readFile(side);
+    expect(wav).toEqual(await readFile(wavOut));
+    expect(wav.length).toBe(44 + 6400 * 4);
+    expect(wav.subarray(44).some(byte => byte !== 0)).toBe(true);
+
+    const untouched = join(dir, "not-created.mp4");
+    const collision = await cli(["render", input, untouched, ...common, "--separate-audio-to", side]);
+    expect(collision.exit).not.toBe(0);
+    expect(collision.stderr).toContain("Output already exists");
+    expect(await readFile(side)).toEqual(wav);
+    expect(await Bun.file(untouched).exists()).toBe(false);
+    const newSide = join(dir, "not-created.wav");
+    const videoCollision = await cli(["render", input, out, ...common, "--separate-audio-to", newSide]);
+    expect(videoCollision.exit).not.toBe(0);
+    expect(await Bun.file(newSide).exists()).toBe(false);
+
+    for (const suffix of ["mp3", "aac", "m4a"]) {
+      const separate = join(dir, "silent." + suffix), video = join(dir, suffix + ".mp4");
+      const silent = await cli(["render", input, video, ...common, "--separate-audio-to", separate, "--audio-bitrate", "128k"]);
+      if (silent.exit !== 0) throw new Error(silent.stderr);
+      const probe = Bun.spawn([ffprobe, "-v", "error", "-show_entries",
+        "stream=codec_name,codec_type,sample_rate,channels", "-of", "json", separate], { stdout: "pipe" });
+      const streams = JSON.parse(await new Response(probe.stdout).text()).streams;
+      expect(await probe.exited).toBe(0);
+      expect(streams).toEqual([{ codec_name: suffix === "mp3" ? "mp3" : "aac", codec_type: "audio", sample_rate: "48000", channels: 2 }]);
+    }
+    expect((await readdir(dir)).some(file => file.includes(".partial."))).toBe(false);
+    expect(await readdir(join(dir, "wav"))).toEqual(["track.wav"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 45_000);

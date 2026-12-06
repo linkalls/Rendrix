@@ -49,7 +49,7 @@ async function stopLinuxGroupChildren(group: number): Promise<void> {
   }
 }
 
-export async function stopRenderWorker(child: Worker, out: string, rawFrames?: string): Promise<void> {
+export async function stopRenderWorker(child: Worker, out: string, rawFrames?: string, separateAudioTo?: string): Promise<void> {
   const exited = child.exited.then(() => true);
   if (!await within(exited, graceMs, () => false)) {
     if (process.platform === "linux") {
@@ -76,7 +76,8 @@ export async function stopRenderWorker(child: Worker, out: string, rawFrames?: s
     return rm(`${stem}.${child.pid}.partial.${suffix}`, { force: true });
   };
   await Promise.all([
-    ...["mp4", "mux.mp4", "webm", "mux.webm", "gif", "pcm", "wav", "audio"].map(suffix => removeStage(out, suffix)),
+    ...["mp4", "mux.mp4", "webm", "mux.webm", "mov", "mux.mov", "gif", "pcm", "wav", "audio"].map(suffix => removeStage(out, suffix)),
     ...(rawFrames ? [removeStage(rawFrames, "rgba")] : []),
+    ...(separateAudioTo ? ["sidecar.wav", "sidecar.audio"].map(suffix => removeStage(separateAudioTo, suffix)) : []),
   ]);
 }
