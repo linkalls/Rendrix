@@ -189,7 +189,8 @@ test.skipIf(!engine)("video scale preserves the composition, cropped audio and s
       const [width, height] = [80 * scale, 48 * scale];
       expect(video).toMatchObject({width,height,codec_name:"h264",nb_read_frames:"4",r_frame_rate:"30/1"});
       expect(sound).toMatchObject({codec_name:"aac",sample_rate:"48000"});
-      expect(Number(video.duration)).toBeCloseTo(4 / 30, 5);
+      // MP4 stream duration can round by one container tick after AAC muxing.
+      expect(Math.abs(Number(video.duration) - 4 / 30)).toBeLessThan(0.001);
       expect(await audio(out)).toEqual(baseAudio);
       const bytes = await readFile(raw);
       expect(bytes.length).toBe(width * height * 4 * 4);
