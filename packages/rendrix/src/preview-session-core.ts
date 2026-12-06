@@ -16,19 +16,20 @@ type PreviewTransport = {
 };
 type PrepareSeek = (target: PreviewSeek) => Promise<{ html: string; out: string }>;
 
-export async function withPreviewProtocol<T>(
+export async function withPreviewProtocol<T, Format extends "png" | "jpeg">(
   transport: PreviewTransport,
   config: PreviewConfig,
+  format: Format,
   prepare: PrepareSeek,
   use: (session: {
     readonly durationInFrames: number;
     readonly fps: number;
-    seek(input: PreviewSeek): Promise<{ frame: number; format: "png"; out: string }>;
+    seek(input: PreviewSeek): Promise<{ frame: number; format: Format; out: string }>;
   }) => Promise<T>,
   signal?: AbortSignal,
 ): Promise<T> {
   let open = false;
-  let pending: Promise<{ frame: number; format: "png"; out: string }> | undefined;
+  let pending: Promise<{ frame: number; format: Format; out: string }> | undefined;
   let nextId = 1;
   let failed = false;
   const cancel = () => {
@@ -60,10 +61,10 @@ export async function withPreviewProtocol<T>(
           if (reply.complete === false && typeof reply.error === "string") {
             return { error: reply.error } as const;
           }
-          if (reply.complete !== true || reply.frame !== frame || reply.format !== "png") {
+          if (reply.complete !== true || reply.frame !== frame || reply.format !== format) {
             throw new Error("Invalid preview seek acknowledgement");
           }
-          return { frame, format: "png" as const, out };
+          return { frame, format, out };
         } catch (error) {
           failed = true;
           transport.abort();

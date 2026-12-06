@@ -273,6 +273,24 @@ impl StillFormat {
         }
     }
 
+    fn jpeg_quality(self, requested: Option<u8>, transparent: bool) -> Result<Option<u8>> {
+        match self {
+            Self::Png => {
+                ensure!(
+                    requested.is_none(),
+                    "JPEG quality requires JPEG image format"
+                );
+                Ok(None)
+            }
+            Self::Jpeg => {
+                ensure!(!transparent, "Transparent output requires PNG");
+                let quality = requested.unwrap_or(80);
+                ensure!(quality <= 100, "JPEG quality must be from 0 to 100");
+                Ok(Some(quality.max(1)))
+            }
+        }
+    }
+
     fn check_extension(self, out: &Path) -> Result<()> {
         let extension = out.extension().and_then(|x| x.to_str()).unwrap_or("");
         match self {
@@ -321,21 +339,7 @@ fn run_still() -> Result<()> {
     ensure!((1..=240).contains(&request.fps), "fps must be 1..240");
     let format = request.image_format;
     format.check_extension(&request.out)?;
-    let jpeg_quality = match format {
-        StillFormat::Png => {
-            ensure!(
-                request.jpeg_quality.is_none(),
-                "JPEG quality requires JPEG image format"
-            );
-            None
-        }
-        StillFormat::Jpeg => {
-            ensure!(!request.transparent, "Transparent output requires PNG");
-            let quality = request.jpeg_quality.unwrap_or(80);
-            ensure!(quality <= 100, "JPEG quality must be from 0 to 100");
-            Some(quality.max(1))
-        }
-    };
+    let jpeg_quality = format.jpeg_quality(request.jpeg_quality, request.transparent)?;
     let mut layout = Layout::with_scale(
         request.width,
         request.height,
@@ -361,25 +365,14 @@ fn run_still() -> Result<()> {
     if request.transparent && backend.pixels_are_premultiplied() {
         straighten_png_alpha(&mut pixels);
     }
-    write_still(&request.out, format, |file| {
-        if let Some(quality) = jpeg_quality {
-            let rgb: Vec<u8> = pixels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
-                .collect();
-            image::codecs::jpeg::JpegEncoder::new_with_quality(file, quality).encode(
-                &rgb,
-                width,
-                height,
-                image::ExtendedColorType::Rgb8,
-            )?;
-        } else {
-            encode_still_png(file, &pixels, width, height)?;
-        }
-        Ok(())
-    })?;
+    write_still_image(
+        &request.out,
+        format,
+        jpeg_quality,
+        &pixels,
+        (width, height),
+        &mut Vec::new(),
+    )?;
     emit(json!({
         "complete": true, "frame": request.frame, "format": format.name(),
         "width": width, "height": height, "backend": backend.name()
@@ -402,9 +395,35 @@ fn straighten_png_alpha(pixels: &mut [u8]) {
     }
 }
 
-fn write_still_png(out: &Path, pixels: &[u8], width: u32, height: u32) -> Result<()> {
-    write_still(out, StillFormat::Png, |file| {
-        encode_still_png(file, pixels, width, height)
+fn write_still_image(
+    out: &Path,
+    format: StillFormat,
+    jpeg_quality: Option<u8>,
+    pixels: &[u8],
+    (width, height): (u32, u32),
+    rgb: &mut Vec<u8>,
+) -> Result<()> {
+    write_still(out, format, |file| {
+        if let Some(quality) = jpeg_quality {
+            rgb.clear();
+            rgb.reserve(pixels.len() / 4 * 3);
+            rgb.extend(
+                pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]),
+            );
+            image::codecs::jpeg::JpegEncoder::new_with_quality(file, quality).encode(
+                rgb,
+                width,
+                height,
+                image::ExtendedColorType::Rgb8,
+            )?;
+        } else {
+            encode_still_png(file, pixels, width, height)?;
+        }
+        Ok(())
     })
 }
 
@@ -455,6 +474,9 @@ struct PreviewConfig {
     scale: Option<f64>,
     #[serde(default)]
     transparent: bool,
+    #[serde(default)]
+    image_format: StillFormat,
+    jpeg_quality: Option<u8>,
     base_url: String,
     #[serde(default)]
     fonts: Vec<PathBuf>,
@@ -479,6 +501,8 @@ fn run_preview() -> Result<()> {
         "Preview must have at least one frame"
     );
 
+    let format = config.image_format;
+    let jpeg_quality = format.jpeg_quality(config.jpeg_quality, config.transparent)?;
     let mut layout = Layout::with_scale(
         config.width,
         config.height,
@@ -491,6 +515,7 @@ fn run_preview() -> Result<()> {
     }
     let mut backend = Backend::new(config.renderer, width, height)?;
     let mut pixels = Vec::new();
+    let mut rgb = Vec::new();
     emit(json!({"ready":true, "backend": backend.name(), "width":width, "height":height}))?;
     for line in lines {
         let req: PreviewSeek = match serde_json::from_str(&line?) {
@@ -515,10 +540,19 @@ fn run_preview() -> Result<()> {
             if config.transparent && backend.pixels_are_premultiplied() {
                 straighten_png_alpha(&mut pixels);
             }
-            write_still_png(&req.out, &pixels, width, height)
+            write_still_image(
+                &req.out,
+                format,
+                jpeg_quality,
+                &pixels,
+                (width, height),
+                &mut rgb,
+            )
         })();
         match rendered {
-            Ok(()) => emit(json!({"complete":true, "id":req.id,"frame":req.frame,"format":"png"}))?,
+            Ok(()) => emit(
+                json!({"complete":true, "id":req.id,"frame":req.frame,"format":format.name()}),
+            )?,
             Err(error) => {
                 emit(json!({"complete":false, "id":req.id,"error":format!("{error:#}")}))?
             }

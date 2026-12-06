@@ -161,31 +161,43 @@ function previewRenderer(requested: Renderer | undefined): Renderer {
 }
 
 export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame" | "imageFormat" | "jpegQuality"> & Pick<RenderOptions, "timeoutMs" | "signal">;
-export type PreviewFrame = { readonly frame: number; readonly format: "png"; readonly out: string };
-export type PreviewSession = {
+type ImageFrame<Format extends StillFormat> = { readonly frame: number; readonly format: Format; readonly out: string };
+type ImageSession<Format extends StillFormat> = {
   readonly durationInFrames: number;
   readonly fps: number;
-  seek(input: PreviewSeek): Promise<PreviewFrame>;
+  seek(input: PreviewSeek): Promise<ImageFrame<Format>>;
 };
+export type PreviewFrame = ImageFrame<"png">;
+export type PreviewSession = ImageSession<"png">;
 
 /** Opens a local engine for serial PNG seeks. Do not retain the handle after use completes. */
 export async function withPreviewSession<T>(
   options: PreviewSessionOptions,
   use: (session: PreviewSession) => Promise<T>,
 ): Promise<T> {
-  validateTransparency(options.transparent);
+  return withImageSession(options, "png", undefined, use);
+}
+
+async function withImageSession<T, Format extends StillFormat>(
+  options: PreviewSessionOptions,
+  format: Format,
+  jpegQuality: number | undefined,
+  use: (session: ImageSession<Format>) => Promise<T>,
+): Promise<T> {
+  validateImageOptions(format, jpegQuality, options.transparent);
   options.signal?.throwIfAborted();
   const input = inputPath(options.input);
   if (options.remotionEntry) {
-    return withRemotionRoot(input, root => previewInput(options, input, { root }, use), { ...options, isRendering: true });
+    return withRemotionRoot(input, root => imageSessionInput(options, input, { root }, format, jpegQuality, use), { ...options, isRendering: true });
   }
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
-  return previewInput(options, input, await import(pathToFileURL(input).href), use);
+  return imageSessionInput(options, input, await import(pathToFileURL(input).href), format, jpegQuality, use);
 }
 
-async function previewInput<T>(
+async function imageSessionInput<T, Format extends StillFormat>(
   options: PreviewSessionOptions, input: string, module: InputModule,
-  use: (session: PreviewSession) => Promise<T>,
+  format: Format, jpegQuality: number | undefined,
+  use: (session: ImageSession<Format>) => Promise<T>,
 ): Promise<T> {
   const { Component, config, props } = await selectRenderScene(options, module);
   const duration = config.durationInFrames;
@@ -203,11 +215,12 @@ async function previewInput<T>(
     duration_in_frames: duration, renderer, fonts,
     ...(scale === 1 ? {} : { scale }),
     ...(options.transparent ? { transparent: true } : {}),
+    ...(format === "jpeg" ? { image_format: format, jpeg_quality: jpegQuality } : {}),
     base_url: pathToFileURL(dirname(input) + sep).href,
   };
   options.signal?.throwIfAborted();
-  return withPreviewProtocol(launchPreviewTransport(engine, ["preview"], options.timeoutMs), request, async ({frame, out}) => ({
-    out: await resolveStillDestination(out, [input, ...fonts]),
+  return withPreviewProtocol(launchPreviewTransport(engine, ["preview"], options.timeoutMs), request, format, async ({frame, out}) => ({
+    out: await resolveStillDestination(out, [input, ...fonts], format),
     html: frameHtml(Component, config, frame, props, { transparent: options.transparent }),
   }), use, options.signal);
 }
@@ -226,24 +239,24 @@ function scaledDimensions(config: VideoConfig, scale: number) {
   return { width, height };
 }
 
-function validateTransparency(transparent: boolean | undefined, format: StillFormat = "png") {
+export type StillFormat = "png" | "jpeg";
+function validateImageOptions(format: StillFormat, jpegQuality: number | undefined, transparent: boolean | undefined) {
+  if (format !== "png" && format !== "jpeg") throw new Error("Still image format must be png or jpeg");
   if (transparent !== undefined && typeof transparent !== "boolean") throw new Error("Transparent must be a boolean");
   if (transparent && format !== "png") throw new Error("Transparent output requires PNG");
-}
-
-export type StillFormat = "png" | "jpeg";
-export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir"> & { frame?: number; imageFormat?: StillFormat; jpegQuality?: number; scale?: number; transparent?: boolean };
-export async function renderStill(options: RenderStillOptions) {
-  validateScale(options.scale ?? 1);
-  const imageFormat = options.imageFormat ?? "png";
-  if (imageFormat !== "png" && imageFormat !== "jpeg") throw new Error("Still image format must be png or jpeg");
-  validateTransparency(options.transparent, imageFormat);
-  if (options.jpegQuality !== undefined) {
-    if (imageFormat !== "jpeg") throw new Error("JPEG quality requires JPEG image format");
-    if (!Number.isInteger(options.jpegQuality) || options.jpegQuality < 0 || options.jpegQuality > 100) {
+  if (jpegQuality !== undefined) {
+    if (format !== "jpeg") throw new Error("JPEG quality requires JPEG image format");
+    if (!Number.isInteger(jpegQuality) || jpegQuality < 0 || jpegQuality > 100) {
       throw new Error("JPEG quality must be an integer from 0 to 100");
     }
   }
+}
+
+type ImageOptions = { imageFormat?: StillFormat; jpegQuality?: number };
+export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir"> & ImageOptions & { frame?: number; scale?: number; transparent?: boolean };
+export async function renderStill(options: RenderStillOptions) {
+  validateScale(options.scale ?? 1);
+  validateImageOptions(options.imageFormat ?? "png", options.jpegQuality, options.transparent);
   const input = inputPath(options.input);
   if (options.remotionEntry) {
     return withRemotionRoot(input, root => renderStillInput(options, input, { root }), { ...options, isRendering: true });
@@ -317,17 +330,19 @@ function renderFrameRange(options: RangeOptions, durationInFrames: number) {
   return { startFrame, endFrame };
 }
 
-export type RenderFramesOptions = PreviewSessionOptions & RangeOptions & Pick<RenderOptions, "out" | "onProgress">;
+export type RenderFramesOptions = PreviewSessionOptions & RangeOptions & ImageOptions & Pick<RenderOptions, "out" | "onProgress">;
 
-/** Write a contiguous PNG sequence into a new directory, without a video encoder. */
+/** Write a contiguous image sequence into a new directory, without a video encoder. */
 export async function renderFrames(options: RenderFramesOptions) {
   const out = resolve(options.out);
   const started = performance.now();
-  return withPreviewSession(options, async session => {
+  const format = options.imageFormat ?? "png";
+  const extension = format === "jpeg" ? "jpg" : "png";
+  return withImageSession(options, format, options.jpegQuality, async session => {
     const { startFrame, endFrame } = renderFrameRange(options, session.durationInFrames);
     const totalFrames = endFrame - startFrame;
     // Reserve the directory with a nonrecursive mkdir. Never overwrite an existing
-    // frame set, and leave completed PNGs available if a later frame fails.
+    // frame set, and leave completed images available if a later frame fails.
     options.signal?.throwIfAborted();
     await mkdir(dirname(out), { recursive: true });
     options.signal?.throwIfAborted();
@@ -338,14 +353,14 @@ export async function renderFrames(options: RenderFramesOptions) {
       throw new Error("Image sequence output directory must not already exist", { cause: error });
     }
     for (let frame = startFrame; frame < endFrame; frame++) {
-      const filename = `frame-${String(frame).padStart(6, "0")}.png`;
+      const filename = `frame-${String(frame).padStart(6, "0")}.${extension}`;
       await session.seek({ frame, out: join(out, filename) });
       const completedFrames = frame - startFrame + 1;
       const elapsedMs = performance.now() - started;
       options.onProgress?.({ completedFrames, totalFrames, compositionFrame: frame, elapsedMs,
         fps: elapsedMs > 0 ? completedFrames * 1000 / elapsedMs : 0 });
     }
-    return { out, format: "png" as const, frames: totalFrames, startFrame, endFrame, fps: session.fps };
+    return { out, format, frames: totalFrames, startFrame, endFrame, fps: session.fps };
   });
 }
 

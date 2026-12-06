@@ -116,11 +116,13 @@ Scoped `@remotion/transitions` supports transitions between sequences and at the
 Scoped `iris({ width, height })` expands a centered circle. `clockWipe({ width, height })` reveals the incoming scene clockwise from the top. Both use native CSS shape clipping and accept outer and inner style overrides for entering and exiting scenes. Pass the dimensions of the transition canvas. For an unsupported presentation, choose a supported one or create a custom presentation with native CSS.
 
 
-## PNG sequence
+## Image sequence
 
 `renderFrames({ input, out, startFrame, endFrame, renderer: "cpu", scale })` from `rendrix/render`
 writes an image sequence only. `endFrame` is exclusive; omit both bounds for the whole composition.
 Each file is named for its zero-based composition frame (`frame-000010.png` for frame 10).
+Use `imageFormat: "jpeg"` for `.jpg` files, with optional `jpegQuality` (0–100, default 80).
+PNG is the default and is the only format that supports `transparent: true`.
 Use a new output directory. The API preserves completed files on cancellation or a later error and
 supports `signal` and the same per-frame `onProgress` shape as `render`. The native worker defaults
 to 60 seconds per operation; set `timeoutMs` to change that. It does not provide audio,

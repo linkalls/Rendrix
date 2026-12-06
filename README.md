@@ -125,13 +125,15 @@ bun run rendrix still tests/composition-fixture.tsx --composition Detail --frame
 
 Use `import { renderStill } from "rendrix/render"` within the workspace for the programmatic equivalent. This is a native frame preview, not Studio, a Player, an audio preview, or a browser compatibility renderer.
 
-Use `render-frames` to write only a PNG sequence, without starting a browser, encoding an MP4, or accessing the audio mix:
+Use `render-frames` to write an image sequence, without starting a browser, encoding an MP4, or accessing the audio mix:
 
 ```sh
 bun run rendrix render-frames examples/intro.tsx --out artifacts/intro-frames --frames 10-29 --renderer cpu
 ```
 
 This writes `frame-000010.png` through `frame-000029.png` into a **new** directory, keeping the original composition frame numbers. `--scale`, `--composition`, `--props`, and `--remotion-entry` work here too. Native images and HTML/CSS scenes don't need FFmpeg; embedded video can still need FFmpeg/ffprobe for source decoding. Completed frames remain if the job stops early. This uses one serial native worker; it does not run video-export plugin hooks.
+
+PNG is the default for sequences. Use `--image-format jpeg --jpeg-quality 80` to write numbered `.jpg` files. The quality range is 0–100 (default 80); JPEG is lossy.
 
 Add `--transparent` to `still` or `render-frames` for PNG overlays with transparent canvas pixels and straight (unassociated) alpha. It does not remove backgrounds painted by the composition. White remains the default; JPEG and MP4 do not accept this flag.
 
