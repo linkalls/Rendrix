@@ -202,7 +202,7 @@ async function previewInput<T>(
 }
 
 export type StillFormat = "png" | "jpeg";
-export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir"> & { frame: number; imageFormat?: StillFormat; jpegQuality?: number };
+export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir"> & { frame?: number; imageFormat?: StillFormat; jpegQuality?: number };
 export async function renderStill(options: RenderStillOptions) {
   const imageFormat = options.imageFormat ?? "png";
   if (imageFormat !== "png" && imageFormat !== "jpeg") throw new Error("Still image format must be png or jpeg");
@@ -221,9 +221,11 @@ export async function renderStill(options: RenderStillOptions) {
 }
 async function renderStillInput(options: RenderStillOptions, input: string, module: InputModule) {
   const { Component, config, props } = await selectRenderScene(options, module);
-  const frame = options.frame;
-  if (!Number.isSafeInteger(frame) || frame < 0 || frame >= config.durationInFrames || frame > 0xffffffff) {
-    throw new Error("Still frame must be between 0 and durationInFrames - 1");
+  const requested = options.frame ?? 0;
+  const { durationInFrames } = config;
+  const frame = requested < 0 ? durationInFrames + requested : requested;
+  if (!Number.isSafeInteger(requested) || frame < 0 || frame >= durationInFrames || frame > 0xffffffff) {
+    throw new Error("Still frame must be a valid index within the resolved composition duration");
   }
   const fonts = renderFonts(options, input, module);
   const format = options.imageFormat ?? "png";

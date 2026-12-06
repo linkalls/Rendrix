@@ -84,6 +84,42 @@ if (process.env.RENDRIX_ENGINE) test("native CLI still writes a real JPEG and pr
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 45000);
 
+if (process.env.RENDRIX_ENGINE) test("still defaults to zero and resolves negative indices after metadata", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-still-index-"));
+  try {
+    const input = join(dir, "scene.jsx");
+    await mkdir(join(dir, "public"));
+    await writeFile(join(dir, "public", "badge.png"), png);
+    await writeFile(input, scene);
+    const args = { input, remotionEntry: true, renderer: "cpu" as const };
+    const zero = join(dir, "zero.png"), first = join(dir, "first.png"), end = join(dir, "end.png"),
+      last = join(dir, "last.png"), penultimate = join(dir, "penultimate.png"), viaCli = join(dir, "cli.png");
+    expect(await renderStill({ ...args, out: zero })).toMatchObject({ frame: 0 });
+    await renderStill({ ...args, out: first, frame: -6 });
+    expect((await readFile(first)).equals(await readFile(zero))).toBe(true);
+    await renderStill({ ...args, out: end, frame: 5 });
+    expect(await renderStill({ ...args, out: last, frame: -1 })).toMatchObject({ frame: 5 });
+    expect((await readFile(last)).equals(await readFile(end))).toBe(true);
+    expect(await renderStill({ ...args, out: penultimate, frame: -2 })).toMatchObject({ frame: 4 });
+    expect((await readFile(penultimate)).equals(await readFile(zero))).toBe(false);
+    await expect(renderStill({ ...args, out: last, frame: -7 })).rejects.toThrow("Still frame must be");
+    expect((await readFile(last)).equals(await readFile(end))).toBe(true);
+    const run = async (flags: string[]) => {
+      const p = Bun.spawn([process.execPath, cli, "still", input, "--renderer", "cpu", "--remotion-entry",
+        ...flags], { stdout: "pipe", stderr: "pipe" });
+      const [stdout, stderr, status] = await Promise.all([
+        new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited,
+      ]);
+      if (status !== 0) throw new Error(stderr);
+      return JSON.parse(stdout);
+    };
+    expect(await run([viaCli, "--frame", "-2"])).toMatchObject({ frame: 4 });
+    expect((await readFile(viaCli)).equals(await readFile(penultimate))).toBe(true);
+    expect(await run(["--output", viaCli])).toMatchObject({ frame: 0 });
+    expect((await readFile(viaCli)).equals(await readFile(zero))).toBe(true);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 45000);
+
 if (process.env.RENDRIX_ENGINE) test("random-access PNG exactly matches its native MP4 render frame without FFmpeg", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-still-"));
   try {

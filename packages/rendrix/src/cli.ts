@@ -78,10 +78,20 @@ function cliConfigOverrides(values: Partial<Record<keyof typeof configFlags, str
 }
 
 try {
-  const { positionals, values } = parseArgs({ args: Bun.argv.slice(2), allowPositionals: true, strict: true,
-    options: { "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "x264-preset": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, audio: { type: "boolean" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
-  if (positionals[0] !== "still" && (values["image-format"] !== undefined || values["jpeg-quality"] !== undefined)) {
-    throw new Error("--image-format and --jpeg-quality are only supported by rendrix still");
+  const args = Bun.argv.slice(2);
+  if (args[0] === "still") {
+    // parseArgs otherwise treats a separate negative frame as another option.
+    for (let i = 1; i < args.length && args[i] !== "--"; i++) {
+      const next = args[i + 1];
+      if (args[i] === "--frame" && next !== undefined && /^-\d+$/.test(next)) {
+        args.splice(i, 2, "--frame=" + next);
+      }
+    }
+  }
+  const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true,
+    options: { output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "x264-preset": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, audio: { type: "boolean" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
+  if (positionals[0] !== "still" && (values.output !== undefined || values["image-format"] !== undefined || values["jpeg-quality"] !== undefined)) {
+    throw new Error("--output, --image-format and --jpeg-quality are only supported by rendrix still");
   }
   const configOverrides = cliConfigOverrides(values, positionals[0]);
   if ((values.crf !== undefined || values["x264-preset"] !== undefined) && positionals[0] !== "render") {
@@ -133,13 +143,16 @@ try {
       process.off("SIGTERM", cancel);
     }
   } else if (positionals[0] === "still") {
-    const { frame, out, "image-format": imageFormat, "jpeg-quality": jpegQuality } = values;
-    const allowed = ["image-format", "jpeg-quality", "frame", "out", "renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props"];
-    if (positionals.length !== 2 || !out || frame === undefined || !/^\d+$/.test(frame) || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix still INPUT --out FILE.png|FILE.jpg --frame N [--image-format png|jpeg] [--jpeg-quality 0..100] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
+    const { frame, "image-format": imageFormat, "jpeg-quality": jpegQuality } = values;
+    const outputs = [values.out, values.output, positionals[2]].filter(value => value !== undefined);
+    const out = outputs[0];
+    const allowed = ["image-format", "jpeg-quality", "frame", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props"];
+    if (positionals.length < 2 || positionals.length > 3 || outputs.length !== 1 || !out || Object.keys(values).some(key => !allowed.includes(key))) {
+      throw new Error("Usage: rendrix still INPUT [FILE | --out FILE | --output FILE] [--frame N] [--image-format png|jpeg] [--jpeg-quality 0..100] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
     }
+    if (frame !== undefined && !/^-?\d+$/.test(frame)) throw new Error("--frame requires a signed integer");
     if (jpegQuality !== undefined && !/^\d+$/.test(jpegQuality)) throw new Error("--jpeg-quality requires an integer from 0 to 100");
-    console.log(JSON.stringify(await renderStill({ input: positionals[1]!, out, frame: Number(frame),
+    console.log(JSON.stringify(await renderStill({ input: positionals[1]!, out, frame: frame === undefined ? undefined : Number(frame),
       imageFormat: imageFormat as StillFormat | undefined,
       jpegQuality: jpegQuality === undefined ? undefined : Number(jpegQuality),
       renderer: values.renderer as Renderer, remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
