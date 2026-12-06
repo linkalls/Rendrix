@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Keep the original render failure diagnostic when the client cancels the native frame stream.
+
 - Find unsupported Remotion exports used through immutable CommonJS or awaited-import namespace bindings.
 - Detect unsupported exports directly extracted from literal CommonJS require calls and awaited dynamic imports in the migration checker.
 

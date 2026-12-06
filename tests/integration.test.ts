@@ -65,6 +65,32 @@ integration("protocol rejects missing and misordered frames and removes partial 
   } finally { await rm(dir,{recursive:true,force:true}); }
 },60000);
 
+integration("native abort record is quiet before and after the last frame without publishing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-abort-protocol-"));
+  const out = join(dir, "existing.mp4");
+  try {
+    await Bun.write(out, "original video");
+    const binary = await resolveEngine(engine);
+    const config = JSON.stringify({ width: 320, height: 180, fps: 30, frames: 1, renderer: "cpu", out,
+      base_url: pathToFileURL(process.cwd() + "/").href });
+    const frame = JSON.stringify({ frame: 0, html: "<div/>" });
+    for (const records of [['{"abort":true}'], [frame, '{"abort":true}']]) {
+      const child = Bun.spawnSync([binary], { stdin: Buffer.from([config, ...records, ""].join("\n")) });
+      expect(child.exitCode).not.toBe(0);
+      expect(child.stderr.toString()).not.toContain("Rendrix failed:");
+      expect(child.stdout.toString()).not.toContain('"complete":true');
+      expect(await Bun.file(out).text()).toBe("original video");
+      expect(await Array.fromAsync(new Bun.Glob("*.partial.*").scan(dir))).toEqual([]);
+    }
+    const malformed = Bun.spawnSync([binary], { stdin: Buffer.from([config, frame, '{"abort":false}', ""].join("\n")) });
+    expect(malformed.exitCode).not.toBe(0);
+    expect(malformed.stderr.toString()).toContain("Unexpected data after final frame");
+    expect(await Bun.file(out).text()).toBe("original video");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
 integration("Unicode file URLs, relative assets and safe replacement of an existing MP4", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-日本語 space-"));
   try {
@@ -106,6 +132,12 @@ integration("React frame failure lets Rust reap FFmpeg and remove temporary outp
     await Bun.write(input, `export const config={width:320,height:180,fps:30,durationInFrames:4};
       export default function Video(){throw new Error("deliberate React failure")}`);
     await expect(render({ input, out, renderer: "cpu", engine })).rejects.toThrow("deliberate React failure");
+    expect(await Bun.file(out).exists()).toBe(false);
+    const child = Bun.spawnSync([process.execPath, "packages/rendrix/src/cli.ts", "render", input,
+      "--out", out, "--engine", (await resolveEngine(engine)), "--renderer", "cpu"]);
+    expect(child.exitCode).not.toBe(0);
+    expect(child.stderr.toString()).toContain("deliberate React failure");
+    expect(child.stderr.toString()).not.toContain("unknown field");
     expect(await Bun.file(out).exists()).toBe(false);
     expect(await Array.fromAsync(new Bun.Glob("*.partial.mp4").scan(dir))).toEqual([]);
   } finally { await rm(dir, { recursive: true, force: true }); }

@@ -286,6 +286,28 @@ impl Drop for Encoder {
         let _ = self.0.wait();
     }
 }
+// Match only the control record sent by the JS renderer. Ordinary, malformed
+// and otherwise unknown frame records still go through strict frame validation.
+const ABORT_FRAME_RECORD: &str = r#"{"abort":true}"#;
+
+#[derive(Debug)]
+struct RenderAborted;
+
+impl std::fmt::Display for RenderAborted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Render aborted by client")
+    }
+}
+
+impl std::error::Error for RenderAborted {}
+
+fn check_abort_record(line: &str) -> Result<()> {
+    if line.trim() == ABORT_FRAME_RECORD {
+        return Err(RenderAborted.into());
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Frame {
@@ -362,7 +384,10 @@ fn emit(value: serde_json::Value) -> Result<()> {
 }
 fn main() {
     if let Err(error) = run() {
-        eprintln!("Rendrix failed: {error:#}");
+        // The parent already owns the cancellation or render failure diagnostic.
+        if !error.is::<RenderAborted>() {
+            eprintln!("Rendrix failed: {error:#}");
+        }
         std::process::exit(1);
     }
 }
@@ -1351,8 +1376,9 @@ fn run() -> Result<()> {
         };
 
         for expected in 0..config.frames {
-            let frame: Frame =
-                serde_json::from_str(&lines.next().context("Frame stream ended early")??)?;
+            let line = lines.next().context("Frame stream ended early")??;
+            check_abort_record(&line)?;
+            let frame: Frame = serde_json::from_str(&line)?;
             ensure!(
                 frame.frame == expected,
                 "Frame order mismatch: expected {expected}, received {}",
@@ -1608,7 +1634,10 @@ fn run() -> Result<()> {
             encode_write_ms += t.elapsed().as_secs_f64() * 1000.0;
             emit(json!({"frame":expected}))?;
         }
-        ensure!(lines.next().is_none(), "Unexpected data after final frame");
+        if let Some(line) = lines.next() {
+            check_abort_record(&line?)?;
+            anyhow::bail!("Unexpected data after final frame");
+        }
         if let Some(((_guard, samples), format)) = wav_stage.zip(config.audio_format) {
             let expected_size = 44 + samples * 4;
             let mut writer = pcm.context("WAV output unavailable")?;

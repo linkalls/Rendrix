@@ -863,7 +863,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       return { ...result, js_ms, engine_resources, end_to_end_ms: performance.now() - started, out: resolve(options.out), ...(separateAudioTo === undefined ? {} : { separateAudioTo }) };
     } catch (error) {
       if (!finalizing && child.exitCode === null) {
-        // Queue an invalid record before EOF so a fully submitted export is discarded.
+        // Queue the abort control record before EOF so even an export with all frames acknowledged is discarded.
         try {
           child.stdin.write('{"abort":true}\n');
           void Promise.resolve(child.stdin.end()).catch(() => undefined);
