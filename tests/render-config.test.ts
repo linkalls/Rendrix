@@ -183,7 +183,7 @@ test.skipIf(!engine)("video scale preserves the composition, cropped audio and s
     for (const scale of [0.5, 1.5, 2]) {
       const out = join(dir, `scaled-${scale}.mp4`), raw = join(dir,`raw-${scale}.rgba`), stills = join(dir,`stills-${scale}`);
       const result = await cli(["render", input, out, "--renderer", "cpu", "--remotion-entry",
-        "--frames=2-5", "--scale", String(scale), "--raw-frames", raw, "--stills", stills]);
+        "--public-dir", dir, "--frames=2-5", "--scale", String(scale), "--raw-frames", raw, "--stills", stills]);
       if (result.exit !== 0) throw new Error(result.stderr);
       const [video, sound] = JSON.parse(result.stdout).probe.streams;
       const [width, height] = [80 * scale, 48 * scale];
