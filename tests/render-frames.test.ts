@@ -110,3 +110,54 @@ test.skipIf(!engine)("JPEG sequence writes real scaled .jpg files with the same 
     await rm(dir, { recursive: true, force: true });
   }
 }, 30000);
+
+test.skipIf(!engine)("lossless WebP stills and sequences match decoded PNG RGBA", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-webp-sequence-"));
+  try {
+    const source = fileURLToPath(new URL("./fixtures/remotion-scope/transparent.tsx", import.meta.url));
+    const args = ["--remotion-entry", "--composition", "Overlay", "--renderer", "cpu", "--scale", "1.5", "--transparent"];
+    const invoke = async (...args: string[]) => {
+      const child = Bun.spawn([process.execPath, cli, ...args], {
+        stdout: "pipe", stderr: "pipe",
+        env: { ...process.env, RENDRIX_FFMPEG: join(dir, "missing"), RENDRIX_FFPROBE: join(dir, "missing") },
+      });
+      const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      return { stdout, stderr, code };
+    };
+    const out = join(dir, "sequence");
+    const png = join(dir, "still.png");
+    const webp = join(dir, "still.WEBP");
+    const sequence = await invoke("render-frames", source, out, "--frames", "0-1", "--image-format", "webp", ...args);
+    if (sequence.code !== 0) throw new Error(sequence.stderr);
+    expect(JSON.parse(sequence.stdout)).toEqual({ out, format: "webp", frames: 2, startFrame: 0, endFrame: 2, fps: 30 });
+    expect((await readdir(out)).sort()).toEqual(["frame-000000.webp", "frame-000001.webp"]);
+    for (const [target, format] of [[png, "png"], [webp, "webp"]] as const) {
+      const still = await invoke("still", source, target, "--frame", "1", "--image-format", format, ...args);
+      if (still.code !== 0) throw new Error(still.stderr);
+      expect(JSON.parse(still.stdout)).toMatchObject({ frame: 1, format, width: 72, height: 36 });
+    }
+    const bytes = await readFile(webp);
+    expect(bytes.subarray(0, 4).toString()).toBe("RIFF");
+    expect(bytes.subarray(8, 16).toString()).toBe("WEBPVP8L");
+    expect(bytes.equals(await readFile(join(out, "frame-000001.webp")))).toBe(true);
+    const decode = async (path: string) => {
+      const child = Bun.spawn([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error", "-i", path,
+        "-threads", "1", "-pix_fmt", "rgba", "-f", "rawvideo", "-"], { stdout: "pipe", stderr: "inherit" });
+      const [bytes, code] = await Promise.all([new Response(child.stdout).arrayBuffer(), child.exited]);
+      expect(code).toBe(0);
+      return Buffer.from(bytes);
+    };
+    const rgba = await decode(webp);
+    expect(rgba.length).toBe(72 * 36 * 4);
+    expect(rgba.equals(await decode(png))).toBe(true);
+    expect([127, 128]).toContain(rgba[(2 * 72 + 28) * 4 + 3]);
+    expect(rgba.at(-1)).toBe(0);
+    const wrong = await invoke("still", source, join(dir, "wrong.png"), "--image-format", "webp", ...args);
+    expect(wrong.code).toBe(1);
+    expect(wrong.stderr).toContain(".webp extension");
+    await expect(renderFrames({ input: source, out: join(dir, "bad"), imageFormat: "webp", jpegQuality: 80 }))
+      .rejects.toThrow("JPEG quality requires JPEG image format");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);

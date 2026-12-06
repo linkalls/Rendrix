@@ -263,6 +263,7 @@ enum StillFormat {
     #[default]
     Png,
     Jpeg,
+    Webp,
 }
 
 impl StillFormat {
@@ -270,12 +271,13 @@ impl StillFormat {
         match self {
             Self::Png => "png",
             Self::Jpeg => "jpeg",
+            Self::Webp => "webp",
         }
     }
 
     fn jpeg_quality(self, requested: Option<u8>, transparent: bool) -> Result<Option<u8>> {
         match self {
-            Self::Png => {
+            Self::Png | Self::Webp => {
                 ensure!(
                     requested.is_none(),
                     "JPEG quality requires JPEG image format"
@@ -283,7 +285,7 @@ impl StillFormat {
                 Ok(None)
             }
             Self::Jpeg => {
-                ensure!(!transparent, "Transparent output requires PNG");
+                ensure!(!transparent, "Transparent output requires PNG or WebP");
                 let quality = requested.unwrap_or(80);
                 ensure!(quality <= 100, "JPEG quality must be from 0 to 100");
                 Ok(Some(quality.max(1)))
@@ -297,6 +299,10 @@ impl StillFormat {
             Self::Png => ensure!(
                 extension.eq_ignore_ascii_case("png"),
                 "Still output must use a .png extension"
+            ),
+            Self::Webp => ensure!(
+                extension.eq_ignore_ascii_case("webp"),
+                "WebP output must use a .webp extension"
             ),
             Self::Jpeg => ensure!(
                 extension.eq_ignore_ascii_case("jpg") || extension.eq_ignore_ascii_case("jpeg"),
@@ -363,7 +369,7 @@ fn run_still() -> Result<()> {
     );
 
     if request.transparent && backend.pixels_are_premultiplied() {
-        straighten_png_alpha(&mut pixels);
+        straighten_image_alpha(&mut pixels);
     }
     write_still_image(
         &request.out,
@@ -379,8 +385,8 @@ fn run_still() -> Result<()> {
     }))
 }
 
-/// CPU and hybrid buffers use premultiplied RGBA8; PNG stores unassociated color.
-fn straighten_png_alpha(pixels: &mut [u8]) {
+/// CPU and hybrid buffers use premultiplied RGBA8; PNG and WebP store unassociated color.
+fn straighten_image_alpha(pixels: &mut [u8]) {
     for rgba in pixels.as_chunks_mut::<4>().0 {
         let alpha = u32::from(rgba[3]);
         match alpha {
@@ -419,6 +425,14 @@ fn write_still_image(
                 width,
                 height,
                 image::ExtendedColorType::Rgb8,
+            )?;
+        } else if matches!(format, StillFormat::Webp) {
+            use image::ImageEncoder;
+            image::codecs::webp::WebPEncoder::new_lossless(file).write_image(
+                pixels,
+                width,
+                height,
+                image::ExtendedColorType::Rgba8,
             )?;
         } else {
             encode_still_png(file, pixels, width, height)?;
@@ -538,7 +552,7 @@ fn run_preview() -> Result<()> {
                 "Invalid RGBA frame length"
             );
             if config.transparent && backend.pixels_are_premultiplied() {
-                straighten_png_alpha(&mut pixels);
+                straighten_image_alpha(&mut pixels);
             }
             write_still_image(
                 &req.out,

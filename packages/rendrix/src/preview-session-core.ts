@@ -1,3 +1,5 @@
+import type { StillFormat } from "./render";
+
 export type PreviewConfig = {
   width: number;
   height: number;
@@ -16,7 +18,7 @@ type PreviewTransport = {
 };
 type PrepareSeek = (target: PreviewSeek) => Promise<{ html: string; out: string }>;
 
-export async function withPreviewProtocol<T, Format extends "png" | "jpeg">(
+export async function withPreviewProtocol<T, Format extends StillFormat>(
   transport: PreviewTransport,
   config: PreviewConfig,
   format: Format,

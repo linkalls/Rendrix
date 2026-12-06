@@ -164,7 +164,7 @@ try {
     const allowed = ["out", "renderer", "engine", "font", "remotion-entry", "public-dir",
       "composition", "props", "timeout-ms", "start", "end", "frames", "scale", "progress", "transparent", "image-format", "jpeg-quality"];
     if (positionals.length < 2 || positionals.length > 3 || outputs.length !== 1 || !out || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--frames N|START-END|START-] [--image-format png|jpeg] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--frames N|START-END|START-] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
     }
     const controller = new AbortController();
     const cancel = () => controller.abort(new Error("Image sequence cancelled"));
@@ -191,7 +191,7 @@ try {
     const out = outputs[0];
     const allowed = ["image-format", "jpeg-quality", "scale", "transparent", "frame", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props"];
     if (positionals.length < 2 || positionals.length > 3 || outputs.length !== 1 || !out || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix still INPUT [FILE | --out FILE | --output FILE] [--frame N] [--image-format png|jpeg] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix still INPUT [FILE | --out FILE | --output FILE] [--frame N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
     }
     if (frame !== undefined && !/^-?\d+$/.test(frame)) throw new Error("--frame requires a signed integer");
     console.log(JSON.stringify(await renderStill({ input: positionals[1]!, out, frame: frame === undefined ? undefined : Number(frame),

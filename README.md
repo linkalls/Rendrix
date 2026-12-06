@@ -117,7 +117,7 @@ bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/in
 
 ## Preview one frame
 
-`bun run rendrix still INPUT --frame N --out frame.png` renders one native PNG without starting FFmpeg or rendering earlier frames. The frame defaults to 0. Negative indices count back from the resolved composition duration: `--frame -1` exports the last frame. You can put the output file after INPUT or use `--out FILE` or `--output FILE`. The same composition, props, metadata, local assets, fonts and renderer selection apply as in video export, including `--remotion-entry` for supported projects. For JPEG thumbnails, pass `--image-format jpeg --out frame.jpg` (or `.jpeg`) and optionally `--jpeg-quality 0..100` (default 80; 0 uses the minimum encoder quality). Both write natively without FFmpeg. Preview and per-frame video stills remain PNG.
+`bun run rendrix still INPUT --frame N --out frame.png` renders one native PNG without starting FFmpeg or rendering earlier frames. The frame defaults to 0. Negative indices count back from the resolved composition duration: `--frame -1` exports the last frame. You can put the output file after INPUT or use `--out FILE` or `--output FILE`. The same composition, props, metadata, local assets, fonts and renderer selection apply as in video export, including `--remotion-entry` for supported projects. For JPEG thumbnails, pass `--image-format jpeg --out frame.jpg` (or `.jpeg`) and optionally `--jpeg-quality 0..100` (default 80; 0 uses the minimum encoder quality). Use `--image-format webp --out frame.webp` for lossless WebP. All three formats write natively without FFmpeg. Preview and per-frame video stills remain PNG.
 
 ```bash
 bun run rendrix still tests/composition-fixture.tsx --composition Detail --frame 4 --out artifacts/detail.png --renderer cpu
@@ -133,9 +133,9 @@ bun run rendrix render-frames examples/intro.tsx --out artifacts/intro-frames --
 
 This writes `frame-000010.png` through `frame-000029.png` into a **new** directory, keeping the original composition frame numbers. `--scale`, `--composition`, `--props`, and `--remotion-entry` work here too. Native images and HTML/CSS scenes don't need FFmpeg; embedded video can still need FFmpeg/ffprobe for source decoding. Completed frames remain if the job stops early. This uses one serial native worker; it does not run video-export plugin hooks.
 
-PNG is the default for sequences. Use `--image-format jpeg --jpeg-quality 80` to write numbered `.jpg` files. The quality range is 0–100 (default 80); JPEG is lossy.
+PNG is the default for sequences. Use `--image-format jpeg --jpeg-quality 80` to write numbered `.jpg` files. The quality range is 0–100 (default 80); JPEG is lossy. Use `--image-format webp` for lossless `.webp` sequences.
 
-Add `--transparent` to `still` or `render-frames` for PNG overlays with transparent canvas pixels and straight (unassociated) alpha. It does not remove backgrounds painted by the composition. White remains the default; JPEG and MP4 do not accept this flag.
+Add `--transparent` to `still` or `render-frames` for PNG or WebP overlays with transparent canvas pixels and straight (unassociated) alpha. It does not remove backgrounds painted by the composition. White remains the default; JPEG and MP4 do not accept this flag.
 
 For a host application that needs to scrub a trusted local composition, `withPreviewPlayer(options, async player => ...)` from `rendrix/player` reuses one native engine and returns PNG bytes from `player.request(frame)`. Rapid requests coalesce to the latest pending frame; `subscribe` and `getSnapshot` expose loading and frame state without clearing the last good image. The handle closes when the callback returns. This is a headless host API and does not run the native renderer inside a browser.
 

@@ -136,8 +136,9 @@ function renderFonts(options: Pick<RenderOptions, "fonts">, input: string, modul
 async function resolveStillDestination(path: string, protectedPaths: string[], format: StillFormat = "png"): Promise<string> {
   const out = resolve(path);
   const extension = extname(out).toLowerCase();
-  if (format === "png" ? extension !== ".png" : ![".jpg", ".jpeg"].includes(extension)) {
-    throw new Error(format === "png" ? "Still output must use a .png extension" : "JPEG output must use a .jpg or .jpeg extension");
+  if (format === "jpeg" ? ![".jpg", ".jpeg"].includes(extension) : extension !== `.${format}`) {
+    throw new Error(format === "jpeg" ? "JPEG output must use a .jpg or .jpeg extension" :
+      format === "webp" ? "WebP output must use a .webp extension" : "Still output must use a .png extension");
   }
   const existing = await stat(out).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
@@ -215,7 +216,7 @@ async function imageSessionInput<T, Format extends StillFormat>(
     duration_in_frames: duration, renderer, fonts,
     ...(scale === 1 ? {} : { scale }),
     ...(options.transparent ? { transparent: true } : {}),
-    ...(format === "jpeg" ? { image_format: format, jpeg_quality: jpegQuality } : {}),
+    ...(format !== "png" ? { image_format: format, jpeg_quality: jpegQuality } : {}),
     base_url: pathToFileURL(dirname(input) + sep).href,
   };
   options.signal?.throwIfAborted();
@@ -239,11 +240,11 @@ function scaledDimensions(config: VideoConfig, scale: number) {
   return { width, height };
 }
 
-export type StillFormat = "png" | "jpeg";
+export type StillFormat = "png" | "jpeg" | "webp";
 function validateImageOptions(format: StillFormat, jpegQuality: number | undefined, transparent: boolean | undefined) {
-  if (format !== "png" && format !== "jpeg") throw new Error("Still image format must be png or jpeg");
+  if (format !== "png" && format !== "jpeg" && format !== "webp") throw new Error("Still image format must be png, jpeg, or webp");
   if (transparent !== undefined && typeof transparent !== "boolean") throw new Error("Transparent must be a boolean");
-  if (transparent && format !== "png") throw new Error("Transparent output requires PNG");
+  if (transparent && format === "jpeg") throw new Error("Transparent output requires PNG or WebP");
   if (jpegQuality !== undefined) {
     if (format !== "jpeg") throw new Error("JPEG quality requires JPEG image format");
     if (!Number.isInteger(jpegQuality) || jpegQuality < 0 || jpegQuality > 100) {
@@ -283,7 +284,7 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
     html: frameHtml(Component, config, frame, props, { transparent: options.transparent }), renderer, fonts, out,
     ...(scale !== 1 ? { scale } : {}),
     ...(options.transparent ? { transparent: true } : {}),
-    ...(format === "jpeg" ? { image_format: format, jpeg_quality: options.jpegQuality } : {}),
+    ...(format !== "png" ? { image_format: format, jpeg_quality: options.jpegQuality } : {}),
     base_url: pathToFileURL(dirname(input) + sep).href,
   };
   const engine = await resolveEngine(options.engine);
@@ -337,7 +338,7 @@ export async function renderFrames(options: RenderFramesOptions) {
   const out = resolve(options.out);
   const started = performance.now();
   const format = options.imageFormat ?? "png";
-  const extension = format === "jpeg" ? "jpg" : "png";
+  const extension = format === "jpeg" ? "jpg" : format;
   return withImageSession(options, format, options.jpegQuality, async session => {
     const { startFrame, endFrame } = renderFrameRange(options, session.durationInFrames);
     const totalFrames = endFrame - startFrame;
