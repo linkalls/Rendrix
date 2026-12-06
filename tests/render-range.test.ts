@@ -147,6 +147,7 @@ test("CLI rejects ambiguous, unsafe, reversed and comma-separated ranges before 
     [["--frames", "1-9007199254740991"], "inclusive end"],
     [["--frames", "9007199254740992-"], "safe integers"],
     [["--frames", "0,2-4"], "one contiguous range"],
+    [["--frames", "0,2"], "new directory instead of a media filename"],
   ] as const) {
     const result = Bun.spawnSync([process.execPath, renderCli, "render", "entry-not-read.tsx", "--out", "unused.mp4", ...flags]);
     expect(result.exitCode).toBe(1);
