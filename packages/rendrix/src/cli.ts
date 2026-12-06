@@ -74,7 +74,7 @@ function cliFrameRange({ frames, start, end }: { frames?: string; start?: string
     return { startFrame, endFrame: lastFrame + 1 };
   }
   if (frames?.includes(",") || (frames?.includes("-") && !/^-\d+$/.test(frames))) {
-    throw new Error("--frames expects a count or one contiguous range, such as 10-29 or 10-");
+    throw new Error("--frames expects a count, one contiguous range, or only ranges such as 0-9,20-29");
   }
   if (frames !== undefined && end !== undefined) throw new Error("Choose either --frames or --end");
   return {
@@ -86,7 +86,7 @@ function cliFrameRange({ frames, start, end }: { frames?: string; start?: string
 
 function sequenceRanges(value: string | undefined, start?: string, end?: string) {
   if (value === undefined) return cliFrameRange({ start, end });
-  if (start !== undefined || end !== undefined) throw new Error("Do not combine sequence --frames with --start or --end");
+  if (start !== undefined || end !== undefined) throw new Error("Do not combine a frame range list with --start or --end");
   const frameRanges = value.split(",").map(part => {
     const match = /^(\d+)(?:-(\d*))?$/.exec(part);
     if (!match) throw new Error("Sequence --frames expects frame numbers or inclusive ranges, such as 0,30-59,90-");
@@ -416,8 +416,10 @@ try {
       throw new Error("--codec must match the audio output filename (.wav, .mp3, .aac or .m4a)");
     }
   }
-  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h265] [--prores-profile PROFILE] [--number-of-gif-loops N] [--every-nth-frame N] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--audio-wav PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
-  const frameRange = cliFrameRange(values);
+  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h265] [--prores-profile PROFILE] [--number-of-gif-loops N] [--every-nth-frame N] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--audio-wav PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
+  const frameRange = /^\d+-\d*(?:,\d+-\d*)+$/.test(values.frames ?? "")
+    ? sequenceRanges(values.frames, values.start, values.end)
+    : cliFrameRange(values);
   const controller = new AbortController();
   const cancel = () => controller.abort(new Error("Render cancelled"));
   process.on("SIGINT", cancel);

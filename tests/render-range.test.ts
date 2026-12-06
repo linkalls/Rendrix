@@ -192,3 +192,68 @@ test.skipIf(!engine)("Remotion-style inclusive and open CLI ranges produce the e
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("CLI rejects implicit audio removal and invalid outputs before opening the entry", () => {
+  for (const [output, flags, message] of [
+    ["unused.mp4", [], "require --muted"],
+    ["unused.wav", ["--muted"], "MP4, MOV or WebM"],
+    ["unused.gif", ["--muted"], "MP4, MOV or WebM"],
+    ["unused.mp4", ["--muted", "--audio-wav", "song.wav"], "do not support audio options"],
+    ["unused.mp4", ["--muted", "--start", "1"], "Do not combine"],
+  ] as const) {
+    const result = Bun.spawnSync([process.execPath, renderCli, "render", "entry-not-read.tsx",
+      "--out", output, "--frames=0-1,3-4", ...flags]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout.toString()).toBe("");
+    expect(result.stderr.toString()).toContain(message);
+  }
+});
+
+test.skipIf(!engine)("Remotion-style disjoint muted video ranges retain source frame indices and encode a gapless timeline", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-disjoint-video-"));
+  try {
+    const entry = join(dir, "entry.jsx");
+    await Bun.write(entry, `
+      import React from "react";
+      import {AbsoluteFill, Composition, registerRoot, useCurrentFrame, Audio} from "remotion";
+      function Scene() {
+        const backgroundColor = ["black", "red", "lime", "blue", "white", "cyan"][useCurrentFrame()];
+        return <AbsoluteFill style={{backgroundColor}}><Audio src="./missing.wav" /></AbsoluteFill>;
+      }
+      registerRoot(() => <Composition id="Cuts" width={64} height={32} fps={10} durationInFrames={6} component={Scene} />);
+    `);
+    const command = [process.execPath, renderCli, "render", entry, "Cuts", "--renderer", "cpu",
+      "--engine", engine!, "--remotion-entry", "--muted"];
+    const pixels = [[255, 0, 0, 255], [0, 255, 0, 255], [255, 255, 255, 255], [0, 255, 255, 255]];
+    for (const ext of ["mp4", "webm", "mov"]) {
+      const out = join(dir, `cuts.${ext}`), raw = join(dir, `cuts-${ext}.rgba`);
+      const result = Bun.spawnSync([...command, "--out", out, "--raw-frames", raw, "--frames=4-,1-2", "--progress"]);
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      const { streams } = JSON.parse(result.stdout.toString()).probe;
+      expect(streams).toHaveLength(1);
+      expect(streams[0]).toMatchObject({ codec_type: "video", nb_read_frames: "4" });
+      const stride = 64 * 32 * 4;
+      const bytes = new Uint8Array(await Bun.file(raw).arrayBuffer());
+      expect(bytes.length).toBe(pixels.length * stride);
+      expect(pixels.map((_, i) => [...bytes.subarray(i * stride, i * stride + 4)])).toEqual(pixels);
+      expect([...result.stderr.toString().matchAll(/"compositionFrame":(\d+)/g)].map(match => Number(match[1])))
+        .toEqual([1, 2, 4, 5]);
+      const probe = Bun.spawnSync([Bun.which("ffprobe")!, "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "frame=best_effort_timestamp_time", "-of", "json", out]);
+      if (probe.exitCode !== 0) throw new Error(probe.stderr.toString());
+      const timestamps = JSON.parse(probe.stdout.toString()).frames.map((frame: {best_effort_timestamp_time: string}) =>
+        Number(frame.best_effort_timestamp_time));
+      expect(timestamps).toEqual([0, 0.1, 0.2, 0.3]);
+    }
+    for (const [range, reason] of [
+      ["1-2,2-3", "must not overlap"], ["1-2,5-8", "inside the composition"], ["1-2,5-4", "inside the composition"],
+    ] as const) {
+      const out = join(dir, "protected.mp4");
+      await Bun.write(out, "previous");
+      const rejected = Bun.spawnSync([...command, "--out", out, `--frames=${range}`]);
+      expect(rejected.exitCode).toBe(1);
+      expect(rejected.stderr.toString()).toContain(reason);
+      expect(await Bun.file(out).text()).toBe("previous");
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30000);

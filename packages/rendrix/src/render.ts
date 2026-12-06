@@ -55,7 +55,7 @@ export type X264Preset = typeof x264Presets[number];
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -156,6 +156,15 @@ function resolveVideoRateControl(options: RenderOptions) {
 }
 
 function validateEncoderOptions(options: RenderOptions) {
+  if (options.frameRanges !== undefined) {
+    if (!options.muted || !(isMp4Output(options.out) || isMovOutput(options.out) || isWebmOutput(options.out))) {
+      throw new Error("Multiple video frame ranges require --muted and MP4, MOV or WebM output");
+    }
+    if (options.audioWav !== undefined || options.audioTracks !== undefined || options.separateAudioTo !== undefined ||
+        options.audioCodec !== undefined || options.audioBitrate !== undefined || options.sampleRate !== undefined || options.enforceAudioTrack) {
+      throw new Error("Multiple video frame ranges do not support audio options");
+    }
+  }
   if (options.gopSize !== undefined) {
     if (!Number.isInteger(options.gopSize) || options.gopSize < 1 || options.gopSize > 0x7fffffff) {
       throw new Error("--gop requires an integer from 1 to 2147483647 frames");
@@ -541,6 +550,8 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
   return { ...result, out };
 }
 
+/** Composition frame selection with an exclusive optional end. */
+export type FrameRange = { startFrame: number; endFrame?: number };
 type RangeOptions = Pick<RenderOptions, "startFrame" | "endFrame" | "frames">;
 function renderFrameRange(options: RangeOptions, durationInFrames: number) {
   const startFrame = options.startFrame ?? 0;
@@ -558,22 +569,25 @@ function renderFrameRange(options: RangeOptions, durationInFrames: number) {
 
 export type RenderFramesOptions = PreviewSessionOptions & RangeOptions & ImageOptions & Pick<RenderOptions, "out" | "onProgress"> & {
   /** Disjoint ranges with an exclusive end. Omit the last end to use the composition duration. */
-  frameRanges?: readonly { startFrame: number; endFrame?: number }[];
+  frameRanges?: readonly FrameRange[];
   /** Portable basename pattern using [frame] and optionally [ext]. */
   imageSequencePattern?: string;
 };
 
-function imageFrameRanges(options: RenderFramesOptions, duration: number) {
+function normalizeFrameRanges(options: RangeOptions & Pick<RenderOptions, "frameRanges">, duration: number) {
   if (options.frameRanges === undefined) return [renderFrameRange(options, duration)];
   if (!Array.isArray(options.frameRanges) || options.frameRanges.length === 0 ||
     options.startFrame !== undefined || options.endFrame !== undefined || options.frames !== undefined) {
     throw new Error("Use nonempty frameRanges or the single-range options, not both");
   }
-  const ranges = options.frameRanges.map(range => renderFrameRange(range, duration))
+  const ranges = options.frameRanges.map(range => {
+    if (!range || !Number.isSafeInteger(range.startFrame)) throw new Error("Each frame range requires an integer startFrame");
+    return renderFrameRange(range, duration);
+  })
     .sort((a, b) => a.startFrame - b.startFrame);
   for (let i = 1; i < ranges.length; i++) {
     if (ranges[i]!.startFrame < ranges[i - 1]!.endFrame) {
-      throw new Error("Image sequence frame ranges must not overlap");
+      throw new Error("Frame ranges must not overlap");
     }
   }
   return ranges;
@@ -604,7 +618,7 @@ export async function renderFrames(options: RenderFramesOptions) {
   const started = performance.now();
   const format = options.imageFormat ?? "png";
   return withImageSession(options, format, options.jpegQuality, async session => {
-    const ranges = imageFrameRanges(options, session.durationInFrames);
+    const ranges = normalizeFrameRanges(options, session.durationInFrames);
     const { startFrame } = ranges[0]!;
     const { endFrame } = ranges.at(-1)!;
     const filename = imageSequenceFilename(options.imageSequencePattern, format, endFrame - 1);
@@ -667,8 +681,13 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     } else if (width % 2 || height % 2) throw new Error(`${webm ? (options.encoder === "libvpx" ? "VP8" : "VP9") : options.encoder === "libx265" ? "H.265" : "H.264"} requires even width and height after scaling`);
     if (options.encoder === "libx265" && (width < 64 || height < 64)) throw new Error("H.265 requires at least 64×64 after scaling");
   }
-  const { startFrame, endFrame } = renderFrameRange(options, config.durationInFrames);
-  const sourceFrames = endFrame - startFrame;
+  const multiRanges = options.frameRanges === undefined ? undefined : normalizeFrameRanges(options, config.durationInFrames);
+  const { startFrame, endFrame } = multiRanges
+    ? { startFrame: multiRanges[0]!.startFrame, endFrame: multiRanges.at(-1)!.endFrame }
+    : renderFrameRange(options, config.durationInFrames);
+  const sourceFrames = multiRanges
+    ? multiRanges.reduce((total, range) => total + range.endFrame - range.startFrame, 0)
+    : endFrame - startFrame;
   const frames = Math.ceil(sourceFrames / step);
   if (gif && 100 * Math.min(sourceFrames, step) > 65535 * config.fps) {
     throw new Error("GIF frame delay exceeds 655.35 seconds; lower --every-nth-frame or shorten the range");
@@ -712,6 +731,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     throw new Error("Input plugins export must be an array");
   }
   const plugins = [...(module.plugins ?? []), ...(options.plugins ?? [])];
+  if (multiRanges && plugins.length) throw new Error("Multiple video frame ranges do not support render plugins");
   const pipeline = plugins.length ? await preparePlugins(plugins, Object.freeze({
     input, out: resolve(options.out), config: Object.freeze({ ...config }),
     inputProps: Object.freeze({ ...props }), startFrame, endFrame, renderer, signal: options.signal,
@@ -799,10 +819,17 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       if (!ready.ready) throw new Error("Engine did not acknowledge configuration");
       let js_ms = 0;
       const markupOptions = { transparent: options.transparent };
+      let rangeIndex = 0;
+      let nextSourceFrame = startFrame;
       for (let frame = 0; frame < frames; frame++) {
         options.signal?.throwIfAborted();
         const t = performance.now();
-        const compositionFrame = startFrame + frame * step;
+        // The worker gets densely numbered frames; the React timeline keeps the
+        // original composition indices, including gaps between selected ranges.
+        const compositionFrame = multiRanges ? nextSourceFrame : startFrame + frame * step;
+        if (multiRanges && ++nextSourceFrame === multiRanges[rangeIndex]!.endFrame) {
+          nextSourceFrame = multiRanges[++rangeIndex]?.startFrame ?? nextSourceFrame;
+        }
         let { html, audio } = (options.muted || gif)
           ? { html: frameHtml(Component, config, compositionFrame, props, markupOptions), audio: [] }
           : frameData(Component, config, compositionFrame, props, markupOptions);
