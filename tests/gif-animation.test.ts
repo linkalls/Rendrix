@@ -87,6 +87,35 @@ test.skipIf(!engine)("GIF typed API distinguishes infinite playback from no repl
   } finally { await rm(dir,{recursive:true,force:true}); }
 }, 30000);
 
+test.skipIf(!engine)("GIF sampling anchors to the selected source range and shortens the final hold", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-gif-nth-"));
+  try {
+    const file = join(dir, "sample.gif");
+    const run = await invoke(["render", input, file, "--frames", "1-3", "--every-nth-frame", "2",
+      "--renderer", "cpu", "--transparent", "--progress"]);
+    if (run.code !== 0) throw new Error(run.error);
+    const events = run.error.split(/\r?\n/).filter(line => line.startsWith("Rendrix progress "))
+      .map(line => JSON.parse(line.slice("Rendrix progress ".length)));
+    expect(events.map(e => [e.completedFrames, e.totalFrames, e.compositionFrame])).toEqual([[1, 2, 1], [2, 2, 3]]);
+    const meta = JSON.parse(run.out);
+    expect(meta.frames).toBe(2);
+    expect(meta.probe.format.duration).toBe("0.1");
+    const probe = Bun.spawnSync([process.env.RENDRIX_FFPROBE || "ffprobe", "-v", "error", "-show_entries",
+      "packet=duration_time", "-of", "csv=p=0", file]);
+    expect(probe.exitCode).toBe(0);
+    expect(probe.stdout.toString().trim().split(/\r?\n/).map(Number)).toEqual([0.07, 0.03]);
+    const frames: number[] = [];
+    const high = await render({ input, out: join(dir, "high.gif"), renderer: "cpu", everyNthFrame: 2,
+      configOverrides: { fps: 60 }, plugins: [{name:"test-stride", transformFrame(frame) {
+        frames.push(frame.compositionFrame);
+        return {html:frame.html};
+      }}] });
+    expect(frames).toEqual([0, 2]);
+    expect(high.frames).toBe(2);
+    expect(high.probe.format.duration).toBe("0.07");
+  } finally { await rm(dir, {recursive:true, force:true}); }
+}, 30000);
+
 test("GIF rejects incompatible containers, soundtrack inputs and flags", async () => {
   for (const [args, error] of [
     [["render",input,"bad.mp4","--codec","gif"],"requires a .gif"],
@@ -96,6 +125,10 @@ test("GIF rejects incompatible containers, soundtrack inputs and flags", async (
     [["render",input,"bad.gif","--audio-wav","missing.wav"],"does not accept audio"],
     [["render",input,"bad.gif","--crf","18"],"does not accept video encoder"],
     [["render",input,"bad.gif","--fps","60"],"fps 1..50"],
+    [["render",input,"bad.mp4","--every-nth-frame","2"],"requires a .gif"],
+    [["render",input,"bad.gif","--every-nth-frame","0"],"positive"],
+    [["render",input,"bad.gif","--every-nth-frame","1.5"],"positive"],
+    [["render",input,"bad.gif","--every-nth-frame","4294967296"],"positive"],
   ] as const) {
     const r = await invoke([...args]);
     expect(r.code).toBe(1);

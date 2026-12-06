@@ -105,11 +105,13 @@ Use `--props='{"title":"Intro"}'` or `--props ./props.json` with `compositions`,
 
 ## Export animated GIF
 
-A `.gif` filename (or `--codec gif`) writes a silent animation directly from native frames, without FFmpeg for encoding. GIF supports 1–50 fps and uses a 256-color palette per frame; `--transparent` gives binary transparency (alpha below 128 becomes transparent). By default the animation repeats forever; `--number-of-gif-loops 0` plays once, and positive values count repeats after the first play.
+A `.gif` filename (or `--codec gif`) writes a silent animation directly from native frames, without FFmpeg for encoding. GIF supports up to 50 fps after sampling and uses a 256-color palette per frame; `--transparent` gives binary transparency (alpha below 128 becomes transparent). By default the animation repeats forever; `--number-of-gif-loops 0` plays once, and positive values count repeats after the first play.
 
 ```sh
 bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/intro.gif --fps 15 --number-of-gif-loops 2
 ```
+
+Use `--every-nth-frame N` (API: `everyNthFrame`) to render every Nth source frame without changing the composition's frame numbers or clock. The first frame is the start of the selected range, and a shorter final hold preserves the range duration to GIF centisecond precision (each hold is at least 20 ms). For example, a 30 fps composition with `--every-nth-frame 2` renders at about 15 fps. This option is GIF-only.
 
 ## Export WebM
 

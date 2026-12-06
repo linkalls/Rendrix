@@ -34,6 +34,7 @@ struct Config {
     #[serde(default)]
     transparent: bool,
     gif_loops: Option<u16>,
+    gif_sampling: Option<GifSampling>,
     renderer: Mode,
     out: PathBuf,
     base_url: String,
@@ -53,6 +54,13 @@ struct Config {
     #[serde(default)]
     fonts: Vec<PathBuf>,
 }
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GifSampling {
+    step: u32,
+    source_frames: u32,
+}
+
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum X264Preset {
@@ -675,8 +683,25 @@ fn run() -> Result<()> {
         is_gif || config.gif_loops.is_none(),
         "GIF loop count requires a .gif output filename"
     );
+    ensure!(
+        is_gif || config.gif_sampling.is_none(),
+        "Frame sampling requires a .gif output filename"
+    );
+    let sampling = config.gif_sampling.unwrap_or(GifSampling {
+        step: 1,
+        source_frames: config.frames,
+    });
+    let gif_timeline = if is_gif {
+        Some(gif_animation::Timeline::new(
+            config.fps,
+            sampling.step,
+            sampling.source_frames,
+            config.frames,
+        )?)
+    } else {
+        None
+    };
     if is_gif {
-        ensure!(config.fps <= 50, "GIF output requires fps 1..50");
         ensure!(
             config.encoder.is_none() && config.crf.is_none() && config.x264_preset.is_none(),
             "GIF output does not accept video encoder or quality options"
@@ -748,7 +773,7 @@ fn run() -> Result<()> {
     }
     let end_frame = config
         .start_frame
-        .checked_add(config.frames)
+        .checked_add(sampling.source_frames)
         .context("Render frame range exceeds the native timeline")?;
     let legacy_track = config.audio_wav.as_ref().map(|path| AudioTrackConfig {
         path: path.clone(),
@@ -887,11 +912,11 @@ fn run() -> Result<()> {
     };
     let render_result = (|| -> Result<()> {
         let mut pipe = encoder.as_mut().and_then(|encoder| encoder.stdin.take());
-        let mut gif = if is_gif {
+        let mut gif = if let Some(timeline) = gif_timeline {
             Some(gif_animation::Animation::new(
                 &temporary,
                 (out_width, out_height),
-                config.fps,
+                timeline,
                 config.transparent,
                 config.gif_loops,
             )?)
@@ -949,7 +974,7 @@ fn run() -> Result<()> {
                 "Frame order mismatch: expected {expected}, received {}",
                 frame.frame
             );
-            let composition_frame = config.start_frame + expected;
+            let composition_frame = config.start_frame + expected * sampling.step;
             ensure!(
                 !is_gif || frame.audio.is_empty(),
                 "GIF output does not accept AudioClips"
@@ -1133,7 +1158,7 @@ fn run() -> Result<()> {
                 let t = Instant::now();
                 let scene = layout.scene(
                     &frame.html,
-                    f64::from(config.start_frame + expected) / f64::from(config.fps),
+                    f64::from(composition_frame) / f64::from(config.fps),
                 )?;
                 layout_ms += t.elapsed().as_secs_f64() * 1000.0;
                 let timing = backend.render(scene, &mut pixels).with_context(|| {
@@ -1223,8 +1248,7 @@ fn run() -> Result<()> {
             let metadata = gif_animation::verify(
                 &temporary,
                 (out_width, out_height),
-                config.fps,
-                config.frames,
+                gif_timeline.context("Missing GIF timeline")?,
                 config.gif_loops,
             )?;
             (&temporary, metadata, encode_drain_ms)

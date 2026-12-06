@@ -40,7 +40,7 @@ export type RenderProgress = Readonly<{
 const x264Presets = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"] as const;
 export type X264Preset = typeof x264Presets[number];
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -78,6 +78,12 @@ export async function selectComposition(options: CompositionEntryOptions & {
 function validateEncoderOptions(options: RenderOptions) {
   const webm = isWebmOutput(options.out);
   const gif = isGifOutput(options.out);
+  if (options.everyNthFrame !== undefined) {
+    if (!gif) throw new Error("Frame sampling requires a .gif output filename");
+    if (!Number.isSafeInteger(options.everyNthFrame) || options.everyNthFrame < 1 || options.everyNthFrame > 0xffffffff) {
+      throw new Error("--every-nth-frame must be a positive 32-bit integer");
+    }
+  }
   if (options.numberOfGifLoops !== undefined) {
     if (!gif) throw new Error("GIF loop count requires a .gif output filename");
     if (!Number.isInteger(options.numberOfGifLoops) || options.numberOfGifLoops < 0 || options.numberOfGifLoops > 65535) {
@@ -415,7 +421,8 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     if (value !== undefined) config[key] = value;
   }
   validateConfig(config, false);
-  if (gif && config.fps > 50) throw new Error("GIF output requires fps 1..50");
+  const step = options.everyNthFrame ?? 1;
+  if (gif && config.fps > 50 * step) throw new Error("GIF output requires fps 1..50 before sampling, or at most 50 fps after sampling");
   const scale = options.scale ?? 1;
   validateScale(scale);
   if (!audioOnly && !gif) {
@@ -423,7 +430,11 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     if (width % 2 || height % 2) throw new Error(`${webm ? (options.encoder === "libvpx" ? "VP8" : "VP9") : "H.264"} requires even width and height after scaling`);
   }
   const { startFrame, endFrame } = renderFrameRange(options, config.durationInFrames);
-  const frames = endFrame - startFrame;
+  const sourceFrames = endFrame - startFrame;
+  const frames = Math.ceil(sourceFrames / step);
+  if (gif && 100 * Math.min(sourceFrames, step) > 65535 * config.fps) {
+    throw new Error("GIF frame delay exceeds 655.35 seconds; lower --every-nth-frame or shorten the range");
+  }
   const renderer = options.renderer ?? "auto";
   const fonts = audioOnly ? [] : renderFonts(options, input, module);
   if (!["auto", "cpu", "gpu", "hybrid"].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
@@ -523,6 +534,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         ...(options.transparent ? { transparent: true } : {}),
         renderer, ...(!gif ? { encoder: options.encoder ?? (webm ? "libvpx-vp9" : "libx264") } : {}),
         ...(options.numberOfGifLoops === undefined ? {} : { gif_loops: options.numberOfGifLoops }),
+        ...(step === 1 ? {} : { gif_sampling: { step, source_frames: sourceFrames } }),
         ...(audioFormat ? { audio_format: audioFormat } : {}),
         ...(options.crf === undefined ? {} : { crf: options.crf }),
         ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),
@@ -539,7 +551,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       for (let frame = 0; frame < frames; frame++) {
         options.signal?.throwIfAborted();
         const t = performance.now();
-        const compositionFrame = startFrame + frame;
+        const compositionFrame = startFrame + frame * step;
         let { html, audio } = (options.muted || gif)
           ? { html: frameHtml(Component, config, compositionFrame, props, markupOptions), audio: [] }
           : frameData(Component, config, compositionFrame, props, markupOptions);
