@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { readFile, stat } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { listCompositions, render, renderStill, resolveEngine, type Encoder, type StillFormat, type X264Preset } from "./render";
+import { audioFormatForOutput, listCompositions, render, renderStill, resolveEngine, type Encoder, type StillFormat, type X264Preset } from "./render";
 import { withPreviewServer } from "./player";
 import type { Renderer, VideoConfig } from "./index";
 import { propsObject } from "./compositions";
@@ -167,9 +167,16 @@ try {
   if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still; use --frames with rendrix render");
   const outputs = [positionals[2], values.out].filter(value => value !== undefined);
   const renderOut = outputs[0];
-  if (values.codec !== undefined && values.codec !== "wav") throw new Error("Only --codec wav is supported; omit --codec for H.264");
-  if (values.codec === "wav" && renderOut && !/\.wav$/i.test(renderOut)) throw new Error("--codec wav requires a .wav output file");
-  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 3 || outputs.length !== 1 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [FILE | --out FILE] [--codec wav] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv] [--font PATH] [--stills DIR] [--width N] [--height N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--no-overwrite] [--progress] [--muted] [--crf N] [--x264-preset PRESET] [--audio-wav PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
+  if (values.codec !== undefined && !["wav", "mp3", "aac"].includes(values.codec)) {
+    throw new Error("--codec accepts wav, mp3 or aac; omit --codec for H.264");
+  }
+  if (values.codec && renderOut) {
+    const format = audioFormatForOutput(renderOut);
+    if (values.codec !== (format === "m4a" ? "aac" : format)) {
+      throw new Error("--codec must match the audio output filename (.wav, .mp3, .aac or .m4a)");
+    }
+  }
+  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 3 || outputs.length !== 1 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [FILE | --out FILE] [--codec wav|mp3|aac] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv] [--font PATH] [--stills DIR] [--width N] [--height N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--no-overwrite] [--progress] [--muted] [--crf N] [--x264-preset PRESET] [--audio-wav PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
   const frameRange = cliFrameRange(values);
   const controller = new AbortController();
   const cancel = () => controller.abort(new Error("Render cancelled"));

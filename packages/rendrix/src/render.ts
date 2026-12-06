@@ -11,6 +11,11 @@ import { listRoot, selectRoot, type InputProps } from "./compositions";
 import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
+type AudioFormat = "wav" | "mp3" | "aac" | "m4a";
+export function audioFormatForOutput(out: string): AudioFormat | undefined {
+  const extension = extname(out).slice(1).toLowerCase();
+  if (extension === "wav" || extension === "mp3" || extension === "aac" || extension === "m4a") return extension;
+}
 export type AudioTrackOptions = {
   path: string;
   /** Use FFmpeg to decode the first audio stream to 48 kHz stereo PCM. */
@@ -269,10 +274,11 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
 async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number) {
   const { Component, config: authored, props } = await selectRenderScene(options, module);
   // Resolve authored metadata first; overrides affect this export, not the catalog.
-  const audioOnly = extname(options.out).toLowerCase() === ".wav";
+  const audioFormat = audioFormatForOutput(options.out);
+  const audioOnly = audioFormat !== undefined;
   if (audioOnly && (options.stills !== undefined || options.rawFrames !== undefined ||
     options.encoder !== undefined || options.crf !== undefined || options.x264Preset !== undefined)) {
-    throw new Error("WAV output does not accept video encoder or frame output options");
+    throw new Error("Audio-only output does not accept video encoder or frame output options");
   }
   const overrides = options.configOverrides;
   const config = { ...authored };
@@ -387,7 +393,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     }
     try {
       await send({ width: config.width, height: config.height, fps: config.fps, frames, ...(startFrame ? { start_frame: startFrame } : {}),
-        renderer, encoder: options.encoder ?? "libx264", ...(audioOnly ? { audio_only: true } : {}),
+        renderer, encoder: options.encoder ?? "libx264", ...(audioFormat ? { audio_format: audioFormat } : {}),
         ...(options.crf === undefined ? {} : { crf: options.crf }),
         ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),
         ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,
@@ -430,7 +436,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       options.signal?.throwIfAborted();
       finalizing = true;
       await wait(async () => { await child.stdin.end(); }, "engine input close");
-      const result = await next(audioOnly ? "WAV finalization" : "MP4 finalization");
+      const result = await next(audioOnly ? "audio finalization" : "MP4 finalization");
       if (!result.complete || await wait(() => child.exited, "engine exit") !== 0) throw new Error("Render did not complete successfully");
       const usage = child.resourceUsage();
       // Bun's Windows implementation returns bigint CPU times despite its typings.

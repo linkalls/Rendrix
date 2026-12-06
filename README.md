@@ -105,14 +105,15 @@ Use `--props='{"title":"Intro"}'` or `--props ./props.json` with `compositions`,
 
 ## Export audio only
 
-Use a `.wav` output to mix a composition as stereo 48 kHz PCM16 without rasterizing or encoding any video frames. The same frame range, props, mute behavior and supported audio clips apply. Rendrix still evaluates the React composition to discover its audio. Source decoding or resampling can still require FFmpeg; the WAV writer itself does not.
+Use an audio filename to mix a composition without rasterizing or encoding video frames. The mix is stereo at 48 kHz. Write `.wav` for lossless PCM16, `.mp3` for MP3, `.aac` for ADTS AAC, or `.m4a` for AAC in an MP4 container. The same frame range, props, mute behavior and supported audio clips apply. Rendrix still evaluates the React composition to discover its audio. MP3 and AAC encoding use FFmpeg; source decoding or resampling may also use it with any format. The native WAV writer does not need FFmpeg for compatible WAV sources.
 
 ```bash
 bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/intro.wav
 bun run rendrix render tests/audio-timeline-fixture.tsx --audio-wav source.wav --frames 1-4 --out out/crop.wav
+bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/intro.m4a --codec aac
 ```
 
-`--codec wav` is optional with an explicit WAV filename. MP3 and AAC audio-only output are not supported yet.
+`--codec wav|mp3|aac` is optional and must match the explicit output filename. Lossy formats can have encoder priming/padding; use WAV for sample-exact cuts, or M4A rather than raw AAC to retain trim metadata.
 
 ## Preview one frame
 

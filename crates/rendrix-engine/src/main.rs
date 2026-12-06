@@ -26,7 +26,7 @@ struct Config {
     #[serde(default)]
     no_overwrite: bool,
     #[serde(default)]
-    audio_only: bool,
+    audio_format: Option<audio_mux::AudioFormat>,
     renderer: Mode,
     out: PathBuf,
     base_url: String,
@@ -577,9 +577,10 @@ fn run() -> Result<()> {
         (config.crf.is_none() && config.x264_preset.is_none()) || config.encoder == "libx264",
         "CRF and x264 preset require the libx264 encoder"
     );
+    let audio_only = config.audio_format.is_some();
     ensure!(
-        !config.audio_only || (config.stills.is_none() && config.raw_frames.is_none()),
-        "WAV cannot produce video frames"
+        !audio_only || (config.stills.is_none() && config.raw_frames.is_none()),
+        "Audio-only output cannot produce video frames"
     );
     if config.no_overwrite {
         match fs::symlink_metadata(&config.out) {
@@ -641,14 +642,14 @@ fn run() -> Result<()> {
 
     let font_start = Instant::now();
     let mut layout = Layout::new(config.width, config.height, config.base_url.clone())?;
-    if !config.audio_only {
+    if !audio_only {
         for font in &config.fonts {
             layout.add_font(font)?;
         }
     }
     let font_registration_ms = font_start.elapsed().as_secs_f64() * 1000.0;
     let start = Instant::now();
-    let mut backend = if config.audio_only {
+    let mut backend = if audio_only {
         None
     } else {
         Some(Backend::new(config.renderer, config.width, config.height)?)
@@ -660,8 +661,12 @@ fn run() -> Result<()> {
     eprintln!("Selected renderer: {backend_name}");
     let init_ms = start.elapsed().as_secs_f64() * 1000.0;
     let tools_start = Instant::now();
-    let selected_encoder = if config.audio_only {
-        "pcm_s16le".to_owned()
+    let selected_encoder = if let Some(format) = config.audio_format {
+        if format.compressed() {
+            check_tool("ffmpeg")?;
+            check_tool("ffprobe")?;
+        }
+        format.encoder().to_owned()
     } else {
         check_tool("ffmpeg")?;
         check_tool("ffprobe")?;
@@ -673,12 +678,12 @@ fn run() -> Result<()> {
         fs::create_dir_all(parent)?;
     }
     // Same filesystem, output becomes visible only after encoding and verification.
-    let extension = if config.audio_only { "wav" } else { "mp4" };
+    let extension = if audio_only { "wav" } else { "mp4" };
     let temporary = config
         .out
         .with_extension(format!("{}.partial.{extension}", std::process::id()));
-    let _pending_output = (!config.audio_only).then(|| PendingOutput(temporary.clone()));
-    let mut encoder = if config.audio_only {
+    let _pending_output = (!audio_only).then(|| PendingOutput(temporary.clone()));
+    let mut encoder = if audio_only {
         None
     } else {
         Some(spawn_video_encoder(&config, &selected_encoder, &temporary)?)
@@ -716,7 +721,7 @@ fn run() -> Result<()> {
             .with_extension(format!("{}.partial.pcm", std::process::id()));
         let mut pcm_guard = None;
         let mut wav_stage = None;
-        let mut pcm = if config.audio_only {
+        let mut pcm = if audio_only {
             let samples = audio_clock.sample_offset(end_frame)
                 - audio_clock.sample_offset(config.start_frame);
             let file = fs::File::create_new(&temporary)?;
@@ -897,7 +902,7 @@ fn run() -> Result<()> {
                     composition_frame,
                     &soundtrack,
                     &clips,
-                    config.audio_only,
+                    audio_only,
                 )?;
             }
             let Some(backend) = &mut backend else {
@@ -952,7 +957,7 @@ fn run() -> Result<()> {
             emit(json!({"frame":expected}))?;
         }
         ensure!(lines.next().is_none(), "Unexpected data after final frame");
-        if let Some((_guard, samples)) = wav_stage {
+        if let Some(((_guard, samples), format)) = wav_stage.zip(config.audio_format) {
             let expected_size = 44 + samples * 4;
             let mut writer = pcm.context("WAV output unavailable")?;
             writer.flush()?;
@@ -961,11 +966,23 @@ fn run() -> Result<()> {
                 fs::metadata(&temporary)?.len() == expected_size,
                 "Incorrect WAV sample count"
             );
-            publish_render(&temporary, &config)?;
+            let probe = if format.compressed() {
+                let path = config
+                    .out
+                    .with_extension(format!("{}.partial.audio", std::process::id()));
+                drop(fs::File::create_new(&path)?);
+                let _pending_audio = PendingOutput(path.clone());
+                let metadata = format.encode(&temporary, &path, samples)?;
+                publish_render(&path, &config)?;
+                Some(metadata)
+            } else {
+                publish_render(&temporary, &config)?;
+                None
+            };
             return emit(json!({
                 "complete":true,"backend":"audio","encoder":selected_encoder,
                 "frames":config.frames,"sample_rate":SAMPLE_RATE,"channels":2,
-                "samples":(expected_size-44)/4,
+                "samples":samples,"probe":probe,
                 "engine_ms":start.elapsed().as_secs_f64()*1000.0
             }));
         }

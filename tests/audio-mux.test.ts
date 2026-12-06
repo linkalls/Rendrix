@@ -399,3 +399,70 @@ test.skipIf(!engine)("audio-only WAV mixes scheduled tracks and can export silen
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test.skipIf(!engine)("audio-only MP3, ADTS AAC and M4A export one audible stream without drawing frames", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-compressed-audio-"));
+  try {
+    const source = join(dir, "音声 input.wav");
+    const input = "tests/audio-timeline-fixture.tsx";
+    const tone = waveform();
+    const padded = Buffer.alloc(tone.length + 2400 * 4);
+    tone.copy(padded, 0, 0, 44);
+    tone.copy(padded, 44 + 2400 * 4, 44);
+    padded.writeUInt32LE(padded.length - 8, 4);
+    padded.writeUInt32LE(padded.length - 44, 40);
+    await Bun.write(source, padded);
+    const check = (name: string, args: string[]) => {
+      const run = Bun.spawnSync([name, ...args]);
+      if (run.exitCode !== 0) throw new Error(run.stderr.toString());
+      return Buffer.from(run.stdout);
+    };
+    for (const [extension, codec, container] of [
+      ["mp3", "mp3", "mp3"], ["aac", "aac", "aac"], ["m4a", "aac", "m4a"],
+    ] as const) {
+      const out = join(dir, `音声 output.${extension}`);
+      const result = JSON.parse(check(process.execPath, [
+        "packages/rendrix/src/cli.ts", "render", input, out, "--engine", engine!,
+        "--renderer", "gpu", "--codec", codec, "--frames", "1-5", "--audio-wav", source,
+      ]).toString());
+      const sampleCount = Math.floor(6 * 48_000 / 29) - Math.floor(48_000 / 29);
+      expect(result.backend).toBe("audio");
+      expect(result.samples).toBe(sampleCount);
+      const probe = JSON.parse(check(process.env.RENDRIX_FFPROBE || "ffprobe", [
+        "-v", "error", "-show_streams", "-show_format", "-of", "json", out,
+      ]).toString());
+      expect(probe.streams).toHaveLength(1);
+      expect(probe.streams[0]).toMatchObject({
+        codec_type: "audio", codec_name: codec, sample_rate: "48000", channels: 2,
+      });
+      expect(probe.format.format_name.split(",")).toContain(container);
+      const decoded = check(process.env.RENDRIX_FFMPEG || "ffmpeg", [
+        "-v", "error", "-i", out, "-map", "0:a:0", "-f", "s16le", "pipe:1",
+      ]);
+      expect(decoded.length / 4).toBeGreaterThanOrEqual(sampleCount - 64);
+      expect(decoded.length / 4).toBeLessThan(sampleCount + 4096);
+      const power = (start: number, end: number) => {
+        let sum = 0;
+        for (let i = start; i < end; i++) sum += (decoded.readInt16LE(i * 4) / 32768) ** 2;
+        return sum / (end - start);
+      };
+      // The cropped fixture opens with silence, then a real tone, then silence.
+      // A broad middle window remains audible despite ADTS encoder delay.
+      expect(power(0, 350)).toBeLessThan(0.001);
+      expect(power(3150, 3500)).toBeGreaterThan(0.01);
+      expect(power(5600, 6300)).toBeLessThan(0.001);
+      const original = await Bun.file(out).arrayBuffer();
+      await expect(render({ input, out, engine, overwrite: false })).rejects.toThrow();
+      expect(await Bun.file(out).arrayBuffer()).toEqual(original);
+    }
+    const mismatch = Bun.spawnSync([process.execPath, "packages/rendrix/src/cli.ts", "render",
+      input, join(dir, "wrong.wav"), "--codec", "mp3"]);
+    expect(mismatch.exitCode).not.toBe(0);
+    expect(mismatch.stderr.toString()).toContain("must match the audio output filename");
+    expect((await readdir(dir)).sort()).toEqual([
+      "音声 input.wav", "音声 output.aac", "音声 output.m4a", "音声 output.mp3",
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 15_000);

@@ -12,6 +12,117 @@ use std::{
     time::Duration,
 };
 
+/// Both AAC containers carry the same codec, but only M4A stores trim metadata.
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum AudioFormat {
+    Wav,
+    Mp3,
+    Aac,
+    M4a,
+}
+
+impl AudioFormat {
+    pub(crate) fn encoder(self) -> &'static str {
+        match self {
+            Self::Wav => "pcm_s16le",
+            Self::Mp3 => "libmp3lame",
+            Self::Aac | Self::M4a => "aac",
+        }
+    }
+
+    pub(crate) fn compressed(self) -> bool {
+        !matches!(self, Self::Wav)
+    }
+
+    pub(crate) fn encode(
+        self,
+        source_wav: &Path,
+        output: &Path,
+        samples: u64,
+    ) -> Result<serde_json::Value> {
+        let (muxer, codec) = match self {
+            Self::Mp3 => ("mp3", "mp3"),
+            Self::Aac => ("adts", "aac"),
+            Self::M4a => ("ipod", "aac"),
+            Self::Wav => anyhow::bail!("WAV does not need a second encoding pass"),
+        };
+        let mut command = Command::new(executable("ffmpeg"));
+        command
+            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
+            .arg(source_wav)
+            .args([
+                "-map",
+                "0:a:0",
+                "-map_metadata",
+                "-1",
+                "-c:a",
+                self.encoder(),
+                "-b:a",
+                "192k",
+            ]);
+        if matches!(self, Self::M4a) {
+            command.args(["-movflags", "+faststart"]);
+        }
+        let status = command
+            .args(["-f", muxer])
+            .arg(output)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .status()
+            .context("Could not start FFmpeg audio encoder")?;
+        ensure!(status.success(), "FFmpeg {codec} audio encoding failed");
+
+        let probe = rendrix_engine::tool_probe::short_probe(
+            Command::new(executable("ffprobe"))
+                .args([
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "stream=codec_name,codec_type,sample_rate,channels,duration",
+                    "-of",
+                    "json",
+                ])
+                .arg(output),
+        )?;
+        ensure!(
+            probe.status.success(),
+            "ffprobe could not verify {codec} output"
+        );
+        let metadata: serde_json::Value = serde_json::from_slice(&probe.stdout)?;
+        let streams = metadata["streams"]
+            .as_array()
+            .context("No audio output streams")?;
+        ensure!(streams.len() == 1, "Expected one audio-only stream");
+        let stream = &streams[0];
+        ensure!(
+            stream["codec_type"] == "audio"
+                && stream["codec_name"] == codec
+                && stream["sample_rate"]
+                    .as_str()
+                    .and_then(|s| s.parse::<u32>().ok())
+                    == Some(SAMPLE_RATE)
+                && stream["channels"] == 2,
+            "Unexpected audio format: {metadata}"
+        );
+        // ADTS has no container duration; ffprobe estimates it from the bit rate.
+        // Other containers report a duration including at most a little priming/padding.
+        if !matches!(self, Self::Aac) {
+            let expected = samples as f64 / f64::from(SAMPLE_RATE);
+            let duration = stream["duration"]
+                .as_str()
+                .context("Missing audio duration")?
+                .parse::<f64>()?;
+            ensure!(
+                (duration - expected).abs() <= 0.1,
+                "Incorrect audio duration: {duration} vs {expected}"
+            );
+        }
+        Ok(metadata)
+    }
+}
+
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub(crate) struct Tempo {
     rate_bits: u64,
