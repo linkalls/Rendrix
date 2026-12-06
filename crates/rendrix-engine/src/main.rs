@@ -1,7 +1,7 @@
 mod audio_mux;
 mod gif_animation;
 
-use audio_mux::VideoFormat;
+use audio_mux::{MuxAudio, VideoFormat};
 
 use anyhow::{Context, Result, ensure};
 use rendrix_engine::audio_pcm::{CompositionClock, SAMPLE_RATE, Track};
@@ -31,6 +31,7 @@ struct Config {
     no_overwrite: bool,
     #[serde(default)]
     audio_format: Option<audio_mux::AudioFormat>,
+    audio_bitrate: Option<u32>,
     #[serde(default)]
     transparent: bool,
     gif_loops: Option<u16>,
@@ -912,6 +913,13 @@ fn run() -> Result<()> {
         );
     }
     let audio_only = config.audio_format.is_some();
+    if let Some(bps) = config.audio_bitrate {
+        audio_mux::validate_bitrate(bps, config.audio_format, video_format, is_gif)?;
+    }
+    let mux_audio = MuxAudio {
+        format: video_format,
+        bitrate: config.audio_bitrate,
+    };
     ensure!(
         !config.transparent || ((webm || is_gif || mov) && !audio_only),
         "Transparent video output requires WebM, GIF or ProRes MOV"
@@ -1405,7 +1413,7 @@ fn run() -> Result<()> {
                     .with_extension(format!("{}.partial.audio", std::process::id()));
                 drop(fs::File::create_new(&path)?);
                 let _pending_audio = PendingOutput(path.clone());
-                let metadata = format.encode(&temporary, &path, samples)?;
+                let metadata = format.encode(&temporary, &path, samples, config.audio_bitrate)?;
                 publish_render(&path, &config)?;
                 Some(metadata)
             } else {
@@ -1454,7 +1462,7 @@ fn run() -> Result<()> {
                     &executable("ffmpeg"),
                     &temporary,
                     &muxed,
-                    video_format,
+                    mux_audio,
                     |pipe| {
                         io::copy(&mut fs::File::open(&pcm_path)?, pipe)?;
                         Ok(())
@@ -1470,7 +1478,7 @@ fn run() -> Result<()> {
                     &soundtrack,
                     config.fps,
                     config.start_frame..end_frame,
-                    video_format,
+                    mux_audio,
                 )?;
                 &muxed
             } else {

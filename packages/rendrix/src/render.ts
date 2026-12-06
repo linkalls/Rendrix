@@ -53,7 +53,7 @@ export type RenderProgress = Readonly<{
 const x264Presets = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"] as const;
 export type X264Preset = typeof x264Presets[number];
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioBitrate?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -86,6 +86,27 @@ export async function selectComposition(options: CompositionEntryOptions & {
   const select = async (root: ComponentType) => (await selectRoot(root, options.id, options.inputProps)).info;
   if (options.remotionEntry) return withRemotionRoot(input, select, { ...options, isRendering: true });
   return select(await loadNamedRoot(input, options.publicDir));
+}
+
+function resolveAudioBitrate(options: RenderOptions) {
+  const value = options.audioBitrate;
+  if (value === undefined) return undefined;
+  const format = audioFormatForOutput(options.out);
+  if (options.muted || isGifOutput(options.out) || isMovOutput(options.out) || format === "wav") {
+    throw new Error("--audio-bitrate requires compressed audio; it cannot be used with --muted, GIF, WAV or ProRes MOV");
+  }
+  const match = typeof value === "string" ? /^(\d+)(?:\.(\d+))?([kKmM]?)$/.exec(value) : null;
+  const unit = match?.[3]?.toLowerCase();
+  const precision = unit === "k" ? 3 : unit === "m" ? 6 : 0;
+  const fraction = match?.[2]?.replace(/0+$/, "") ?? "";
+  const bps = match && fraction.length <= precision ? Number(match[1] + fraction.padEnd(precision, "0")) : NaN;
+  if (!Number.isSafeInteger(bps) || bps < 8000 || bps > 512000) {
+    throw new Error("--audio-bitrate requires 8k to 512k (for example, 128k or 128000)");
+  }
+  if (format === "mp3" && ![32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320].includes(bps / 1000)) {
+    throw new Error("MP3 requires a standard 32k–320k bitrate at 48 kHz");
+  }
+  return bps;
 }
 
 function validateEncoderOptions(options: RenderOptions) {
@@ -161,11 +182,12 @@ export async function render(options: RenderOptions) {
   options.signal?.throwIfAborted();
   const input = inputPath(options.input);
   const started = performance.now();
+  const audioBitrate = resolveAudioBitrate(options);
   if (options.remotionEntry) {
-    return withRemotionRoot(input, root => renderInput(options, input, { root }, started), { ...options, isRendering: true });
+    return withRemotionRoot(input, root => renderInput(options, input, { root }, started, audioBitrate), { ...options, isRendering: true });
   }
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
-  return renderInput(options, input, await import(pathToFileURL(input).href), started);
+  return renderInput(options, input, await import(pathToFileURL(input).href), started, audioBitrate);
 }
 /** Render an already loaded scene, using input as its local asset base. */
 export async function renderLoadedComponent(
@@ -175,7 +197,7 @@ export async function renderLoadedComponent(
 ) {
   options.signal?.throwIfAborted();
   validateEncoderOptions(options);
-  return renderInput(options, inputPath(options.input), { default: component, config }, performance.now());
+  return renderInput(options, inputPath(options.input), { default: component, config }, performance.now(), resolveAudioBitrate(options));
 }
 
 type SceneOptions = Pick<RenderOptions, "composition" | "inputProps">;
@@ -485,7 +507,7 @@ export async function renderFrames(options: RenderFramesOptions) {
   });
 }
 
-async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number) {
+async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number, audioBitrate: number | undefined) {
   const { Component, config: authored, props } = await selectRenderScene(options, module);
   // Resolve authored metadata first; overrides affect this export, not the catalog.
   const audioFormat = audioFormatForOutput(options.out);
@@ -628,6 +650,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         ...(options.numberOfGifLoops === undefined ? {} : { gif_loops: options.numberOfGifLoops }),
         ...(step === 1 ? {} : { gif_sampling: { step, source_frames: sourceFrames } }),
         ...(audioFormat ? { audio_format: audioFormat } : {}),
+        ...(audioBitrate !== undefined ? { audio_bitrate: audioBitrate } : {}),
         ...(options.crf === undefined ? {} : { crf: options.crf }),
         ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),
         ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,

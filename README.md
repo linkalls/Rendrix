@@ -219,6 +219,8 @@ or synchronize audio. In particular it is not the Remotion Player API.
 
 ## Optional soundtrack
 
+Use `--audio-bitrate 128k` (API: `audioBitrate: "128k"`) to set the target for AAC in MP4, AAC/M4A and MP3 audio-only exports, or Opus in WebM. Accepts 8k–512k in bits per second or with decimal K/M suffixes; MP3 requires a standard MPEG-1 rate from 32k to 320k. The actual rate depends on the encoder and audio. A silent video remains video-only; this does not change the mix, timing, or video encoder settings. WAV, ProRes PCM, GIF, and `--muted` do not accept a bitrate. Without this flag the existing defaults remain 192k for AAC/MP3 and 128k for Opus.
+
 Pass `--audio-wav ./music.wav` (or `audioWav` in programmatic render options) to mix one local 48 kHz stereo 16-bit PCM WAV file from composition frame zero. The current path pads short audio with silence and trims long audio to the rendered duration. It checks the final MP4 for H.264 video plus stereo AAC, then replaces the output. Use `--muted` (API: `muted: true`) to produce an MP4 with no audio stream, including when the scene declares audio or embeds a video with sound. It also overrides `--audio-wav` and API `audioTracks`; the video frames and their timing are unaffected.
 
 With Bun from this repository, call the native renderer directly for up to two clips:

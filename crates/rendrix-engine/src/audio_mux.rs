@@ -40,6 +40,7 @@ impl AudioFormat {
         source_wav: &Path,
         output: &Path,
         samples: u64,
+        bitrate: Option<u32>,
     ) -> Result<serde_json::Value> {
         let (muxer, codec) = match self {
             Self::Mp3 => ("mp3", "mp3"),
@@ -58,9 +59,9 @@ impl AudioFormat {
                 "-1",
                 "-c:a",
                 self.encoder(),
-                "-b:a",
-                "192k",
-            ]);
+            ])
+            .arg("-b:a")
+            .arg(bitrate.map_or_else(|| "192k".to_owned(), |bps| bps.to_string()));
         if matches!(self, Self::M4a) {
             command.args(["-movflags", "+faststart"]);
         }
@@ -480,6 +481,39 @@ impl VideoFormat {
     }
 }
 
+pub(crate) fn validate_bitrate(
+    bps: u32,
+    audio: Option<AudioFormat>,
+    video: VideoFormat,
+    gif: bool,
+) -> Result<()> {
+    ensure!(
+        !gif && !matches!(audio, Some(AudioFormat::Wav)) && video != VideoFormat::ProRes,
+        "audio_bitrate requires compressed audio; it cannot be used with GIF, WAV or ProRes MOV"
+    );
+    ensure!(
+        (8000..=512000).contains(&bps),
+        "audio_bitrate must be 8000..512000 bits per second"
+    );
+    if matches!(audio, Some(AudioFormat::Mp3)) {
+        ensure!(
+            bps.is_multiple_of(1000)
+                && [
+                    32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320
+                ]
+                .contains(&(bps / 1000)),
+            "MP3 requires a standard 32k–320k bitrate at 48 kHz"
+        );
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct MuxAudio {
+    pub format: VideoFormat,
+    pub bitrate: Option<u32>,
+}
+
 /// Write an exact-length soundtrack alongside pre-encoded video, using a
 /// separate staged file. The caller validates and publishes that file.
 pub(crate) fn mux(
@@ -489,10 +523,10 @@ pub(crate) fn mux(
     sources: &[SoundTrack],
     fps: u32,
     frames: std::ops::Range<u32>,
-    format: VideoFormat,
+    settings: MuxAudio,
 ) -> Result<()> {
     let clock = CompositionClock::new(fps)?;
-    mux_pcm(ffmpeg, video, output, format, |pipe| {
+    mux_pcm(ffmpeg, video, output, settings, |pipe| {
         for frame in frames {
             write_frame(pipe, &clock, frame, sources, &[], false)?;
         }
@@ -568,9 +602,10 @@ pub(crate) fn mux_pcm(
     ffmpeg: &OsStr,
     video: &Path,
     output: &Path,
-    format: VideoFormat,
+    settings: MuxAudio,
     feed: impl FnOnce(&mut BufWriter<std::process::ChildStdin>) -> Result<()>,
 ) -> Result<()> {
+    let MuxAudio { format, bitrate } = settings;
     let mut command = Command::new(ffmpeg);
     command
         .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
@@ -597,14 +632,11 @@ pub(crate) fn mux_pcm(
                 VideoFormat::WebmVp8 | VideoFormat::WebmVp9 => "libopus",
             },
         ]);
-    match format {
-        VideoFormat::Mp4 | VideoFormat::Hevc => {
-            command.args(["-b:a", "192k"]);
-        }
-        VideoFormat::WebmVp8 | VideoFormat::WebmVp9 => {
-            command.args(["-b:a", "128k"]);
-        }
-        VideoFormat::ProRes => {}
+    if format != VideoFormat::ProRes {
+        command.arg("-b:a").arg(bitrate.map_or_else(
+            || if format.is_webm() { "128k" } else { "192k" }.to_owned(),
+            |bps| bps.to_string(),
+        ));
     }
     if format == VideoFormat::Hevc {
         command.args(["-tag:v", "hvc1"]);

@@ -563,3 +563,79 @@ test.skipIf(!engine)("WebM supports scene audio, mute and encoder-specific valid
     await rm(dir, { recursive: true, force: true });
   }
 }, 30000);
+
+test.skipIf(!engine)("audio bitrate changes decoded AAC, Opus and MP3 outputs without changing video", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-audio-bitrate-"));
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
+  const run = async (args: string[]) => {
+    const child = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" });
+    const [out, err, code] = await Promise.all([new Response(child.stdout).arrayBuffer(), new Response(child.stderr).text(), child.exited]);
+    if (code !== 0) throw new Error(err);
+    return Buffer.from(out);
+  };
+  const codecAndBytes = async (path: string, codec: string) => {
+    const info = JSON.parse((await run([ffprobe, "-v", "error", "-select_streams", "a:0",
+      "-show_entries", "stream=codec_name,sample_rate,channels:packet=size", "-of", "json", path])).toString());
+    expect(info.streams).toEqual([{ codec_name: codec, sample_rate: "48000", channels: 2 }]);
+    expect(info.packets.length).toBeGreaterThan(50);
+    const decoded = await run([ffmpeg, "-v", "error", "-i", path, "-map", "0:a:0", "-f", "s16le", "pipe:1"]);
+    expect(decoded.length).toBeGreaterThan(350000);
+    expect(decoded.some(b => b !== 0)).toBe(true);
+    return (info.packets as { size: string }[]).reduce((sum, p) => sum + Number(p.size), 0);
+  };
+  const streamHash = async (path: string, stream: "a" | "v") =>
+    (await run([ffmpeg, "-v", "error", "-i", path, "-map", `0:${stream}:0`,
+      "-c", "copy", "-f", "hash", "-hash", "sha256", "pipe:1"])).toString();
+  try {
+    const input = "tests/audio-timeline-fixture.tsx";
+    const source = join(dir, "source.wav");
+    await run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "anoisesrc=c=pink:a=0.6:r=48000:d=2:s=42",
+      "-ac", "2", "-c:a", "pcm_s16le", source]);
+    const options = { input, renderer: "cpu" as const, engine, audioWav: source, configOverrides: { durationInFrames: 60 } };
+    const mp4 = join(dir, "low.mp4"), prior = join(dir, "default.mp4"), explicit = join(dir, "explicit.mp4");
+    await run([process.execPath, "packages/rendrix/src/cli.ts", "render", input, "--out", mp4,
+      "--renderer", "cpu", "--duration", "60", "--audio-wav", source, "--audio-bitrate", "64.001K"]);
+    for (const [out, audioBitrate] of [[prior, undefined], [explicit, "192000"]] as const) {
+      await render({ ...options, out, audioBitrate });
+    }
+    expect(await codecAndBytes(prior, "aac")).toBeGreaterThan((await codecAndBytes(mp4, "aac")) * 1.6);
+    expect(await streamHash(prior, "a")).toBe(await streamHash(explicit, "a"));
+    expect(await streamHash(prior, "v")).toBe(await streamHash(mp4, "v"));
+
+    // Composition-local clips use a different native mux path than an external WAV.
+    const Component = () => createElement(AudioClip, { src: source, from: 0, durationInFrames: 60 });
+    const config = { width: 64, height: 48, fps: 30, durationInFrames: 60 };
+    for (const [extension, codec, low, high] of [
+      ["webm", "opus", "48k", "160k"],
+      ["m4a", "aac", "0.064M", "192k"],
+      ["mp3", "mp3", "64k", "192k"],
+    ] as const) {
+      const encodes: number[] = [];
+      for (const audioBitrate of [low, high]) {
+        const out = join(dir, `${audioBitrate}.${extension}`);
+        await renderLoadedComponent({ input, out, renderer: "cpu", engine, audioBitrate }, Component, config);
+        encodes.push(await codecAndBytes(out, codec));
+      }
+      expect(encodes[1]!).toBeGreaterThan(encodes[0]! * 1.6);
+    }
+    const silent = join(dir, "silent.mp4");
+    const silentResult = await renderLoadedComponent({ input, out: silent, renderer: "cpu", engine, audioBitrate: "64k" },
+      () => createElement("div"), { ...config, durationInFrames: 2 });
+    expect(silentResult.probe.streams.length).toBe(1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("audio bitrate rejects unsupported formats, muted video and malformed values", async () => {
+  const input = "tests/audio-timeline-fixture.tsx";
+  for (const out of ["no.wav", "no.mov", "no.gif"]) {
+    await expect(render({ input, out, audioBitrate: "128k" })).rejects.toThrow("requires compressed audio");
+  }
+  await expect(render({ input, out: "no.mp4", muted: true, audioBitrate: "128k" })).rejects.toThrow("requires compressed audio");
+  for (const audioBitrate of ["0", "4k", "1M", "128 kbps", "-128k", "9e4", "128ki", "8.0001k"]) {
+    await expect(render({ input, out: "no.mp4", audioBitrate })).rejects.toThrow("8k to 512k");
+  }
+  await expect(render({ input, out: "no.mp3", audioBitrate: "99k" })).rejects.toThrow("MP3 requires a standard");
+});
