@@ -1,6 +1,6 @@
-type Extrapolation = "extend" | "clamp" | "identity";
+export type Extrapolation = "extend" | "clamp" | "identity" | "wrap";
 type InterpolationOptions = {
-  easing?: (t: number) => number;
+  easing?: EasingFunction | readonly EasingFunction[];
   extrapolateLeft?: Extrapolation;
   extrapolateRight?: Extrapolation;
   extrapolate?: Extrapolation;
@@ -19,16 +19,40 @@ export function remotionInterpolate(frame: number, input: readonly number[], out
   return interpolateRange(frame, input, output, { extrapolate: "extend", ...interpolation }, true);
 }
 
+// Apply wrapping against the entire clock before choosing an easing segment.
+export function wrapInput(frame: number, min: number, max: number, left: Extrapolation, right: Extrapolation): number {
+  if (!(frame < min && left === "wrap") && !(frame > max && right === "wrap")) return frame;
+  const width = max - min;
+  const distance = frame - min;
+  if (!Number.isFinite(width) || !Number.isFinite(distance) || width <= 0) {
+    throw new Error("Cannot wrap a non-finite interpolation range or input");
+  }
+  const offset = distance % width;
+  return min + (offset < 0 ? offset + width : offset);
+}
+
+function validExtrapolation(mode: Extrapolation): boolean {
+  return mode === "clamp" || mode === "extend" || mode === "identity" || mode === "wrap";
+}
+
 function interpolateRange(frame: number, input: readonly number[], output: readonly number[],
   options: InterpolationOptions, easeEndpoints: boolean) {
-  if (!Number.isFinite(frame) || input.length < 2 || input.length !== output.length ||
+  if (!Number.isFinite(frame) || input.length < (easeEndpoints ? 1 : 2) || input.length !== output.length ||
     input.some((x, i) => !Number.isFinite(x) || (i > 0 && x <= input[i - 1])) ||
     output.some(x => !Number.isFinite(x))) throw new Error("Interpolation requires finite, matching ranges and increasing input");
   const left = options.extrapolateLeft ?? options.extrapolate ?? "clamp";
   const right = options.extrapolateRight ?? options.extrapolate ?? "clamp";
-  if (![left, right].every(mode => ["clamp", "extend", "identity"].includes(mode)))
+  if (!validExtrapolation(left) || !validExtrapolation(right))
     throw new Error("Invalid interpolation extrapolation mode");
   const last = input.length - 1;
+  const easing = options.easing;
+  if (easing !== undefined && typeof easing !== "function" &&
+      (!Array.isArray(easing) || easing.length !== last ||
+       Array.from(easing).some(curve => typeof curve !== "function"))) {
+    throw new Error("Interpolation needs one easing function per segment");
+  }
+  if (last === 0) return output[0];
+  frame = wrapInput(frame, input[0], input[last], left, right);
   if (frame < input[0]) {
     if (left === "identity") return frame;
     if (left === "clamp") frame = input[0];
@@ -45,7 +69,8 @@ function interpolateRange(frame: number, input: readonly number[], output: reado
   while (index < last - 1 && frame > input[index + 1]) index++;
   if (easeEndpoints && output[index] === output[index + 1]) return output[index];
   const t = (frame - input[index]) / (input[index + 1] - input[index]);
-  return output[index] + (output[index + 1] - output[index]) * (options.easing?.(t) ?? t);
+  const curve = typeof easing === "function" ? easing : easing?.[index];
+  return output[index] + (output[index + 1] - output[index]) * (curve?.(t) ?? t);
 }
 
 type EasingFunction = (progress: number) => number;

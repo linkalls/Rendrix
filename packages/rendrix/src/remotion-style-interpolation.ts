@@ -1,9 +1,8 @@
 import type { CSSProperties } from "react";
-import { interpolateColors } from "./interpolation";
+import { interpolateColors, wrapInput, type Extrapolation } from "./interpolation";
 
 type Style = CSSProperties & { [property: `--${string}`]: string | number | undefined };
 type Easing = (fraction: number) => number;
-type Extrapolation = "extend" | "clamp" | "identity";
 type Options = {
   easing?: Easing | readonly Easing[];
   extrapolateLeft?: Extrapolation;
@@ -15,7 +14,7 @@ type StyleValue = string | number | undefined;
 type Unit = { n: number; suffix: string };
 const cssUnits = /^(-?(?:\d+\.?\d*|\.\d+))(%|px|em|rem|vh|vw|vmin|vmax|ch|pt|cm|mm|in|deg|rad|turn|grad)?$/i;
 const transforms = /^(matrix|translate|translateX|translateY|rotate|scale|scaleX|scaleY|skew|skewX|skewY)\(([^()]*)\)$/;
-const modes = ["extend", "clamp", "identity"];
+const modes = ["extend", "clamp", "identity", "wrap"];
 
 function unit(value: StyleValue): Unit | undefined {
   if (typeof value === "number") return Number.isFinite(value) ? { n: value, suffix: "" } : undefined;
@@ -115,6 +114,7 @@ export function interpolateStyles(input: number, inputRange: readonly number[],
     input = Math.floor(input / posterize) * posterize;
   }
   const last = inputRange.length - 1;
+  input = wrapInput(input, inputRange[0], inputRange[last], extrapolateLeft, extrapolateRight);
   let index = 0;
   while (index < last - 1 && input >= inputRange[index + 1]) index++;
   const extrapolation = input < inputRange[0] ? extrapolateLeft : input > inputRange[last] ? extrapolateRight : "extend";

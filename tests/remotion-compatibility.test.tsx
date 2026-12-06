@@ -410,3 +410,43 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("Tailwind v4 compiles through Bun and p
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("numeric wrap and segment easing agree with pinned Remotion before and after the range", () => {
+  const input = [2, 5, 12], output = [1, 21, 5];
+  const easing = [(x: number) => x * x, (x: number) => Math.sqrt(x)];
+  for (const left of ["wrap", "identity", "clamp"] as const) {
+    for (const right of ["wrap", "extend", "clamp"] as const) {
+      for (const posterize of [undefined, 0.5, 2]) {
+        for (const frame of [-73.25, -8, -1, 1, 2, 3.5, 5, 8.25, 12, 12.5, 15, 22, 105]) {
+          const options = {easing, posterize, extrapolateLeft: left, extrapolateRight: right};
+          expect(remotionInterpolate(frame, input, output, options)).toBeCloseTo(
+            referenceInterpolate(frame, input, output, options), 12,
+          );
+        }
+      }
+    }
+  }
+  expect(interpolate(35, [0, 10, 30], [0, 100, 200], {extrapolate:"wrap"})).toBe(50);
+  expect(remotionInterpolate(40, [4], [7], {extrapolateRight:"wrap"})).toBe(7);
+  expect(() => remotionInterpolate(3, input, output, {easing: [easing[0]]})).toThrow("one easing function per segment");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("scoped numeric wrap moves native pixels through a second cycle", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-wrap-"));
+  try {
+    const output = join(dir, "loop.png");
+    const input = "tests/fixtures/remotion-scope/wrapped.jsx";
+    const res = await renderStill({input, out: output, composition: "Wrapped", remotionEntry:true, renderer:"cpu", frame:15});
+    expect(res.frame).toBe(15);
+    const decoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", output,
+      "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]);
+    if (decoded.exitCode !== 0) throw new Error(decoded.stderr.toString());
+    const pixel = (x: number, y: number) => Array.from(decoded.stdout.slice((y * 40 + x) * 3, (y * 40 + x) * 3 + 3));
+    expect(pixel(17, 4)).toEqual([255, 0, 0]);
+    expect(pixel(17, 12)).toEqual([0, 0, 255]);
+    expect(pixel(4, 4)).toEqual([255, 255, 255]);
+    expect(pixel(24, 4)).toEqual([255, 255, 255]);
+  } finally {
+    await rm(dir, {recursive:true, force:true});
+  }
+});

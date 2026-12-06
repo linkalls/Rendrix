@@ -94,3 +94,14 @@ test("scoped transform helpers work at entry load and in a native frame", async 
     await rm(dir, {recursive: true, force: true});
   }
 }, 25_000);
+
+test("style wrap picks the keyframe segment after wrapping the entire range", () => {
+  const styles = [{left:"0px", backgroundColor:"red"}, {left:"100px", backgroundColor:"blue"}, {left:"200px", backgroundColor:"white"}] as const;
+  const frames = [0, 10, 30];
+  const options = {easing:[(x: number) => x*x, (x: number) => x], extrapolateRight:"wrap", extrapolateLeft:"wrap"} as const;
+  expect(interpolateStyles(35, frames, styles, options)).toEqual(interpolateStyles(5, frames, styles, options));
+  expect(interpolateStyles(-10, frames, styles, options)).toEqual(interpolateStyles(20, frames, styles, options));
+  expect(interpolateStyles(35, frames, styles, options).left).toBe("25px");
+  expect(interpolateStyles(30, frames, styles, options).left).toBe("200px");
+  expect(interpolateStyles(60, frames, styles, options).left).toBe("0px");
+});
