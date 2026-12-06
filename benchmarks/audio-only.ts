@@ -38,12 +38,13 @@ const NativeScene = () => createElement(Fragment, null, ...cues.map(cue => creat
 })));
 const browser = await ensureBrowser({ browserExecutable: process.env.REMOTION_BROWSER });
 if (!("path" in browser)) throw new Error("Remotion browser unavailable");
+const browserExecutable = browser.path;
 const chromiumOptions = { gl: "swangle" as const };
 const bundleStart = performance.now();
 const serveUrl = await bundle({ entryPoint: input, publicDir });
 const bundle_ms = performance.now() - bundleStart;
 const selectStart = performance.now();
-const composition = await selectComposition({ serveUrl, id: "AudioBench", browserExecutable: browser.path, chromiumOptions });
+const composition = await selectComposition({ serveUrl, id: "AudioBench", browserExecutable, chromiumOptions });
 const select_ms = performance.now() - selectStart;
 if (composition.fps !== audioComposition.fps || composition.durationInFrames !== audioComposition.durationInFrames) {
   throw new Error("Prepared composition does not match the fixture");
@@ -125,7 +126,7 @@ async function run(format: Format, engine: Engine, trial: number) {
   } else {
     await renderMedia({ serveUrl, composition, codec: codecFor(format), outputLocation: file,
       sampleRate, ...(format === "wav" ? {} : {audioBitrate}),
-      browserExecutable: browser.path, chromiumOptions, concurrency });
+      browserExecutable, chromiumOptions, concurrency });
   }
   const elapsed_ms = performance.now()-before;
   const verification = verify(file, format);
