@@ -229,3 +229,47 @@ integration("scoped video audio preserves offsets, trim and pitch across cropped
     await rm(root, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("scoped video callback uses repeating fractional loop time or extended local time", () => {
+  const config = {width:64,height:48,fps:30,durationInFrames:20};
+  const prop = (behavior?: "repeat" | "extend", frame = 5) =>
+    frameData(() => <RemotionVideo src="clip.mp4" loop trimBefore={2}
+      trimAfter={6} playbackRate={1.5} loopVolumeCurveBehavior={behavior} volume={f => f / 10} />, config, frame).audio[0]?.gain;
+  expect(prop()).toBeCloseTo(7 / 30, 12); // 5 - 4/1.5 = 7/3 frames.
+  expect(prop("repeat", 8)).toBe(0);       // Exactly three cycles.
+  expect(prop("extend")).toBe(0.5);
+  expect(prop("extend", 8)).toBe(0.8);
+});
+
+integration("scoped Html5Video repeats or extends its volume through a real clip loop", async () => {
+  const root = resolve(`artifacts/video-volume-${Date.now()}`);
+  await mkdir(root, {recursive:true});
+  const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
+  try {
+    await command([ffmpeg, "-v","error", "-f","lavfi", "-i","color=blue:s=32x24:r=30:d=1",
+      "-f","lavfi", "-i","sine=f=660:r=48000:d=1", "-af","volume=4",
+      "-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac",resolve(root,"fixture.mp4")]);
+    const input = resolve(root,"entry.jsx"), out = resolve(root,"out.mp4");
+    await Bun.write(input,`import {Composition, Html5Video, Sequence, registerRoot, staticFile} from "remotion";
+      const Scene = ({behavior}) => <Sequence from={2}><Html5Video src={staticFile("fixture.mp4")}
+        loop trimBefore={1} durationInFrames={6} volume={frame => frame < 6 ? 1 : 0}
+        loopVolumeCurveBehavior={behavior} /></Sequence>;
+      registerRoot(() => <Composition id="Clip" component={Scene} width={32} height={24} fps={30} durationInFrames={20} defaultProps={{behavior:"repeat"}} />);`);
+    const peak = (pcm: DataView, frame: number) => {
+      let p = 0;
+      for (let i=frame*1600+400; i<frame*1600+1200; i++) p = Math.max(p, Math.abs(pcm.getFloat32(i*4,true)));
+      return p;
+    };
+    for (const behavior of ["repeat","extend"]) {
+      const res = await render({input,out,renderer:"cpu",remotionEntry:true,publicDir:root,inputProps:{behavior}});
+      expect(res.probe.streams[1].codec_name).toBe("aac");
+      const pcm = await command([ffmpeg,"-v","error","-i",out,"-map","0:a:0","-ac","1","-ar","48000","-f","f32le","pipe:1"]);
+      const samples = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+      expect(peak(samples, 4)).toBeGreaterThan(0.16);
+      if (behavior === "repeat") expect(peak(samples, 12)).toBeGreaterThan(0.16);
+      else expect(peak(samples, 12)).toBeLessThan(0.01);
+    }
+  } finally {
+    await rm(root,{recursive:true,force:true});
+  }
+}, 40_000);

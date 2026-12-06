@@ -17,12 +17,13 @@ type Props = {
   preservePitch?: boolean;
   toneFrequency?: number;
   loop?: boolean;
+  loopVolumeCurveBehavior?: "repeat" | "extend";
   style?: CSSProperties;
 };
 
 /** Shared implementation for the facade's local video adapters. */
 export function RemotionVideo({
-  src, audioStreamIndex, muted, volume, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, playbackRate = 1, preservePitch, toneFrequency, loop = false, style,
+  src, audioStreamIndex, muted, volume, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, playbackRate = 1, preservePitch, toneFrequency, loop = false, loopVolumeCurveBehavior = "repeat", style,
   ...unsupported
 }: Props) {
   const { fps, durationInFrames } = useVideoConfig();
@@ -36,6 +37,9 @@ export function RemotionVideo({
     throw new Error("Rendrix Remotion Video requires muted={true} for rates outside 0.5–2");
   }
   const speed = rationalPlaybackRate(playbackRate);
+  if (loopVolumeCurveBehavior !== "repeat" && loopVolumeCurveBehavior !== "extend") {
+    throw new Error("Remotion Video loopVolumeCurveBehavior must be repeat or extend");
+  }
   if ((trimBefore !== undefined && startFrom !== undefined) || (trimAfter !== undefined && endAt !== undefined)) {
     throw new Error("Remotion Video trim bounds can each be specified once");
   }
@@ -50,12 +54,20 @@ export function RemotionVideo({
     const trimmedFrames = (numerator + divisor - 1n) / divisor;
     if (trimmedFrames < BigInt(length)) length = Number(trimmedFrames);
   }
+  let nativeVolume = volume;
+  if (!muted && loop && end !== undefined && loopVolumeCurveBehavior === "repeat" && typeof volume === "function") {
+    const speedNumerator = BigInt(speed.numerator);
+    const sourceSpan = BigInt(end - start) * BigInt(speed.denominator);
+    // Keep the local callback frame fractional for non-integral cycle lengths.
+    // Use the same rational loop boundary as the media sampler.
+    nativeVolume = frame => volume(Number(BigInt(frame) * speedNumerator % sourceSpan) / speed.numerator);
+  }
   const trimStart = { numerator: start, denominator: fps };
   const trimEnd = end === undefined ? undefined : { numerator: end, denominator: fps };
   return <>
     <VideoClip src={src} durationInFrames={length} style={style} playbackRate={speed} loop={loop}
       trimStart={trimStart} trimEnd={trimEnd} />
-    {!muted && <VideoAudio src={src} audioStreamIndex={audioStreamIndex} durationInFrames={length} trimStart={trimStart} volume={volume}
+    {!muted && <VideoAudio src={src} audioStreamIndex={audioStreamIndex} durationInFrames={length} trimStart={trimStart} volume={nativeVolume}
       loop={loop ? { end: trimEnd, rate: processAudio ? speed : undefined } : undefined}
       tempo={processAudio ? { rate: playbackRate, end: trimEnd, preservePitch, toneFrequency } : undefined} />}
   </>;
