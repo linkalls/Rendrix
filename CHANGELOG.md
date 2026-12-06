@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Let scoped video volume curves extend across an enclosing Loop without extending the source video clock.
+
 - Keep the original render failure diagnostic when the client cancels the native frame stream.
 
 - Find unsupported Remotion exports used through immutable CommonJS or awaited-import namespace bindings.

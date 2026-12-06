@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { mkdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
-import { frameData, frameHtml, VideoClip } from "../packages/rendrix/src/index";
+import { frameData, frameHtml, Loop, Sequence, VideoClip } from "../packages/rendrix/src/index";
 import { mediaTrimEnd } from "../packages/rendrix/src/remotion-media-duration";
 import { RemotionVideo } from "../packages/rendrix/src/remotion-video";
 import { render, withPreviewSession } from "../packages/rendrix/src/render";
@@ -241,7 +241,22 @@ test("scoped video callback uses repeating fractional loop time or extended loca
   expect(prop("extend", 8)).toBe(0.8);
 });
 
-integration("scoped Html5Video repeats or extends its volume through a real clip loop", async () => {
+test("enclosing Loop extends only the video volume clock, not the media frame", () => {
+  const config = {width:64,height:48,fps:30,durationInFrames:20};
+  const sample = (frame: number, behavior?: "repeat" | "extend") =>
+    frameData(() => <Sequence from={2}><Loop durationInFrames={6} times={2}><Sequence from={1}>
+      <RemotionVideo src="clip.mp4" trimBefore={1} loopVolumeCurveBehavior={behavior} volume={f => f / 10} />
+    </Sequence></Loop></Sequence>, config, frame);
+  const first = sample(4, "extend"), second = sample(10, "extend");
+  expect(first.audio[0]).toMatchObject({frame:1, gain:0.1, trim:{numerator:1,denominator:30}});
+  expect(second.audio[0]).toMatchObject({frame:1, gain:0.7});
+  expect(second.html).toBe(first.html);
+  expect(sample(10).audio[0]).toMatchObject({frame:1, gain:0.1});
+  expect(sample(8, "extend").audio).toEqual([]);
+  expect(sample(14, "extend").audio).toEqual([]);
+});
+
+integration("scoped video volume follows own and enclosing loops in a real MP4", async () => {
   const root = resolve(`artifacts/video-volume-${Date.now()}`);
   await mkdir(root, {recursive:true});
   const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
@@ -250,24 +265,28 @@ integration("scoped Html5Video repeats or extends its volume through a real clip
       "-f","lavfi", "-i","sine=f=660:r=48000:d=1", "-af","volume=4",
       "-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac",resolve(root,"fixture.mp4")]);
     const input = resolve(root,"entry.jsx"), out = resolve(root,"out.mp4");
-    await Bun.write(input,`import {Composition, Html5Video, Sequence, registerRoot, staticFile} from "remotion";
-      const Scene = ({behavior}) => <Sequence from={2}><Html5Video src={staticFile("fixture.mp4")}
-        loop trimBefore={1} durationInFrames={6} volume={frame => frame < 6 ? 1 : 0}
-        loopVolumeCurveBehavior={behavior} /></Sequence>;
+    await Bun.write(input,`import {Composition, Html5Video, Loop, OffthreadVideo, Sequence, registerRoot, staticFile} from "remotion";
+      const Scene = ({behavior,outer}) => <Sequence from={2}>{outer
+        ? <Loop durationInFrames={6} times={3}><Sequence from={1} layout="none"><OffthreadVideo
+            src={staticFile("fixture.mp4")} trimBefore={1} volume={frame => frame < 6 ? 1 : 0}
+            loopVolumeCurveBehavior={behavior} /></Sequence></Loop>
+        : <Html5Video src={staticFile("fixture.mp4")} loop trimBefore={1} durationInFrames={6}
+            volume={frame => frame < 6 ? 1 : 0} loopVolumeCurveBehavior={behavior} />}</Sequence>;
       registerRoot(() => <Composition id="Clip" component={Scene} width={32} height={24} fps={30} durationInFrames={20} defaultProps={{behavior:"repeat"}} />);`);
     const peak = (pcm: DataView, frame: number) => {
       let p = 0;
       for (let i=frame*1600+400; i<frame*1600+1200; i++) p = Math.max(p, Math.abs(pcm.getFloat32(i*4,true)));
       return p;
     };
-    for (const behavior of ["repeat","extend"]) {
-      const res = await render({input,out,renderer:"cpu",remotionEntry:true,publicDir:root,inputProps:{behavior}});
+    for (const [outer, behavior] of [[false,"repeat"], [false,"extend"], [true,"repeat"], [true,"extend"]] as const) {
+      const res = await render({input,out,renderer:"cpu",remotionEntry:true,publicDir:root,inputProps:{behavior,outer}});
       expect(res.probe.streams[1].codec_name).toBe("aac");
       const pcm = await command([ffmpeg,"-v","error","-i",out,"-map","0:a:0","-ac","1","-ar","48000","-f","f32le","pipe:1"]);
       const samples = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
       expect(peak(samples, 4)).toBeGreaterThan(0.16);
       if (behavior === "repeat") expect(peak(samples, 12)).toBeGreaterThan(0.16);
       else expect(peak(samples, 12)).toBeLessThan(0.01);
+      if (outer) expect(peak(samples, 8)).toBeLessThan(0.01);
     }
   } finally {
     await rm(root,{recursive:true,force:true});

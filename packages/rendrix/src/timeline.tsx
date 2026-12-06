@@ -1,5 +1,6 @@
 import { Children, isValidElement, type ReactNode, type CSSProperties } from "react";
 import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from "./index";
+import { LoopVolumeOffset } from "./loop-clock";
 
 type TimelineLayout = "absolute-fill" | "none";
 type SeriesItemProps = {
@@ -38,7 +39,10 @@ export function Loop({ durationInFrames, times = Infinity, layout, children }: {
     throw new Error("Loop requires a positive integer duration and positive times");
   const iteration = Math.floor(frame / durationInFrames);
   if (iteration < 0 || iteration >= times) return null;
-  return <Sequence from={iteration * durationInFrames} durationInFrames={durationInFrames} layout={layout}>{children}</Sequence>;
+  const iterationStart = iteration * durationInFrames;
+  return <Sequence from={iterationStart} durationInFrames={durationInFrames} layout={layout}>
+    <LoopVolumeOffset.Provider value={iterationStart}>{children}</LoopVolumeOffset.Provider>
+  </Sequence>;
 }
 
 /** Wrap overlapping Sequences for crossfade; no implicit duration changes. */
