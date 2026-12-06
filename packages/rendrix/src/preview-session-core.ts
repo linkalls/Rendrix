@@ -3,6 +3,7 @@ export type PreviewConfig = {
   height: number;
   fps: number;
   duration_in_frames: number;
+  scale?: number;
 };
 export type PreviewSeek = { frame: number; out: string };
 type Reply = Record<string, unknown>;
@@ -87,7 +88,8 @@ export async function withPreviewProtocol<T>(
     await transport.write(config);
     const ready = await transport.read();
     signal?.throwIfAborted();
-    if (ready.ready !== true || ready.width !== config.width || ready.height !== config.height) {
+    if (ready.ready !== true || ready.width !== config.width * (config.scale ?? 1) ||
+      ready.height !== config.height * (config.scale ?? 1)) {
       throw new Error("Invalid preview ready acknowledgement");
     }
     open = true;
