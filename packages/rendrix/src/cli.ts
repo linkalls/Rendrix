@@ -214,18 +214,22 @@ try {
   const outputs = [positionals[2], values.out].filter(value => value !== undefined);
   const renderOut = outputs[0];
   if (renderOut && pixelFormat !== undefined && audioFormatForOutput(renderOut)) throw new Error("--pixel-format requires a video output");
-  if (values.codec !== undefined && !["wav", "mp3", "aac", "vp9"].includes(values.codec)) {
-    throw new Error("--codec accepts wav, mp3, aac or vp9; omit --codec to use the output suffix");
+  if (values.codec !== undefined && !["wav", "mp3", "aac", "vp8", "vp9"].includes(values.codec)) {
+    throw new Error("--codec accepts wav, mp3, aac, vp8 or vp9; omit --codec to use the output suffix");
   }
-  if (values.codec === "vp9" && renderOut) {
-    if (!isWebmOutput(renderOut)) throw new Error("--codec vp9 requires a .webm output filename");
+  let encoder = values.encoder as Encoder | undefined;
+  if ((values.codec === "vp8" || values.codec === "vp9") && renderOut) {
+    if (!isWebmOutput(renderOut)) throw new Error(`--codec ${values.codec} requires a .webm output filename`);
+    const requested = values.codec === "vp8" ? "libvpx" : "libvpx-vp9";
+    if (encoder !== undefined && encoder !== requested) throw new Error(`--codec ${values.codec} conflicts with --encoder ${encoder}`);
+    encoder = requested;
   } else if (values.codec && renderOut) {
     const format = audioFormatForOutput(renderOut);
     if (values.codec !== (format === "m4a" ? "aac" : format)) {
       throw new Error("--codec must match the audio output filename (.wav, .mp3, .aac or .m4a)");
     }
   }
-  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 3 || outputs.length !== 1 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [FILE | --out FILE] [--codec wav|mp3|aac|vp9] [--transparent | --pixel-format yuv420p|yuva420p] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx-vp9] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--no-overwrite] [--progress] [--muted] [--crf N] [--x264-preset PRESET] [--audio-wav PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
+  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 3 || outputs.length !== 1 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [FILE | --out FILE] [--codec wav|mp3|aac|vp8|vp9] [--transparent | --pixel-format yuv420p|yuva420p] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--no-overwrite] [--progress] [--muted] [--crf N] [--x264-preset PRESET] [--audio-wav PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
   const frameRange = cliFrameRange(values);
   const controller = new AbortController();
   const cancel = () => controller.abort(new Error("Render cancelled"));
@@ -235,7 +239,7 @@ try {
     const result = await render({ input: positionals[1], out: renderOut, scale, transparent: values.transparent || pixelFormat === "yuva420p", signal: controller.signal, timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), renderer: values.renderer as Renderer,
       remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition: values.composition, inputProps: await readInputProps(values.props),
       onProgress: values.progress ? event => console.error(`Rendrix progress ${JSON.stringify(event)}`) : undefined,
-      overwrite: values["no-overwrite"] ? false : undefined, muted: values.muted, crf: values.crf === undefined ? undefined : Number(values.crf), x264Preset: values["x264-preset"] as X264Preset | undefined, audioWav: values["audio-wav"], encoder: values.encoder as Encoder | undefined, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, configOverrides, ...frameRange });
+      overwrite: values["no-overwrite"] ? false : undefined, muted: values.muted, crf: values.crf === undefined ? undefined : Number(values.crf), x264Preset: values["x264-preset"] as X264Preset | undefined, audioWav: values["audio-wav"], encoder, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, configOverrides, ...frameRange });
     console.log(JSON.stringify(result, null, 2));
   } finally {
     process.off("SIGINT", cancel);

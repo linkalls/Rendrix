@@ -41,48 +41,53 @@ function tone() {
   return wav;
 }
 
-test.skipIf(!engine)("transparent VP9 preserves straight colors, changing alpha, and audible Opus through muxing", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "rendrix-alpha-webm-"));
-  try {
-    const audio = join(dir, "tone.wav");
-    const overlay = join(dir, "overlay.webm");
-    await Bun.write(audio, tone());
-    const result = await invoke("render", input, overlay, "--codec", "vp9", "--pixel-format", "yuva420p",
-      "--remotion-entry", "--composition", "Overlay", "--renderer", "cpu", "--audio-wav", audio);
-    if (result.code !== 0) throw new Error(result.error);
-    const [video, soundtrack] = JSON.parse(result.text).probe.streams;
-    expect(alphaFlag(video.tags)).toBe("1");
-    expect(video.nb_read_frames).toBe("2");
-    expect(soundtrack.codec_name).toBe("opus");
+for (const [codec, encoder] of [["vp8", "libvpx"], ["vp9", "libvpx-vp9"]] as const) {
+  test.skipIf(!engine)(`transparent ${codec} preserves straight colors, changing alpha, and audible Opus through muxing`, async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-alpha-webm-"));
+    try {
+      const audio = join(dir, "tone.wav");
+      const overlay = join(dir, "overlay.webm");
+      await Bun.write(audio, tone());
+      const result = await invoke("render", input, overlay, "--codec", codec, "--pixel-format", "yuva420p",
+        "--remotion-entry", "--composition", "Overlay", "--renderer", "cpu", "--audio-wav", audio);
+      if (result.code !== 0) throw new Error(result.error);
+      const [video, soundtrack] = JSON.parse(result.text).probe.streams;
+      expect(video.codec_name).toBe(codec);
+      expect(alphaFlag(video.tags)).toBe("1");
+      expect(video.nb_read_frames).toBe("2");
+      expect(soundtrack.codec_name).toBe("opus");
 
-    // The native FFmpeg VP9 decoder drops the alpha plane; explicitly use libvpx.
-    const data = new Uint8Array(await decode(overlay, ["-an", "-f", "rawvideo", "-pix_fmt", "rgba"], ["-c:v", "libvpx-vp9"]));
-    expect(data).toHaveLength(2 * 48 * 24 * 4);
-    const pixel = (frame: number, x: number, y: number) => {
-      const i = ((frame * 24 + y) * 48 + x) * 4;
-      return [...data.slice(i, i + 4)];
-    };
-    const [r, g, b, a] = pixel(0, 6, 6);
-    const [r2, g2, b2, a2] = pixel(1, 22, 6);
-    expect(r).toBeGreaterThan(220);
-    expect(g + b).toBeLessThan(45);
-    expect(b2).toBeGreaterThan(220);
-    expect(r2 + g2).toBeLessThan(45);
-    for (const alpha of [a, a2]) expect(Math.abs(alpha - 128)).toBeLessThanOrEqual(4);
-    for (const alpha of [pixel(0, 22, 6)[3], pixel(1, 6, 6)[3], pixel(1, 40, 22)[3]]) expect(alpha).toBeLessThanOrEqual(3);
-    expect(pixel(0, 40, 6)[3]).toBeGreaterThanOrEqual(252);
+      // Explicitly use libvpx to decode the alpha plane.
+      const data = new Uint8Array(await decode(overlay, ["-an", "-f", "rawvideo", "-pix_fmt", "rgba"], ["-c:v", encoder]));
+      expect(data).toHaveLength(2 * 48 * 24 * 4);
+      const pixel = (frame: number, x: number, y: number) => {
+        const i = ((frame * 24 + y) * 48 + x) * 4;
+        return [...data.slice(i, i + 4)];
+      };
+      const [r, g, b, a] = pixel(0, 6, 6);
+      const [r2, g2, b2, a2] = pixel(1, 22, 6);
+      expect(r).toBeGreaterThan(220);
+      expect(g + b).toBeLessThan(45);
+      expect(b2).toBeGreaterThan(220);
+      expect(r2 + g2).toBeLessThan(45);
+      for (const alpha of [a, a2]) expect(Math.abs(alpha - 128)).toBeLessThanOrEqual(4);
+      for (const alpha of [pixel(0, 22, 6)[3], pixel(1, 6, 6)[3], pixel(1, 40, 22)[3]]) expect(alpha).toBeLessThanOrEqual(3);
+      expect(pixel(0, 40, 6)[3]).toBeGreaterThanOrEqual(252);
 
-    const sound = new Float32Array(await decode(overlay, ["-map", "0:a:0", "-f", "f32le", "-c:a", "pcm_f32le"]));
-    expect(sound).toHaveLength(6400);
-    expect(sound.some(s => Math.abs(s) > 0.25)).toBe(true);
+      const sound = new Float32Array(await decode(overlay, ["-map", "0:a:0", "-f", "f32le", "-c:a", "pcm_f32le"]));
+      expect(sound).toHaveLength(6400);
+      expect(sound.some(s => Math.abs(s) > 0.25)).toBe(true);
 
-    const silent = await render({ input, out: join(dir, "silent.webm"), transparent: true, muted: true,
-      audioWav: join(dir, "not-a-file"), remotionEntry: true, composition: "Overlay", renderer: "cpu" });
-    expect(silent.probe.streams).toHaveLength(1);
-    expect(alphaFlag(silent.probe.streams[0].tags)).toBe("1");
-    expect((await readdir(dir)).sort()).toEqual(["overlay.webm", "silent.webm", "tone.wav"]);
-  } finally { await rm(dir, { recursive: true, force: true }); }
-}, 30000);
+      const silent = await render({ input, out: join(dir, "silent.webm"), transparent: true, muted: true,
+        encoder: codec === "vp8" ? encoder : undefined,
+        audioWav: join(dir, "not-a-file"), remotionEntry: true, composition: "Overlay", renderer: "cpu" });
+      expect(silent.probe.streams).toHaveLength(1);
+      expect(silent.probe.streams[0].codec_name).toBe(codec);
+      expect(alphaFlag(silent.probe.streams[0].tags)).toBe("1");
+      expect((await readdir(dir)).sort()).toEqual(["overlay.webm", "silent.webm", "tone.wav"]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 30000);
+}
 
 test("transparent video validation rejects incompatible filenames, formats and commands", async () => {
   for (const [args, error] of [
@@ -91,6 +96,10 @@ test("transparent video validation rejects incompatible filenames, formats and c
     [["render", input, "blocked.webm", "--pixel-format", "rgba"], "accepts yuv420p or yuva420p"],
     [["render", input, "blocked.wav", "--pixel-format", "yuv420p"], "requires a video output"],
     [["still", input, "blocked.png", "--pixel-format", "yuva420p"], "only supported by rendrix render"],
+    [["render", input, "blocked.mp4", "--codec", "vp8"], "requires a .webm"],
+    [["render", input, "blocked.webm", "--codec", "vp8", "--encoder", "libvpx-vp9"], "conflicts"],
+    [["render", input, "blocked.webm", "--codec", "vp9", "--encoder", "libvpx"], "conflicts"],
+    [["render", input, "blocked.webm", "--codec", "vp8", "--crf", "3"], "from 4 to 63"],
   ] as const) {
     const result = await invoke(...args);
     expect(result.code).toBe(1);
@@ -98,3 +107,19 @@ test("transparent video validation rejects incompatible filenames, formats and c
   }
   await expect(render({ input, out: "blocked.webm", transparent: "yes" as unknown as boolean })).rejects.toThrow("must be a boolean");
 });
+
+test.skipIf(!engine)("opaque VP8 accepts both CRF boundaries without adding alpha", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-opaque-vp8-"));
+  try {
+    for (const crf of [4, 63]) {
+      const out = join(dir, `video-${crf}.webm`);
+      const result = await invoke("render", input, out, "--codec", "vp8", "--crf", String(crf), "--muted",
+        "--remotion-entry", "--composition", "Overlay", "--renderer", "cpu");
+      if (result.code !== 0) throw new Error(result.error);
+      const [video] = JSON.parse(result.text).probe.streams;
+      expect(video.codec_name).toBe("vp8");
+      expect(alphaFlag(video.tags)).toBeUndefined();
+      expect(video.nb_read_frames).toBe("2");
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30000);

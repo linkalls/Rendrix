@@ -105,13 +105,13 @@ Use `--props='{"title":"Intro"}'` or `--props ./props.json` with `compositions`,
 
 ## Export WebM
 
-Use a `.webm` output filename (optionally `--codec vp9`) for VP9 video and stereo Opus audio. This uses the same native scene, frame ranges and soundtrack mix as MP4. A composition without audio, or with `--muted`, writes a video-only WebM. Add `--transparent` (or the Remotion-style `--pixel-format yuva420p`) to retain background alpha. Remove any opaque background from the composition itself.
+Use a `.webm` output filename for VP9 video and stereo Opus audio. Use `--codec vp8` to export VP8 instead; Rendrix keeps VP9 as its suffix default. This uses the same native scene, frame ranges and soundtrack mix as MP4. A composition without audio, or with `--muted`, writes a video-only WebM. Add `--transparent` (or the Remotion-style `--pixel-format yuva420p`) to retain background alpha. Remove any opaque background from the composition itself.
 
 ```bash
 bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/intro.webm --codec vp9 --crf 28
 ```
 
-FFmpeg needs `libvpx-vp9`, and `libopus` for sound. VP9 uses 8-bit `yuv420p` by default and `yuva420p` for alpha. Both require even dimensions and accept integer CRF 0–63 (default 28). The x264 preset and H.264 encoders are MP4-only. Preview still uses MP4 for its audio/video snapshot.
+FFmpeg needs `libvpx-vp9` for VP9, `libvpx` for VP8, and `libopus` for sound. Both video codecs require even dimensions and use 8-bit `yuv420p` by default or `yuva420p` for alpha. VP9 accepts integer CRF 0–63 (default 28); VP8 accepts 4–63 (default 9). The x264 preset and H.264 encoders are MP4-only. Preview still uses MP4 for its audio/video snapshot.
 
 ## Export audio only
 

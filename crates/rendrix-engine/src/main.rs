@@ -118,7 +118,8 @@ fn encoder_works(name: &str) -> Result<bool> {
 }
 
 fn encoder_works_for_pixel_format(name: &str, pixel_format: &str) -> Result<bool> {
-    let result = short_probe(Command::new(executable("ffmpeg")).args([
+    let mut command = Command::new(executable("ffmpeg"));
+    command.args([
         "-hide_banner",
         "-loglevel",
         "error",
@@ -132,11 +133,12 @@ fn encoder_works_for_pixel_format(name: &str, pixel_format: &str) -> Result<bool
         name,
         "-pix_fmt",
         pixel_format,
-        "-f",
-        "null",
-        "-",
-    ]))
-    .with_context(|| format!("probe video encoder {name}"))?;
+    ]);
+    if name == "libvpx" {
+        command.args(["-auto-alt-ref", "0"]);
+    }
+    let result = short_probe(command.args(["-f", "null", "-"]))
+        .with_context(|| format!("probe video encoder {name}"))?;
     Ok(result.status.success())
 }
 
@@ -660,39 +662,37 @@ fn run() -> Result<()> {
         config.audio_tracks.len() <= 2,
         "At most two audio tracks are supported"
     );
-    let video_format = if config
+    let webm = config
         .out
         .extension()
         .and_then(|suffix| suffix.to_str())
-        .is_some_and(|suffix| suffix.eq_ignore_ascii_case("webm"))
-    {
-        VideoFormat::Webm
-    } else {
-        VideoFormat::Mp4
-    };
+        .is_some_and(|suffix| suffix.eq_ignore_ascii_case("webm"));
     let requested_encoder =
         config
             .encoder
             .as_deref()
-            .unwrap_or(if video_format == VideoFormat::Webm {
-                "libvpx-vp9"
-            } else {
-                "libx264"
-            });
-    let max_crf = if video_format == VideoFormat::Webm {
-        63
-    } else {
-        51
+            .unwrap_or(if webm { "libvpx-vp9" } else { "libx264" });
+    let video_format = match (webm, requested_encoder) {
+        (true, "libvpx") => VideoFormat::WebmVp8,
+        (true, "libvpx-vp9") => VideoFormat::WebmVp9,
+        (true, _) => anyhow::bail!("WebM output requires libvpx-vp9 or libvpx"),
+        (false, "libvpx" | "libvpx-vp9") => {
+            anyhow::bail!("VP8/VP9 require a .webm output filename")
+        }
+        (false, _) => VideoFormat::Mp4,
+    };
+    let (min_crf, max_crf) = match video_format {
+        VideoFormat::Mp4 => (0, 51),
+        VideoFormat::WebmVp8 => (4, 63),
+        VideoFormat::WebmVp9 => (0, 63),
     };
     ensure!(
-        config.crf.is_none_or(|value| value <= max_crf),
-        "CRF must be 0..{max_crf}"
+        config
+            .crf
+            .is_none_or(|value| (min_crf..=max_crf).contains(&value)),
+        "CRF must be {min_crf}..{max_crf}"
     );
-    if video_format == VideoFormat::Webm {
-        ensure!(
-            requested_encoder == "libvpx-vp9",
-            "WebM output requires libvpx-vp9"
-        );
+    if webm {
         ensure!(config.audio_format.is_none(), "WebM is a video output");
         ensure!(
             config.x264_preset.is_none(),
@@ -707,7 +707,7 @@ fn run() -> Result<()> {
     }
     let audio_only = config.audio_format.is_some();
     ensure!(
-        !config.transparent || (video_format == VideoFormat::Webm && !audio_only),
+        !config.transparent || (video_format.is_webm() && !audio_only),
         "Transparent video output requires WebM"
     );
     ensure!(
@@ -818,13 +818,13 @@ fn run() -> Result<()> {
     } else {
         check_tool("ffmpeg")?;
         check_tool("ffprobe")?;
-        if video_format == VideoFormat::Webm {
+        if video_format.is_webm() {
             ensure!(
                 encoder_works_for_pixel_format(
                     requested_encoder,
                     video_pixel_format(config.transparent)
                 )?,
-                "WebM export needs FFmpeg with working libvpx-vp9 {} support",
+                "WebM export needs FFmpeg with working {requested_encoder} {} support",
                 video_pixel_format(config.transparent)
             );
             requested_encoder.to_owned()
@@ -1217,7 +1217,7 @@ fn run() -> Result<()> {
                 "error",
                 "-count_frames",
                 "-show_entries",
-                if video_format == VideoFormat::Webm {
+                if video_format.is_webm() {
                     "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:stream_tags=DURATION,alpha_mode:format=format_name"
                 } else {
                     "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time"
@@ -1274,7 +1274,7 @@ fn run() -> Result<()> {
                 }),
             "Transparent WebM is missing the alpha flag: {metadata}"
         );
-        let (duration, duration_margin) = if video_format == VideoFormat::Webm {
+        let (duration, duration_margin) = if video_format.is_webm() {
             ensure!(
                 metadata["format"]["format_name"]
                     .as_str()
@@ -1349,19 +1349,30 @@ fn spawn_video_encoder(
         "-threads",
         "2",
     ]);
-    if format == VideoFormat::Webm {
+    if format.is_webm() {
         command.args([
             "-b:v",
             "0",
             "-crf",
-            &config.crf.unwrap_or(28).to_string(),
+            &config
+                .crf
+                .unwrap_or(if format == VideoFormat::WebmVp8 {
+                    9
+                } else {
+                    28
+                })
+                .to_string(),
             "-deadline",
             "good",
             "-cpu-used",
             "4",
-            "-row-mt",
-            "1",
         ]);
+        if format == VideoFormat::WebmVp8 {
+            // libvpx rejects alpha combined with alternate reference frames in VP8.
+            command.args(["-auto-alt-ref", "0"]);
+        } else {
+            command.args(["-row-mt", "1"]);
+        }
     } else {
         command.args(["-movflags", "+faststart"]);
     }

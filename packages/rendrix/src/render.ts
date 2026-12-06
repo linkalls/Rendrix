@@ -10,7 +10,7 @@ import { withRemotionRoot } from "./remotion-entry";
 import { listRoot, selectRoot, type InputProps } from "./compositions";
 import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
-export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx-vp9";
+export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx" | "libvpx-vp9";
 type AudioFormat = "wav" | "mp3" | "aac" | "m4a";
 export function audioFormatForOutput(out: string): AudioFormat | undefined {
   const extension = extname(out).slice(1).toLowerCase();
@@ -78,18 +78,19 @@ function validateEncoderOptions(options: RenderOptions) {
   const webm = isWebmOutput(options.out);
   if (options.transparent !== undefined && typeof options.transparent !== "boolean") throw new Error("Transparent must be a boolean");
   if (options.transparent && !webm) throw new Error("Transparent video output requires a .webm output filename");
+  const minCrf = webm && options.encoder === "libvpx" ? 4 : 0;
   const maxCrf = webm ? 63 : 51;
-  if (options.crf !== undefined && (!Number.isInteger(options.crf) || options.crf < 0 || options.crf > maxCrf)) {
-    throw new Error(`--crf requires an integer from 0 to ${maxCrf}`);
+  if (options.crf !== undefined && (!Number.isInteger(options.crf) || options.crf < minCrf || options.crf > maxCrf)) {
+    throw new Error(`--crf requires an integer from ${minCrf} to ${maxCrf}`);
   }
   if (options.x264Preset !== undefined && !(x264Presets as readonly string[]).includes(options.x264Preset)) {
     throw new Error("--x264-preset requires a standard x264 preset");
   }
   if (webm) {
-    if (options.encoder !== undefined && options.encoder !== "libvpx-vp9") throw new Error("WebM output requires libvpx-vp9");
+    if (options.encoder !== undefined && options.encoder !== "libvpx-vp9" && options.encoder !== "libvpx") throw new Error("WebM output requires libvpx-vp9 or libvpx");
     if (options.x264Preset !== undefined) throw new Error("WebM output does not accept an x264 preset");
   } else {
-    if (options.encoder === "libvpx-vp9") throw new Error("libvpx-vp9 requires a .webm output filename");
+    if (options.encoder === "libvpx-vp9" || options.encoder === "libvpx") throw new Error(`${options.encoder} requires a .webm output filename`);
     if ((options.crf !== undefined || options.x264Preset !== undefined) && (options.encoder ?? "libx264") !== "libx264") {
       throw new Error("--crf and --x264-preset require the libx264 encoder");
     }
@@ -402,7 +403,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
   validateScale(scale);
   if (!audioOnly) {
     const { width, height } = scaledDimensions(config, scale);
-    if (width % 2 || height % 2) throw new Error(`${webm ? "VP9" : "H.264"} requires even width and height after scaling`);
+    if (width % 2 || height % 2) throw new Error(`${webm ? (options.encoder === "libvpx" ? "VP8" : "VP9") : "H.264"} requires even width and height after scaling`);
   }
   const { startFrame, endFrame } = renderFrameRange(options, config.durationInFrames);
   const frames = endFrame - startFrame;

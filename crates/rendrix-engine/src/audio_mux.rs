@@ -442,28 +442,34 @@ pub(crate) struct SoundTrack {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VideoFormat {
     Mp4,
-    Webm,
+    WebmVp8,
+    WebmVp9,
 }
 
 impl VideoFormat {
+    pub fn is_webm(self) -> bool {
+        matches!(self, Self::WebmVp8 | Self::WebmVp9)
+    }
+
     pub fn extension(self) -> &'static str {
         match self {
             Self::Mp4 => "mp4",
-            Self::Webm => "webm",
+            Self::WebmVp8 | Self::WebmVp9 => "webm",
         }
     }
 
     pub fn video_codec(self) -> &'static str {
         match self {
             Self::Mp4 => "h264",
-            Self::Webm => "vp9",
+            Self::WebmVp8 => "vp8",
+            Self::WebmVp9 => "vp9",
         }
     }
 
     fn audio_codec(self) -> &'static str {
         match self {
             Self::Mp4 => "aac",
-            Self::Webm => "opus",
+            Self::WebmVp8 | Self::WebmVp9 => "opus",
         }
     }
 }
@@ -581,12 +587,12 @@ pub(crate) fn mux_pcm(
             "-c:a",
             match format {
                 VideoFormat::Mp4 => "aac",
-                VideoFormat::Webm => "libopus",
+                VideoFormat::WebmVp8 | VideoFormat::WebmVp9 => "libopus",
             },
             "-b:a",
             match format {
                 VideoFormat::Mp4 => "192k",
-                VideoFormat::Webm => "128k",
+                VideoFormat::WebmVp8 | VideoFormat::WebmVp9 => "128k",
             },
         ]);
     if format == VideoFormat::Mp4 {
@@ -660,7 +666,7 @@ pub(crate) fn verify(
         "Expected stereo 48 kHz {}: {stream}",
         format.audio_codec()
     );
-    let duration = if format == VideoFormat::Webm {
+    let duration = if format.is_webm() {
         webm_duration(stream)?
     } else {
         stream["duration"]
@@ -675,7 +681,7 @@ pub(crate) fn verify(
     // Opus packet timestamps start before the presentation timeline because of codec delay.
     let (duration_margin, start_margin) = match format {
         VideoFormat::Mp4 => (1024.0 / f64::from(SAMPLE_RATE), 0.001),
-        VideoFormat::Webm => (0.025, 0.008),
+        VideoFormat::WebmVp8 | VideoFormat::WebmVp9 => (0.025, 0.008),
     };
     ensure!(
         duration.is_finite()
