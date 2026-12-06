@@ -2244,6 +2244,7 @@ dependencies = [
  "blitz-paint",
  "blitz-traits",
  "data-url",
+ "gif",
  "image",
  "parley",
  "pollster",

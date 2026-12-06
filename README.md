@@ -103,6 +103,14 @@ The programmatic equivalents are `listCompositions(file, { remotionEntry: true }
 
 Use `--props='{"title":"Intro"}'` or `--props ./props.json` with `compositions`, `render`, `still`, `render-frames`, or `preview`. Use a JSON file to avoid shell-quoting issues, especially on Windows. The file must contain a JSON object, paths are relative to the working directory, and preview reads the file once at startup.
 
+## Export animated GIF
+
+A `.gif` filename (or `--codec gif`) writes a silent animation directly from native frames, without FFmpeg for encoding. GIF supports 1–50 fps and uses a 256-color palette per frame; `--transparent` gives binary transparency (alpha below 128 becomes transparent). By default the animation repeats forever; `--number-of-gif-loops 0` plays once, and positive values count repeats after the first play.
+
+```sh
+bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/intro.gif --fps 15 --number-of-gif-loops 2
+```
+
 ## Export WebM
 
 Use a `.webm` output filename for VP9 video and stereo Opus audio. Use `--codec vp8` to export VP8 instead; Rendrix keeps VP9 as its suffix default. This uses the same native scene, frame ranges and soundtrack mix as MP4. A composition without audio, or with `--muted`, writes a video-only WebM. Add `--transparent` (or the Remotion-style `--pixel-format yuva420p`) to retain background alpha. Remove any opaque background from the composition itself.

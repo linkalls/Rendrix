@@ -76,7 +76,7 @@ export async function stopRenderWorker(child: Worker, out: string, rawFrames?: s
     return rm(`${stem}.${child.pid}.partial.${suffix}`, { force: true });
   };
   await Promise.all([
-    ...["mp4", "mux.mp4", "webm", "mux.webm", "pcm", "wav", "audio"].map(suffix => removeStage(out, suffix)),
+    ...["mp4", "mux.mp4", "webm", "mux.webm", "gif", "pcm", "wav", "audio"].map(suffix => removeStage(out, suffix)),
     ...(rawFrames ? [removeStage(rawFrames, "rgba")] : []),
   ]);
 }

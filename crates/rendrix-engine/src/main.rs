@@ -1,4 +1,5 @@
 mod audio_mux;
+mod gif_animation;
 
 use audio_mux::VideoFormat;
 
@@ -32,6 +33,7 @@ struct Config {
     audio_format: Option<audio_mux::AudioFormat>,
     #[serde(default)]
     transparent: bool,
+    gif_loops: Option<u16>,
     renderer: Mode,
     out: PathBuf,
     base_url: String,
@@ -662,11 +664,30 @@ fn run() -> Result<()> {
         config.audio_tracks.len() <= 2,
         "At most two audio tracks are supported"
     );
-    let webm = config
+    let suffix = config
         .out
         .extension()
         .and_then(|suffix| suffix.to_str())
-        .is_some_and(|suffix| suffix.eq_ignore_ascii_case("webm"));
+        .unwrap_or("");
+    let webm = suffix.eq_ignore_ascii_case("webm");
+    let is_gif = suffix.eq_ignore_ascii_case("gif");
+    ensure!(
+        is_gif || config.gif_loops.is_none(),
+        "GIF loop count requires a .gif output filename"
+    );
+    if is_gif {
+        ensure!(config.fps <= 50, "GIF output requires fps 1..50");
+        ensure!(
+            config.encoder.is_none() && config.crf.is_none() && config.x264_preset.is_none(),
+            "GIF output does not accept video encoder or quality options"
+        );
+        ensure!(
+            config.audio_format.is_none()
+                && config.audio_wav.is_none()
+                && config.audio_tracks.is_empty(),
+            "GIF output does not accept audio inputs"
+        );
+    }
     let requested_encoder =
         config
             .encoder
@@ -707,8 +728,8 @@ fn run() -> Result<()> {
     }
     let audio_only = config.audio_format.is_some();
     ensure!(
-        !config.transparent || (video_format.is_webm() && !audio_only),
-        "Transparent video output requires WebM"
+        !config.transparent || ((webm || is_gif) && !audio_only),
+        "Transparent video output requires WebM or GIF"
     );
     ensure!(
         !audio_only || config.scale.is_none(),
@@ -785,12 +806,14 @@ fn run() -> Result<()> {
     )?;
     let (out_width, out_height) = layout.dimensions();
     if !audio_only {
-        ensure!(
-            out_width.is_multiple_of(2) && out_height.is_multiple_of(2),
-            "{} {} requires even dimensions after scaling",
-            video_format.video_codec(),
-            video_pixel_format(config.transparent)
-        );
+        if !is_gif {
+            ensure!(
+                out_width.is_multiple_of(2) && out_height.is_multiple_of(2),
+                "{} {} requires even dimensions after scaling",
+                video_format.video_codec(),
+                video_pixel_format(config.transparent)
+            );
+        }
         for font in &config.fonts {
             layout.add_font(font)?;
         }
@@ -815,6 +838,8 @@ fn run() -> Result<()> {
             check_tool("ffprobe")?;
         }
         format.encoder().to_owned()
+    } else if is_gif {
+        "gif".to_owned()
     } else {
         check_tool("ffmpeg")?;
         check_tool("ffprobe")?;
@@ -840,6 +865,8 @@ fn run() -> Result<()> {
     // Same filesystem, output becomes visible only after encoding and verification.
     let extension = if audio_only {
         "wav"
+    } else if is_gif {
+        "gif"
     } else {
         video_format.extension()
     };
@@ -847,7 +874,7 @@ fn run() -> Result<()> {
         .out
         .with_extension(format!("{}.partial.{extension}", std::process::id()));
     let _pending_output = (!audio_only).then(|| PendingOutput(temporary.clone()));
-    let mut encoder = if audio_only {
+    let mut encoder = if audio_only || is_gif {
         None
     } else {
         Some(spawn_video_encoder(
@@ -860,6 +887,17 @@ fn run() -> Result<()> {
     };
     let render_result = (|| -> Result<()> {
         let mut pipe = encoder.as_mut().and_then(|encoder| encoder.stdin.take());
+        let mut gif = if is_gif {
+            Some(gif_animation::Animation::new(
+                &temporary,
+                (out_width, out_height),
+                config.fps,
+                config.transparent,
+                config.gif_loops,
+            )?)
+        } else {
+            None
+        };
         emit(json!({"ready":true,"backend":backend_name,"init_ms":init_ms}))?;
         let mut pixels = Vec::new();
         let mut raw_guard = None;
@@ -912,6 +950,10 @@ fn run() -> Result<()> {
                 frame.frame
             );
             let composition_frame = config.start_frame + expected;
+            ensure!(
+                !is_gif || frame.audio.is_empty(),
+                "GIF output does not accept AudioClips"
+            );
             ensure!(frame.audio.len() <= 64, "Too many active AudioClips");
             let sources = frame
                 .audio
@@ -1101,7 +1143,7 @@ fn run() -> Result<()> {
                 })?;
                 raster_ms += timing.raster_ms;
                 transfer_ms += timing.transfer_ms;
-                // FFmpeg expects unassociated RGB; cache the converted frame only once.
+                // The encoders expect unassociated RGB; cache the converted frame only once.
                 if config.transparent && backend.pixels_are_premultiplied() {
                     straighten_image_alpha(&mut pixels);
                 }
@@ -1129,10 +1171,14 @@ fn run() -> Result<()> {
                 raw.write_all(&pixels)?;
             }
             let t = Instant::now();
-            pipe.as_mut()
-                .context("FFmpeg stdin unavailable")?
-                .write_all(&pixels)
-                .context("FFmpeg stopped accepting frames")?;
+            if let Some(writer) = gif.as_mut() {
+                writer.frame(expected, &pixels)?;
+            } else {
+                pipe.as_mut()
+                    .context("FFmpeg stdin unavailable")?
+                    .write_all(&pixels)
+                    .context("FFmpeg stopped accepting frames")?;
+            }
             encode_write_ms += t.elapsed().as_secs_f64() * 1000.0;
             emit(json!({"frame":expected}))?;
         }
@@ -1166,135 +1212,151 @@ fn run() -> Result<()> {
                 "engine_ms":start.elapsed().as_secs_f64()*1000.0
             }));
         }
-        drop(pipe);
-        let t = Instant::now();
-        ensure!(
-            encoder
-                .as_mut()
-                .context("FFmpeg encoder unavailable")?
-                .wait()?
-                .success(),
-            "FFmpeg encoding failed"
-        );
-        let encode_drain_ms = t.elapsed().as_secs_f64() * 1000.0;
         let muxed = config
             .out
             .with_extension(format!("{}.partial.mux.{extension}", std::process::id()));
         let _pending_mux = PendingOutput(muxed.clone());
-        let has_audio = pcm.is_some() || !soundtrack.is_empty();
-        let final_stage = if let Some(mut writer) = pcm {
-            writer.flush()?;
-            drop(writer);
-            audio_mux::mux_pcm(
-                &executable("ffmpeg"),
+        let (final_stage, metadata, encode_drain_ms) = if let Some(writer) = gif {
+            let t = Instant::now();
+            writer.finish()?;
+            let encode_drain_ms = t.elapsed().as_secs_f64() * 1000.0;
+            let metadata = gif_animation::verify(
                 &temporary,
-                &muxed,
-                video_format,
-                |pipe| {
-                    io::copy(&mut fs::File::open(&pcm_path)?, pipe)?;
-                    Ok(())
-                },
-            )?;
-            drop(pcm_guard);
-            &muxed
-        } else if has_audio {
-            audio_mux::mux(
-                &executable("ffmpeg"),
-                &temporary,
-                &muxed,
-                &soundtrack,
+                (out_width, out_height),
                 config.fps,
-                config.start_frame..end_frame,
-                video_format,
+                config.frames,
+                config.gif_loops,
             )?;
-            &muxed
+            (&temporary, metadata, encode_drain_ms)
         } else {
-            &temporary
-        };
-        let probe = Command::new(executable("ffprobe"))
-            .args([
-                "-v",
-                "error",
-                "-count_frames",
-                "-show_entries",
-                if video_format.is_webm() {
-                    "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:stream_tags=DURATION,alpha_mode:format=format_name"
-                } else {
-                    "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time"
-                },
-                "-of",
-                "json",
-            ])
-            .arg(final_stage)
-            .output()?;
-        ensure!(
-            probe.status.success(),
-            "ffprobe failed: {}",
-            String::from_utf8_lossy(&probe.stderr)
-        );
-        let metadata: serde_json::Value = serde_json::from_slice(&probe.stdout)?;
-        let streams = metadata["streams"]
-            .as_array()
-            .context("ffprobe returned no stream list")?;
-        ensure!(
-            streams.len() == if has_audio { 2 } else { 1 },
-            "Unexpected stream count: {metadata}"
-        );
-        let stream = &streams[0];
-        if has_audio {
-            audio_mux::verify(
-                &streams[1],
-                config.frames as f64 / config.fps as f64,
-                video_format,
-            )?;
-        }
-        ensure!(
-            stream["codec_type"] == "video"
-                && stream["codec_name"] == video_format.video_codec()
-                && stream["width"] == out_width
-                && stream["height"] == out_height,
-            "Unexpected output format: {metadata}"
-        );
-        ensure!(
-            stream["nb_read_frames"]
-                .as_str()
-                .and_then(|s| s.parse::<u32>().ok())
-                == Some(config.frames),
-            "Incorrect frame count: {metadata}"
-        );
-        ensure!(
-            stream["r_frame_rate"].as_str() == Some(&format!("{}/1", config.fps)),
-            "Incorrect frame rate: {metadata}"
-        );
-        ensure!(
-            !config.transparent
-                || stream["tags"].as_object().is_some_and(|tags| {
-                    tags.iter()
-                        .any(|(key, value)| key.eq_ignore_ascii_case("alpha_mode") && value == "1")
-                }),
-            "Transparent WebM is missing the alpha flag: {metadata}"
-        );
-        let (duration, duration_margin) = if video_format.is_webm() {
+            drop(pipe);
+            let t = Instant::now();
             ensure!(
-                metadata["format"]["format_name"]
-                    .as_str()
-                    .is_some_and(|names| names.split(',').any(|name| name == "webm")),
-                "Unexpected WebM container: {metadata}"
+                encoder
+                    .as_mut()
+                    .context("FFmpeg encoder unavailable")?
+                    .wait()?
+                    .success(),
+                "FFmpeg encoding failed"
             );
-            (audio_mux::webm_duration(stream)?, 0.002)
-        } else {
-            (
-                stream["duration"]
+            let encode_drain_ms = t.elapsed().as_secs_f64() * 1000.0;
+            let has_audio = pcm.is_some() || !soundtrack.is_empty();
+            let final_stage = if let Some(mut writer) = pcm {
+                writer.flush()?;
+                drop(writer);
+                audio_mux::mux_pcm(
+                    &executable("ffmpeg"),
+                    &temporary,
+                    &muxed,
+                    video_format,
+                    |pipe| {
+                        io::copy(&mut fs::File::open(&pcm_path)?, pipe)?;
+                        Ok(())
+                    },
+                )?;
+                drop(pcm_guard);
+                &muxed
+            } else if has_audio {
+                audio_mux::mux(
+                    &executable("ffmpeg"),
+                    &temporary,
+                    &muxed,
+                    &soundtrack,
+                    config.fps,
+                    config.start_frame..end_frame,
+                    video_format,
+                )?;
+                &muxed
+            } else {
+                &temporary
+            };
+            let probe = Command::new(executable("ffprobe"))
+                .args([
+                    "-v",
+                    "error",
+                    "-count_frames",
+                    "-show_entries",
+                    if video_format.is_webm() {
+                        "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:stream_tags=DURATION,alpha_mode:format=format_name"
+                    } else {
+                        "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time"
+                    },
+                    "-of",
+                    "json",
+                ])
+                .arg(final_stage)
+                .output()?;
+            ensure!(
+                probe.status.success(),
+                "ffprobe failed: {}",
+                String::from_utf8_lossy(&probe.stderr)
+            );
+            let metadata: serde_json::Value = serde_json::from_slice(&probe.stdout)?;
+            let streams = metadata["streams"]
+                .as_array()
+                .context("ffprobe returned no stream list")?;
+            ensure!(
+                streams.len() == if has_audio { 2 } else { 1 },
+                "Unexpected stream count: {metadata}"
+            );
+            let stream = &streams[0];
+            if has_audio {
+                audio_mux::verify(
+                    &streams[1],
+                    config.frames as f64 / config.fps as f64,
+                    video_format,
+                )?;
+            }
+            ensure!(
+                stream["codec_type"] == "video"
+                    && stream["codec_name"] == video_format.video_codec()
+                    && stream["width"] == out_width
+                    && stream["height"] == out_height,
+                "Unexpected output format: {metadata}"
+            );
+            ensure!(
+                stream["nb_read_frames"]
                     .as_str()
-                    .context("Missing duration")?
-                    .parse::<f64>()?,
-                0.001,
-            )
+                    .and_then(|s| s.parse::<u32>().ok())
+                    == Some(config.frames),
+                "Incorrect frame count: {metadata}"
+            );
+            ensure!(
+                stream["r_frame_rate"].as_str() == Some(&format!("{}/1", config.fps)),
+                "Incorrect frame rate: {metadata}"
+            );
+            ensure!(
+                !config.transparent
+                    || stream["tags"].as_object().is_some_and(|tags| {
+                        tags.iter().any(|(key, value)| {
+                            key.eq_ignore_ascii_case("alpha_mode") && value == "1"
+                        })
+                    }),
+                "Transparent WebM is missing the alpha flag: {metadata}"
+            );
+            let (duration, duration_margin) = if video_format.is_webm() {
+                ensure!(
+                    metadata["format"]["format_name"]
+                        .as_str()
+                        .is_some_and(|names| names.split(',').any(|name| name == "webm")),
+                    "Unexpected WebM container: {metadata}"
+                );
+                (audio_mux::webm_duration(stream)?, 0.002)
+            } else {
+                (
+                    stream["duration"]
+                        .as_str()
+                        .context("Missing duration")?
+                        .parse::<f64>()?,
+                    0.001,
+                )
+            };
+            ensure!(
+                (duration - config.frames as f64 / config.fps as f64).abs() < duration_margin,
+                "Incorrect duration: {duration}"
+            );
+            (final_stage, metadata, encode_drain_ms)
         };
-        ensure!(
-            (duration - config.frames as f64 / config.fps as f64).abs() < duration_margin,
-            "Incorrect duration: {duration}"
-        );
         drop(raw);
         if let Some((staging, destination)) = raw_guard.as_ref().zip(config.raw_frames.as_ref()) {
             fs::rename(&staging.0, destination).context("Could not publish raw frames")?;

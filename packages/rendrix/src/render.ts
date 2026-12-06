@@ -17,6 +17,7 @@ export function audioFormatForOutput(out: string): AudioFormat | undefined {
   if (extension === "wav" || extension === "mp3" || extension === "aac" || extension === "m4a") return extension;
 }
 export function isWebmOutput(out: string): boolean { return extname(out).toLowerCase() === ".webm"; }
+export function isGifOutput(out: string): boolean { return extname(out).toLowerCase() === ".gif"; }
 export type AudioTrackOptions = {
   path: string;
   /** Use FFmpeg to decode the first audio stream to 48 kHz stereo PCM. */
@@ -39,7 +40,7 @@ export type RenderProgress = Readonly<{
 const x264Presets = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"] as const;
 export type X264Preset = typeof x264Presets[number];
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -76,8 +77,22 @@ export async function selectComposition(options: CompositionEntryOptions & {
 
 function validateEncoderOptions(options: RenderOptions) {
   const webm = isWebmOutput(options.out);
+  const gif = isGifOutput(options.out);
+  if (options.numberOfGifLoops !== undefined) {
+    if (!gif) throw new Error("GIF loop count requires a .gif output filename");
+    if (!Number.isInteger(options.numberOfGifLoops) || options.numberOfGifLoops < 0 || options.numberOfGifLoops > 65535) {
+      throw new Error("GIF loop count must be an integer from 0 to 65535");
+    }
+  }
   if (options.transparent !== undefined && typeof options.transparent !== "boolean") throw new Error("Transparent must be a boolean");
-  if (options.transparent && !webm) throw new Error("Transparent video output requires a .webm output filename");
+  if (options.transparent && !webm && !gif) throw new Error("Transparent video output requires a .webm or .gif output filename");
+  if (gif) {
+    if (options.encoder !== undefined || options.crf !== undefined || options.x264Preset !== undefined) {
+      throw new Error("GIF output does not accept video encoder or quality options");
+    }
+    if (options.audioWav !== undefined || options.audioTracks !== undefined) throw new Error("GIF output does not accept audio inputs");
+    return;
+  }
   const minCrf = webm && options.encoder === "libvpx" ? 4 : 0;
   const maxCrf = webm ? 63 : 51;
   if (options.crf !== undefined && (!Number.isInteger(options.crf) || options.crf < minCrf || options.crf > maxCrf)) {
@@ -387,6 +402,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
   const audioFormat = audioFormatForOutput(options.out);
   const audioOnly = audioFormat !== undefined;
   const webm = isWebmOutput(options.out);
+  const gif = isGifOutput(options.out);
   if (audioOnly && options.scale !== undefined) throw new Error("Audio-only output does not accept scale");
   if (audioOnly && (options.stills !== undefined || options.rawFrames !== undefined ||
     options.encoder !== undefined || options.crf !== undefined || options.x264Preset !== undefined)) {
@@ -399,9 +415,10 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     if (value !== undefined) config[key] = value;
   }
   validateConfig(config, false);
+  if (gif && config.fps > 50) throw new Error("GIF output requires fps 1..50");
   const scale = options.scale ?? 1;
   validateScale(scale);
-  if (!audioOnly) {
+  if (!audioOnly && !gif) {
     const { width, height } = scaledDimensions(config, scale);
     if (width % 2 || height % 2) throw new Error(`${webm ? (options.encoder === "libvpx" ? "VP8" : "VP9") : "H.264"} requires even width and height after scaling`);
   }
@@ -504,7 +521,9 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       await send({ width: config.width, height: config.height, fps: config.fps, frames, ...(startFrame ? { start_frame: startFrame } : {}),
         ...(scale !== 1 ? { scale } : {}),
         ...(options.transparent ? { transparent: true } : {}),
-        renderer, encoder: options.encoder ?? (webm ? "libvpx-vp9" : "libx264"), ...(audioFormat ? { audio_format: audioFormat } : {}),
+        renderer, ...(!gif ? { encoder: options.encoder ?? (webm ? "libvpx-vp9" : "libx264") } : {}),
+        ...(options.numberOfGifLoops === undefined ? {} : { gif_loops: options.numberOfGifLoops }),
+        ...(audioFormat ? { audio_format: audioFormat } : {}),
         ...(options.crf === undefined ? {} : { crf: options.crf }),
         ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),
         ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,
@@ -521,7 +540,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         options.signal?.throwIfAborted();
         const t = performance.now();
         const compositionFrame = startFrame + frame;
-        let { html, audio } = options.muted
+        let { html, audio } = (options.muted || gif)
           ? { html: frameHtml(Component, config, compositionFrame, props, markupOptions), audio: [] }
           : frameData(Component, config, compositionFrame, props, markupOptions);
         js_ms += performance.now() - t;
@@ -548,7 +567,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       options.signal?.throwIfAborted();
       finalizing = true;
       await wait(async () => { await child.stdin.end(); }, "engine input close");
-      const result = await next(audioOnly ? "audio finalization" : webm ? "WebM finalization" : "MP4 finalization");
+      const result = await next(audioOnly ? "audio finalization" : gif ? "GIF finalization" : webm ? "WebM finalization" : "MP4 finalization");
       if (!result.complete || await wait(() => child.exited, "engine exit") !== 0) throw new Error("Render did not complete successfully");
       const usage = child.resourceUsage();
       // Bun's Windows implementation returns bigint CPU times despite its typings.
