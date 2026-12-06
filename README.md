@@ -201,7 +201,9 @@ For Remotion CLI migration, `render --sequence` also accepts a positional compos
 bun run rendrix render src/index.tsx MyComposition artifacts/frames --remotion-entry --sequence --frames 0,30-35,90- --image-format png --image-sequence-pattern 'shot-[frame].[ext]'
 ```
 
-This form defaults to JPEG (`element-[frame].jpeg`); use PNG or WebP with `--transparent` for alpha. The source frame number is padded to the width of the last selected frame. With `--sequence`, a bare `--frames N` means a single source frame; without it, Rendrix's existing count syntax is unchanged. Ranges are inclusive, nonoverlapping, and written in source order. Patterns must be portable basenames with a frame token and a matching extension. The destination must be new; separated ranges are not supported for video export.
+A list of individual frames, such as `--frames=0,30,90`, also selects image-sequence mode without `--sequence` and defaults to PNG. Pass a new output directory, not a media filename. A list containing ranges still requires explicit `--sequence` for image output.
+
+The explicit `--sequence` form keeps its JPEG default (`element-[frame].jpeg`); use PNG or WebP with `--transparent` for alpha. The source frame number is padded to the width of the last selected frame. With `--sequence`, a bare `--frames N` means a single source frame; outside image-sequence mode, Rendrix's existing single-number count syntax is unchanged. Ranges are inclusive, nonoverlapping, and written in source order. Patterns must be portable basenames with a frame token and a matching extension. The destination must be new; separated ranges are not supported for video export.
 
 Add `--transparent` to `still` or `render-frames` for PNG or WebP overlays with transparent canvas pixels and straight (unassociated) alpha. It does not remove backgrounds painted by the composition. White remains the default. JPEG and MP4 do not support transparency; see [Export WebM](#export-webm) for transparent video.
 

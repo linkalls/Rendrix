@@ -209,6 +209,28 @@ test.skipIf(!engine)("Remotion-style sequence uses actual sparse frames, portabl
       expect(rejected.stderr).toContain(reason);
       expect(await readdir(dir)).not.toContain("bad");
     }
+    const automatic = join(dir, "automatic");
+    const explicit = join(dir, "explicit");
+    for (const [destination, extra] of [[automatic, []], [explicit, ["--sequence", "--image-format", "png"]]] as const) {
+      const run = await invoke("render", entry, "HoldClock", destination, ...extra,
+        "--remotion-entry", "--frames=4,0,2", "--image-sequence-pattern", "frame-[frame].[ext]");
+      if (run.code) throw new Error(run.stderr);
+      expect(JSON.parse(run.stdout)).toEqual({ out: destination, format: "png", frames: 3, startFrame: 0, endFrame: 5, fps: 12 });
+      expect((await readdir(destination)).sort()).toEqual(["frame-0.png", "frame-2.png", "frame-4.png"]);
+    }
+    for (const name of await readdir(automatic)) {
+      expect(await readFile(join(automatic, name))).toEqual(await readFile(join(explicit, name)));
+    }
+    const mistakenPath = join(dir, "not-a-directory.mp4");
+    const mistaken = await invoke("render", input, "Intro", mistakenPath, "--frames=0,2");
+    expect(mistaken.code).toBe(1);
+    expect(mistaken.stderr).toContain("new directory instead of a media filename");
+    expect(await readdir(dir)).not.toContain("not-a-directory.mp4");
+    const overlap = await invoke("render", input, "Intro", join(dir, "overlap"), "--frames=0,0");
+    expect(overlap.code).toBe(1);
+    expect(overlap.stderr).toContain("not overlap");
+    expect(await readdir(dir)).not.toContain("overlap");
+
     const exists = await invoke("render", input, "--sequence", "--out", def, "--composition", "Intro");
     expect(exists.code).toBe(1);
     expect(exists.stderr).toContain("must not already exist");

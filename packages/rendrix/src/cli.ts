@@ -116,7 +116,8 @@ try {
   }
   const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true,
     options: { sequence: { type: "boolean" }, "image-sequence-pattern": { type: "string" }, transparent: { type: "boolean" }, "number-of-gif-loops": { type: "string" }, "prores-profile": { type: "string" }, "every-nth-frame": { type: "string" }, "pixel-format": { type: "string" }, scale: { type: "string" }, codec: { type: "string" }, output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "video-bitrate": { type: "string" }, "max-rate": { type: "string" }, "buffer-size": { type: "string" }, gop: { type: "string" }, metadata: { type: "string", multiple: true }, "x264-preset": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, "enforce-audio-track": { type: "boolean" }, "separate-audio-to": { type: "string" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, overwrite: { type: "string", multiple: true }, audio: { type: "boolean" }, "audio-bitrate": { type: "string" }, "audio-codec": { type: "string" }, "sample-rate": { type: "string" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
-  const sequence = values.sequence === true && positionals[0] === "render";
+  const implicitSequence = positionals[0] === "render" && /^\d+(?:,\d+)+$/.test(values.frames ?? "");
+  const sequence = positionals[0] === "render" && (values.sequence === true || implicitSequence);
   if ((values.overwrite?.length ?? 0) > 1) throw new Error("Pass --overwrite only once");
   const overwriteFlag = values.overwrite?.[0];
   if (overwriteFlag !== undefined || values["no-overwrite"]) {
@@ -153,7 +154,7 @@ try {
   }
   if (values.sequence && !sequence) throw new Error("--sequence is only supported by rendrix render");
   if (values["image-sequence-pattern"] !== undefined && !sequence) {
-    throw new Error("--image-sequence-pattern requires rendrix render --sequence");
+    throw new Error("--image-sequence-pattern requires image sequence mode (--sequence or a comma-separated frame list)");
   }
   const sampleRate = values["sample-rate"];
   if (sampleRate !== undefined && (positionals[0] !== "render" || sequence)) {
@@ -275,9 +276,14 @@ try {
     const allowed = ["out", "renderer", "engine", "font", "remotion-entry", "public-dir",
       "composition", "props", "timeout-ms", "start", "end", "frames", "scale", "progress", "transparent", "image-format", "jpeg-quality"];
     if (sequence) allowed.push("sequence", "output", "image-sequence-pattern");
+    if (implicitSequence && !values.sequence && out &&
+        (isMp4Output(out) || isMovOutput(out) || isWebmOutput(out) || isGifOutput(out) ||
+          audioFormatForOutput(out) || /\.(?:png|jpe?g|webp)$/i.test(out))) {
+      throw new Error("A comma-separated list of individual frames writes images. Pass a new directory instead of a media filename.");
+    }
     if (positionals.length < 2 || positionals.length > (sequence ? 4 : 3) ||
         !out || Object.keys(values).some(key => !allowed.includes(key))) {
-      if (sequence) throw new Error("Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] --sequence [--frames 0,30-59,90-] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME]. Video-only flags are not supported with --sequence.");
+      if (sequence) throw new Error("Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--frames 0,30,90] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME]. Use --sequence for ranges like 0,30-59,90-. Video-only flags are not supported in image sequence mode.");
       throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--frames N|START-END|START-] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
     }
     const controller = new AbortController();
@@ -286,7 +292,7 @@ try {
     process.on("SIGTERM", cancel);
     try {
       const result = await renderFrames({ input: positionals[1]!, out, scale, transparent: values.transparent,
-        imageFormat: imageFormat ?? (sequence ? "jpeg" : undefined),
+        imageFormat: imageFormat ?? (sequence ? (implicitSequence && !values.sequence ? "png" : "jpeg") : undefined),
         imageSequencePattern: sequence ? (values["image-sequence-pattern"] ?? "element-[frame].[ext]") : undefined,
         jpegQuality: jpegQuality === undefined ? undefined : Number(jpegQuality),
         ...(sequence ? sequenceRanges(values.frames, values.start, values.end) : cliFrameRange(values)), signal: controller.signal,
