@@ -439,6 +439,35 @@ pub(crate) struct SoundTrack {
     pub fade_out_frames: u32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VideoFormat {
+    Mp4,
+    Webm,
+}
+
+impl VideoFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Mp4 => "mp4",
+            Self::Webm => "webm",
+        }
+    }
+
+    pub fn video_codec(self) -> &'static str {
+        match self {
+            Self::Mp4 => "h264",
+            Self::Webm => "vp9",
+        }
+    }
+
+    fn audio_codec(self) -> &'static str {
+        match self {
+            Self::Mp4 => "aac",
+            Self::Webm => "opus",
+        }
+    }
+}
+
 /// Write an exact-length soundtrack alongside pre-encoded video, using a
 /// separate staged file. The caller validates and publishes that file.
 pub(crate) fn mux(
@@ -448,9 +477,10 @@ pub(crate) fn mux(
     sources: &[SoundTrack],
     fps: u32,
     frames: std::ops::Range<u32>,
+    format: VideoFormat,
 ) -> Result<()> {
     let clock = CompositionClock::new(fps)?;
-    mux_pcm(ffmpeg, video, output, |pipe| {
+    mux_pcm(ffmpeg, video, output, format, |pipe| {
         for frame in frames {
             write_frame(pipe, &clock, frame, sources, &[], false)?;
         }
@@ -526,9 +556,11 @@ pub(crate) fn mux_pcm(
     ffmpeg: &OsStr,
     video: &Path,
     output: &Path,
+    format: VideoFormat,
     feed: impl FnOnce(&mut BufWriter<std::process::ChildStdin>) -> Result<()>,
 ) -> Result<()> {
-    let mut child = Command::new(ffmpeg)
+    let mut command = Command::new(ffmpeg);
+    command
         .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
         .arg(video)
         .args([
@@ -547,12 +579,20 @@ pub(crate) fn mux_pcm(
             "-c:v",
             "copy",
             "-c:a",
-            "aac",
+            match format {
+                VideoFormat::Mp4 => "aac",
+                VideoFormat::Webm => "libopus",
+            },
             "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-        ])
+            match format {
+                VideoFormat::Mp4 => "192k",
+                VideoFormat::Webm => "128k",
+            },
+        ]);
+    if format == VideoFormat::Mp4 {
+        command.args(["-movflags", "+faststart"]);
+    }
+    let mut child = command
         .arg(output)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -579,30 +619,69 @@ pub(crate) fn mux_pcm(
     Ok(())
 }
 
-pub(crate) fn verify(stream: &serde_json::Value, expected_seconds: f64) -> Result<()> {
+/// FFmpeg writes a per-stream DURATION tag for WebM instead of stream.duration.
+pub(crate) fn webm_duration(stream: &serde_json::Value) -> Result<f64> {
+    let value = stream["tags"]["DURATION"]
+        .as_str()
+        .context("Missing WebM stream duration")?;
+    let mut parts = value.split(':');
+    let hours = parts
+        .next()
+        .context("Missing WebM duration hours")?
+        .parse::<u32>()?;
+    let minutes = parts
+        .next()
+        .context("Missing WebM duration minutes")?
+        .parse::<u32>()?;
+    let seconds = parts
+        .next()
+        .context("Missing WebM duration seconds")?
+        .parse::<f64>()?;
+    ensure!(
+        parts.next().is_none() && minutes < 60 && (0.0..60.0).contains(&seconds),
+        "Invalid WebM duration: {value}"
+    );
+    Ok(f64::from(hours) * 3600.0 + f64::from(minutes) * 60.0 + seconds)
+}
+
+pub(crate) fn verify(
+    stream: &serde_json::Value,
+    expected_seconds: f64,
+    format: VideoFormat,
+) -> Result<()> {
     ensure!(
         stream["codec_type"] == "audio"
-            && stream["codec_name"] == "aac"
+            && stream["codec_name"] == format.audio_codec()
             && stream["sample_rate"]
                 .as_str()
                 .and_then(|s| s.parse::<u32>().ok())
                 == Some(SAMPLE_RATE)
             && stream["channels"] == 2,
-        "Expected stereo 48 kHz AAC: {stream}"
+        "Expected stereo 48 kHz {}: {stream}",
+        format.audio_codec()
     );
-    let duration = stream["duration"]
-        .as_str()
-        .context("Missing audio duration")?
-        .parse::<f64>()?;
+    let duration = if format == VideoFormat::Webm {
+        webm_duration(stream)?
+    } else {
+        stream["duration"]
+            .as_str()
+            .context("Missing audio duration")?
+            .parse::<f64>()?
+    };
     let start = stream["start_time"]
         .as_str()
         .context("Missing audio start time")?
         .parse::<f64>()?;
+    // Opus packet timestamps start before the presentation timeline because of codec delay.
+    let (duration_margin, start_margin) = match format {
+        VideoFormat::Mp4 => (1024.0 / f64::from(SAMPLE_RATE), 0.001),
+        VideoFormat::Webm => (0.025, 0.008),
+    };
     ensure!(
         duration.is_finite()
-            && (duration - expected_seconds).abs() <= 1024.0 / f64::from(SAMPLE_RATE)
+            && (duration - expected_seconds).abs() <= duration_margin
             && start.is_finite()
-            && start.abs() < 0.001,
+            && start.abs() < start_margin,
         "Incorrect soundtrack timing: start {start}, duration {duration}, expected {expected_seconds}"
     );
     Ok(())

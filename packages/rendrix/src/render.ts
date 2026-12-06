@@ -10,12 +10,13 @@ import { withRemotionRoot } from "./remotion-entry";
 import { listRoot, selectRoot, type InputProps } from "./compositions";
 import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
-export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv";
+export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx-vp9";
 type AudioFormat = "wav" | "mp3" | "aac" | "m4a";
 export function audioFormatForOutput(out: string): AudioFormat | undefined {
   const extension = extname(out).slice(1).toLowerCase();
   if (extension === "wav" || extension === "mp3" || extension === "aac" || extension === "m4a") return extension;
 }
+export function isWebmOutput(out: string): boolean { return extname(out).toLowerCase() === ".webm"; }
 export type AudioTrackOptions = {
   path: string;
   /** Use FFmpeg to decode the first audio stream to 48 kHz stereo PCM. */
@@ -73,16 +74,27 @@ export async function selectComposition(options: CompositionEntryOptions & {
   return select(await loadNamedRoot(input, options.publicDir));
 }
 
-export async function render(options: RenderOptions) {
-  if (options.crf !== undefined && (!Number.isInteger(options.crf) || options.crf < 0 || options.crf > 51)) {
-    throw new Error("--crf requires an integer from 0 to 51");
+function validateEncoderOptions(options: RenderOptions) {
+  const webm = isWebmOutput(options.out);
+  const maxCrf = webm ? 63 : 51;
+  if (options.crf !== undefined && (!Number.isInteger(options.crf) || options.crf < 0 || options.crf > maxCrf)) {
+    throw new Error(`--crf requires an integer from 0 to ${maxCrf}`);
   }
   if (options.x264Preset !== undefined && !(x264Presets as readonly string[]).includes(options.x264Preset)) {
     throw new Error("--x264-preset requires a standard x264 preset");
   }
-  if ((options.crf !== undefined || options.x264Preset !== undefined) && (options.encoder ?? "libx264") !== "libx264") {
-    throw new Error("--crf and --x264-preset require the libx264 encoder");
+  if (webm) {
+    if (options.encoder !== undefined && options.encoder !== "libvpx-vp9") throw new Error("WebM output requires libvpx-vp9");
+    if (options.x264Preset !== undefined) throw new Error("WebM output does not accept an x264 preset");
+  } else {
+    if (options.encoder === "libvpx-vp9") throw new Error("libvpx-vp9 requires a .webm output filename");
+    if ((options.crf !== undefined || options.x264Preset !== undefined) && (options.encoder ?? "libx264") !== "libx264") {
+      throw new Error("--crf and --x264-preset require the libx264 encoder");
+    }
   }
+}
+export async function render(options: RenderOptions) {
+  validateEncoderOptions(options);
   options.signal?.throwIfAborted();
   const input = inputPath(options.input);
   const started = performance.now();
@@ -99,6 +111,7 @@ export async function renderLoadedComponent(
   config: VideoConfig,
 ) {
   options.signal?.throwIfAborted();
+  validateEncoderOptions(options);
   return renderInput(options, inputPath(options.input), { default: component, config }, performance.now());
 }
 
@@ -370,6 +383,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
   // Resolve authored metadata first; overrides affect this export, not the catalog.
   const audioFormat = audioFormatForOutput(options.out);
   const audioOnly = audioFormat !== undefined;
+  const webm = isWebmOutput(options.out);
   if (audioOnly && options.scale !== undefined) throw new Error("Audio-only output does not accept scale");
   if (audioOnly && (options.stills !== undefined || options.rawFrames !== undefined ||
     options.encoder !== undefined || options.crf !== undefined || options.x264Preset !== undefined)) {
@@ -386,7 +400,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
   validateScale(scale);
   if (!audioOnly) {
     const { width, height } = scaledDimensions(config, scale);
-    if (width % 2 || height % 2) throw new Error("H.264 requires even width and height after scaling");
+    if (width % 2 || height % 2) throw new Error(`${webm ? "VP9" : "H.264"} requires even width and height after scaling`);
   }
   const { startFrame, endFrame } = renderFrameRange(options, config.durationInFrames);
   const frames = endFrame - startFrame;
@@ -486,7 +500,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     try {
       await send({ width: config.width, height: config.height, fps: config.fps, frames, ...(startFrame ? { start_frame: startFrame } : {}),
         ...(scale !== 1 ? { scale } : {}),
-        renderer, encoder: options.encoder ?? "libx264", ...(audioFormat ? { audio_format: audioFormat } : {}),
+        renderer, encoder: options.encoder ?? (webm ? "libvpx-vp9" : "libx264"), ...(audioFormat ? { audio_format: audioFormat } : {}),
         ...(options.crf === undefined ? {} : { crf: options.crf }),
         ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),
         ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,
@@ -529,7 +543,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       options.signal?.throwIfAborted();
       finalizing = true;
       await wait(async () => { await child.stdin.end(); }, "engine input close");
-      const result = await next(audioOnly ? "audio finalization" : "MP4 finalization");
+      const result = await next(audioOnly ? "audio finalization" : webm ? "WebM finalization" : "MP4 finalization");
       if (!result.complete || await wait(() => child.exited, "engine exit") !== 0) throw new Error("Render did not complete successfully");
       const usage = child.resourceUsage();
       // Bun's Windows implementation returns bigint CPU times despite its typings.

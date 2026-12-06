@@ -76,3 +76,28 @@ exec sleep 90
     await rm(dir, { recursive: true, force: true });
   }
 }, 12_000);
+
+test.skipIf(!engine || process.platform !== "linux")("a timed-out WebM export preserves the previous output and leaves no staged file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-webm-timeout-"));
+  const probe = join(dir, "ffprobe");
+  const out = join(dir, "previous.webm");
+  const ffprobe = Bun.which("ffprobe")!;
+  const previousProbe = process.env.RENDRIX_FFPROBE;
+  try {
+    await Bun.write(probe, `#!/bin/sh
+if [ "$1" = "-version" ]; then exec "${ffprobe}" "$@"; fi
+exec sleep 90
+`);
+    await chmod(probe, 0o755);
+    await Bun.write(out, "previous video");
+    process.env.RENDRIX_FFPROBE = probe;
+    await expect(render({ input: "tests/fixture.tsx", out, renderer: "cpu", engine, frames: 1, timeoutMs: 2_000 }))
+      .rejects.toThrow("timed out waiting for WebM finalization");
+    expect(await Bun.file(out).text()).toBe("previous video");
+    expect((await readdir(dir)).filter(name => name.includes(".partial."))).toEqual([]);
+  } finally {
+    if (previousProbe === undefined) delete process.env.RENDRIX_FFPROBE;
+    else process.env.RENDRIX_FFPROBE = previousProbe;
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 12_000);

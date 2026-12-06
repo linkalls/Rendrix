@@ -1,5 +1,7 @@
 mod audio_mux;
 
+use audio_mux::VideoFormat;
+
 use anyhow::{Context, Result, ensure};
 use rendrix_engine::audio_pcm::{CompositionClock, SAMPLE_RATE, Track};
 use rendrix_engine::tool_probe::{executable, short_probe};
@@ -39,8 +41,7 @@ struct Config {
     audio_wav: Option<PathBuf>,
     #[serde(default)]
     audio_tracks: Vec<AudioTrackConfig>,
-    #[serde(default = "default_encoder")]
-    encoder: String,
+    encoder: Option<String>,
     #[serde(default)]
     crf: Option<u8>,
     #[serde(default)]
@@ -97,10 +98,6 @@ struct AudioTrackConfig {
     fade_out_frames: u32,
 }
 
-fn default_encoder() -> String {
-    "libx264".into()
-}
-
 fn check_tool(name: &str) -> Result<()> {
     let env_name = format!("RENDRIX_{}", name.to_uppercase());
     let result = short_probe(Command::new(executable(name)).arg("-version"))
@@ -133,7 +130,7 @@ fn encoder_works(name: &str) -> Result<bool> {
         "null",
         "-",
     ]))
-    .with_context(|| format!("probe H.264 encoder {name}"))?;
+    .with_context(|| format!("probe video encoder {name}"))?;
     Ok(result.status.success())
 }
 
@@ -657,14 +654,51 @@ fn run() -> Result<()> {
         config.audio_tracks.len() <= 2,
         "At most two audio tracks are supported"
     );
+    let video_format = if config
+        .out
+        .extension()
+        .and_then(|suffix| suffix.to_str())
+        .is_some_and(|suffix| suffix.eq_ignore_ascii_case("webm"))
+    {
+        VideoFormat::Webm
+    } else {
+        VideoFormat::Mp4
+    };
+    let requested_encoder =
+        config
+            .encoder
+            .as_deref()
+            .unwrap_or(if video_format == VideoFormat::Webm {
+                "libvpx-vp9"
+            } else {
+                "libx264"
+            });
+    let max_crf = if video_format == VideoFormat::Webm {
+        63
+    } else {
+        51
+    };
     ensure!(
-        config.crf.is_none_or(|value| value <= 51),
-        "CRF must be 0..51"
+        config.crf.is_none_or(|value| value <= max_crf),
+        "CRF must be 0..{max_crf}"
     );
-    ensure!(
-        (config.crf.is_none() && config.x264_preset.is_none()) || config.encoder == "libx264",
-        "CRF and x264 preset require the libx264 encoder"
-    );
+    if video_format == VideoFormat::Webm {
+        ensure!(
+            requested_encoder == "libvpx-vp9",
+            "WebM output requires libvpx-vp9"
+        );
+        ensure!(config.audio_format.is_none(), "WebM is a video output");
+        ensure!(
+            config.x264_preset.is_none(),
+            "WebM output does not accept an x264 preset"
+        );
+    } else {
+        ensure!(
+            (config.crf.is_none() && config.x264_preset.is_none())
+                || requested_encoder == "libx264",
+            "CRF and x264 preset require the libx264 encoder"
+        );
+    }
     let audio_only = config.audio_format.is_some();
     ensure!(
         !audio_only || config.scale.is_none(),
@@ -743,7 +777,8 @@ fn run() -> Result<()> {
     if !audio_only {
         ensure!(
             out_width.is_multiple_of(2) && out_height.is_multiple_of(2),
-            "H.264 yuv420p requires even dimensions after scaling"
+            "{} yuv420p requires even dimensions after scaling",
+            video_format.video_codec()
         );
         for font in &config.fonts {
             layout.add_font(font)?;
@@ -772,7 +807,15 @@ fn run() -> Result<()> {
     } else {
         check_tool("ffmpeg")?;
         check_tool("ffprobe")?;
-        choose_encoder(&config.encoder)?
+        if video_format == VideoFormat::Webm {
+            ensure!(
+                encoder_works(requested_encoder)?,
+                "WebM export needs FFmpeg with a working libvpx-vp9 encoder"
+            );
+            requested_encoder.to_owned()
+        } else {
+            choose_encoder(requested_encoder)?
+        }
     };
     let tool_probe_ms = tools_start.elapsed().as_secs_f64() * 1000.0;
     eprintln!("Selected encoder: {selected_encoder}");
@@ -780,7 +823,11 @@ fn run() -> Result<()> {
         fs::create_dir_all(parent)?;
     }
     // Same filesystem, output becomes visible only after encoding and verification.
-    let extension = if audio_only { "wav" } else { "mp4" };
+    let extension = if audio_only {
+        "wav"
+    } else {
+        video_format.extension()
+    };
     let temporary = config
         .out
         .with_extension(format!("{}.partial.{extension}", std::process::id()));
@@ -793,6 +840,7 @@ fn run() -> Result<()> {
             (out_width, out_height),
             &selected_encoder,
             &temporary,
+            video_format,
         )?)
     };
     let render_result = (|| -> Result<()> {
@@ -803,7 +851,7 @@ fn run() -> Result<()> {
         let mut raw = if let Some(path) = &config.raw_frames {
             ensure!(
                 path != &config.out,
-                "Raw frames and MP4 require different output paths"
+                "Raw frames and video require different output paths"
             );
             let staging = path.with_extension(format!("{}.partial.rgba", std::process::id()));
             let file = fs::File::create_new(&staging)?;
@@ -1112,16 +1160,22 @@ fn run() -> Result<()> {
         let encode_drain_ms = t.elapsed().as_secs_f64() * 1000.0;
         let muxed = config
             .out
-            .with_extension(format!("{}.partial.mux.mp4", std::process::id()));
+            .with_extension(format!("{}.partial.mux.{extension}", std::process::id()));
         let _pending_mux = PendingOutput(muxed.clone());
         let has_audio = pcm.is_some() || !soundtrack.is_empty();
         let final_stage = if let Some(mut writer) = pcm {
             writer.flush()?;
             drop(writer);
-            audio_mux::mux_pcm(&executable("ffmpeg"), &temporary, &muxed, |pipe| {
-                io::copy(&mut fs::File::open(&pcm_path)?, pipe)?;
-                Ok(())
-            })?;
+            audio_mux::mux_pcm(
+                &executable("ffmpeg"),
+                &temporary,
+                &muxed,
+                video_format,
+                |pipe| {
+                    io::copy(&mut fs::File::open(&pcm_path)?, pipe)?;
+                    Ok(())
+                },
+            )?;
             drop(pcm_guard);
             &muxed
         } else if has_audio {
@@ -1132,6 +1186,7 @@ fn run() -> Result<()> {
                 &soundtrack,
                 config.fps,
                 config.start_frame..end_frame,
+                video_format,
             )?;
             &muxed
         } else {
@@ -1143,7 +1198,11 @@ fn run() -> Result<()> {
                 "error",
                 "-count_frames",
                 "-show_entries",
-                "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time",
+                if video_format == VideoFormat::Webm {
+                    "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:stream_tags=DURATION:format=format_name"
+                } else {
+                    "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time"
+                },
                 "-of",
                 "json",
             ])
@@ -1164,11 +1223,15 @@ fn run() -> Result<()> {
         );
         let stream = &streams[0];
         if has_audio {
-            audio_mux::verify(&streams[1], config.frames as f64 / config.fps as f64)?;
+            audio_mux::verify(
+                &streams[1],
+                config.frames as f64 / config.fps as f64,
+                video_format,
+            )?;
         }
         ensure!(
             stream["codec_type"] == "video"
-                && stream["codec_name"] == "h264"
+                && stream["codec_name"] == video_format.video_codec()
                 && stream["width"] == out_width
                 && stream["height"] == out_height,
             "Unexpected output format: {metadata}"
@@ -1184,12 +1247,25 @@ fn run() -> Result<()> {
             stream["r_frame_rate"].as_str() == Some(&format!("{}/1", config.fps)),
             "Incorrect frame rate: {metadata}"
         );
-        let duration: f64 = stream["duration"]
-            .as_str()
-            .context("Missing duration")?
-            .parse()?;
+        let (duration, duration_margin) = if video_format == VideoFormat::Webm {
+            ensure!(
+                metadata["format"]["format_name"]
+                    .as_str()
+                    .is_some_and(|names| names.split(',').any(|name| name == "webm")),
+                "Unexpected WebM container: {metadata}"
+            );
+            (audio_mux::webm_duration(stream)?, 0.002)
+        } else {
+            (
+                stream["duration"]
+                    .as_str()
+                    .context("Missing duration")?
+                    .parse::<f64>()?,
+                0.001,
+            )
+        };
         ensure!(
-            (duration - config.frames as f64 / config.fps as f64).abs() < 0.001,
+            (duration - config.frames as f64 / config.fps as f64).abs() < duration_margin,
             "Incorrect duration: {duration}"
         );
         drop(raw);
@@ -1216,6 +1292,7 @@ fn spawn_video_encoder(
     (width, height): (u32, u32),
     selected_encoder: &str,
     temporary: &Path,
+    format: VideoFormat,
 ) -> Result<Encoder> {
     let mut command = Command::new(executable("ffmpeg"));
     command.args([
@@ -1240,9 +1317,23 @@ fn spawn_video_encoder(
         "yuv420p",
         "-threads",
         "2",
-        "-movflags",
-        "+faststart",
     ]);
+    if format == VideoFormat::Webm {
+        command.args([
+            "-b:v",
+            "0",
+            "-crf",
+            &config.crf.unwrap_or(28).to_string(),
+            "-deadline",
+            "good",
+            "-cpu-used",
+            "4",
+            "-row-mt",
+            "1",
+        ]);
+    } else {
+        command.args(["-movflags", "+faststart"]);
+    }
     if selected_encoder == "libx264" {
         command.args([
             "-preset",

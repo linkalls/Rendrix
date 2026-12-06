@@ -486,3 +486,80 @@ test.skipIf(!engine)("scoped Html5Audio source duration limits decoded WAV to th
     await rm(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test.skipIf(!engine)("WebM CLI exports cropped VP9 with exact-length audible stereo Opus", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-webm-"));
+  try {
+    const wav = join(dir, "音声.wav");
+    const out = join(dir, "result.WEBM");
+    await Bun.write(wav, waveform());
+    const input = "tests/audio-timeline-fixture.tsx";
+    const invoked = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "render",
+      input, out, "--codec", "vp9", "--crf", "35", "--renderer", "cpu", "--frames", "1-5",
+      "--audio-wav", wav], { stdout: "pipe", stderr: "pipe" });
+    const [stdout, error, status] = await Promise.all([
+      new Response(invoked.stdout).text(), new Response(invoked.stderr).text(), invoked.exited,
+    ]);
+    if (status !== 0) throw new Error(error);
+    const result = JSON.parse(stdout);
+    expect(result.encoder).toBe("libvpx-vp9");
+    expect(result.probe.format.format_name.split(",")).toContain("webm");
+    expect(result.probe.streams).toHaveLength(2);
+    expect(result.probe.streams[0]).toMatchObject({
+      codec_type: "video", codec_name: "vp9", width: 320, height: 180, r_frame_rate: "29/1", nb_read_frames: "5",
+    });
+    expect(result.probe.streams[1]).toMatchObject({
+      codec_type: "audio", codec_name: "opus", sample_rate: "48000", channels: 2,
+    });
+    const original = Buffer.from(await Bun.file(out).arrayBuffer());
+    expect(original.readUInt32BE()).toBe(0x1a45dfa3);
+    const decoder = Bun.spawn([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", out,
+      "-map", "0:a:0", "-f", "f32le", "pipe:1"], { stdout: "pipe", stderr: "inherit" });
+    const decoded = new DataView(await new Response(decoder.stdout).arrayBuffer());
+    expect(await decoder.exited).toBe(0);
+    expect(decoded.byteLength / 8).toBe(Math.floor(6 * 48_000 / 29) - Math.floor(48_000 / 29));
+    let signal = 0, tail = 0;
+    for (let i = 100; i < 1000; i++) signal += decoded.getFloat32(i * 8, true) ** 2;
+    for (let i = 6500; i < 7400; i++) tail += decoded.getFloat32(i * 8, true) ** 2;
+    expect(signal / 900).toBeGreaterThan(0.02);
+    expect(tail / 900).toBeLessThan(0.001);
+    await expect(render({ input, out, engine, overwrite: false })).rejects.toThrow();
+    expect(Buffer.from(await Bun.file(out).arrayBuffer()).equals(original)).toBe(true);
+    expect((await readdir(dir)).sort()).toEqual(["result.WEBM", "音声.wav"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);
+
+test.skipIf(!engine)("WebM supports scene audio, mute and encoder-specific validation", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-webm-scene-audio-"));
+  try {
+    const wav = join(dir, "sound.wav");
+    const out = join(dir, "mixed.webm");
+    const mutedOut = join(dir, "silent.webm");
+    const input = "tests/audio-timeline-fixture.tsx";
+    await Bun.write(wav, waveform());
+    const Component = () => createElement(AudioClip, { src: wav, from: 1, durationInFrames: 4 });
+    const config = { width: 320, height: 180, fps: 29, durationInFrames: 7 };
+    const mixed = await renderLoadedComponent({ input, out, engine, renderer: "cpu" }, Component, config);
+    expect(mixed.probe.streams[1].codec_name).toBe("opus");
+    const silent = await renderLoadedComponent({ input, out: mutedOut, engine, muted: true, renderer: "cpu" }, Component, config);
+    expect(silent.probe.streams).toHaveLength(1);
+    expect(silent.probe.streams[0]).toMatchObject({ codec_name: "vp9", nb_read_frames: "7" });
+    for (const [extra, message] of [
+      [{ encoder: "libx264" }, "WebM output requires libvpx-vp9"],
+      [{ x264Preset: "fast" }, "WebM output does not accept an x264 preset"],
+      [{ crf: 64 }, "0 to 63"],
+      [{ out: join(dir, "wrong.mp4"), encoder: "libvpx-vp9" }, "requires a .webm output filename"],
+    ] as const) {
+      await expect(render({ input, out, engine, ...extra })).rejects.toThrow(message);
+    }
+    const mismatch = Bun.spawnSync([process.execPath, "packages/rendrix/src/cli.ts", "render", input,
+      join(dir, "wrong.mp4"), "--codec", "vp9"]);
+    expect(mismatch.exitCode).not.toBe(0);
+    expect(mismatch.stderr.toString()).toContain("requires a .webm output filename");
+    expect((await readdir(dir)).sort()).toEqual(["mixed.webm", "silent.webm", "sound.wav"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);
