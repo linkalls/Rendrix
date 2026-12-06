@@ -1,9 +1,9 @@
 // Same source module is loaded by Remotion and Rendrix's scoped facade.
-import {Composition, OffthreadVideo, Sequence, registerRoot, staticFile, useCurrentFrame} from "remotion";
+import {Composition, OffthreadVideo, Sequence, staticFile, useCurrentFrame} from "remotion";
 
 type Config = {width: number; height: number; fps: number; durationInFrames: number; repeat: boolean};
 
-export function registerMediaBenchmark({repeat, ...config}: Config) {
+export function createMediaBenchmark({repeat, ...config}: Config) {
   const {width, height, fps} = config;
   const segmentFrames = fps * 3;
   // Revisit older ranges and share decoded frames between two video nodes.
@@ -26,5 +26,5 @@ export function registerMediaBenchmark({repeat, ...config}: Config) {
       </div>
     </div>;
   }
-  registerRoot(() => <Composition id="media" component={Edit} {...config} />);
+  return () => <Composition id="media" component={Edit} {...config} />;
 }

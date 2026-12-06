@@ -40,8 +40,9 @@ if (media) await generateMediaWorkload(`${output}/public`, width, height, mediaR
 const nativeEntry = legacyIntro ? "examples/intro.tsx" : `${output}/native-entry.tsx`;
 if (media) {
   const modulePath = JSON.stringify(resolve("benchmarks/media-workload.tsx"));
-  await Bun.write(nativeEntry, `import { registerMediaBenchmark } from ${modulePath};
-    registerMediaBenchmark(${JSON.stringify({width,height,fps,durationInFrames:frames,repeat:mediaRepeat})});
+  await Bun.write(nativeEntry, `import { registerRoot } from "remotion";
+    import { createMediaBenchmark } from ${modulePath};
+    registerRoot(createMediaBenchmark(${JSON.stringify({width,height,fps,durationInFrames:frames,repeat:mediaRepeat})}));
   `);
 }
 const nativeFlags = media
