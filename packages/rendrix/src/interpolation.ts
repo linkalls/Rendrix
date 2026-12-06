@@ -1,4 +1,5 @@
 export type Extrapolation = "extend" | "clamp" | "identity" | "wrap";
+type InterpolationOutput = "linear" | "perceptual-scale";
 type InterpolationOptions = {
   easing?: EasingFunction | readonly EasingFunction[];
   extrapolateLeft?: Extrapolation;
@@ -10,13 +11,16 @@ export function interpolate(frame: number, input: readonly number[], output: rea
 }
 
 export function remotionInterpolate(frame: number, input: readonly number[], output: readonly number[],
-  options?: InterpolationOptions & { posterize?: number }) {
-  const { posterize, ...interpolation } = options ?? {};
+  options?: InterpolationOptions & { posterize?: number; output?: InterpolationOutput }) {
+  const { posterize, output: outputMode = "linear", ...interpolation } = options ?? {};
+  if (outputMode !== "linear" && outputMode !== "perceptual-scale") {
+    throw new Error("Invalid interpolation output mode");
+  }
   if (posterize !== undefined) {
     if (!Number.isFinite(posterize) || posterize <= 0) throw new Error("posterize must be a positive finite number");
     frame = Math.floor(frame / posterize) * posterize;
   }
-  return interpolateRange(frame, input, output, { extrapolate: "extend", ...interpolation }, true);
+  return interpolateRange(frame, input, output, { extrapolate: "extend", ...interpolation }, true, outputMode);
 }
 
 // Apply wrapping against the entire clock before choosing an easing segment.
@@ -36,7 +40,7 @@ function validExtrapolation(mode: Extrapolation): boolean {
 }
 
 function interpolateRange(frame: number, input: readonly number[], output: readonly number[],
-  options: InterpolationOptions, easeEndpoints: boolean) {
+  options: InterpolationOptions, easeEndpoints: boolean, outputMode: InterpolationOutput = "linear") {
   if (!Number.isFinite(frame) || input.length < (easeEndpoints ? 1 : 2) || input.length !== output.length ||
     input.some((x, i) => !Number.isFinite(x) || (i > 0 && x <= input[i - 1])) ||
     output.some(x => !Number.isFinite(x))) throw new Error("Interpolation requires finite, matching ranges and increasing input");
@@ -70,7 +74,15 @@ function interpolateRange(frame: number, input: readonly number[], output: reado
   if (easeEndpoints && output[index] === output[index + 1]) return output[index];
   const t = (frame - input[index]) / (input[index + 1] - input[index]);
   const curve = typeof easing === "function" ? easing : easing?.[index];
-  return output[index] + (output[index + 1] - output[index]) * (curve?.(t) ?? t);
+  const progress = curve?.(t) ?? t;
+  const start = output[index], end = output[index + 1];
+  if (outputMode === "perceptual-scale") {
+    // Interpolate the signed visible area, then convert back to CSS scale.
+    const startArea = start * Math.abs(start), endArea = end * Math.abs(end);
+    const area = startArea + (endArea - startArea) * progress;
+    return Math.sign(area) * Math.sqrt(Math.abs(area));
+  }
+  return start + (end - start) * progress;
 }
 
 type EasingFunction = (progress: number) => number;

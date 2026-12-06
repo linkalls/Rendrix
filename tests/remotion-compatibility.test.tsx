@@ -450,3 +450,46 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped numeric wrap moves native pixel
     await rm(dir, {recursive:true, force:true});
   }
 });
+
+test("scoped signed-area scale matches pinned Remotion across signs, easing and extrapolation", () => {
+  for (const stops of [[0, 1, 4], [-3, -1, 2], [1, -2, -2]]) {
+    for (const mode of ["clamp", "extend", "wrap", "identity"] as const) {
+      for (const posterize of [undefined, 0.5]) {
+        for (const frame of [-11.75, -1, 0, 0.25, 2, 2.75, 6, 6.25, 20.5]) {
+          const options = {
+            output: "perceptual-scale" as const,
+            extrapolateLeft: mode, extrapolateRight: mode, posterize,
+            easing: [(x: number) => x * x, (x: number) => 1 - (1 - x) ** 3],
+          };
+          expect(remotionInterpolate(frame, [0, 2, 6], stops, options)).toBeCloseTo(
+            referenceInterpolate(frame, [0, 2, 6], stops, options), 12,
+          );
+        }
+      }
+    }
+  }
+  expect(remotionInterpolate(1, [0, 2], [0, 1], {output:"linear"})).toBe(0.5);
+  expect(remotionInterpolate(1, [0, 2], [-1, 1], {output:"perceptual-scale"})).toBe(0);
+  expect(remotionInterpolate(40, [4], [-3], {output:"perceptual-scale"})).toBe(-3);
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native JSX scales visible area instead of side length", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-scale-"));
+  try {
+    const output = join(dir, "scaled.png");
+    await renderStill({
+      input:"tests/fixtures/remotion-scope/perceptual-scale.jsx", out:output,
+      composition:"PerceptualScale", remotionEntry:true, renderer:"cpu", frame:16,
+    });
+    const decoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", output,
+      "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]);
+    if (decoded.exitCode !== 0) throw new Error(decoded.stderr.toString());
+    let red = 0;
+    for (let i = 0; i < decoded.stdout.length; i += 3) {
+      if (decoded.stdout[i] === 255 && decoded.stdout[i + 1] === 0 && decoded.stdout[i + 2] === 0) red++;
+    }
+    expect(red).toBe(64); // At 25% of the animation: 8×8 px, not the linear 4×4.
+  } finally {
+    await rm(dir, {recursive:true, force:true});
+  }
+});
