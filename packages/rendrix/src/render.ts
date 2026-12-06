@@ -53,7 +53,7 @@ export type RenderProgress = Readonly<{
 const x264Presets = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"] as const;
 export type X264Preset = typeof x264Presets[number];
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioBitrate?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; audioBitrate?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -112,6 +112,10 @@ function resolveAudioBitrate(options: RenderOptions) {
 function validateEncoderOptions(options: RenderOptions) {
   const webm = isWebmOutput(options.out);
   const gif = isGifOutput(options.out);
+  if (options.enforceAudioTrack !== undefined && typeof options.enforceAudioTrack !== "boolean") {
+    throw new Error("enforceAudioTrack must be a boolean");
+  }
+  if (gif && options.enforceAudioTrack && !options.muted) throw new Error("GIF cannot contain an audio track");
   if (options.everyNthFrame !== undefined) {
     if (!gif) throw new Error("Frame sampling requires a .gif output filename");
     if (!Number.isSafeInteger(options.everyNthFrame) || options.everyNthFrame < 1 || options.everyNthFrame > 0xffffffff) {
@@ -651,6 +655,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         ...(step === 1 ? {} : { gif_sampling: { step, source_frames: sourceFrames } }),
         ...(audioFormat ? { audio_format: audioFormat } : {}),
         ...(audioBitrate !== undefined ? { audio_bitrate: audioBitrate } : {}),
+        ...(options.enforceAudioTrack && !options.muted && !audioOnly ? { enforce_audio_track: true } : {}),
         ...(options.crf === undefined ? {} : { crf: options.crf }),
         ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),
         ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,

@@ -223,6 +223,9 @@ Use `--audio-bitrate 128k` (API: `audioBitrate: "128k"`) to set the target for A
 
 Pass `--audio-wav ./music.wav` (or `audioWav` in programmatic render options) to mix one local 48 kHz stereo 16-bit PCM WAV file from composition frame zero. The current path pads short audio with silence and trims long audio to the rendered duration. It checks the final MP4 for H.264 video plus stereo AAC, then replaces the output. Use `--muted` (API: `muted: true`) to produce an MP4 with no audio stream, including when the scene declares audio or embeds a video with sound. It also overrides `--audio-wav` and API `audioTracks`; the video frames and their timing are unaffected.
 
+Use `--enforce-audio-track` (API: `enforceAudioTrack: true`) to keep one stereo 48 kHz audio stream even on a silent MP4, WebM or ProRes MOV. This is useful when a workflow requires a consistent stream layout. The option keeps existing sound and fills a missing track with silence for the selected frame range. `--muted` takes precedence; GIF cannot carry audio. Audio-only exports already produce a track.
+
+
 With Bun from this repository, call the native renderer directly for up to two clips:
 
 ```ts

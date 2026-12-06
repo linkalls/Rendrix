@@ -5,7 +5,7 @@ use rendrix_engine::tool_probe::{capture, executable};
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     ffi::OsStr,
-    io::{BufWriter, Write},
+    io::{self, BufWriter, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
@@ -527,6 +527,13 @@ pub(crate) fn mux(
 ) -> Result<()> {
     let clock = CompositionClock::new(fps)?;
     mux_pcm(ffmpeg, video, output, settings, |pipe| {
+        if sources.is_empty() {
+            // A forced track without sources uses the same absolute sample
+            // boundaries as the mixer, but needs no scratch file or per-frame allocation.
+            let samples = clock.sample_offset(frames.end) - clock.sample_offset(frames.start);
+            io::copy(&mut io::repeat(0).take(samples * 8), pipe)?;
+            return Ok(());
+        }
         for frame in frames {
             write_frame(pipe, &clock, frame, sources, &[], false)?;
         }

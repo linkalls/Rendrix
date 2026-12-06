@@ -639,3 +639,63 @@ test("audio bitrate rejects unsupported formats, muted video and malformed value
   }
   await expect(render({ input, out: "no.mp3", audioBitrate: "99k" })).rejects.toThrow("MP3 requires a standard");
 });
+
+test.skipIf(!engine)("forced tracks add only silence for the selected range in MP4, WebM and MOV", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-force-audio-"));
+  const input = "tests/audio-timeline-fixture.tsx";
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  const run = async (args: string[]) => {
+    const child = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" });
+    const [out, err, code] = await Promise.all([new Response(child.stdout).arrayBuffer(), new Response(child.stderr).text(), child.exited]);
+    if (code !== 0) throw new Error(err);
+    return Buffer.from(out);
+  };
+  const hash = async (path: string, stream: string) => (await run([ffmpeg, "-v", "error", "-i", path,
+    "-map", stream, "-c", "copy", "-f", "hash", "-hash", "sha256", "pipe:1"])).toString();
+  const base = { input, renderer: "cpu" as const, engine, startFrame: 2, endFrame: 7 };
+  try {
+    const expectedSamples = Math.floor(7 * 48000 / 29) - Math.floor(2 * 48000 / 29);
+    for (const [ext, audioCodec] of [["mp4", "aac"], ["webm", "opus"], ["mov", "pcm_s16le"]] as const) {
+      const forced = join(dir, `forced.${ext}`), plain = join(dir, `plain.${ext}`);
+      const without = await render({ ...base, out: plain });
+      expect(without.probe.streams).toHaveLength(1);
+      const withAudio = ext === "mp4" ? JSON.parse((await run([process.execPath,
+        "packages/rendrix/src/cli.ts", "render", input, "--out", forced, "--frames", "2-6",
+        "--enforce-audio-track", "--audio-bitrate", "64k", "--renderer", "cpu"])).toString())
+        : await render({ ...base, out: forced, enforceAudioTrack: true });
+      expect(withAudio.probe.streams).toHaveLength(2);
+      expect(withAudio.probe.streams[0]).toMatchObject({ codec_type: "video", nb_read_frames: "5" });
+      expect(withAudio.probe.streams[1]).toMatchObject({ codec_name: audioCodec, codec_type: "audio", sample_rate: "48000", channels: 2 });
+      const pcm = await run([ffmpeg, "-v", "error", "-i", forced, "-map", "0:a:0", "-f", "s16le", "pipe:1"]);
+      const decoded = pcm.length / 4;
+      if (ext === "mp4") {
+        // AAC's final packet can have up to 1023 samples of codec padding.
+        expect(Math.abs(decoded - expectedSamples)).toBeLessThan(1024);
+      } else {
+        expect(decoded).toBe(expectedSamples);
+      }
+      expect(pcm.every(value => value === 0)).toBe(true);
+      expect(await hash(forced, "0:v:0")).toBe(await hash(plain, "0:v:0"));
+    }
+
+    const source = join(dir, "sound.wav");
+    await Bun.write(source, toneInChannel(0, 970, 16000));
+    const external = join(dir, "external.mp4"), preserved = join(dir, "preserved.mp4");
+    await render({ ...base, out: external, audioWav: source });
+    await render({ ...base, out: preserved, audioWav: source, enforceAudioTrack: true });
+    expect(await hash(external, "0:a:0")).toBe(await hash(preserved, "0:a:0"));
+
+    const muted = await render({ ...base, out: join(dir, "muted.mp4"), muted: true,
+      audioWav: join(dir, "missing.wav"), enforceAudioTrack: true });
+    expect(muted.probe.streams).toHaveLength(1);
+    const wav = await render({ ...base, out: join(dir, "still-silent.wav"), enforceAudioTrack: true });
+    expect(wav.samples).toBe(expectedSamples);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("GIF refuses a forced audio stream", async () => {
+  await expect(render({ input: "tests/fixture.tsx", out: "not-written.gif", enforceAudioTrack: true }))
+    .rejects.toThrow("GIF cannot contain an audio track");
+});

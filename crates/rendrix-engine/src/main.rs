@@ -33,6 +33,8 @@ struct Config {
     audio_format: Option<audio_mux::AudioFormat>,
     audio_bitrate: Option<u32>,
     #[serde(default)]
+    enforce_audio_track: bool,
+    #[serde(default)]
     transparent: bool,
     gif_loops: Option<u16>,
     gif_sampling: Option<GifSampling>,
@@ -913,6 +915,10 @@ fn run() -> Result<()> {
         );
     }
     let audio_only = config.audio_format.is_some();
+    ensure!(
+        !is_gif || !config.enforce_audio_track,
+        "GIF cannot contain an audio track"
+    );
     if let Some(bps) = config.audio_bitrate {
         audio_mux::validate_bitrate(bps, config.audio_format, video_format, is_gif)?;
     }
@@ -1454,7 +1460,7 @@ fn run() -> Result<()> {
                 "FFmpeg encoding failed"
             );
             let encode_drain_ms = t.elapsed().as_secs_f64() * 1000.0;
-            let has_audio = pcm.is_some() || !soundtrack.is_empty();
+            let has_audio = config.enforce_audio_track || pcm.is_some() || !soundtrack.is_empty();
             let final_stage = if let Some(mut writer) = pcm {
                 writer.flush()?;
                 drop(writer);
