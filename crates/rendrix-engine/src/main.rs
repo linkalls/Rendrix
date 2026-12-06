@@ -30,6 +30,8 @@ struct Config {
     no_overwrite: bool,
     #[serde(default)]
     audio_format: Option<audio_mux::AudioFormat>,
+    #[serde(default)]
+    transparent: bool,
     renderer: Mode,
     out: PathBuf,
     base_url: String,
@@ -112,6 +114,10 @@ fn check_tool(name: &str) -> Result<()> {
 
 // A compiled encoder listing alone does not prove that its driver can encode.
 fn encoder_works(name: &str) -> Result<bool> {
+    encoder_works_for_pixel_format(name, "yuv420p")
+}
+
+fn encoder_works_for_pixel_format(name: &str, pixel_format: &str) -> Result<bool> {
     let result = short_probe(Command::new(executable("ffmpeg")).args([
         "-hide_banner",
         "-loglevel",
@@ -125,7 +131,7 @@ fn encoder_works(name: &str) -> Result<bool> {
         "-c:v",
         name,
         "-pix_fmt",
-        "yuv420p",
+        pixel_format,
         "-f",
         "null",
         "-",
@@ -701,6 +707,10 @@ fn run() -> Result<()> {
     }
     let audio_only = config.audio_format.is_some();
     ensure!(
+        !config.transparent || (video_format == VideoFormat::Webm && !audio_only),
+        "Transparent video output requires WebM"
+    );
+    ensure!(
         !audio_only || config.scale.is_none(),
         "Audio-only output does not accept scale"
     );
@@ -777,8 +787,9 @@ fn run() -> Result<()> {
     if !audio_only {
         ensure!(
             out_width.is_multiple_of(2) && out_height.is_multiple_of(2),
-            "{} yuv420p requires even dimensions after scaling",
-            video_format.video_codec()
+            "{} {} requires even dimensions after scaling",
+            video_format.video_codec(),
+            video_pixel_format(config.transparent)
         );
         for font in &config.fonts {
             layout.add_font(font)?;
@@ -809,8 +820,12 @@ fn run() -> Result<()> {
         check_tool("ffprobe")?;
         if video_format == VideoFormat::Webm {
             ensure!(
-                encoder_works(requested_encoder)?,
-                "WebM export needs FFmpeg with a working libvpx-vp9 encoder"
+                encoder_works_for_pixel_format(
+                    requested_encoder,
+                    video_pixel_format(config.transparent)
+                )?,
+                "WebM export needs FFmpeg with working libvpx-vp9 {} support",
+                video_pixel_format(config.transparent)
             );
             requested_encoder.to_owned()
         } else {
@@ -1086,6 +1101,10 @@ fn run() -> Result<()> {
                 })?;
                 raster_ms += timing.raster_ms;
                 transfer_ms += timing.transfer_ms;
+                // FFmpeg expects unassociated RGB; cache the converted frame only once.
+                if config.transparent && backend.pixels_are_premultiplied() {
+                    straighten_image_alpha(&mut pixels);
+                }
                 for (name, ms) in backend.take_profile() {
                     *gpu_phases.entry(name).or_default() += ms;
                 }
@@ -1199,7 +1218,7 @@ fn run() -> Result<()> {
                 "-count_frames",
                 "-show_entries",
                 if video_format == VideoFormat::Webm {
-                    "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:stream_tags=DURATION:format=format_name"
+                    "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:stream_tags=DURATION,alpha_mode:format=format_name"
                 } else {
                     "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time"
                 },
@@ -1247,6 +1266,14 @@ fn run() -> Result<()> {
             stream["r_frame_rate"].as_str() == Some(&format!("{}/1", config.fps)),
             "Incorrect frame rate: {metadata}"
         );
+        ensure!(
+            !config.transparent
+                || stream["tags"].as_object().is_some_and(|tags| {
+                    tags.iter()
+                        .any(|(key, value)| key.eq_ignore_ascii_case("alpha_mode") && value == "1")
+                }),
+            "Transparent WebM is missing the alpha flag: {metadata}"
+        );
         let (duration, duration_margin) = if video_format == VideoFormat::Webm {
             ensure!(
                 metadata["format"]["format_name"]
@@ -1287,6 +1314,10 @@ fn run() -> Result<()> {
     render_result
 }
 
+fn video_pixel_format(transparent: bool) -> &'static str {
+    if transparent { "yuva420p" } else { "yuv420p" }
+}
+
 fn spawn_video_encoder(
     config: &Config,
     (width, height): (u32, u32),
@@ -1314,7 +1345,7 @@ fn spawn_video_encoder(
         "-c:v",
         selected_encoder,
         "-pix_fmt",
-        "yuv420p",
+        video_pixel_format(config.transparent),
         "-threads",
         "2",
     ]);

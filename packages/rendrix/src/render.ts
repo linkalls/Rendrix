@@ -39,7 +39,7 @@ export type RenderProgress = Readonly<{
 const x264Presets = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"] as const;
 export type X264Preset = typeof x264Presets[number];
 
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -76,6 +76,8 @@ export async function selectComposition(options: CompositionEntryOptions & {
 
 function validateEncoderOptions(options: RenderOptions) {
   const webm = isWebmOutput(options.out);
+  if (options.transparent !== undefined && typeof options.transparent !== "boolean") throw new Error("Transparent must be a boolean");
+  if (options.transparent && !webm) throw new Error("Transparent video output requires a .webm output filename");
   const maxCrf = webm ? 63 : 51;
   if (options.crf !== undefined && (!Number.isInteger(options.crf) || options.crf < 0 || options.crf > maxCrf)) {
     throw new Error(`--crf requires an integer from 0 to ${maxCrf}`);
@@ -500,6 +502,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     try {
       await send({ width: config.width, height: config.height, fps: config.fps, frames, ...(startFrame ? { start_frame: startFrame } : {}),
         ...(scale !== 1 ? { scale } : {}),
+        ...(options.transparent ? { transparent: true } : {}),
         renderer, encoder: options.encoder ?? (webm ? "libvpx-vp9" : "libx264"), ...(audioFormat ? { audio_format: audioFormat } : {}),
         ...(options.crf === undefined ? {} : { crf: options.crf }),
         ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),
@@ -512,13 +515,14 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       const ready = await next("engine configuration");
       if (!ready.ready) throw new Error("Engine did not acknowledge configuration");
       let js_ms = 0;
+      const markupOptions = { transparent: options.transparent };
       for (let frame = 0; frame < frames; frame++) {
         options.signal?.throwIfAborted();
         const t = performance.now();
         const compositionFrame = startFrame + frame;
         let { html, audio } = options.muted
-          ? { html: frameHtml(Component, config, compositionFrame, props), audio: [] }
-          : frameData(Component, config, compositionFrame, props);
+          ? { html: frameHtml(Component, config, compositionFrame, props, markupOptions), audio: [] }
+          : frameData(Component, config, compositionFrame, props, markupOptions);
         js_ms += performance.now() - t;
         if (pipeline?.transformFrame) {
           ({ html } = await pipeline.transformFrame({ html, compositionFrame, outputFrame: frame }));

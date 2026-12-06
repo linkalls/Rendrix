@@ -105,13 +105,13 @@ Use `--props='{"title":"Intro"}'` or `--props ./props.json` with `compositions`,
 
 ## Export WebM
 
-Use a `.webm` output filename (optionally `--codec vp9`) for VP9 video and stereo Opus audio. This uses the same native scene, frame ranges and soundtrack mix as MP4. A composition without audio, or with `--muted`, writes a video-only WebM.
+Use a `.webm` output filename (optionally `--codec vp9`) for VP9 video and stereo Opus audio. This uses the same native scene, frame ranges and soundtrack mix as MP4. A composition without audio, or with `--muted`, writes a video-only WebM. Add `--transparent` (or the Remotion-style `--pixel-format yuva420p`) to retain background alpha. Remove any opaque background from the composition itself.
 
 ```bash
 bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/intro.webm --codec vp9 --crf 28
 ```
 
-FFmpeg needs `libvpx-vp9`, and `libopus` for sound. VP9 uses 8-bit `yuv420p` (no alpha), even dimensions, and integer CRF 0–63 (default 28). The x264 preset and H.264 encoders are MP4-only. Preview still uses MP4 for its audio/video snapshot.
+FFmpeg needs `libvpx-vp9`, and `libopus` for sound. VP9 uses 8-bit `yuv420p` by default and `yuva420p` for alpha. Both require even dimensions and accept integer CRF 0–63 (default 28). The x264 preset and H.264 encoders are MP4-only. Preview still uses MP4 for its audio/video snapshot.
 
 ## Export audio only
 
@@ -145,7 +145,7 @@ This writes `frame-000010.png` through `frame-000029.png` into a **new** directo
 
 PNG is the default for sequences. Use `--image-format jpeg --jpeg-quality 80` to write numbered `.jpg` files. The quality range is 0–100 (default 80); JPEG is lossy. Use `--image-format webp` for lossless `.webp` sequences.
 
-Add `--transparent` to `still` or `render-frames` for PNG or WebP overlays with transparent canvas pixels and straight (unassociated) alpha. It does not remove backgrounds painted by the composition. White remains the default; JPEG and video exports do not accept this flag.
+Add `--transparent` to `still` or `render-frames` for PNG or WebP overlays with transparent canvas pixels and straight (unassociated) alpha. It does not remove backgrounds painted by the composition. White remains the default. JPEG and MP4 do not support transparency; see [Export WebM](#export-webm) for transparent video.
 
 For a host application that needs to scrub a trusted local composition, `withPreviewPlayer(options, async player => ...)` from `rendrix/player` reuses one native engine and returns PNG bytes from `player.request(frame)`. Rapid requests coalesce to the latest pending frame; `subscribe` and `getSnapshot` expose loading and frame state without clearing the last good image. The handle closes when the callback returns. This is a headless host API and does not run the native renderer inside a browser.
 

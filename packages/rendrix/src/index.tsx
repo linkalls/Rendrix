@@ -142,9 +142,9 @@ export function validateConfig(config: VideoConfig, requireEvenDimensions = true
 export function frameHtml<P extends object = Record<string, never>>(Component: ComponentType<P>, config: VideoConfig, frame: number, props = {} as P, options: { transparent?: boolean } = {}) {
   return renderFrameMarkup(Component, config, frame, props, null, options.transparent);
 }
-export function frameData<P extends object = Record<string, never>>(Component: ComponentType<P>, config: VideoConfig, frame: number, props = {} as P) {
+export function frameData<P extends object = Record<string, never>>(Component: ComponentType<P>, config: VideoConfig, frame: number, props = {} as P, options: { transparent?: boolean } = {}) {
   const audio: AudioRequest[] = [];
-  const html = renderFrameMarkup(Component, config, frame, props, audio);
+  const html = renderFrameMarkup(Component, config, frame, props, audio, options.transparent);
   return { html, audio };
 }
 function renderFrameMarkup<P extends object>(Component: ComponentType<P>, config: VideoConfig, frame: number, props: P, audio: AudioRequest[] | null, transparent = false) {
