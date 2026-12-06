@@ -35,6 +35,7 @@ struct Config {
     transparent: bool,
     gif_loops: Option<u16>,
     gif_sampling: Option<GifSampling>,
+    prores_profile: Option<ProResProfile>,
     renderer: Mode,
     out: PathBuf,
     base_url: String,
@@ -59,6 +60,53 @@ struct Config {
 struct GifSampling {
     step: u32,
     source_frames: u32,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ProResProfile {
+    Proxy,
+    Light,
+    Standard,
+    Hq,
+    #[serde(rename = "4444")]
+    FourFourFourFour,
+    #[serde(rename = "4444-xq")]
+    Xq,
+}
+impl ProResProfile {
+    fn index(self) -> &'static str {
+        match self {
+            Self::Proxy => "0",
+            Self::Light => "1",
+            Self::Standard => "2",
+            Self::Hq => "3",
+            Self::FourFourFourFour => "4",
+            Self::Xq => "5",
+        }
+    }
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Proxy => "apco",
+            Self::Light => "apcs",
+            Self::Standard => "apcn",
+            Self::Hq => "apch",
+            Self::FourFourFourFour => "ap4h",
+            Self::Xq => "ap4x",
+        }
+    }
+    fn is_4444(self) -> bool {
+        matches!(self, Self::FourFourFourFour | Self::Xq)
+    }
+    fn pixel_format(self, alpha: bool) -> &'static str {
+        if alpha {
+            "yuva444p10le"
+        } else if self.is_4444() {
+            "yuv444p10le"
+        } else {
+            "yuv422p10le"
+        }
+    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -679,6 +727,32 @@ fn run() -> Result<()> {
         .unwrap_or("");
     let webm = suffix.eq_ignore_ascii_case("webm");
     let is_gif = suffix.eq_ignore_ascii_case("gif");
+    let mov = suffix.eq_ignore_ascii_case("mov");
+    ensure!(
+        mov || config.prores_profile.is_none(),
+        "ProRes profile requires a .mov output filename"
+    );
+    let prores = mov.then(|| {
+        config.prores_profile.unwrap_or(if config.transparent {
+            ProResProfile::FourFourFourFour
+        } else {
+            ProResProfile::Hq
+        })
+    });
+    if let Some(profile) = prores {
+        ensure!(
+            !config.transparent || profile.is_4444(),
+            "Transparent ProRes needs the 4444 or 4444-xq profile"
+        );
+        ensure!(
+            config.audio_format.is_none() && config.crf.is_none() && config.x264_preset.is_none(),
+            "ProRes does not accept an audio-only format, CRF or x264 preset"
+        );
+    }
+    let pixel_format = prores.map_or_else(
+        || video_pixel_format(config.transparent),
+        |p| p.pixel_format(config.transparent),
+    );
     ensure!(
         is_gif || config.gif_loops.is_none(),
         "GIF loop count requires a .gif output filename"
@@ -713,22 +787,36 @@ fn run() -> Result<()> {
             "GIF output does not accept audio inputs"
         );
     }
-    let requested_encoder =
-        config
-            .encoder
-            .as_deref()
-            .unwrap_or(if webm { "libvpx-vp9" } else { "libx264" });
-    let video_format = match (webm, requested_encoder) {
-        (true, "libvpx") => VideoFormat::WebmVp8,
-        (true, "libvpx-vp9") => VideoFormat::WebmVp9,
-        (true, _) => anyhow::bail!("WebM output requires libvpx-vp9 or libvpx"),
-        (false, "libvpx" | "libvpx-vp9") => {
-            anyhow::bail!("VP8/VP9 require a .webm output filename")
+    let requested_encoder = config.encoder.as_deref().unwrap_or(if mov {
+        "prores_ks"
+    } else if webm {
+        "libvpx-vp9"
+    } else {
+        "libx264"
+    });
+    let video_format = if mov {
+        ensure!(
+            requested_encoder == "prores_ks",
+            "MOV output requires the prores_ks encoder"
+        );
+        VideoFormat::ProRes
+    } else {
+        ensure!(
+            requested_encoder != "prores_ks",
+            "ProRes requires a .mov output filename"
+        );
+        match (webm, requested_encoder) {
+            (true, "libvpx") => VideoFormat::WebmVp8,
+            (true, "libvpx-vp9") => VideoFormat::WebmVp9,
+            (true, _) => anyhow::bail!("WebM output requires libvpx-vp9 or libvpx"),
+            (false, "libvpx" | "libvpx-vp9") => {
+                anyhow::bail!("VP8/VP9 require a .webm output filename")
+            }
+            (false, _) => VideoFormat::Mp4,
         }
-        (false, _) => VideoFormat::Mp4,
     };
     let (min_crf, max_crf) = match video_format {
-        VideoFormat::Mp4 => (0, 51),
+        VideoFormat::Mp4 | VideoFormat::ProRes => (0, 51),
         VideoFormat::WebmVp8 => (4, 63),
         VideoFormat::WebmVp9 => (0, 63),
     };
@@ -753,8 +841,8 @@ fn run() -> Result<()> {
     }
     let audio_only = config.audio_format.is_some();
     ensure!(
-        !config.transparent || ((webm || is_gif) && !audio_only),
-        "Transparent video output requires WebM or GIF"
+        !config.transparent || ((webm || is_gif || mov) && !audio_only),
+        "Transparent video output requires WebM, GIF or ProRes MOV"
     );
     ensure!(
         !audio_only || config.scale.is_none(),
@@ -831,12 +919,16 @@ fn run() -> Result<()> {
     )?;
     let (out_width, out_height) = layout.dimensions();
     if !audio_only {
-        if !is_gif {
+        if let Some(profile) = prores {
+            ensure!(
+                profile.is_4444() || out_width.is_multiple_of(2),
+                "ProRes 4:2:2 requires even width after scaling"
+            );
+        } else if !is_gif {
             ensure!(
                 out_width.is_multiple_of(2) && out_height.is_multiple_of(2),
-                "{} {} requires even dimensions after scaling",
-                video_format.video_codec(),
-                video_pixel_format(config.transparent)
+                "{} {pixel_format} requires even dimensions after scaling",
+                video_format.video_codec()
             );
         }
         for font in &config.fonts {
@@ -868,14 +960,11 @@ fn run() -> Result<()> {
     } else {
         check_tool("ffmpeg")?;
         check_tool("ffprobe")?;
-        if video_format.is_webm() {
+        if video_format.is_webm() || mov {
             ensure!(
-                encoder_works_for_pixel_format(
-                    requested_encoder,
-                    video_pixel_format(config.transparent)
-                )?,
-                "WebM export needs FFmpeg with working {requested_encoder} {} support",
-                video_pixel_format(config.transparent)
+                encoder_works_for_pixel_format(requested_encoder, pixel_format)?,
+                "{} export needs FFmpeg with working {requested_encoder} {pixel_format} support",
+                if mov { "ProRes" } else { "WebM" }
             );
             requested_encoder.to_owned()
         } else {
@@ -908,6 +997,7 @@ fn run() -> Result<()> {
             &selected_encoder,
             &temporary,
             video_format,
+            prores,
         )?)
     };
     let render_result = (|| -> Result<()> {
@@ -1302,6 +1392,8 @@ fn run() -> Result<()> {
                     "-show_entries",
                     if video_format.is_webm() {
                         "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:stream_tags=DURATION,alpha_mode:format=format_name"
+                    } else if mov {
+                        "stream=codec_name,codec_type,codec_tag_string,pix_fmt,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:format_tags=major_brand"
                     } else {
                         "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time"
                     },
@@ -1351,6 +1443,7 @@ fn run() -> Result<()> {
             );
             ensure!(
                 !config.transparent
+                    || !video_format.is_webm()
                     || stream["tags"].as_object().is_some_and(|tags| {
                         tags.iter().any(|(key, value)| {
                             key.eq_ignore_ascii_case("alpha_mode") && value == "1"
@@ -1358,6 +1451,23 @@ fn run() -> Result<()> {
                     }),
                 "Transparent WebM is missing the alpha flag: {metadata}"
             );
+            if let Some(profile) = prores {
+                let expected_prefix = if config.transparent {
+                    "yuva444p"
+                } else if profile.is_4444() {
+                    "yuv444p"
+                } else {
+                    "yuv422p"
+                };
+                ensure!(
+                    metadata["format"]["tags"]["major_brand"] == "qt  "
+                        && stream["codec_tag_string"] == profile.tag()
+                        && stream["pix_fmt"]
+                            .as_str()
+                            .is_some_and(|format| format.starts_with(expected_prefix)),
+                    "Incorrect ProRes MOV profile or pixel format: {metadata}"
+                );
+            }
             let (duration, duration_margin) = if video_format.is_webm() {
                 ensure!(
                     metadata["format"]["format_name"]
@@ -1410,6 +1520,7 @@ fn spawn_video_encoder(
     selected_encoder: &str,
     temporary: &Path,
     format: VideoFormat,
+    prores: Option<ProResProfile>,
 ) -> Result<Encoder> {
     let mut command = Command::new(executable("ffmpeg"));
     command.args([
@@ -1431,7 +1542,10 @@ fn spawn_video_encoder(
         "-c:v",
         selected_encoder,
         "-pix_fmt",
-        video_pixel_format(config.transparent),
+        prores.map_or_else(
+            || video_pixel_format(config.transparent),
+            |p| p.pixel_format(config.transparent),
+        ),
         "-threads",
         "2",
     ]);
@@ -1461,6 +1575,9 @@ fn spawn_video_encoder(
         }
     } else {
         command.args(["-movflags", "+faststart"]);
+    }
+    if let Some(profile) = prores {
+        command.args(["-profile:v", profile.index(), "-f", "mov"]);
     }
     if selected_encoder == "libx264" {
         command.args([

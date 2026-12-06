@@ -10,11 +10,21 @@ import { withRemotionRoot } from "./remotion-entry";
 import { listRoot, selectRoot, type InputProps } from "./compositions";
 import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
-export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx" | "libvpx-vp9";
+export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx" | "libvpx-vp9" | "prores_ks";
 type AudioFormat = "wav" | "mp3" | "aac" | "m4a";
 export function audioFormatForOutput(out: string): AudioFormat | undefined {
   const extension = extname(out).slice(1).toLowerCase();
   if (extension === "wav" || extension === "mp3" || extension === "aac" || extension === "m4a") return extension;
+}
+const proResProfiles = ["proxy", "light", "standard", "hq", "4444", "4444-xq"] as const;
+export type ProResProfile = typeof proResProfiles[number];
+export function isMovOutput(out: string): boolean { return extname(out).toLowerCase() === ".mov"; }
+export function proResSettings(profile: ProResProfile | undefined, transparent: boolean) {
+  const selected = profile ?? (transparent ? "4444" : "hq");
+  if (!proResProfiles.includes(selected)) throw new Error("ProRes profile must be proxy, light, standard, hq, 4444 or 4444-xq");
+  const fullChroma = selected === "4444" || selected === "4444-xq";
+  if (transparent && !fullChroma) throw new Error("Transparent ProRes needs the 4444 or 4444-xq profile");
+  return { profile: selected, fullChroma, pixelFormat: transparent ? "yuva444p10le" : fullChroma ? "yuv444p10le" : "yuv422p10le" };
 }
 export function isWebmOutput(out: string): boolean { return extname(out).toLowerCase() === ".webm"; }
 export function isGifOutput(out: string): boolean { return extname(out).toLowerCase() === ".gif"; }
@@ -40,7 +50,7 @@ export type RenderProgress = Readonly<{
 const x264Presets = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"] as const;
 export type X264Preset = typeof x264Presets[number];
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -91,7 +101,17 @@ function validateEncoderOptions(options: RenderOptions) {
     }
   }
   if (options.transparent !== undefined && typeof options.transparent !== "boolean") throw new Error("Transparent must be a boolean");
-  if (options.transparent && !webm && !gif) throw new Error("Transparent video output requires a .webm or .gif output filename");
+  const mov = isMovOutput(options.out);
+  if (!mov && (options.proResProfile !== undefined || options.encoder === "prores_ks")) {
+    throw new Error("ProRes requires a .mov output filename");
+  }
+  if (mov) {
+    proResSettings(options.proResProfile, options.transparent ?? false);
+    if (options.encoder !== undefined && options.encoder !== "prores_ks") throw new Error("MOV output requires the prores_ks encoder");
+    if (options.crf !== undefined || options.x264Preset !== undefined) throw new Error("ProRes does not accept CRF or x264 preset");
+    return;
+  }
+  if (options.transparent && !webm && !gif) throw new Error("Transparent video output requires a .webm, .gif or ProRes .mov output filename");
   if (gif) {
     if (options.encoder !== undefined || options.crf !== undefined || options.x264Preset !== undefined) {
       throw new Error("GIF output does not accept video encoder or quality options");
@@ -409,6 +429,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
   const audioOnly = audioFormat !== undefined;
   const webm = isWebmOutput(options.out);
   const gif = isGifOutput(options.out);
+  const prores = isMovOutput(options.out) ? proResSettings(options.proResProfile, options.transparent ?? false) : undefined;
   if (audioOnly && options.scale !== undefined) throw new Error("Audio-only output does not accept scale");
   if (audioOnly && (options.stills !== undefined || options.rawFrames !== undefined ||
     options.encoder !== undefined || options.crf !== undefined || options.x264Preset !== undefined)) {
@@ -427,7 +448,9 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
   validateScale(scale);
   if (!audioOnly && !gif) {
     const { width, height } = scaledDimensions(config, scale);
-    if (width % 2 || height % 2) throw new Error(`${webm ? (options.encoder === "libvpx" ? "VP8" : "VP9") : "H.264"} requires even width and height after scaling`);
+    if (prores) {
+      if (!prores.fullChroma && width % 2) throw new Error("ProRes 4:2:2 requires even width after scaling");
+    } else if (width % 2 || height % 2) throw new Error(`${webm ? (options.encoder === "libvpx" ? "VP8" : "VP9") : "H.264"} requires even width and height after scaling`);
   }
   const { startFrame, endFrame } = renderFrameRange(options, config.durationInFrames);
   const sourceFrames = endFrame - startFrame;
@@ -532,7 +555,8 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       await send({ width: config.width, height: config.height, fps: config.fps, frames, ...(startFrame ? { start_frame: startFrame } : {}),
         ...(scale !== 1 ? { scale } : {}),
         ...(options.transparent ? { transparent: true } : {}),
-        renderer, ...(!gif ? { encoder: options.encoder ?? (webm ? "libvpx-vp9" : "libx264") } : {}),
+        renderer, ...(!gif ? { encoder: options.encoder ?? (prores ? "prores_ks" : webm ? "libvpx-vp9" : "libx264") } : {}),
+        ...(prores ? { prores_profile: prores.profile } : {}),
         ...(options.numberOfGifLoops === undefined ? {} : { gif_loops: options.numberOfGifLoops }),
         ...(step === 1 ? {} : { gif_sampling: { step, source_frames: sourceFrames } }),
         ...(audioFormat ? { audio_format: audioFormat } : {}),
@@ -579,7 +603,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       options.signal?.throwIfAborted();
       finalizing = true;
       await wait(async () => { await child.stdin.end(); }, "engine input close");
-      const result = await next(audioOnly ? "audio finalization" : gif ? "GIF finalization" : webm ? "WebM finalization" : "MP4 finalization");
+      const result = await next(audioOnly ? "audio finalization" : gif ? "GIF finalization" : prores ? "ProRes MOV finalization" : webm ? "WebM finalization" : "MP4 finalization");
       if (!result.complete || await wait(() => child.exited, "engine exit") !== 0) throw new Error("Render did not complete successfully");
       const usage = child.resourceUsage();
       // Bun's Windows implementation returns bigint CPU times despite its typings.

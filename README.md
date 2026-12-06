@@ -113,6 +113,17 @@ bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/in
 
 Use `--every-nth-frame N` (API: `everyNthFrame`) to render every Nth source frame without changing the composition's frame numbers or clock. The first frame is the start of the selected range, and a shorter final hold preserves the range duration to GIF centisecond precision (each hold is at least 20 ms). For example, a 30 fps composition with `--every-nth-frame 2` renders at about 15 fps. This option is GIF-only.
 
+## Export ProRes MOV
+
+A `.mov` filename selects ProRes for editing; `--codec prores` makes the choice explicit. Rendrix uses FFmpeg's `prores_ks` encoder with the `proxy`, `light`, `standard`, `hq`, `4444`, or `4444-xq` profiles. The default is HQ for opaque video and 4444 for transparent video. 4:2:2 profiles require an even output width; 4:4:4 profiles allow odd dimensions. Audio is stereo 48 kHz PCM when present; `--muted` omits it. Frames are rendered from the same native pipeline; ProRes stores them in a 10-bit encoder input format but does not make the native RGBA source HDR.
+
+```sh
+bun run rendrix render src/index.tsx --remotion-entry --composition Overlay out/overlay.mov \
+  --codec prores --prores-profile 4444 --pixel-format yuva444p10le
+```
+
+Use `--transparent` as shorthand for the alpha pixel format. The scene itself must leave the background transparent. The typed API supports `proResProfile` and `transparent`.
+
 ## Export WebM
 
 Use a `.webm` output filename for VP9 video and stereo Opus audio. Use `--codec vp8` to export VP8 instead; Rendrix keeps VP9 as its suffix default. This uses the same native scene, frame ranges and soundtrack mix as MP4. A composition without audio, or with `--muted`, writes a video-only WebM. Add `--transparent` (or the Remotion-style `--pixel-format yuva420p`) to retain background alpha. Remove any opaque background from the composition itself.

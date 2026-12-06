@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { readFile, stat } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { audioFormatForOutput, isGifOutput, isWebmOutput, listCompositions, render, renderFrames, renderStill, resolveEngine, type Encoder, type StillFormat, type X264Preset } from "./render";
+import { audioFormatForOutput, isGifOutput, isMovOutput, isWebmOutput, listCompositions, proResSettings, render, renderFrames, renderStill, resolveEngine, type Encoder, type ProResProfile, type StillFormat, type X264Preset } from "./render";
 import { withPreviewServer } from "./player";
 import type { Renderer, VideoConfig } from "./index";
 import { propsObject } from "./compositions";
@@ -89,7 +89,7 @@ try {
     }
   }
   const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true,
-    options: { transparent: { type: "boolean" }, "number-of-gif-loops": { type: "string" }, "every-nth-frame": { type: "string" }, "pixel-format": { type: "string" }, scale: { type: "string" }, codec: { type: "string" }, output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "x264-preset": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, audio: { type: "boolean" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
+    options: { transparent: { type: "boolean" }, "number-of-gif-loops": { type: "string" }, "prores-profile": { type: "string" }, "every-nth-frame": { type: "string" }, "pixel-format": { type: "string" }, scale: { type: "string" }, codec: { type: "string" }, output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "x264-preset": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, audio: { type: "boolean" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
   const gifLoops = values["number-of-gif-loops"];
   if (gifLoops !== undefined && (positionals[0] !== "render" || !/^\d+$/.test(gifLoops))) {
     throw new Error("--number-of-gif-loops requires rendrix render and an integer from 0 to 65535");
@@ -117,10 +117,13 @@ try {
     throw new Error("--transparent is only supported by rendrix still, render and render-frames");
   }
   const pixelFormat = values["pixel-format"];
+  const profile = values["prores-profile"] as ProResProfile | undefined;
+  if (profile !== undefined && positionals[0] !== "render") throw new Error("--prores-profile requires rendrix render");
+  const transparent = values.transparent || pixelFormat === "yuva420p" || pixelFormat === "yuva444p10le";
   if (pixelFormat !== undefined) {
     if (positionals[0] !== "render") throw new Error("--pixel-format is only supported by rendrix render");
-    if (!["yuv420p", "yuva420p"].includes(pixelFormat)) throw new Error("--pixel-format accepts yuv420p or yuva420p");
-    if (values.transparent && pixelFormat === "yuv420p") throw new Error("--transparent conflicts with --pixel-format yuv420p");
+    if (!["yuv420p", "yuva420p", "yuv422p10le", "yuv444p10le", "yuva444p10le"].includes(pixelFormat)) throw new Error("--pixel-format accepts yuv420p or yuva420p for MP4/WebM, and 10-bit 4:2:2/4:4:4 for ProRes");
+    if (values.transparent && !pixelFormat.startsWith("yuva")) throw new Error(`--transparent conflicts with --pixel-format ${pixelFormat}`);
   }
   const scale = values.scale === undefined ? undefined : Number(values.scale);
   const configOverrides = cliConfigOverrides(values, positionals[0]);
@@ -223,8 +226,16 @@ try {
   const renderOut = outputs[0];
   if (renderOut && pixelFormat !== undefined && audioFormatForOutput(renderOut)) throw new Error("--pixel-format requires a video output");
   if (renderOut && pixelFormat !== undefined && isGifOutput(renderOut)) throw new Error("GIF uses a palette; use --transparent instead of --pixel-format");
-  if (values.codec !== undefined && !["wav", "mp3", "aac", "gif", "vp8", "vp9"].includes(values.codec)) {
-    throw new Error("--codec accepts wav, mp3, aac, gif, vp8 or vp9; omit --codec to use the output suffix");
+  if (renderOut && pixelFormat !== undefined) {
+    if (isMovOutput(renderOut)) {
+      const selected = proResSettings(profile, transparent);
+      if (pixelFormat !== selected.pixelFormat) throw new Error(`ProRes ${selected.profile} requires --pixel-format ${selected.pixelFormat}`);
+    } else if (pixelFormat.endsWith("10le")) {
+      throw new Error("10-bit --pixel-format requires a ProRes .mov output filename");
+    }
+  }
+  if (values.codec !== undefined && !["wav", "mp3", "aac", "gif", "vp8", "vp9", "prores"].includes(values.codec)) {
+    throw new Error("--codec accepts wav, mp3, aac, gif, vp8, vp9 or prores; omit --codec to use the output suffix");
   }
   let encoder = values.encoder as Encoder | undefined;
   if ((values.codec === "vp8" || values.codec === "vp9") && renderOut) {
@@ -232,6 +243,10 @@ try {
     const requested = values.codec === "vp8" ? "libvpx" : "libvpx-vp9";
     if (encoder !== undefined && encoder !== requested) throw new Error(`--codec ${values.codec} conflicts with --encoder ${encoder}`);
     encoder = requested;
+  } else if (values.codec === "prores" && renderOut) {
+    if (!isMovOutput(renderOut)) throw new Error("--codec prores requires a .mov output filename");
+    if (encoder !== undefined && encoder !== "prores_ks") throw new Error(`--codec prores conflicts with --encoder ${encoder}`);
+    encoder = "prores_ks";
   } else if (values.codec === "gif" && renderOut) {
     if (!isGifOutput(renderOut)) throw new Error("--codec gif requires a .gif output filename");
   } else if (values.codec && renderOut) {
@@ -240,14 +255,14 @@ try {
       throw new Error("--codec must match the audio output filename (.wav, .mp3, .aac or .m4a)");
     }
   }
-  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 3 || outputs.length !== 1 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [FILE | --out FILE] [--codec wav|mp3|aac|gif|vp8|vp9] [--number-of-gif-loops N] [--every-nth-frame N] [--transparent | --pixel-format yuv420p|yuva420p] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--no-overwrite] [--progress] [--muted] [--crf N] [--x264-preset PRESET] [--audio-wav PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
+  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 3 || outputs.length !== 1 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [FILE | --out FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores] [--prores-profile PROFILE] [--number-of-gif-loops N] [--every-nth-frame N] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--no-overwrite] [--progress] [--muted] [--crf N] [--x264-preset PRESET] [--audio-wav PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
   const frameRange = cliFrameRange(values);
   const controller = new AbortController();
   const cancel = () => controller.abort(new Error("Render cancelled"));
   process.on("SIGINT", cancel);
   process.on("SIGTERM", cancel);
   try {
-    const result = await render({ input: positionals[1], out: renderOut, scale, everyNthFrame: nth === undefined ? undefined : Number(nth), numberOfGifLoops: gifLoops === undefined ? undefined : Number(gifLoops), transparent: values.transparent || pixelFormat === "yuva420p", signal: controller.signal, timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), renderer: values.renderer as Renderer,
+    const result = await render({ input: positionals[1], out: renderOut, scale, everyNthFrame: nth === undefined ? undefined : Number(nth), numberOfGifLoops: gifLoops === undefined ? undefined : Number(gifLoops), transparent, proResProfile: profile, signal: controller.signal, timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), renderer: values.renderer as Renderer,
       remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition: values.composition, inputProps: await readInputProps(values.props),
       onProgress: values.progress ? event => console.error(`Rendrix progress ${JSON.stringify(event)}`) : undefined,
       overwrite: values["no-overwrite"] ? false : undefined, muted: values.muted, crf: values.crf === undefined ? undefined : Number(values.crf), x264Preset: values["x264-preset"] as X264Preset | undefined, audioWav: values["audio-wav"], encoder, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, configOverrides, ...frameRange });

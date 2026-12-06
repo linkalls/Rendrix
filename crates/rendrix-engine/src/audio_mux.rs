@@ -442,6 +442,7 @@ pub(crate) struct SoundTrack {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VideoFormat {
     Mp4,
+    ProRes,
     WebmVp8,
     WebmVp9,
 }
@@ -454,6 +455,7 @@ impl VideoFormat {
     pub fn extension(self) -> &'static str {
         match self {
             Self::Mp4 => "mp4",
+            Self::ProRes => "mov",
             Self::WebmVp8 | Self::WebmVp9 => "webm",
         }
     }
@@ -461,6 +463,7 @@ impl VideoFormat {
     pub fn video_codec(self) -> &'static str {
         match self {
             Self::Mp4 => "h264",
+            Self::ProRes => "prores",
             Self::WebmVp8 => "vp8",
             Self::WebmVp9 => "vp9",
         }
@@ -469,6 +472,7 @@ impl VideoFormat {
     fn audio_codec(self) -> &'static str {
         match self {
             Self::Mp4 => "aac",
+            Self::ProRes => "pcm_s16le",
             Self::WebmVp8 | Self::WebmVp9 => "opus",
         }
     }
@@ -587,15 +591,23 @@ pub(crate) fn mux_pcm(
             "-c:a",
             match format {
                 VideoFormat::Mp4 => "aac",
+                VideoFormat::ProRes => "pcm_s16le",
                 VideoFormat::WebmVp8 | VideoFormat::WebmVp9 => "libopus",
             },
-            "-b:a",
-            match format {
-                VideoFormat::Mp4 => "192k",
-                VideoFormat::WebmVp8 | VideoFormat::WebmVp9 => "128k",
-            },
         ]);
-    if format == VideoFormat::Mp4 {
+    match format {
+        VideoFormat::Mp4 => {
+            command.args(["-b:a", "192k"]);
+        }
+        VideoFormat::WebmVp8 | VideoFormat::WebmVp9 => {
+            command.args(["-b:a", "128k"]);
+        }
+        VideoFormat::ProRes => {}
+    }
+    if format == VideoFormat::ProRes {
+        command.args(["-movie_timescale", "48000"]);
+    }
+    if !format.is_webm() {
         command.args(["-movflags", "+faststart"]);
     }
     let mut child = command
@@ -681,6 +693,7 @@ pub(crate) fn verify(
     // Opus packet timestamps start before the presentation timeline because of codec delay.
     let (duration_margin, start_margin) = match format {
         VideoFormat::Mp4 => (1024.0 / f64::from(SAMPLE_RATE), 0.001),
+        VideoFormat::ProRes => (2.0 / f64::from(SAMPLE_RATE), 0.001),
         VideoFormat::WebmVp8 | VideoFormat::WebmVp9 => (0.025, 0.008),
     };
     ensure!(
