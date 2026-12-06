@@ -124,6 +124,17 @@ bun run rendrix render src/index.tsx --remotion-entry --composition Overlay out/
 
 Use `--transparent` as shorthand for the alpha pixel format. The scene itself must leave the background transparent. The typed API supports `proResProfile` and `transparent`.
 
+## Export H.265 MP4
+
+MP4 still defaults to H.264. Opt in with `--codec h265` (or `--encoder libx265`):
+
+```sh
+bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/intro.mp4 \
+  --codec h265 --pixel-format yuv420p10le --crf 23
+```
+
+This needs FFmpeg with `libx265`. The output uses the `hvc1` tag and stereo 48 kHz AAC when audio is present. The default is 8-bit `yuv420p`; `yuv420p10le` requires a Main 10-capable FFmpeg/libx265 build and is not HDR or native 10-bit source rendering. Both require even output dimensions of at least 64×64. Integer CRF is 0–51 (default 23), with the encoder's veryfast preset. HEVC export is opaque and software-encoded; it supports normal composition ranges, scaling and mute. The typed API uses `encoder: "libx265"` and optional `hevcPixelFormat`.
+
 ## Export WebM
 
 Use a `.webm` output filename for VP9 video and stereo Opus audio. Use `--codec vp8` to export VP8 instead; Rendrix keeps VP9 as its suffix default. This uses the same native scene, frame ranges and soundtrack mix as MP4. A composition without audio, or with `--muted`, writes a video-only WebM. Add `--transparent` (or the Remotion-style `--pixel-format yuva420p`) to retain background alpha. Remove any opaque background from the composition itself.

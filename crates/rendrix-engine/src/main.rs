@@ -36,6 +36,7 @@ struct Config {
     gif_loops: Option<u16>,
     gif_sampling: Option<GifSampling>,
     prores_profile: Option<ProResProfile>,
+    hevc_pixel_format: Option<HevcPixelFormat>,
     renderer: Mode,
     out: PathBuf,
     base_url: String,
@@ -177,6 +178,26 @@ fn encoder_works(name: &str) -> Result<bool> {
 
 fn encoder_works_for_pixel_format(name: &str, pixel_format: &str) -> Result<bool> {
     let mut command = Command::new(executable("ffmpeg"));
+    if name == "libx265" && pixel_format == "yuv420p10le" {
+        // FFmpeg can silently fall back to 8-bit when an x265 build lacks Main 10.
+        let help = short_probe(Command::new(executable("ffmpeg")).args([
+            "-hide_banner",
+            "-h",
+            "encoder=libx265",
+        ]))?;
+        if !help.status.success()
+            || !String::from_utf8_lossy(&help.stdout).lines().any(|line| {
+                line.trim_start()
+                    .strip_prefix("Supported pixel formats:")
+                    .is_some_and(|list| {
+                        list.split_ascii_whitespace()
+                            .any(|format| format == pixel_format)
+                    })
+            })
+        {
+            return Ok(false);
+        }
+    }
     command.args([
         "-hide_banner",
         "-loglevel",
@@ -194,6 +215,14 @@ fn encoder_works_for_pixel_format(name: &str, pixel_format: &str) -> Result<bool
     ]);
     if name == "libvpx" {
         command.args(["-auto-alt-ref", "0"]);
+    }
+    if name == "libx265" {
+        command.args([
+            "-preset",
+            "veryfast",
+            "-x265-params",
+            "pools=none:frame-threads=2:log-level=error",
+        ]);
     }
     let result = short_probe(command.args(["-f", "null", "-"]))
         .with_context(|| format!("probe video encoder {name}"))?;
@@ -694,7 +723,7 @@ fn run() -> Result<()> {
             "FFmpeg encoder enumeration failed"
         );
         let mut encode_probes = serde_json::Map::new();
-        for name in ["libx264", "h264_amf", "h264_nvenc", "h264_qsv"] {
+        for name in ["libx264", "h264_amf", "h264_nvenc", "h264_qsv", "libx265"] {
             encode_probes.insert(name.into(), json!(encoder_works(name)?));
         }
         return emit(json!({"gpu_compiled":cfg!(feature="gpu"),
@@ -702,7 +731,7 @@ fn run() -> Result<()> {
             "encode_probes_128x128":encode_probes,
             "ffmpeg":executable("ffmpeg").to_string_lossy(),"ffprobe":executable("ffprobe").to_string_lossy(),
             "encoders":String::from_utf8_lossy(&encoders.stdout).lines()
-                .filter(|line| ["libx264","h264_amf","h264_nvenc","h264_qsv"].iter().any(|name| line.contains(name)))
+                .filter(|line| ["libx264","h264_amf","h264_nvenc","h264_qsv","libx265"].iter().any(|name| line.contains(name)))
                 .collect::<Vec<_>>()}));
     }
     let mut lines = io::stdin().lock().lines();
@@ -749,10 +778,6 @@ fn run() -> Result<()> {
             "ProRes does not accept an audio-only format, CRF or x264 preset"
         );
     }
-    let pixel_format = prores.map_or_else(
-        || video_pixel_format(config.transparent),
-        |p| p.pixel_format(config.transparent),
-    );
     ensure!(
         is_gif || config.gif_loops.is_none(),
         "GIF loop count requires a .gif output filename"
@@ -812,11 +837,42 @@ fn run() -> Result<()> {
             (false, "libvpx" | "libvpx-vp9") => {
                 anyhow::bail!("VP8/VP9 require a .webm output filename")
             }
+            (false, "libx265") => {
+                ensure!(
+                    suffix.eq_ignore_ascii_case("mp4"),
+                    "H.265 requires a .mp4 output filename"
+                );
+                ensure!(
+                    !config.transparent && config.audio_format.is_none(),
+                    "H.265 requires opaque video"
+                );
+                ensure!(
+                    config.x264_preset.is_none(),
+                    "H.265 does not accept an x264 preset"
+                );
+                VideoFormat::Hevc
+            }
             (false, _) => VideoFormat::Mp4,
         }
     };
+    let hevc = video_format == VideoFormat::Hevc;
+    ensure!(
+        hevc || config.hevc_pixel_format.is_none(),
+        "HEVC pixel format requires libx265"
+    );
+    let pixel_format = if hevc {
+        config
+            .hevc_pixel_format
+            .unwrap_or(HevcPixelFormat::Eight)
+            .as_str()
+    } else {
+        prores.map_or_else(
+            || video_pixel_format(config.transparent),
+            |p| p.pixel_format(config.transparent),
+        )
+    };
     let (min_crf, max_crf) = match video_format {
-        VideoFormat::Mp4 | VideoFormat::ProRes => (0, 51),
+        VideoFormat::Mp4 | VideoFormat::Hevc | VideoFormat::ProRes => (0, 51),
         VideoFormat::WebmVp8 => (4, 63),
         VideoFormat::WebmVp9 => (0, 63),
     };
@@ -832,7 +888,7 @@ fn run() -> Result<()> {
             config.x264_preset.is_none(),
             "WebM output does not accept an x264 preset"
         );
-    } else {
+    } else if !hevc {
         ensure!(
             (config.crf.is_none() && config.x264_preset.is_none())
                 || requested_encoder == "libx264",
@@ -931,6 +987,12 @@ fn run() -> Result<()> {
                 video_format.video_codec()
             );
         }
+        // Some libx265 builds are unstable for sub-64 dimensions; reject them
+        // before launching the encoder rather than risking an incomplete export.
+        ensure!(
+            !hevc || (out_width >= 64 && out_height >= 64),
+            "H.265 requires at least 64×64 after scaling"
+        );
         for font in &config.fonts {
             layout.add_font(font)?;
         }
@@ -960,11 +1022,17 @@ fn run() -> Result<()> {
     } else {
         check_tool("ffmpeg")?;
         check_tool("ffprobe")?;
-        if video_format.is_webm() || mov {
+        if video_format.is_webm() || mov || hevc {
             ensure!(
                 encoder_works_for_pixel_format(requested_encoder, pixel_format)?,
                 "{} export needs FFmpeg with working {requested_encoder} {pixel_format} support",
-                if mov { "ProRes" } else { "WebM" }
+                if mov {
+                    "ProRes"
+                } else if hevc {
+                    "H.265"
+                } else {
+                    "WebM"
+                }
             );
             requested_encoder.to_owned()
         } else {
@@ -998,6 +1066,7 @@ fn run() -> Result<()> {
             &temporary,
             video_format,
             prores,
+            pixel_format,
         )?)
     };
     let render_result = (|| -> Result<()> {
@@ -1392,7 +1461,7 @@ fn run() -> Result<()> {
                     "-show_entries",
                     if video_format.is_webm() {
                         "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:stream_tags=DURATION,alpha_mode:format=format_name"
-                    } else if mov {
+                    } else if mov || hevc {
                         "stream=codec_name,codec_type,codec_tag_string,pix_fmt,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:format_tags=major_brand"
                     } else {
                         "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time"
@@ -1468,6 +1537,12 @@ fn run() -> Result<()> {
                     "Incorrect ProRes MOV profile or pixel format: {metadata}"
                 );
             }
+            if hevc {
+                ensure!(
+                    stream["codec_tag_string"] == "hvc1" && stream["pix_fmt"] == pixel_format,
+                    "Incorrect H.265 MP4 video tag or pixel format: {metadata}"
+                );
+            }
             let (duration, duration_margin) = if video_format.is_webm() {
                 ensure!(
                     metadata["format"]["format_name"]
@@ -1510,6 +1585,23 @@ fn run() -> Result<()> {
     render_result
 }
 
+#[derive(Clone, Copy, Deserialize)]
+enum HevcPixelFormat {
+    #[serde(rename = "yuv420p")]
+    Eight,
+    #[serde(rename = "yuv420p10le")]
+    Ten,
+}
+
+impl HevcPixelFormat {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Eight => "yuv420p",
+            Self::Ten => "yuv420p10le",
+        }
+    }
+}
+
 fn video_pixel_format(transparent: bool) -> &'static str {
     if transparent { "yuva420p" } else { "yuv420p" }
 }
@@ -1521,6 +1613,7 @@ fn spawn_video_encoder(
     temporary: &Path,
     format: VideoFormat,
     prores: Option<ProResProfile>,
+    pixel_format: &str,
 ) -> Result<Encoder> {
     let mut command = Command::new(executable("ffmpeg"));
     command.args([
@@ -1542,10 +1635,7 @@ fn spawn_video_encoder(
         "-c:v",
         selected_encoder,
         "-pix_fmt",
-        prores.map_or_else(
-            || video_pixel_format(config.transparent),
-            |p| p.pixel_format(config.transparent),
-        ),
+        pixel_format,
         "-threads",
         "2",
     ]);
@@ -1578,6 +1668,18 @@ fn spawn_video_encoder(
     }
     if let Some(profile) = prores {
         command.args(["-profile:v", profile.index(), "-f", "mov"]);
+    }
+    if format == VideoFormat::Hevc {
+        command.args([
+            "-tag:v",
+            "hvc1",
+            "-preset",
+            "veryfast",
+            "-crf",
+            &config.crf.unwrap_or(23).to_string(),
+            "-x265-params",
+            "pools=none:frame-threads=2:log-level=error",
+        ]);
     }
     if selected_encoder == "libx264" {
         command.args([

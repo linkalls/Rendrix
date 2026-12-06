@@ -10,7 +10,8 @@ import { withRemotionRoot } from "./remotion-entry";
 import { listRoot, selectRoot, type InputProps } from "./compositions";
 import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
-export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx" | "libvpx-vp9" | "prores_ks";
+export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx" | "libvpx-vp9" | "prores_ks" | "libx265";
+export type HevcPixelFormat = "yuv420p" | "yuv420p10le";
 type AudioFormat = "wav" | "mp3" | "aac" | "m4a";
 export function audioFormatForOutput(out: string): AudioFormat | undefined {
   const extension = extname(out).slice(1).toLowerCase();
@@ -50,7 +51,7 @@ export type RenderProgress = Readonly<{
 const x264Presets = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"] as const;
 export type X264Preset = typeof x264Presets[number];
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -102,6 +103,17 @@ function validateEncoderOptions(options: RenderOptions) {
   }
   if (options.transparent !== undefined && typeof options.transparent !== "boolean") throw new Error("Transparent must be a boolean");
   const mov = isMovOutput(options.out);
+  if (options.encoder === "libx265") {
+    if (extname(options.out).toLowerCase() !== ".mp4") throw new Error("H.265 requires a .mp4 output filename");
+    if (options.transparent) throw new Error("H.265 export does not support transparency");
+    if (options.x264Preset !== undefined) throw new Error("H.265 does not accept an x264 preset");
+  }
+  if (options.hevcPixelFormat !== undefined) {
+    if (options.encoder !== "libx265") throw new Error("HEVC pixel format requires the libx265 encoder");
+    if (options.hevcPixelFormat !== "yuv420p" && options.hevcPixelFormat !== "yuv420p10le") {
+      throw new Error("H.265 pixel format must be yuv420p or yuv420p10le");
+    }
+  }
   if (!mov && (options.proResProfile !== undefined || options.encoder === "prores_ks")) {
     throw new Error("ProRes requires a .mov output filename");
   }
@@ -132,7 +144,7 @@ function validateEncoderOptions(options: RenderOptions) {
     if (options.x264Preset !== undefined) throw new Error("WebM output does not accept an x264 preset");
   } else {
     if (options.encoder === "libvpx-vp9" || options.encoder === "libvpx") throw new Error(`${options.encoder} requires a .webm output filename`);
-    if ((options.crf !== undefined || options.x264Preset !== undefined) && (options.encoder ?? "libx264") !== "libx264") {
+    if ((options.crf !== undefined || options.x264Preset !== undefined) && (options.encoder ?? "libx264") !== "libx264" && options.encoder !== "libx265") {
       throw new Error("--crf and --x264-preset require the libx264 encoder");
     }
   }
@@ -450,7 +462,8 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     const { width, height } = scaledDimensions(config, scale);
     if (prores) {
       if (!prores.fullChroma && width % 2) throw new Error("ProRes 4:2:2 requires even width after scaling");
-    } else if (width % 2 || height % 2) throw new Error(`${webm ? (options.encoder === "libvpx" ? "VP8" : "VP9") : "H.264"} requires even width and height after scaling`);
+    } else if (width % 2 || height % 2) throw new Error(`${webm ? (options.encoder === "libvpx" ? "VP8" : "VP9") : options.encoder === "libx265" ? "H.265" : "H.264"} requires even width and height after scaling`);
+    if (options.encoder === "libx265" && (width < 64 || height < 64)) throw new Error("H.265 requires at least 64×64 after scaling");
   }
   const { startFrame, endFrame } = renderFrameRange(options, config.durationInFrames);
   const sourceFrames = endFrame - startFrame;
@@ -557,6 +570,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         ...(options.transparent ? { transparent: true } : {}),
         renderer, ...(!gif ? { encoder: options.encoder ?? (prores ? "prores_ks" : webm ? "libvpx-vp9" : "libx264") } : {}),
         ...(prores ? { prores_profile: prores.profile } : {}),
+        ...(options.hevcPixelFormat ? { hevc_pixel_format: options.hevcPixelFormat } : {}),
         ...(options.numberOfGifLoops === undefined ? {} : { gif_loops: options.numberOfGifLoops }),
         ...(step === 1 ? {} : { gif_sampling: { step, source_frames: sourceFrames } }),
         ...(audioFormat ? { audio_format: audioFormat } : {}),
