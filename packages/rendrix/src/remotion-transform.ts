@@ -27,3 +27,5 @@ export const scaleX = (x: number) => `scaleX(${finite("scaleX", x)})`;
 export const scaleY = (y: number) => `scaleY(${finite("scaleY", y)})`;
 export const matrix = (a: number, b: number, c: number, d: number, x: number, y: number) =>
   `matrix(${[a, b, c, d, x, y].map(value => finite("matrix", value)).join(", ")})`;
+
+export { interpolateStyles } from "./remotion-style-interpolation";
