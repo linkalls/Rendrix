@@ -430,6 +430,7 @@ struct PreviewConfig {
     fps: u32,
     duration_in_frames: u32,
     renderer: Mode,
+    scale: Option<f64>,
     base_url: String,
     #[serde(default)]
     fonts: Vec<PathBuf>,
@@ -454,15 +455,19 @@ fn run_preview() -> Result<()> {
         "Preview must have at least one frame"
     );
 
-    let mut layout = Layout::new(config.width, config.height, config.base_url)?;
+    let mut layout = Layout::with_scale(
+        config.width,
+        config.height,
+        config.scale.unwrap_or(1.0),
+        config.base_url,
+    )?;
+    let (width, height) = layout.dimensions();
     for font in &config.fonts {
         layout.add_font(font)?;
     }
-    let mut backend = Backend::new(config.renderer, config.width, config.height)?;
+    let mut backend = Backend::new(config.renderer, width, height)?;
     let mut pixels = Vec::new();
-    emit(
-        json!({"ready":true, "backend": backend.name(), "width":config.width, "height":config.height}),
-    )?;
+    emit(json!({"ready":true, "backend": backend.name(), "width":width, "height":height}))?;
     for line in lines {
         let req: PreviewSeek = match serde_json::from_str(&line?) {
             Ok(value) => value,
@@ -480,10 +485,10 @@ fn run_preview() -> Result<()> {
             let scene = layout.scene(&req.html, req.frame as f64 / f64::from(config.fps))?;
             backend.render(scene, &mut pixels)?;
             ensure!(
-                pixels.len() == config.width as usize * config.height as usize * 4,
+                pixels.len() == width as usize * height as usize * 4,
                 "Invalid RGBA frame length"
             );
-            write_still_png(&req.out, &pixels, config.width, config.height)
+            write_still_png(&req.out, &pixels, width, height)
         })();
         match rendered {
             Ok(()) => emit(json!({"complete":true, "id":req.id,"frame":req.frame,"format":"png"}))?,

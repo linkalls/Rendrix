@@ -101,7 +101,7 @@ bun run render tests/fixtures/remotion-scope/entry.jsx --remotion-entry --compos
 
 The programmatic equivalents are `listCompositions(file, { remotionEntry: true })` and `render({ input, out, remotionEntry: true, composition, inputProps })`. The compatibility path runs **project code** and should only be used with trusted local projects. It still renders through native Blitz, with no browser fallback. The supported bare imports are `registerRoot`, `Composition`, `Folder`, `AbsoluteFill`, `Sequence`, `useCurrentFrame`, `useVideoConfig`, `interpolate`, `interpolateColors`, `Easing`, and `spring` within Rendrix's existing behavior. Scoped `interpolateColors` supports common CSS colors, per-segment easing and posterized color changes; see the compatibility matrix for color-space limits. A composition may use a sync or async `calculateMetadata` callback to return `width`, `height`, `fps`, `durationInFrames`, or replacement `props`. The default catalog uses default props with `isRendering: false`; a render merges input props over defaults and resolves the selected composition once before launching the engine with `isRendering: true`. The resolved values still follow the native renderer’s bounds. Other Remotion metadata fields and render-cancellation integration are not supported. Use bare `staticFile('image.png')` with `Img` for native local images. The default public directory is next to the nearest ancestor `package.json` (or next to the entry if no package exists); override it with `--public-dir PATH` or `publicDir` in Remotion entry mode. Paths are file names in that directory rather than internet URLs. `Img` uses ordinary HTML image behavior in the native renderer, not the browser preload lifecycle. The compatibility matrix lists the supported subsets for CSS, media, transitions and captions, plus the native Player migration path.
 
-Use `--props='{"title":"Intro"}'` or `--props ./props.json` with `compositions`, `render`, `still`, or `preview`. Use a JSON file to avoid shell-quoting issues, especially on Windows. The file must contain a JSON object, paths are relative to the working directory, and preview reads the file once at startup.
+Use `--props='{"title":"Intro"}'` or `--props ./props.json` with `compositions`, `render`, `still`, `render-frames`, or `preview`. Use a JSON file to avoid shell-quoting issues, especially on Windows. The file must contain a JSON object, paths are relative to the working directory, and preview reads the file once at startup.
 
 ## Export audio only
 
@@ -124,6 +124,14 @@ bun run rendrix still tests/composition-fixture.tsx --composition Detail --frame
 ```
 
 Use `import { renderStill } from "rendrix/render"` within the workspace for the programmatic equivalent. This is a native frame preview, not Studio, a Player, an audio preview, or a browser compatibility renderer.
+
+Use `render-frames` to write only a PNG sequence, without starting a browser, encoding an MP4, or accessing the audio mix:
+
+```sh
+bun run rendrix render-frames examples/intro.tsx --out artifacts/intro-frames --frames 10-29 --renderer cpu
+```
+
+This writes `frame-000010.png` through `frame-000029.png` into a **new** directory, keeping the original composition frame numbers. `--scale`, `--composition`, `--props`, and `--remotion-entry` work here too. Native images and HTML/CSS scenes don't need FFmpeg; embedded video can still need FFmpeg/ffprobe for source decoding. Completed frames remain if the job stops early. This uses one serial native worker; it does not run video-export plugin hooks.
 
 For a host application that needs to scrub a trusted local composition, `withPreviewPlayer(options, async player => ...)` from `rendrix/player` reuses one native engine and returns PNG bytes from `player.request(frame)`. Rapid requests coalesce to the latest pending frame; `subscribe` and `getSnapshot` expose loading and frame state without clearing the last good image. The handle closes when the callback returns. This is a headless host API and does not run the native renderer inside a browser.
 
