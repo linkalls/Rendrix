@@ -37,6 +37,7 @@ struct Config {
     gif_sampling: Option<GifSampling>,
     prores_profile: Option<ProResProfile>,
     hevc_pixel_format: Option<HevcPixelFormat>,
+    avc_chroma_format: Option<AvcChromaFormat>,
     renderer: Mode,
     out: PathBuf,
     base_url: String,
@@ -178,12 +179,14 @@ fn encoder_works(name: &str) -> Result<bool> {
 
 fn encoder_works_for_pixel_format(name: &str, pixel_format: &str) -> Result<bool> {
     let mut command = Command::new(executable("ffmpeg"));
-    if name == "libx265" && pixel_format == "yuv420p10le" {
-        // FFmpeg can silently fall back to 8-bit when an x265 build lacks Main 10.
+    if (name == "libx265" && pixel_format == "yuv420p10le")
+        || (name == "libx264" && pixel_format != "yuv420p")
+    {
+        // FFmpeg can silently choose a different pixel format when a build lacks the requested one.
         let help = short_probe(Command::new(executable("ffmpeg")).args([
             "-hide_banner",
             "-h",
-            "encoder=libx265",
+            &format!("encoder={name}"),
         ]))?;
         if !help.status.success()
             || !String::from_utf8_lossy(&help.stdout).lines().any(|line| {
@@ -860,7 +863,20 @@ fn run() -> Result<()> {
         hevc || config.hevc_pixel_format.is_none(),
         "HEVC pixel format requires libx265"
     );
-    let pixel_format = if hevc {
+    let avc_chroma = config.avc_chroma_format;
+    if avc_chroma.is_some() {
+        ensure!(
+            video_format == VideoFormat::Mp4
+                && suffix.eq_ignore_ascii_case("mp4")
+                && requested_encoder == "libx264"
+                && !config.transparent
+                && config.audio_format.is_none(),
+            "H.264 4:2:2/4:4:4 requires opaque .mp4 output and libx264"
+        );
+    }
+    let pixel_format = if let Some(chroma) = avc_chroma {
+        chroma.as_str()
+    } else if hevc {
         config
             .hevc_pixel_format
             .unwrap_or(HevcPixelFormat::Eight)
@@ -980,6 +996,11 @@ fn run() -> Result<()> {
                 profile.is_4444() || out_width.is_multiple_of(2),
                 "ProRes 4:2:2 requires even width after scaling"
             );
+        } else if let Some(chroma) = avc_chroma {
+            ensure!(
+                chroma == AvcChromaFormat::Full || out_width.is_multiple_of(2),
+                "H.264 4:2:2 requires even width after scaling"
+            );
         } else if !is_gif {
             ensure!(
                 out_width.is_multiple_of(2) && out_height.is_multiple_of(2),
@@ -1022,7 +1043,7 @@ fn run() -> Result<()> {
     } else {
         check_tool("ffmpeg")?;
         check_tool("ffprobe")?;
-        if video_format.is_webm() || mov || hevc {
+        if video_format.is_webm() || mov || hevc || avc_chroma.is_some() {
             ensure!(
                 encoder_works_for_pixel_format(requested_encoder, pixel_format)?,
                 "{} export needs FFmpeg with working {requested_encoder} {pixel_format} support",
@@ -1030,6 +1051,8 @@ fn run() -> Result<()> {
                     "ProRes"
                 } else if hevc {
                     "H.265"
+                } else if avc_chroma.is_some() {
+                    "H.264"
                 } else {
                     "WebM"
                 }
@@ -1461,7 +1484,7 @@ fn run() -> Result<()> {
                     "-show_entries",
                     if video_format.is_webm() {
                         "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:stream_tags=DURATION,alpha_mode:format=format_name"
-                    } else if mov || hevc {
+                    } else if mov || hevc || avc_chroma.is_some() {
                         "stream=codec_name,codec_type,codec_tag_string,pix_fmt,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:format_tags=major_brand"
                     } else {
                         "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time"
@@ -1543,6 +1566,12 @@ fn run() -> Result<()> {
                     "Incorrect H.265 MP4 video tag or pixel format: {metadata}"
                 );
             }
+            if avc_chroma.is_some() {
+                ensure!(
+                    stream["codec_tag_string"] == "avc1" && stream["pix_fmt"] == pixel_format,
+                    "Incorrect H.264 MP4 video tag or pixel format: {metadata}"
+                );
+            }
             let (duration, duration_margin) = if video_format.is_webm() {
                 ensure!(
                     metadata["format"]["format_name"]
@@ -1598,6 +1627,23 @@ impl HevcPixelFormat {
         match self {
             Self::Eight => "yuv420p",
             Self::Ten => "yuv420p10le",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+enum AvcChromaFormat {
+    #[serde(rename = "yuv422p")]
+    Half,
+    #[serde(rename = "yuv444p")]
+    Full,
+}
+
+impl AvcChromaFormat {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Half => "yuv422p",
+            Self::Full => "yuv444p",
         }
     }
 }

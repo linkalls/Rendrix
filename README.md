@@ -124,6 +124,17 @@ bun run rendrix render src/index.tsx --remotion-entry --composition Overlay out/
 
 Use `--transparent` as shorthand for the alpha pixel format. The scene itself must leave the background transparent. The typed API supports `proResProfile` and `transparent`.
 
+## Export H.264 with full color detail
+
+`--codec h264` is equivalent to the default MP4 export. Most playback devices prefer the default 4:2:0. For fine colored text or one-pixel graphics, opt in to 4:4:4 with FFmpeg's software `libx264`:
+
+```sh
+bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/intro.mp4 \
+  --codec h264 --pixel-format yuv444p
+```
+
+`yuv444p` keeps chroma at full resolution and accepts odd dimensions; `yuv422p` keeps full vertical chroma resolution and requires an even width. Both are opaque 8-bit formats. Decoder and browser support is less universal than 4:2:0. The typed API accepts `avcChromaFormat: "yuv444p"` or `"yuv422p"`.
+
 ## Export H.265 MP4
 
 MP4 still defaults to H.264. Opt in with `--codec h265` (or `--encoder libx265`):
