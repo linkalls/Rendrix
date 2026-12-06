@@ -208,6 +208,7 @@ struct AudioTempo {
     rate: f64,
     #[serde(default)]
     varispeed: bool,
+    pitch: Option<f64>,
     end: Option<AudioTrim>,
 }
 
@@ -798,6 +799,7 @@ fn run() -> Result<()> {
                                 clip.trim.samples()?,
                                 tempo.end.as_ref().map(AudioTrim::samples).transpose()?,
                                 tempo.varispeed,
+                                tempo.pitch.unwrap_or(1.0),
                             )
                         })
                         .transpose()?;

@@ -127,12 +127,19 @@ impl AudioFormat {
 pub(crate) struct Tempo {
     rate_bits: u64,
     varispeed: bool,
+    pitch_bits: u64,
     start: u32,
     end: Option<u32>,
 }
 
 impl Tempo {
-    pub(crate) fn new(rate: f64, start: u32, end: Option<u32>, varispeed: bool) -> Result<Self> {
+    pub(crate) fn new(
+        rate: f64,
+        start: u32,
+        end: Option<u32>,
+        varispeed: bool,
+        pitch: f64,
+    ) -> Result<Self> {
         ensure!(
             (0.5..=2.0).contains(&rate),
             "Audio playback rate must be 0.5..=2"
@@ -141,7 +148,12 @@ impl Tempo {
             end.is_none_or(|end| end > start),
             "Audio tempo trim end must follow the start"
         );
+        ensure!(
+            (0.5..=2.0).contains(&pitch),
+            "Audio pitch multiplier must be 0.5..=2"
+        );
         Ok(Self {
+            pitch_bits: pitch.to_bits(),
             rate_bits: rate.to_bits(),
             varispeed,
             start,
@@ -287,6 +299,21 @@ impl DecodedSources {
     }
 }
 
+fn append_tempo_filters(filters: &mut Vec<String>, mut ratio: f64) {
+    // The supported combined ratios are 0.25..=4. Keep each filter in
+    // 0.5..=2; higher rates can skip samples rather than time-stretch them.
+    if ratio < 0.5 {
+        filters.push("atempo=0.5".into());
+        ratio *= 2.0;
+    } else if ratio > 2.0 {
+        filters.push("atempo=2".into());
+        ratio /= 2.0;
+    }
+    if (ratio - 1.0).abs() > 1.0e-12 {
+        filters.push(format!("atempo={ratio}"));
+    }
+}
+
 fn decode_with_ffmpeg(
     path: &Path,
     stream: u32,
@@ -331,11 +358,20 @@ fn decode_with_ffmpeg(
         filters.push(trim);
         filters.push("asetpts=N/SR/TB".to_owned());
         let rate = f64::from_bits(tempo.rate_bits);
-        if tempo.varispeed {
-            // Reinterpret the trimmed 48 kHz PCM at the requested speed, then
-            // resample to the mix clock. FFmpeg accepts only integral sample rates.
-            let playback_hz = (f64::from(SAMPLE_RATE) * rate).round() as u32;
-            filters.push(format!("asetrate={playback_hz},aresample={SAMPLE_RATE}"));
+        let pitch = f64::from_bits(tempo.pitch_bits);
+        if tempo.varispeed || pitch != 1.0 {
+            // Reinterpret the source samples to move the pitch, then restore the
+            // requested speed with pitch-preserving tempo adjustment if needed.
+            let mix_rate = f64::from(SAMPLE_RATE);
+            let combined_pitch = pitch * if tempo.varispeed { rate } else { 1.0 };
+            let playback_hz = (mix_rate * combined_pitch).round() as u32;
+            if playback_hz != SAMPLE_RATE {
+                filters.push(format!("asetrate={playback_hz},aresample={SAMPLE_RATE}"));
+            }
+            // With no independent pitch adjustment, retain the original varispeed path.
+            if pitch != 1.0 {
+                append_tempo_filters(&mut filters, rate * mix_rate / f64::from(playback_hz));
+            }
         } else {
             filters.push(format!("atempo={rate}"));
         }

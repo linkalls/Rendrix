@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import { mediaTrimEnd } from "./remotion-media-duration";
 import { useVideoConfig } from "./index";
-import { VideoAudio, VideoClip, rationalPlaybackRate, validateAudioStreamIndex, validatePreservePitch, type AudioClipProps } from "./media";
+import { VideoAudio, VideoClip, rationalPlaybackRate, validateAudioStreamIndex, validatePreservePitch, validateToneFrequency, type AudioClipProps } from "./media";
 
 type Props = {
   src: string;
@@ -15,18 +15,21 @@ type Props = {
   endAt?: number;
   playbackRate?: number;
   preservePitch?: boolean;
+  toneFrequency?: number;
   loop?: boolean;
   style?: CSSProperties;
 };
 
 /** Shared implementation for the facade's local video adapters. */
 export function RemotionVideo({
-  src, audioStreamIndex, muted, volume, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, playbackRate = 1, preservePitch, loop = false, style,
+  src, audioStreamIndex, muted, volume, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, playbackRate = 1, preservePitch, toneFrequency, loop = false, style,
   ...unsupported
 }: Props) {
   const { fps, durationInFrames } = useVideoConfig();
   validateAudioStreamIndex(audioStreamIndex);
   validatePreservePitch(preservePitch);
+  validateToneFrequency(toneFrequency);
+  const processAudio = playbackRate !== 1 || (toneFrequency ?? 1) !== 1;
   const keys = Object.keys(unsupported);
   if (keys.length) throw new Error(`Unsupported Remotion Video props: ${keys.join(", ")}`);
   if (!muted && (playbackRate < 0.5 || playbackRate > 2)) {
@@ -53,7 +56,7 @@ export function RemotionVideo({
     <VideoClip src={src} durationInFrames={length} style={style} playbackRate={speed} loop={loop}
       trimStart={trimStart} trimEnd={trimEnd} />
     {!muted && <VideoAudio src={src} audioStreamIndex={audioStreamIndex} durationInFrames={length} trimStart={trimStart} volume={volume}
-      loop={loop ? { end: trimEnd, rate: playbackRate === 1 ? undefined : speed } : undefined}
-      tempo={playbackRate === 1 ? undefined : { rate: playbackRate, end: trimEnd, preservePitch }} />}
+      loop={loop ? { end: trimEnd, rate: processAudio ? speed : undefined } : undefined}
+      tempo={processAudio ? { rate: playbackRate, end: trimEnd, preservePitch, toneFrequency } : undefined} />}
   </>;
 }

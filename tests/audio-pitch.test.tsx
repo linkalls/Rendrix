@@ -17,13 +17,18 @@ async function run(...args: string[]) {
   return buffer;
 }
 
-test("native AudioClip defaults to preserving pitch and validates explicit mode", () => {
-  const declaration = (preservePitch?: boolean) => frameData(() =>
-    <AudioClip src="cue.wav" durationInFrames={10} tempo={{rate: 1.5, preservePitch}} />, config, 0).audio[0]?.tempo;
+test("native AudioClip validates pitch modes and sends only explicit changes", () => {
+  const declaration = (preservePitch?: boolean, toneFrequency?: number) => frameData(() =>
+    <AudioClip src="cue.wav" durationInFrames={10} tempo={{rate: 1.5, preservePitch, toneFrequency}} />, config, 0).audio[0]?.tempo;
   expect(declaration()).not.toHaveProperty("varispeed");
   expect(declaration(true)).not.toHaveProperty("varispeed");
   expect(declaration(false)).toMatchObject({rate: 1.5, varispeed: true});
+  expect(declaration(false, 1.25)).toMatchObject({ rate: 1.5, varispeed: true, pitch: 1.25 });
+  expect(declaration(true, 1)).not.toHaveProperty("pitch");
   expect(() => declaration("false" as unknown as boolean)).toThrow("preservePitch must be a boolean");
+  for (const invalid of [0.49, 2.01, NaN, Infinity]) {
+    expect(() => declaration(true, invalid)).toThrow("toneFrequency must be between 0.5 and 2");
+  }
 });
 
 test.skipIf(!engine)("scoped preservePitch controls decoded pitch without changing native pixels or clip boundaries", async () => {
@@ -37,16 +42,16 @@ test.skipIf(!engine)("scoped preservePitch controls decoded pitch without changi
     const input = join(dir, "entry.tsx");
     const out = join(dir, "render.mp4");
     const rawFrames = join(dir, "frames.rgba");
-    const entry = (pitch: string) => `import {Composition, Html5Audio, OffthreadVideo, Sequence, staticFile, registerRoot} from "remotion";
+    const entry = (videoPitch: string, audioPitch = videoPitch, secondRate = 0.5) => `import {Composition, Html5Audio, OffthreadVideo, Sequence, staticFile, registerRoot} from "remotion";
       function Scene() { return <>
         <Sequence durationInFrames={14}>
-          <OffthreadVideo src={staticFile("clip.mp4")} trimBefore={3} trimAfter={18} playbackRate={1.5} ${pitch}/>
+          <OffthreadVideo src={staticFile("clip.mp4")} trimBefore={3} trimAfter={18} playbackRate={1.5} ${videoPitch}/>
         </Sequence>
         <Sequence from={15}>
-          <Html5Audio src={staticFile("cue.wav")} trimBefore={3} trimAfter={9} playbackRate={0.5} ${pitch}/>
+          <Html5Audio src={staticFile("cue.wav")} trimBefore={3} trimAfter={${secondRate === 1 ? 15 : 9}} playbackRate={${secondRate}} ${audioPitch}/>
         </Sequence>
         <Sequence from={29}>
-          <Html5Audio src={staticFile("cue.wav")} trimBefore={3} trimAfter={9} playbackRate={1.5} loop ${pitch}/>
+          <Html5Audio src={staticFile("cue.wav")} trimBefore={3} trimAfter={9} playbackRate={1.5} loop ${audioPitch}/>
         </Sequence>
       </>; }
       registerRoot(() => <Composition component={Scene} id="Pitch" {...${JSON.stringify(config)}} />);`;
@@ -86,6 +91,18 @@ test.skipIf(!engine)("scoped preservePitch controls decoded pitch without changi
     }
     quiet(pitched, 12);
     quiet(pitched, 28);
+
+    // Native video uses both pitch multipliers; standalone audio only shifts pitch.
+    await Bun.write(input, entry("preservePitch={false} toneFrequency={1.25}", "toneFrequency={0.5}", 1));
+    await render(opts);
+    expect(await Bun.file(rawFrames).arrayBuffer()).toEqual(baselineFrames);
+    const independent = await decode();
+    expect(magnitude(independent, 4, 1312.5)).toBeGreaterThan(0.10);
+    expect(magnitude(independent, 4, 1050)).toBeLessThan(0.025);
+    expect(magnitude(independent, 20, 350)).toBeGreaterThan(0.10);
+    expect(magnitude(independent, 34, 350)).toBeGreaterThan(0.10);
+    quiet(independent, 12);
+    quiet(independent, 28);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
