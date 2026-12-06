@@ -168,6 +168,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               export const Audio = withSource(RemotionAudio);
               export const Video = withSource(RemotionVideo);
               export const OffthreadVideo = Video;
+              export { Audio as Html5Audio, Video as Html5Video };
               let root: unknown;
               export function registerRoot(component: unknown) {
                 if (root) throw new Error("Remotion entry called registerRoot more than once");

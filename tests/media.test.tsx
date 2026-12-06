@@ -2,6 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { frameData, frameHtml, VideoClip } from "../packages/rendrix/src/index";
+import { mediaTrimEnd } from "../packages/rendrix/src/remotion-media-duration";
 import { RemotionVideo } from "../packages/rendrix/src/remotion-video";
 import { render, withPreviewSession } from "../packages/rendrix/src/render";
 
@@ -25,6 +26,17 @@ test("Remotion video declares native audio only when unmuted", () => {
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted playbackRate={1e-7} />, config, 0)).toThrow("rational range");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted loop />, config, 0)).toThrow("explicit trimAfter");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted trimBefore={3} trimAfter={3} />, config, 0)).toThrow("end after");
+});
+
+test("media duration caps the source window without extending a shorter trim end", () => {
+  expect(mediaTrimEnd(8, undefined, 5)).toBe(13);
+  expect(mediaTrimEnd(8, 10, 5)).toBe(10);
+  expect(mediaTrimEnd(8, 20, 5)).toBe(13);
+  expect(mediaTrimEnd(8, undefined, undefined)).toBeUndefined();
+  expect(() => mediaTrimEnd(8, 8, 5)).toThrow("end after the start");
+  for (const count of [0, -1, 1.5, Infinity, Number.MAX_SAFE_INTEGER]) {
+    expect(() => mediaTrimEnd(8, undefined, count)).toThrow("durationInFrames");
+  }
 });
 
 const integration = test.skipIf(!process.env.RENDRIX_ENGINE);
@@ -77,12 +89,12 @@ integration("VFR video: exact PTS selection, overlap, out-of-order seeks, Unicod
       }
     });
     const remotionEntry = resolve(root, "remotion.tsx");
-    await Bun.write(remotionEntry, `import {Video, OffthreadVideo, Composition, Sequence, registerRoot, staticFile} from "remotion";
+    await Bun.write(remotionEntry, `import {Html5Video, OffthreadVideo, Composition, Sequence, registerRoot, staticFile} from "remotion";
       const style = (left) => ({position:"absolute",left,top:0,width:32,height:24});
       function Scene() {
         const src = staticFile("色 patterns.mp4");
         return <div style={{width:64,height:48,background:"black"}}><Sequence from={1}>
-          <Video muted src={src} trimBefore={3} trimAfter={8} playbackRate={1.5} loop style={style(0)} />
+          <Html5Video muted src={src} trimBefore={3} trimAfter={9} durationInFrames={5} playbackRate={1.5} loop style={style(0)} />
           <OffthreadVideo muted src={src} startFrom={3} endAt={5} playbackRate={0.5} style={style(32)} />
         </Sequence></div>;
       }

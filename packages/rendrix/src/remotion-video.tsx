@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { mediaTrimEnd } from "./remotion-media-duration";
 import { useVideoConfig } from "./index";
 import { VideoAudio, VideoClip, rationalPlaybackRate, type AudioClipProps } from "./media";
 
@@ -8,6 +9,7 @@ type Props = {
   volume?: AudioClipProps["volume"];
   trimBefore?: number;
   trimAfter?: number;
+  durationInFrames?: number;
   startFrom?: number;
   endAt?: number;
   playbackRate?: number;
@@ -17,7 +19,7 @@ type Props = {
 
 /** Shared implementation for the facade's local video adapters. */
 export function RemotionVideo({
-  src, muted, volume, trimBefore, trimAfter, startFrom, endAt, playbackRate = 1, loop = false, style,
+  src, muted, volume, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, playbackRate = 1, loop = false, style,
   ...unsupported
 }: Props) {
   const { fps, durationInFrames } = useVideoConfig();
@@ -32,11 +34,8 @@ export function RemotionVideo({
   }
 
   const start = trimBefore ?? startFrom ?? 0;
-  const end = trimAfter ?? endAt;
-  if (!Number.isSafeInteger(start) || start < 0 || (end !== undefined && (!Number.isSafeInteger(end) || end <= start))) {
-    throw new Error("Remotion Video requires a nonnegative trim start and an end after the start");
-  }
-  if (loop && end === undefined) throw new Error("Remotion Video loop requires an explicit trimAfter or endAt");
+  const end = mediaTrimEnd(start, trimAfter ?? endAt, mediaDuration);
+  if (loop && end === undefined) throw new Error("Remotion Video loop requires an explicit trimAfter, endAt or durationInFrames");
   let length = durationInFrames;
   if (!loop && end !== undefined) {
     const numerator = BigInt(end - start) * BigInt(speed.denominator);

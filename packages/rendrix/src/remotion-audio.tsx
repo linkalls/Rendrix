@@ -1,3 +1,4 @@
+import { mediaTrimEnd } from "./remotion-media-duration";
 import { useVideoConfig } from "./index";
 import { AudioClip, rationalPlaybackRate, type AudioClipProps } from "./media";
 
@@ -5,6 +6,7 @@ type RemotionAudioProps = {
   src: string;
   trimBefore?: number;
   trimAfter?: number;
+  durationInFrames?: number;
   startFrom?: number;
   endAt?: number;
   volume?: AudioClipProps["volume"];
@@ -15,7 +17,7 @@ type RemotionAudioProps = {
 };
 
 export function RemotionAudio({
-  src, trimBefore, trimAfter, startFrom, endAt, volume, muted, playbackRate = 1, loop = false, loopVolumeCurveBehavior = "repeat",
+  src, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, volume, muted, playbackRate = 1, loop = false, loopVolumeCurveBehavior = "repeat",
   ...unsupported
 }: RemotionAudioProps) {
   const { fps, durationInFrames } = useVideoConfig();
@@ -29,10 +31,7 @@ export function RemotionAudio({
   }
 
   const start = trimBefore ?? startFrom ?? 0;
-  const end = trimAfter ?? endAt;
-  if (!Number.isSafeInteger(start) || start < 0 || (end !== undefined && (!Number.isSafeInteger(end) || end <= start))) {
-    throw new Error("Remotion Audio requires a nonnegative trim start and an end after the start");
-  }
+  const end = mediaTrimEnd(start, trimAfter ?? endAt, mediaDuration);
   if (loopVolumeCurveBehavior !== "repeat" && loopVolumeCurveBehavior !== "extend") {
     throw new Error("Remotion Audio loopVolumeCurveBehavior must be repeat or extend");
   }
@@ -41,7 +40,7 @@ export function RemotionAudio({
   let nativeVolume = volume;
   if (!muted && loop && loopVolumeCurveBehavior === "repeat" && typeof volume === "function") {
     if (end === undefined) {
-      throw new Error('Remotion Audio needs trimAfter or endAt for a repeating volume callback; set loopVolumeCurveBehavior="extend" to use clip time');
+      throw new Error('Remotion Audio needs trimAfter or endAt (or durationInFrames) for a repeating volume callback; set loopVolumeCurveBehavior="extend" to use clip time');
     }
     const loopFrames = end - start;
     if (loopRate) {

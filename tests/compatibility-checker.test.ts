@@ -20,7 +20,8 @@ test("compatibility checker scans source without executing it and emits migratio
       'document.createElement("canvas").getContext("webgl2");',
       'import "remotion/internal";',
     ].join("\n"));
-    await Bun.write(join(root, "supported.ts"), 'export { iris } from "@remotion/transitions/iris";');
+    await Bun.write(join(root, "supported.ts"), 'export { iris } from "@remotion/transitions/iris";\n' +
+      'export { Html5Audio, Html5Video } from "remotion";');
     await mkdir(join(root, "node_modules"));
     await Bun.write(join(root, "node_modules", "ignored.js"), 'import "@remotion/lambda";');
     const report = await checkCompatibility(root);

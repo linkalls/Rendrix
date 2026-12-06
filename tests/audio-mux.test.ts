@@ -466,3 +466,23 @@ test.skipIf(!engine)("audio-only MP3, ADTS AAC and M4A export one audible stream
     await rm(dir, { recursive: true, force: true });
   }
 }, 15_000);
+
+test.skipIf(!engine)("scoped Html5Audio source duration limits decoded WAV to the selected frame", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-html5-audio-"));
+  try {
+    const source = waveform();
+    await Bun.write(join(dir, "cue.wav"), source);
+    const input = join(dir, "entry.tsx"), out = join(dir, "out.wav");
+    await Bun.write(input, `import {Composition, Html5Audio, Sequence, registerRoot, staticFile} from "remotion";
+      const Scene = () => <Sequence from={1}><Html5Audio src={staticFile("cue.wav")}
+        trimBefore={1} durationInFrames={1} trimAfter={3} /></Sequence>;
+      registerRoot(() => <Composition id="Audio" component={Scene} width={64} height={48} fps={30} durationInFrames={4} />);`);
+    await render({input, out, engine, remotionEntry:true, publicDir:dir});
+    const pcm = Buffer.from(await Bun.file(out).arrayBuffer()).subarray(44);
+    const expected = Buffer.alloc(4 * 1600 * 4);
+    source.copy(expected, 1600 * 4, 44 + 1600 * 4, 44 + 3200 * 4);
+    expect(pcm).toEqual(expected);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
