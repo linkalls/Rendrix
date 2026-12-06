@@ -60,6 +60,8 @@ struct Config {
     crf: Option<u8>,
     #[serde(default)]
     video_bitrate: Option<u32>,
+    encoding_max_rate: Option<u32>,
+    encoding_buffer_size: Option<u32>,
     gop_size: Option<u32>,
     #[serde(default)]
     metadata: BTreeMap<String, String>,
@@ -895,6 +897,28 @@ fn run() -> Result<()> {
         ensure!(
             (64_000..=200_000_000).contains(&bitrate),
             "Video bitrate must be 64000..200000000 bps"
+        );
+    }
+    ensure!(
+        config.encoding_max_rate.is_some() == config.encoding_buffer_size.is_some(),
+        "Use encoding_max_rate and encoding_buffer_size together"
+    );
+    if let Some((max_rate, buffer_size)) = config.encoding_max_rate.zip(config.encoding_buffer_size)
+    {
+        ensure!(
+            suffix.eq_ignore_ascii_case("mp4")
+                && config.audio_format.is_none()
+                && matches!(requested_encoder, "libx264" | "libx265"),
+            "Encoding rate limits require MP4 with libx264 or libx265"
+        );
+        ensure!(
+            (64_000..=200_000_000).contains(&max_rate)
+                && (64_000..=1_000_000_000).contains(&buffer_size),
+            "Encoding rate or buffer size is out of range"
+        );
+        ensure!(
+            config.video_bitrate.is_none_or(|target| target <= max_rate),
+            "Target video bitrate must not exceed encoding_max_rate"
         );
     }
     let hevc = video_format == VideoFormat::Hevc;
@@ -1916,6 +1940,15 @@ fn spawn_video_encoder(
             } else {
                 "+faststart+use_metadata_tags"
             },
+        ]);
+    }
+    if let Some((max_rate, buffer_size)) = config.encoding_max_rate.zip(config.encoding_buffer_size)
+    {
+        command.args([
+            "-maxrate",
+            &max_rate.to_string(),
+            "-bufsize",
+            &buffer_size.to_string(),
         ]);
     }
     if let Some(gop) = config.gop_size {

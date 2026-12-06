@@ -444,3 +444,63 @@ test.skipIf(!engine)("GOP caps actual keyframe gaps in software MP4 and WebM exp
     await rm(dir, { recursive: true, force: true });
   }
 }, 45_000);
+
+test("encoding rate controls require a valid pair and a software MP4 encoder", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-vbv-invalid-"));
+  try {
+    const input = "tests/fixture.tsx";
+    for (const [cmd, extension, flags, expected] of [
+      ["render", "mp4", ["--max-rate", "500k"], "Use --max-rate and --buffer-size together"],
+      ["render", "mp4", ["--buffer-size", "500k"], "Use --max-rate and --buffer-size together"],
+      ["render", "mp4", ["--max-rate", "0", "--buffer-size", "500k"], "--max-rate requires 64k"],
+      ["render", "mp4", ["--max-rate", "200k", "--buffer-size", "2G"], "--buffer-size requires 64k"],
+      ["render", "mp4", ["--max-rate", "500k", "--buffer-size", "500k", "--video-bitrate", "1M"], "must not exceed"],
+      ["render", "webm", ["--max-rate", "500k", "--buffer-size", "500k"], "require MP4 output"],
+      ["render", "mp4", ["--max-rate", "500k", "--buffer-size", "500k", "--encoder", "auto"], "require MP4 output"],
+      ["render", "gif", ["--max-rate", "500k", "--buffer-size", "500k"], "require MP4 output"],
+      ["render", "wav", ["--max-rate", "500k", "--buffer-size", "500k"], "require MP4 output"],
+      ["still", "png", ["--max-rate", "500k", "--buffer-size", "500k"], "only apply to MP4"],
+    ] as const) {
+      const result = await cli([cmd, input, join(dir, "bad." + extension), ...flags]);
+      expect(result.exit).not.toBe(0);
+      expect(result.stderr).toContain(expected);
+    }
+    expect(await readdir(dir)).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test.skipIf(!engine)("rate limits reduce actual H.264 and H.265 bitrate with the same CRF and frames", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-vbv-"));
+  try {
+    const input = "tests/vbv-fixture.tsx";
+    const ffprobe = process.env.RENDRIX_FFPROBE ?? "ffprobe";
+    const bitrate = async (out: string) => {
+      const p = Bun.spawn([ffprobe, "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=bit_rate,nb_frames", "-of", "json", out], { stdout: "pipe" });
+      const parsed = JSON.parse(await new Response(p.stdout).text());
+      expect(await p.exited).toBe(0);
+      expect(parsed.streams[0].nb_frames).toBe("60");
+      return Number(parsed.streams[0].bit_rate);
+    };
+    for (const codec of ["h264", "h265"]) {
+      const raw = join(dir, `unlimited-${codec}.mp4`), capped = join(dir, `capped-${codec}.mp4`);
+      const common = ["--codec", codec, "--frames=5-64", "--renderer", "cpu", "--crf", "16"];
+      for (const [out, args] of [[raw, []], [capped, ["--max-rate=200k", "--buffer-size=200k"]]] as const) {
+        const result = await cli(["render", input, out, ...common, ...args]);
+        if (result.exit) throw new Error(result.stderr);
+      }
+      const limited = await bitrate(capped);
+      expect(limited).toBeGreaterThan(0);
+      expect(limited).toBeLessThan(400_000);
+      expect(await bitrate(raw)).toBeGreaterThan(limited * 2);
+    }
+    const abr = join(dir, "abr.mp4");
+    await render({ input, out: abr, engine, renderer: "cpu", frames: 60,
+      videoBitrate: "150k", encodingMaxRate: "200k", encodingBufferSize: "200k" });
+    expect(await bitrate(abr)).toBeLessThan(400_000);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 45_000);
