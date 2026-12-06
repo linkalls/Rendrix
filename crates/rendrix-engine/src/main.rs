@@ -10,6 +10,7 @@ use rendrix_engine::{Backend, Layout, Mode};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
+    collections::{BTreeMap, HashSet},
     fs,
     io::{self, BufRead, BufWriter, Write},
     path::{Path, PathBuf},
@@ -58,6 +59,8 @@ struct Config {
     crf: Option<u8>,
     #[serde(default)]
     video_bitrate: Option<u32>,
+    #[serde(default)]
+    metadata: BTreeMap<String, String>,
     #[serde(default)]
     x264_preset: Option<X264Preset>,
     #[serde(default)]
@@ -938,12 +941,17 @@ fn run() -> Result<()> {
         !is_gif || !config.enforce_audio_track,
         "GIF cannot contain an audio track"
     );
+    if !config.metadata.is_empty() {
+        ensure!(!is_gif && !audio_only, "Metadata requires video output");
+        validate_metadata(&config.metadata)?;
+    }
     let mux_audio = MuxAudio::new(
         video_format,
         config.audio_format,
         config.audio_codec,
         config.audio_bitrate,
         is_gif,
+        !config.metadata.is_empty(),
     )?;
     ensure!(
         !config.transparent || ((webm || is_gif || mov) && !audio_only),
@@ -1525,6 +1533,11 @@ fn run() -> Result<()> {
                     "-of",
                     "json",
                 ])
+                .args(if config.metadata.is_empty() {
+                    &[][..]
+                } else {
+                    &["-show_entries", "format_tags"][..]
+                })
                 .arg(final_stage)
                 .output()?;
             ensure!(
@@ -1533,6 +1546,19 @@ fn run() -> Result<()> {
                 String::from_utf8_lossy(&probe.stderr)
             );
             let metadata: serde_json::Value = serde_json::from_slice(&probe.stdout)?;
+            if !config.metadata.is_empty() {
+                let tags = metadata["format"]["tags"]
+                    .as_object()
+                    .context("Output container dropped its metadata")?;
+                for (key, value) in &config.metadata {
+                    ensure!(
+                        tags.iter().any(|(name, found)| {
+                            name.eq_ignore_ascii_case(key) && found.as_str() == Some(value.as_str())
+                        }),
+                        "Output container did not preserve metadata key {key}"
+                    );
+                }
+            }
             let streams = metadata["streams"]
                 .as_array()
                 .context("ffprobe returned no stream list")?;
@@ -1681,6 +1707,36 @@ impl AvcChromaFormat {
     }
 }
 
+fn validate_metadata(tags: &BTreeMap<String, String>) -> Result<()> {
+    let mut keys = [
+        "encoder",
+        "major_brand",
+        "minor_version",
+        "compatible_brands",
+        "duration",
+        "creation_time",
+    ]
+    .map(str::to_owned)
+    .into_iter()
+    .collect::<HashSet<_>>();
+    for (key, value) in tags {
+        ensure!(
+            key.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                && key.len() <= 64
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+                && keys.insert(key.to_ascii_lowercase()),
+            "Invalid, reserved or duplicate metadata key: {key}"
+        );
+        ensure!(
+            !value.is_empty() && !value.contains('\0'),
+            "Metadata value for {key} must be nonempty text without NUL"
+        );
+    }
+    Ok(())
+}
+
 fn video_pixel_format(transparent: bool) -> &'static str {
     if transparent { "yuva420p" } else { "yuv420p" }
 }
@@ -1743,7 +1799,17 @@ fn spawn_video_encoder(
             command.args(["-row-mt", "1"]);
         }
     } else {
-        command.args(["-movflags", "+faststart"]);
+        command.args([
+            "-movflags",
+            if config.metadata.is_empty() {
+                "+faststart"
+            } else {
+                "+faststart+use_metadata_tags"
+            },
+        ]);
+    }
+    for (key, value) in &config.metadata {
+        command.args(["-metadata", &format!("{key}={value}")]);
     }
     if let Some(profile) = prores {
         command.args(["-profile:v", profile.index(), "-f", "mov"]);

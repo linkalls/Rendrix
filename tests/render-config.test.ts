@@ -257,3 +257,58 @@ test.skipIf(!engine)("CLI MP4 exports use actual software H.264 and H.265 bitrat
     await rm(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("video metadata rejects malformed, ambiguous and unsupported options before replacing output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-metadata-invalid-"));
+  try {
+    const mp4 = join(dir, "existing.mp4");
+    await Bun.write(mp4, "previous output");
+    for (const [args, message] of [
+      [["render", "tests/fixture.tsx", mp4, "--metadata", "title"], "expects key=value"],
+      [["render", "tests/fixture.tsx", mp4, "--metadata", "Title=one", "--metadata", "title=two"], "Duplicate --metadata key"],
+      [["render", "tests/fixture.tsx", mp4, "--metadata", "major_brand=invalid"], "reserved or duplicate"],
+      [["render", "tests/fixture.tsx", mp4, "--metadata", "title="], "must be nonempty"],
+      [["render", "tests/fixture.tsx", join(dir, "out.wav"), "--metadata", "title=bad"], "requires MP4, MOV or WebM"],
+      [["render", "tests/fixture.tsx", join(dir, "frames"), "--sequence", "--metadata", "title=bad"], "only applies to"],
+    ] as const) {
+      const result = await cli([...args]);
+      expect(result.exit).not.toBe(0);
+      expect(result.stderr).toContain(message);
+    }
+    expect(await Bun.file(mp4).text()).toBe("previous output");
+    expect(await readdir(dir)).toEqual(["existing.mp4"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test.skipIf(!engine)("video metadata survives native encoding and an audio mux", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-metadata-"));
+  try {
+    const input = "tests/fixture.tsx";
+    const title = "冬の動画 = draft";
+    for (const [ext, hasAudio, codec] of [
+      ["mp4", false, "h264"],
+      ["mp4", true, "h264"],
+      ["webm", true, "vp9"],
+      ["mov", true, "prores"],
+    ] as const) {
+      const out = join(dir, `clip-${Number(hasAudio)}.${ext}`);
+      const call = await cli(["render", input, out, "--renderer", "cpu", "--frames", "4",
+        "--metadata", `title=${title}`, "--metadata", "rendrix.job=nightly",
+        ...(hasAudio ? ["--enforce-audio-track"] : ["--muted"])]);
+      if (call.exit !== 0) throw new Error(call.stderr);
+      const { streams, format } = JSON.parse(call.stdout).probe;
+      expect(streams).toHaveLength(hasAudio ? 2 : 1);
+      expect(streams[0]).toMatchObject({ codec_name: codec, nb_read_frames: "4" });
+      if (hasAudio) expect(streams[1].codec_type).toBe("audio");
+      const tags = Object.fromEntries(Object.entries(format.tags).map(([key, value]) => [key.toLowerCase(), value]));
+      expect(tags).toMatchObject({ title, "rendrix.job": "nightly" });
+    }
+    const result = await render({ input, out: join(dir, "api.mp4"), engine, renderer: "cpu",
+      frames: 2, metadata: { Author: "potato" } });
+    expect(result.probe.format.tags.Author).toBe("potato");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);

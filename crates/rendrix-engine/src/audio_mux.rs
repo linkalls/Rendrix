@@ -552,6 +552,7 @@ pub(crate) struct MuxAudio {
     format: VideoFormat,
     codec: VideoAudioCodec,
     bitrate: Option<u32>,
+    preserve_metadata: bool,
 }
 
 impl MuxAudio {
@@ -561,6 +562,7 @@ impl MuxAudio {
         requested: Option<VideoAudioCodec>,
         bitrate: Option<u32>,
         gif: bool,
+        preserve_metadata: bool,
     ) -> Result<Self> {
         let default = format.default_audio_codec();
         let codec = requested.unwrap_or(default);
@@ -580,6 +582,7 @@ impl MuxAudio {
             format,
             codec,
             bitrate,
+            preserve_metadata,
         })
     }
 }
@@ -686,6 +689,7 @@ pub(crate) fn mux_pcm(
         format,
         codec,
         bitrate,
+        preserve_metadata,
     } = settings;
     let mut command = Command::new(ffmpeg);
     command
@@ -728,8 +732,18 @@ pub(crate) fn mux_pcm(
     if format == VideoFormat::ProRes {
         command.args(["-movie_timescale", "48000"]);
     }
+    if preserve_metadata {
+        command.args(["-map_metadata", "0:g"]);
+    }
     if !format.is_webm() {
-        command.args(["-movflags", "+faststart"]);
+        command.args([
+            "-movflags",
+            if preserve_metadata {
+                "+faststart+use_metadata_tags"
+            } else {
+                "+faststart"
+            },
+        ]);
     }
     let mut child = command
         .arg(output)

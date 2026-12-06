@@ -55,7 +55,7 @@ export type X264Preset = typeof x264Presets[number];
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; audioBitrate?: string; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; audioBitrate?: string; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -130,6 +130,27 @@ function resolveVideoBitrate(options: RenderOptions) {
 }
 
 function validateEncoderOptions(options: RenderOptions) {
+  if (options.metadata !== undefined) {
+    const tags = options.metadata;
+    if (!tags || typeof tags !== "object" || ![Object.prototype, null].includes(Object.getPrototypeOf(tags))) {
+      throw new Error("metadata requires an object of string key/value pairs");
+    }
+    const entries = Object.entries(tags);
+    if (entries.length && !isMp4Output(options.out) && !isWebmOutput(options.out) && !isMovOutput(options.out)) {
+      throw new Error("--metadata requires MP4, MOV or WebM video output");
+    }
+    const keys = new Set(["encoder", "major_brand", "minor_version", "compatible_brands", "duration", "creation_time"]);
+    for (const [key, value] of entries) {
+      const normalized = key.toLowerCase();
+      if (!/^[a-z][a-z0-9_.-]{0,63}$/i.test(key) || keys.has(normalized)) {
+        throw new Error(`Invalid, reserved or duplicate metadata key: ${key}`);
+      }
+      if (typeof value !== "string" || !value || value.includes("\0")) {
+        throw new Error(`Metadata value for ${key} must be nonempty text without NUL`);
+      }
+      keys.add(normalized);
+    }
+  }
   const webm = isWebmOutput(options.out);
   const gif = isGifOutput(options.out);
   if (options.audioCodec !== undefined) {
@@ -688,6 +709,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         ...(options.enforceAudioTrack && !options.muted && !audioOnly ? { enforce_audio_track: true } : {}),
         ...(options.crf === undefined ? {} : { crf: options.crf }),
         ...(videoBitrate === undefined ? {} : { video_bitrate: videoBitrate }),
+        ...(options.metadata === undefined ? {} : { metadata: options.metadata }),
         ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),
         ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,
         ...(audioWav === undefined ? {} : { audio_wav: audioWav }),
