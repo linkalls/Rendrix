@@ -20,11 +20,26 @@ jobs:
   export:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 720p-cuts
+            size: 1280x720@30
+            repeat: "0"
+          - name: 4k-cuts
+            size: 3840x2160@30
+            repeat: "0"
+          - name: 1080p-reuse
+            size: 1920x1080@30
+            repeat: "1"
+    name: ${{ matrix.name }}
     env:
       RENDRIX_ENGINE: ${{ github.workspace }}/target/release/rendrix-engine
       VK_DRIVER_FILES: /nonexistent/no-gpu.json
       RENDRIX_WORKLOAD: media
-      RENDRIX_BENCH_SIZE: 1280x720@30
+      RENDRIX_BENCH_SIZE: ${{ matrix.size }}
+      RENDRIX_BENCH_MEDIA_REPEAT: ${{ matrix.repeat }}
       RENDRIX_COMPARE_RAW_VIDEO: "1"
       RENDRIX_BENCH_RUNS: '3'
       RENDRIX_BENCH_DIR: artifacts/ci-media
@@ -45,7 +60,9 @@ jobs:
           bun run typecheck
       - name: Run paired exports and verify every timed output
         run: |
-          RENDRIX_EXPERIMENT_RAW_VIDEO=1 bun test tests/media.test.tsx
+          if [ "$RENDRIX_BENCH_SIZE" = 1280x720@30 ]; then
+            RENDRIX_EXPERIMENT_RAW_VIDEO=1 bun test tests/media.test.tsx
+          fi
           bun benchmarks/run.ts
           python3 benchmarks/verify-media-workload.py "$RENDRIX_BENCH_DIR" | tee "$RENDRIX_BENCH_DIR/verification.json"
           python3 benchmarks/report-cpu-ci.py "$RENDRIX_BENCH_DIR" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -53,7 +70,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: media-benchmark-results
+          name: media-benchmark-results-${{ matrix.name }}
           path: |
             artifacts/ci-media/results.json
             artifacts/ci-media/verification.json

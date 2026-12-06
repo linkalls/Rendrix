@@ -21,11 +21,13 @@ const fps = Number(match[2]);
 const media = workload === "media";
 const compareRaw = media && process.env.RENDRIX_COMPARE_RAW_VIDEO === "1";
 const nativeEnv = (raw: boolean) => ({...process.env, RENDRIX_EXPERIMENT_RAW_VIDEO: raw ? "1" : "0"});
-const defaultFrames = fps * (workload === "dashboard" ? 15 : media ? 6 : 5);
+const mediaRepeat = media && process.env.RENDRIX_BENCH_MEDIA_REPEAT === "1";
+const mediaSegments = mediaRepeat ? 6 : 2;
+const defaultFrames = fps * (workload === "dashboard" ? 15 : media ? mediaSegments * 3 : 5);
 const frames = Number(process.env.RENDRIX_BENCH_FRAMES ?? defaultFrames);
 if (!Number.isSafeInteger(frames) || frames < 1) throw new Error("Invalid RENDRIX_BENCH_FRAMES");
-if (media && (width !== 1280 || height !== 720 || fps !== 30 || frames !== 180)) {
-  throw new Error("Media workload requires 1280x720@30 and 180 frames");
+if (media && (fps !== 30 || frames !== defaultFrames)) {
+  throw new Error("Media workload requires 30 fps and its fixed cut count");
 }
 const legacyIntro = workload === "Intro" && size === "1280x720@30" && frames === defaultFrames;
 const output = resolve(process.env.RENDRIX_BENCH_DIR ?? (legacyIntro
@@ -34,8 +36,14 @@ await mkdir(`${output}/public`, {recursive:true});
 await copyFile("assets/Roboto.ttf",`${output}/public/Roboto.ttf`);
 await copyFile("examples/mark.png",`${output}/public/mark.png`);
 if (workload === "gallery") await generateAssets(`${output}/public`);
-if (media) await generateMediaWorkload(`${output}/public`);
-const nativeEntry = media ? "benchmarks/media-workload.tsx" : legacyIntro ? "examples/intro.tsx" : `${output}/native-entry.tsx`;
+if (media) await generateMediaWorkload(`${output}/public`, width, height, mediaRepeat ? 6 : 4);
+const nativeEntry = legacyIntro ? "examples/intro.tsx" : `${output}/native-entry.tsx`;
+if (media) {
+  const modulePath = JSON.stringify(resolve("benchmarks/media-workload.tsx"));
+  await Bun.write(nativeEntry, `import { registerMediaBenchmark } from ${modulePath};
+    registerMediaBenchmark(${JSON.stringify({width,height,fps,durationInFrames:frames,repeat:mediaRepeat})});
+  `);
+}
 const nativeFlags = media
   ? ["--remotion-entry", "--composition", "media", "--public-dir", `${output}/public`,
     "--crf", "18", "--x264-preset", "veryfast"]
@@ -82,7 +90,7 @@ await renderMedia({serveUrl,composition,codec:"h264",outputLocation:`${output}/r
 if(warmupErrors.length) throw new Error(`Remotion warmup errors: ${warmupErrors.join("; ")}`);
 const report = {date:new Date().toISOString(),bun:Bun.version,remotion:"4.0.547",browser:browser.path,
   hardware:{cpu:cpus()[0]?.model,logical_cpus:cpus().length,available_parallelism:availableParallelism(),mem_bytes:totalmem(),cpu_quota:await Bun.file("/sys/fs/cgroup/cpu.max").text().catch(()=>"unknown"),platform:platform(),arch:arch()},
-  config:{workload,width,height,fps,frames,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency,encoder_threads:encoderThreads},
+  config:{workload,width,height,fps,frames,media_segments:media ? mediaSegments : undefined,media_repeat:mediaRepeat,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency,encoder_threads:encoderThreads},
   memory_boundary:"Linux sampled sum of RSS for the Bun benchmark process and its live descendants. Shared pages may be counted more than once and short-lived peaks can fall between samples.",
   bundle_ms:bundleMs,warmups:{...warmupMetrics, remotion:"one full export excluded"},results};
 const saveReport = () => Bun.write(`${output}/results.json`,JSON.stringify(report,null,2));

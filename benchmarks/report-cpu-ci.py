@@ -60,17 +60,26 @@ def summarize(root: Path) -> str:
             raw_mode = variant == "rendrix-rgba"
             names = ("source_index", "decoder_start", "frame_read", "png_encode")
             phases = {name: [] for name in names}
+            hits, starts, retained = [], [], []
             for entry in data["results"]:
                 if entry["name"] != variant:
                     continue
                 media = entry["metrics"]["media"]
+                hits.append(media["cache_hits"])
+                starts.append(media["decoder_starts"])
+                retained.append(media["cached_png_bytes"] + media.get("cached_rgba_bytes", 0))
                 if "rendrix-rgba" in runs:
                     expected_mode = "rgba" if raw_mode else "png"
                     cache_bytes = media["cached_rgba_bytes"] + media["cached_png_bytes"]
                     if media["frame_transport"] != expected_mode or not 0 < cache_bytes <= media["limit_bytes"]:
                         raise ValueError(f"Unexpected transport or cache size: {media}")
-                if media["sources"] != 2 or media["decoder_starts"] != 2 or media["decoded_frames"] < frames:
+                repeat = config.get("media_repeat", False)
+                if media["sources"] != 2 or media["decoder_starts"] < 2 or media["decoded_frames"] < frames:
                     raise ValueError(f"Unexpected video decoder counters: {media}")
+                if repeat and (media["cache_hits"] <= 0 or media["decoder_starts"] <= 2):
+                    raise ValueError(f"Repeat workload did not exercise cache reuse and seeking: {media}")
+                if not repeat and media["decoder_starts"] != 2:
+                    raise ValueError(f"Unexpected seek in sequential workload: {media}")
                 for name in names:
                     elapsed = float(media["timings_ms"][name])
                     expected_zero = raw_mode and name == "png_encode"
@@ -80,6 +89,9 @@ def summarize(root: Path) -> str:
             summary.append(f"- {variant} media phases (median elapsed, not additive to wall time): " +
                            "; ".join(f"{name}: {statistics.median(samples):.1f} ms"
                                      for name, samples in phases.items()) + ".")
+            summary.append(f"- {variant} median cache hits: {statistics.median(hits):g}; "
+                           f"decoder starts: {statistics.median(starts):g}; "
+                           f"retained cache: {statistics.median(retained) / (2 ** 20):.1f} MiB.")
     return "\n".join(summary)
 
 
