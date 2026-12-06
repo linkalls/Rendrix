@@ -191,6 +191,7 @@ struct AudioClipRequest {
     path: PathBuf,
     #[serde(default)]
     video_audio: bool,
+    stream_index: Option<u32>,
     frame: u32,
     trim: AudioTrim,
     repeat: Option<AudioRepeat>,
@@ -799,19 +800,23 @@ fn run() -> Result<()> {
                         .transpose()?;
                     if clip.video_audio {
                         let origin = layout.video_audio_origin(&path)?;
-                        return Ok((decoded_sources.load_video(path, origin, tempo)?, None));
+                        return Ok((
+                            decoded_sources.load_video(path, origin, clip.stream_index, tempo)?,
+                            None,
+                        ));
                     }
+                    let stream = clip.stream_index.unwrap_or_default();
                     let source_length = if clip
                         .repeat
                         .as_ref()
                         .is_some_and(|repeat| repeat.rate.is_some() && repeat.end.is_none())
                     {
-                        Some(decoded_sources.normalized_sample_count(&path)?)
+                        Some(decoded_sources.normalized_sample_count(&path, stream)?)
                     } else {
                         None
                     };
                     Ok((
-                        Some(decoded_sources.load_normalized(path, tempo)?),
+                        Some(decoded_sources.load_normalized(path, stream, tempo)?),
                         source_length,
                     ))
                 })

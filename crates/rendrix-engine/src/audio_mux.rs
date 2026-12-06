@@ -148,11 +148,11 @@ impl Tempo {
     }
 }
 
-#[derive(Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
 enum Decode {
     Wav,
-    Normalized(Option<Tempo>),
-    Video(i64, Option<Tempo>),
+    Normalized(u32, Option<Tempo>),
+    Video(u32, i64, Option<Tempo>),
 }
 
 /// A render-scoped snapshot keyed by canonical source and decoding options.
@@ -160,7 +160,7 @@ enum Decode {
 pub(crate) struct DecodedSources {
     entries: HashMap<(PathBuf, Decode), Arc<StereoPcm>>,
     decoded_bytes: usize,
-    normalized_lengths: HashMap<PathBuf, u32>,
+    normalized_lengths: HashMap<(PathBuf, u32), u32>,
     silent_videos: HashSet<PathBuf>,
 }
 
@@ -171,7 +171,7 @@ impl DecodedSources {
         normalize: bool,
     ) -> Result<Arc<StereoPcm>> {
         if normalize {
-            self.load_normalized(canonical_path, None)
+            self.load_normalized(canonical_path, 0, None)
         } else {
             self.load_with(canonical_path, Decode::Wav, decode_stereo_pcm16_wav)
         }
@@ -180,21 +180,23 @@ impl DecodedSources {
     pub(crate) fn load_normalized(
         &mut self,
         path: PathBuf,
+        stream: u32,
         tempo: Option<Tempo>,
     ) -> Result<Arc<StereoPcm>> {
-        self.load_with(path, Decode::Normalized(tempo), |path| {
-            decode_with_ffmpeg(path, tempo, None)
+        self.load_with(path, Decode::Normalized(stream, tempo), |path| {
+            decode_with_ffmpeg(path, stream, tempo, None)
         })
     }
 
-    pub(crate) fn normalized_sample_count(&mut self, path: &Path) -> Result<u32> {
+    pub(crate) fn normalized_sample_count(&mut self, path: &Path, stream: u32) -> Result<u32> {
         if let Some(source) = self
             .entries
-            .get(&(path.to_path_buf(), Decode::Normalized(None)))
+            .get(&(path.to_path_buf(), Decode::Normalized(stream, None)))
         {
             return Ok(source.sample_count());
         }
-        if let Some(&count) = self.normalized_lengths.get(path) {
+        let key = (path.to_path_buf(), stream);
+        if let Some(&count) = self.normalized_lengths.get(&key) {
             return Ok(count);
         }
         ensure!(
@@ -202,8 +204,8 @@ impl DecodedSources {
             "Audio export exceeds 16 source lengths"
         );
         // Keep only the length, not a duplicate unmodified PCM buffer.
-        let count = decode_with_ffmpeg(path, None, None)?.sample_count();
-        self.normalized_lengths.insert(path.to_path_buf(), count);
+        let count = decode_with_ffmpeg(path, stream, None, None)?.sample_count();
+        self.normalized_lengths.insert(key, count);
         Ok(count)
     }
 
@@ -211,15 +213,15 @@ impl DecodedSources {
         &mut self,
         path: PathBuf,
         origin: i64,
+        selection: Option<u32>,
         tempo: Option<Tempo>,
     ) -> Result<Option<Arc<StereoPcm>>> {
-        if self.silent_videos.contains(&path) {
+        if selection.is_none() && self.silent_videos.contains(&path) {
             return Ok(None);
         }
-        if let Some(source) = self
-            .entries
-            .get(&(path.clone(), Decode::Video(origin, tempo)))
-        {
+        let stream = selection.unwrap_or_default();
+        let key = Decode::Video(stream, origin, tempo);
+        if let Some(source) = self.entries.get(&(path.clone(), key)) {
             return Ok(Some(Arc::clone(source)));
         }
         let mut probe = Command::new(executable("ffprobe"));
@@ -230,7 +232,7 @@ impl DecodedSources {
                 "-protocol_whitelist",
                 "file,pipe",
                 "-select_streams",
-                "a:0",
+                &format!("a:{stream}"),
                 "-show_entries",
                 "stream=index",
                 "-of",
@@ -245,11 +247,16 @@ impl DecodedSources {
             String::from_utf8_lossy(&output.stderr)
         );
         if output.stdout.iter().all(u8::is_ascii_whitespace) {
+            ensure!(
+                selection.is_none(),
+                "Audio stream {stream} not found in {}",
+                path.display()
+            );
             self.silent_videos.insert(path);
             return Ok(None);
         }
-        self.load_with(path, Decode::Video(origin, tempo), |path| {
-            decode_with_ffmpeg(path, tempo, Some(origin))
+        self.load_with(path, key, |path| {
+            decode_with_ffmpeg(path, stream, tempo, Some(origin))
         })
         .map(Some)
     }
@@ -280,6 +287,7 @@ impl DecodedSources {
 
 fn decode_with_ffmpeg(
     path: &Path,
+    stream: u32,
     tempo: Option<Tempo>,
     video_origin: Option<i64>,
 ) -> Result<StereoPcm> {
@@ -329,7 +337,7 @@ fn decode_with_ffmpeg(
     }
     command.args([
         "-map",
-        "0:a:0",
+        &format!("0:a:{stream}"),
         "-vn",
         "-sn",
         "-dn",
@@ -343,11 +351,16 @@ fn decode_with_ffmpeg(
         "f32le",
         "pipe:1",
     ]);
-    let output = capture(&mut command, Duration::from_secs(30), 64 * 1024 * 1024)
-        .with_context(|| format!("Could not decode audio {}", path.display()))?;
+    let output =
+        capture(&mut command, Duration::from_secs(30), 64 * 1024 * 1024).with_context(|| {
+            format!(
+                "Could not decode audio stream {stream} from {}",
+                path.display()
+            )
+        })?;
     ensure!(
         output.status.success(),
-        "Could not decode audio {}: {}",
+        "Could not decode audio stream {stream} from {}: {}",
         path.display(),
         String::from_utf8_lossy(&output.stderr)
     );

@@ -1,10 +1,11 @@
 import type { CSSProperties } from "react";
 import { mediaTrimEnd } from "./remotion-media-duration";
 import { useVideoConfig } from "./index";
-import { VideoAudio, VideoClip, rationalPlaybackRate, type AudioClipProps } from "./media";
+import { VideoAudio, VideoClip, rationalPlaybackRate, validateAudioStreamIndex, type AudioClipProps } from "./media";
 
 type Props = {
   src: string;
+  audioStreamIndex?: number;
   muted?: boolean;
   volume?: AudioClipProps["volume"];
   trimBefore?: number;
@@ -19,10 +20,11 @@ type Props = {
 
 /** Shared implementation for the facade's local video adapters. */
 export function RemotionVideo({
-  src, muted, volume, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, playbackRate = 1, loop = false, style,
+  src, audioStreamIndex, muted, volume, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, playbackRate = 1, loop = false, style,
   ...unsupported
 }: Props) {
   const { fps, durationInFrames } = useVideoConfig();
+  validateAudioStreamIndex(audioStreamIndex);
   const keys = Object.keys(unsupported);
   if (keys.length) throw new Error(`Unsupported Remotion Video props: ${keys.join(", ")}`);
   if (!muted && (playbackRate < 0.5 || playbackRate > 2)) {
@@ -48,7 +50,7 @@ export function RemotionVideo({
   return <>
     <VideoClip src={src} durationInFrames={length} style={style} playbackRate={speed} loop={loop}
       trimStart={trimStart} trimEnd={trimEnd} />
-    {!muted && <VideoAudio src={src} durationInFrames={length} trimStart={trimStart} volume={volume}
+    {!muted && <VideoAudio src={src} audioStreamIndex={audioStreamIndex} durationInFrames={length} trimStart={trimStart} volume={volume}
       loop={loop ? { end: trimEnd, rate: playbackRate === 1 ? undefined : speed } : undefined}
       tempo={playbackRate === 1 ? undefined : { rate: playbackRate, end: trimEnd }} />}
   </>;
