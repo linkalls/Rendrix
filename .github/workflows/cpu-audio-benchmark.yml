@@ -1,0 +1,50 @@
+name: CPU audio-only benchmark (Rendrix / Remotion)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['bench/audio-only-*']
+    paths:
+      - '.github/workflows/cpu-audio-benchmark.yml'
+      - 'benchmarks/audio-*.ts'
+      - 'benchmarks/audio-*.tsx'
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    env:
+      RENDRIX_ENGINE: ${{ github.workspace }}/target/release/rendrix-engine
+      RENDRIX_AUDIO_BENCH_DIR: artifacts/audio-bench
+      RENDRIX_BENCH_RUNS: '5'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Install and build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          bun install --frozen-lockfile
+          bun run typecheck
+          cargo build --release --locked
+      - name: Compare audio-only exports and verify decoded audio
+        run: |
+          bun benchmarks/audio-only.ts
+          cat artifacts/audio-bench/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audio-only-benchmark
+          path: |
+            artifacts/audio-bench/audio-results.json
+            artifacts/audio-bench/summary.md
+          retention-days: 14
+          if-no-files-found: ignore
