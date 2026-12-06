@@ -466,8 +466,13 @@ function validateImageOptions(format: StillFormat, jpegQuality: number | undefin
 }
 
 type ImageOptions = { imageFormat?: StillFormat; jpegQuality?: number };
-export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir" | "overwrite"> & ImageOptions & { frame?: number; scale?: number; transparent?: boolean };
+export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir" | "overwrite" | "timeoutMs" | "signal"> & ImageOptions & { frame?: number; scale?: number; transparent?: boolean };
 export async function renderStill(options: RenderStillOptions) {
+  const timeout = options.timeoutMs;
+  if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2_147_483_647)) {
+    throw new Error("Invalid still timeoutMs");
+  }
+  options.signal?.throwIfAborted();
   validateScale(options.scale ?? 1);
   validateImageOptions(options.imageFormat ?? "png", options.jpegQuality, options.transparent);
   const input = inputPath(options.input);
@@ -501,24 +506,31 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
     base_url: pathToFileURL(dirname(input) + sep).href,
   };
   const engine = await resolveEngine(options.engine);
+  options.signal?.throwIfAborted();
   const child = Bun.spawn([engine, "still"], {
-    env: { ...process.env }, stdin: "pipe",
+    detached: process.platform !== "win32", env: { ...process.env }, stdin: "pipe",
     stdout: "pipe", stderr: "inherit",
   });
-  const read = new Response(child.stdout).text();
-  const write = (async () => {
-    try {
-      child.stdin.write(JSON.stringify(request) + "\n");
-      await child.stdin.flush();
-    } finally {
-      await child.stdin.end();
-    }
-  })();
   let content: string, exitCode: number;
   try {
-    [content, exitCode] = await Promise.all([read, child.exited, write]);
+    [content, exitCode] = await waitForRenderOperation(() => {
+      const read = new Response(child.stdout).text();
+      const write = (async () => {
+        try {
+          child.stdin.write(JSON.stringify(request) + "\n");
+          await child.stdin.flush();
+        } finally {
+          await child.stdin.end();
+        }
+      })();
+      return Promise.all([read, child.exited, write]);
+    }, options.timeoutMs, "still engine completion", options.signal);
   } catch (error) {
-    await child.exited;
+    try {
+      await stopRenderWorker(child, out, undefined, undefined, format);
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], `Still render failed and worker cleanup failed: ${String(error)}`);
+    }
     throw error;
   }
   if (exitCode !== 0) throw new Error(`Still render failed (exit ${exitCode}); see diagnostics above`);

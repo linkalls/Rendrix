@@ -183,7 +183,7 @@ bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/in
 bun run rendrix still tests/composition-fixture.tsx --composition Detail --frame 4 --out artifacts/detail.png --renderer cpu
 ```
 
-Use `import { renderStill } from "rendrix/render"` within the workspace for the programmatic equivalent. This is a native frame preview, not Studio, a Player, an audio preview, or a browser compatibility renderer.
+Use `import { renderStill } from "rendrix/render"` within the workspace for the programmatic equivalent. Pass `--timeout-ms 5000` (API: `timeoutMs: 5000`) to cap the wait for the native still worker, excluding scene loading and worker cleanup. The API also accepts an `AbortSignal`; the CLI stops the worker on Ctrl+C. Incomplete images are not published. This is a native frame preview, not Studio, a Player, an audio preview, or a browser compatibility renderer.
 
 Use `render-frames` to write an image sequence, without starting a browser, encoding an MP4, or accessing the audio mix:
 

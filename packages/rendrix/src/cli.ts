@@ -304,19 +304,29 @@ try {
   } else if (positionals[0] === "still") {
     const { frame } = values;
     const { out, composition } = cliDestination(positionals, values);
-    const allowed = ["image-format", "jpeg-quality", "scale", "transparent", "frame", "overwrite", "no-overwrite", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props"];
+    const allowed = ["image-format", "jpeg-quality", "scale", "transparent", "frame", "timeout-ms", "overwrite", "no-overwrite", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props"];
     if (positionals.length < 2 || positionals.length > 4 || !out || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
     }
     if (frame !== undefined && !/^-?\d+$/.test(frame)) throw new Error("--frame requires a signed integer");
-    console.log(JSON.stringify(await renderStill({ input: positionals[1]!, out, frame: frame === undefined ? undefined : Number(frame),
-      imageFormat,
-      jpegQuality: jpegQuality === undefined ? undefined : Number(jpegQuality),
-      scale, transparent: values.transparent, overwrite,
-      renderer: values.renderer as Renderer, remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
-      composition, inputProps: await readInputProps(values.props),
-      fonts: values.font, engine: values.engine,
-    }), null, 2));
+    const controller = new AbortController();
+    const cancel = () => controller.abort(new Error("Still render cancelled"));
+    process.on("SIGINT", cancel);
+    process.on("SIGTERM", cancel);
+    try {
+      console.log(JSON.stringify(await renderStill({ input: positionals[1]!, out, frame: frame === undefined ? undefined : Number(frame),
+        imageFormat,
+        jpegQuality: jpegQuality === undefined ? undefined : Number(jpegQuality),
+        scale, transparent: values.transparent, overwrite, signal: controller.signal,
+        timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]),
+        renderer: values.renderer as Renderer, remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
+        composition, inputProps: await readInputProps(values.props),
+        fonts: values.font, engine: values.engine,
+      }), null, 2));
+    } finally {
+      process.off("SIGINT", cancel);
+      process.off("SIGTERM", cancel);
+    }
   } else {
   if (values.audio) throw new Error("--audio is only supported by rendrix preview");
   if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still; use --frames with rendrix render");

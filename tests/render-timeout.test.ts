@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { chmod, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { render } from "rendrix/render";
+import { render, renderStill } from "rendrix/render";
 
 const engine = process.env.RENDRIX_ENGINE;
 
@@ -101,3 +101,56 @@ exec sleep 90
     await rm(dir, { recursive: true, force: true });
   }
 }, 12_000);
+
+for (const cancel of [false, true]) {
+  test.skipIf(process.platform !== "linux")(
+    `a ${cancel ? "cancelled" : "timed-out"} still reaps its worker and preserves the existing image`, async () => {
+      const dir = await mkdtemp(join(tmpdir(), "rendrix-still-timeout-"));
+      const worker = join(dir, "worker");
+      const out = join(dir, "previous.jpg");
+      const pidFile = join(dir, "worker.pid");
+      const abort = new AbortController();
+      let timer: ReturnType<typeof setInterval> | undefined;
+      try {
+        await Bun.write(worker, `#!/bin/sh
+[ "$1" = "still" ] || exit 2
+read -r request
+printf 'staged' > "${dir}/previous.$$.partial.jpeg"
+printf '%s\\n' "$$" > "${pidFile}"
+exec sleep 90
+`);
+        await chmod(worker, 0o755);
+        await Bun.write(out, "previous image");
+        if (cancel) {
+          timer = setInterval(() => {
+            void Bun.file(pidFile).exists().then(exists => {
+              if (exists) abort.abort(new Error("cancel still while engine is pending"));
+            });
+          }, 20);
+        }
+        await expect(renderStill({
+          input: "tests/fixture.tsx", out, imageFormat: "jpeg", engine: worker,
+          renderer: "cpu", timeoutMs: cancel ? 5000 : 500, signal: abort.signal,
+        })).rejects.toThrow(cancel ? "cancel still while engine is pending" : "timed out waiting for still engine completion");
+        const pid = Number((await Bun.file(pidFile).text()).trim());
+        expect(pid).toBeGreaterThan(1);
+        expect(() => process.kill(pid, 0)).toThrow();
+        expect(await Bun.file(out).text()).toBe("previous image");
+        expect((await readdir(dir)).filter(name => name.includes(".partial."))).toEqual([]);
+      } finally {
+        clearInterval(timer);
+        await rm(dir, { recursive: true, force: true });
+      }
+    }, 8000,
+  );
+}
+
+test("an invalid still timeout or pre-aborted request is refused before scene loading", async () => {
+  const base = { input: "does-not-exist.tsx", out: "unused.png" };
+  for (const timeoutMs of [0, NaN, Infinity, -1, 2_147_483_648]) {
+    await expect(renderStill({ ...base, timeoutMs })).rejects.toThrow("Invalid still timeoutMs");
+  }
+  await expect(renderStill({
+    ...base, signal: AbortSignal.abort(new Error("already cancelled")),
+  })).rejects.toThrow("already cancelled");
+});

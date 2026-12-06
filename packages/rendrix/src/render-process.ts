@@ -49,7 +49,7 @@ async function stopLinuxGroupChildren(group: number): Promise<void> {
   }
 }
 
-export async function stopRenderWorker(child: Worker, out: string, rawFrames?: string, separateAudioTo?: string): Promise<void> {
+export async function stopRenderWorker(child: Worker, out: string, rawFrames?: string, separateAudioTo?: string, stillFormat?: string): Promise<void> {
   const exited = child.exited.then(() => true);
   if (!await within(exited, graceMs, () => false)) {
     if (process.platform === "linux") {
@@ -75,6 +75,10 @@ export async function stopRenderWorker(child: Worker, out: string, rawFrames?: s
     const stem = path.slice(0, path.length - extname(path).length);
     return rm(`${stem}.${child.pid}.partial.${suffix}`, { force: true });
   };
+  if (stillFormat !== undefined) {
+    await removeStage(out, stillFormat);
+    return;
+  }
   await Promise.all([
     ...["mp4", "mux.mp4", "webm", "mux.webm", "mov", "mux.mov", "gif", "pcm", "wav", "audio"].map(suffix => removeStage(out, suffix)),
     ...(rawFrames ? [removeStage(rawFrames, "rgba")] : []),

@@ -50,7 +50,7 @@ if (process.env.RENDRIX_ENGINE) test("native CLI still writes a real JPEG and pr
     const bad = join(dir, "ffmpeg-must-not-exist");
     const run = async (target: string, frame: number, quality: number) => {
       const p = Bun.spawn([process.execPath, cli, "still", input, "--renderer", "cpu", "--remotion-entry",
-        "--frame", String(frame), "--out", target, "--image-format=jpeg", "--jpeg-quality", String(quality),
+        "--frame", String(frame), "--timeout-ms", "10000", "--out", target, "--image-format=jpeg", "--jpeg-quality", String(quality),
         "--props", '{"color":"#0000ff"}'],
         { env: { ...process.env, RENDRIX_FFMPEG: bad, RENDRIX_FFPROBE: bad }, stdout: "pipe", stderr: "pipe" });
       const [stdout, stderr, status] = await Promise.all([
