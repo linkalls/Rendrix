@@ -139,18 +139,18 @@ export function validateConfig(config: VideoConfig, requireEvenDimensions = true
   if (config.width > 8192 || config.height > 8192 || config.fps > 240) throw new Error("Dimensions <= 8192 and fps <= 240 required");
   if (requireEvenDimensions && (config.width % 2 || config.height % 2)) throw new Error("H.264 requires even width and height");
 }
-export function frameHtml<P extends object = Record<string, never>>(Component: ComponentType<P>, config: VideoConfig, frame: number, props = {} as P) {
-  return renderFrameMarkup(Component, config, frame, props, null);
+export function frameHtml<P extends object = Record<string, never>>(Component: ComponentType<P>, config: VideoConfig, frame: number, props = {} as P, options: { transparent?: boolean } = {}) {
+  return renderFrameMarkup(Component, config, frame, props, null, options.transparent);
 }
 export function frameData<P extends object = Record<string, never>>(Component: ComponentType<P>, config: VideoConfig, frame: number, props = {} as P) {
   const audio: AudioRequest[] = [];
   const html = renderFrameMarkup(Component, config, frame, props, audio);
   return { html, audio };
 }
-function renderFrameMarkup<P extends object>(Component: ComponentType<P>, config: VideoConfig, frame: number, props: P, audio: AudioRequest[] | null) {
+function renderFrameMarkup<P extends object>(Component: ComponentType<P>, config: VideoConfig, frame: number, props: P, audio: AudioRequest[] | null, transparent = false) {
   const scene = <FrameProvider {...config} frame={frame}><Component {...props} /></FrameProvider>;
   const markup = renderToStaticMarkup(audio ? <AudioDeclarations.Provider value={audio}>{scene}</AudioDeclarations.Provider> : scene);
-  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:${config.width}px;height:${config.height}px;overflow:hidden;background:#fff;font-family:Roboto}*{box-sizing:border-box}</style></head><body>${markup}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:${config.width}px;height:${config.height}px;overflow:hidden;background:${transparent ? "transparent" : "#fff"};font-family:Roboto}*{box-sizing:border-box}</style></head><body>${markup}</body></html>`;
 }
 
 export { Composition, Folder, type CompositionInfo, type InputProps, type CalculateMetadata } from "./compositions";

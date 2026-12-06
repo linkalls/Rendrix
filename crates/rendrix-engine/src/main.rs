@@ -306,6 +306,8 @@ struct StillRequest {
     image_format: StillFormat,
     jpeg_quality: Option<u8>,
     scale: Option<f64>,
+    #[serde(default)]
+    transparent: bool,
 }
 
 fn run_still() -> Result<()> {
@@ -328,6 +330,7 @@ fn run_still() -> Result<()> {
             None
         }
         StillFormat::Jpeg => {
+            ensure!(!request.transparent, "Transparent output requires PNG");
             let quality = request.jpeg_quality.unwrap_or(80);
             ensure!(quality <= 100, "JPEG quality must be from 0 to 100");
             Some(quality.max(1))
@@ -355,6 +358,9 @@ fn run_still() -> Result<()> {
         "Invalid RGBA frame length"
     );
 
+    if request.transparent && backend.pixels_are_premultiplied() {
+        straighten_png_alpha(&mut pixels);
+    }
     write_still(&request.out, format, |file| {
         if let Some(quality) = jpeg_quality {
             let rgb: Vec<u8> = pixels
@@ -378,6 +384,22 @@ fn run_still() -> Result<()> {
         "complete": true, "frame": request.frame, "format": format.name(),
         "width": width, "height": height, "backend": backend.name()
     }))
+}
+
+/// CPU and hybrid buffers use premultiplied RGBA8; PNG stores unassociated color.
+fn straighten_png_alpha(pixels: &mut [u8]) {
+    for rgba in pixels.chunks_exact_mut(4) {
+        let alpha = u32::from(rgba[3]);
+        match alpha {
+            0 => rgba[..3].fill(0),
+            255 => {}
+            _ => {
+                for channel in &mut rgba[..3] {
+                    *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+                }
+            }
+        }
+    }
 }
 
 fn write_still_png(out: &Path, pixels: &[u8], width: u32, height: u32) -> Result<()> {
@@ -431,6 +453,8 @@ struct PreviewConfig {
     duration_in_frames: u32,
     renderer: Mode,
     scale: Option<f64>,
+    #[serde(default)]
+    transparent: bool,
     base_url: String,
     #[serde(default)]
     fonts: Vec<PathBuf>,
@@ -488,6 +512,9 @@ fn run_preview() -> Result<()> {
                 pixels.len() == width as usize * height as usize * 4,
                 "Invalid RGBA frame length"
             );
+            if config.transparent && backend.pixels_are_premultiplied() {
+                straighten_png_alpha(&mut pixels);
+            }
             write_still_png(&req.out, &pixels, width, height)
         })();
         match rendered {

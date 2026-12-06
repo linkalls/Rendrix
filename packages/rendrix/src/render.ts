@@ -173,6 +173,7 @@ export async function withPreviewSession<T>(
   options: PreviewSessionOptions,
   use: (session: PreviewSession) => Promise<T>,
 ): Promise<T> {
+  validateTransparency(options.transparent);
   options.signal?.throwIfAborted();
   const input = inputPath(options.input);
   if (options.remotionEntry) {
@@ -201,12 +202,13 @@ async function previewInput<T>(
     width: config.width, height: config.height, fps: config.fps,
     duration_in_frames: duration, renderer, fonts,
     ...(scale === 1 ? {} : { scale }),
+    ...(options.transparent ? { transparent: true } : {}),
     base_url: pathToFileURL(dirname(input) + sep).href,
   };
   options.signal?.throwIfAborted();
   return withPreviewProtocol(launchPreviewTransport(engine, ["preview"], options.timeoutMs), request, async ({frame, out}) => ({
     out: await resolveStillDestination(out, [input, ...fonts]),
-    html: frameHtml(Component, config, frame, props),
+    html: frameHtml(Component, config, frame, props, { transparent: options.transparent }),
   }), use, options.signal);
 }
 
@@ -224,12 +226,18 @@ function scaledDimensions(config: VideoConfig, scale: number) {
   return { width, height };
 }
 
+function validateTransparency(transparent: boolean | undefined, format: StillFormat = "png") {
+  if (transparent !== undefined && typeof transparent !== "boolean") throw new Error("Transparent must be a boolean");
+  if (transparent && format !== "png") throw new Error("Transparent output requires PNG");
+}
+
 export type StillFormat = "png" | "jpeg";
-export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir"> & { frame?: number; imageFormat?: StillFormat; jpegQuality?: number; scale?: number };
+export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir"> & { frame?: number; imageFormat?: StillFormat; jpegQuality?: number; scale?: number; transparent?: boolean };
 export async function renderStill(options: RenderStillOptions) {
   validateScale(options.scale ?? 1);
   const imageFormat = options.imageFormat ?? "png";
   if (imageFormat !== "png" && imageFormat !== "jpeg") throw new Error("Still image format must be png or jpeg");
+  validateTransparency(options.transparent, imageFormat);
   if (options.jpegQuality !== undefined) {
     if (imageFormat !== "jpeg") throw new Error("JPEG quality requires JPEG image format");
     if (!Number.isInteger(options.jpegQuality) || options.jpegQuality < 0 || options.jpegQuality > 100) {
@@ -259,8 +267,9 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
   const renderer = previewRenderer(options.renderer);
   const request = {
     width: config.width, height: config.height, fps: config.fps, frame,
-    html: frameHtml(Component, config, frame, props), renderer, fonts, out,
+    html: frameHtml(Component, config, frame, props, { transparent: options.transparent }), renderer, fonts, out,
     ...(scale !== 1 ? { scale } : {}),
+    ...(options.transparent ? { transparent: true } : {}),
     ...(format === "jpeg" ? { image_format: format, jpeg_quality: options.jpegQuality } : {}),
     base_url: pathToFileURL(dirname(input) + sep).href,
   };

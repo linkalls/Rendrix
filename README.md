@@ -133,6 +133,8 @@ bun run rendrix render-frames examples/intro.tsx --out artifacts/intro-frames --
 
 This writes `frame-000010.png` through `frame-000029.png` into a **new** directory, keeping the original composition frame numbers. `--scale`, `--composition`, `--props`, and `--remotion-entry` work here too. Native images and HTML/CSS scenes don't need FFmpeg; embedded video can still need FFmpeg/ffprobe for source decoding. Completed frames remain if the job stops early. This uses one serial native worker; it does not run video-export plugin hooks.
 
+Add `--transparent` to `still` or `render-frames` for PNG overlays with transparent canvas pixels and straight (unassociated) alpha. It does not remove backgrounds painted by the composition. White remains the default; JPEG and MP4 do not accept this flag.
+
 For a host application that needs to scrub a trusted local composition, `withPreviewPlayer(options, async player => ...)` from `rendrix/player` reuses one native engine and returns PNG bytes from `player.request(frame)`. Rapid requests coalesce to the latest pending frame; `subscribe` and `getSnapshot` expose loading and frame state without clearing the last good image. The handle closes when the callback returns. This is a headless host API and does not run the native renderer inside a browser.
 
 Apps can import the browser-safe state and timeline helpers from `rendrix/preview`.
