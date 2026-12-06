@@ -55,7 +55,7 @@ export type X264Preset = typeof x264Presets[number];
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; audioBitrate?: string; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; audioBitrate?: string; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -97,16 +97,34 @@ function resolveAudioBitrate(options: RenderOptions) {
   if (options.muted || isGifOutput(options.out) || (isMovOutput(options.out) && options.audioCodec !== "aac") || format === "wav") {
     throw new Error("--audio-bitrate requires compressed audio; it cannot be used with --muted, GIF or PCM");
   }
-  const match = typeof value === "string" ? /^(\d+)(?:\.(\d+))?([kKmM]?)$/.exec(value) : null;
-  const unit = match?.[3]?.toLowerCase();
-  const precision = unit === "k" ? 3 : unit === "m" ? 6 : 0;
-  const fraction = match?.[2]?.replace(/0+$/, "") ?? "";
-  const bps = match && fraction.length <= precision ? Number(match[1] + fraction.padEnd(precision, "0")) : NaN;
+  const bps = bitrateInBits(value);
   if (!Number.isSafeInteger(bps) || bps < 8000 || bps > 512000) {
     throw new Error("--audio-bitrate requires 8k to 512k (for example, 128k or 128000)");
   }
   if ((format === "mp3" || options.audioCodec === "mp3") && ![32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320].includes(bps / 1000)) {
     throw new Error("MP3 requires a standard 32k–320k bitrate at 48 kHz");
+  }
+  return bps;
+}
+
+function bitrateInBits(value: unknown) {
+  const match = typeof value === "string" ? /^(\d+)(?:\.(\d+))?([kKmM]?)$/.exec(value) : null;
+  const unit = match?.[3]?.toLowerCase();
+  const precision = unit === "k" ? 3 : unit === "m" ? 6 : 0;
+  const fraction = match?.[2]?.replace(/0+$/, "") ?? "";
+  return match && fraction.length <= precision ? Number(match[1] + fraction.padEnd(precision, "0")) : NaN;
+}
+
+function resolveVideoBitrate(options: RenderOptions) {
+  if (options.videoBitrate === undefined) return undefined;
+  const encoder = options.encoder ?? "libx264";
+  if (!isMp4Output(options.out) || (encoder !== "libx264" && encoder !== "libx265")) {
+    throw new Error("--video-bitrate requires MP4 output with libx264 or libx265");
+  }
+  if (options.crf !== undefined) throw new Error("--video-bitrate cannot be combined with --crf");
+  const bps = bitrateInBits(options.videoBitrate);
+  if (!Number.isSafeInteger(bps) || bps < 64000 || bps > 200000000) {
+    throw new Error("--video-bitrate requires 64k to 200M (for example, 2500k or 2.5M)");
   }
   return bps;
 }
@@ -197,11 +215,12 @@ export async function render(options: RenderOptions) {
   const input = inputPath(options.input);
   const started = performance.now();
   const audioBitrate = resolveAudioBitrate(options);
+  const videoBitrate = resolveVideoBitrate(options);
   if (options.remotionEntry) {
-    return withRemotionRoot(input, root => renderInput(options, input, { root }, started, audioBitrate), { ...options, isRendering: true });
+    return withRemotionRoot(input, root => renderInput(options, input, { root }, started, audioBitrate, videoBitrate), { ...options, isRendering: true });
   }
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
-  return renderInput(options, input, await import(pathToFileURL(input).href), started, audioBitrate);
+  return renderInput(options, input, await import(pathToFileURL(input).href), started, audioBitrate, videoBitrate);
 }
 /** Render an already loaded scene, using input as its local asset base. */
 export async function renderLoadedComponent(
@@ -211,7 +230,7 @@ export async function renderLoadedComponent(
 ) {
   options.signal?.throwIfAborted();
   validateEncoderOptions(options);
-  return renderInput(options, inputPath(options.input), { default: component, config }, performance.now(), resolveAudioBitrate(options));
+  return renderInput(options, inputPath(options.input), { default: component, config }, performance.now(), resolveAudioBitrate(options), resolveVideoBitrate(options));
 }
 
 type SceneOptions = Pick<RenderOptions, "composition" | "inputProps">;
@@ -521,7 +540,7 @@ export async function renderFrames(options: RenderFramesOptions) {
   });
 }
 
-async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number, audioBitrate: number | undefined) {
+async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number, audioBitrate: number | undefined, videoBitrate: number | undefined) {
   const { Component, config: authored, props } = await selectRenderScene(options, module);
   // Resolve authored metadata first; overrides affect this export, not the catalog.
   const audioFormat = audioFormatForOutput(options.out);
@@ -668,6 +687,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         ...(options.audioCodec !== undefined ? { audio_codec: options.audioCodec } : {}),
         ...(options.enforceAudioTrack && !options.muted && !audioOnly ? { enforce_audio_track: true } : {}),
         ...(options.crf === undefined ? {} : { crf: options.crf }),
+        ...(videoBitrate === undefined ? {} : { video_bitrate: videoBitrate }),
         ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),
         ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,
         ...(audioWav === undefined ? {} : { audio_wav: audioWav }),

@@ -217,6 +217,8 @@ scrubber. Call `await player.dispose()` before releasing the host's frame resour
 The browser module does not start a renderer or server, fetch frames itself,
 or synchronize audio. In particular it is not the Remotion Player API.
 
+For a target video bitrate instead of CRF, use `--video-bitrate 2.5M` (API: `videoBitrate: "2.5M"`) with software H.264 or H.265 MP4. Accepted targets are 64k–200M in bits per second, with optional decimal K/M suffixes. This is average bitrate control, not an exact filesize or a CBR guarantee. Do not combine it with `--crf`. Audio bitrate, the renderer and default encoder settings are unchanged.
+
 ## Optional soundtrack
 
 Use `--audio-codec` (API: `audioCodec`) to select embedded audio without changing the video codec. ProRes MOV accepts `aac` or `pcm-16` (default); H.264 MP4 accepts `aac` (default) or `mp3`. H.265 MP4 accepts AAC and WebM accepts Opus. AAC remains the safer MP4 choice for playback compatibility. Use the output suffix or `--codec` for audio-only formats.

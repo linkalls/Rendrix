@@ -211,3 +211,49 @@ test.skipIf(!engine)("video scale preserves the composition, cropped audio and s
     expect(odd.probe.streams[0]).toMatchObject({width:162,height:98});
   } finally { await rm(dir,{ recursive:true, force:true }); }
 }, 60_000);
+
+test("video bitrate rejects bad values, CRF conflicts and unsupported outputs", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-video-bitrate-invalid-"));
+  try {
+    const input = "tests/fixture.tsx";
+    const mp4 = join(dir, "bad.mp4");
+    for (const value of ["", "-1M", "63k", "201M", "2Mi", "1e6", "0.0640001M"]) {
+      await expect(render({ input, out: mp4, videoBitrate: value })).rejects.toThrow("64k to 200M");
+    }
+    await expect(render({ input, out: mp4, crf: 18, videoBitrate: "1M" })).rejects.toThrow("cannot be combined with --crf");
+    for (const ext of ["gif", "mov", "wav", "webm"]) {
+      await expect(render({ input, out: join(dir, "bad." + ext), videoBitrate: "1M" })).rejects.toThrow("requires MP4");
+    }
+    for (const encoder of ["auto", "h264_nvenc"] as const) {
+      await expect(render({ input, out: mp4, encoder, videoBitrate: "1M" })).rejects.toThrow("with libx264 or libx265");
+    }
+    const seq = await cli(["render", input, "--sequence", "--out", join(dir, "frames"), "--video-bitrate", "1M"]);
+    expect(seq.exit).not.toBe(0);
+    expect(seq.stderr).toContain("--video-bitrate only applies to MP4 video");
+    expect(await readdir(dir)).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test.skipIf(!engine)("CLI MP4 exports use actual software H.264 and H.265 bitrate control", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-video-bitrate-"));
+  try {
+    for (const [codec, probeCodec] of [["h264", "h264"], ["h265", "hevc"]]) {
+      const out = join(dir, codec + ".mp4");
+      const result = await cli(["render", "tests/fixture.tsx", "--engine", engine!,
+        "--renderer", "cpu", "--width", "128", "--height", "128", "--frames", "3",
+        "--out", out, "--codec", codec, "--video-bitrate", "1.25M"]);
+      if (result.exit !== 0) throw new Error(result.stderr);
+      expect(JSON.parse(result.stdout).probe.streams[0]).toMatchObject({
+        codec_name: probeCodec, width: 128, height: 128, nb_read_frames: "3",
+      });
+      const payload = new TextDecoder().decode(await Bun.file(out).arrayBuffer());
+      expect(payload).toContain("rc=abr");
+      expect(payload).toMatch(/\bbitrate=1250\b/);
+      expect(payload).not.toContain("rc=crf");
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);

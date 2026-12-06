@@ -57,6 +57,8 @@ struct Config {
     #[serde(default)]
     crf: Option<u8>,
     #[serde(default)]
+    video_bitrate: Option<u32>,
+    #[serde(default)]
     x264_preset: Option<X264Preset>,
     #[serde(default)]
     fonts: Vec<PathBuf>,
@@ -862,6 +864,22 @@ fn run() -> Result<()> {
             (false, _) => VideoFormat::Mp4,
         }
     };
+    if let Some(bitrate) = config.video_bitrate {
+        ensure!(
+            suffix.eq_ignore_ascii_case("mp4")
+                && config.audio_format.is_none()
+                && matches!(requested_encoder, "libx264" | "libx265"),
+            "Video bitrate requires MP4 output with libx264 or libx265"
+        );
+        ensure!(
+            config.crf.is_none(),
+            "Video bitrate cannot be combined with CRF"
+        );
+        ensure!(
+            (64_000..=200_000_000).contains(&bitrate),
+            "Video bitrate must be 64000..200000000 bps"
+        );
+    }
     let hevc = video_format == VideoFormat::Hevc;
     ensure!(
         hevc || config.hevc_pixel_format.is_none(),
@@ -1736,8 +1754,6 @@ fn spawn_video_encoder(
             "hvc1",
             "-preset",
             "veryfast",
-            "-crf",
-            &config.crf.unwrap_or(23).to_string(),
             "-x265-params",
             "pools=none:frame-threads=2:log-level=error",
         ]);
@@ -1746,9 +1762,15 @@ fn spawn_video_encoder(
         command.args([
             "-preset",
             config.x264_preset.unwrap_or(X264Preset::Veryfast).as_str(),
-            "-crf",
-            &config.crf.unwrap_or(18).to_string(),
         ]);
+    }
+    if selected_encoder == "libx264" || format == VideoFormat::Hevc {
+        if let Some(bitrate) = config.video_bitrate {
+            command.args(["-b:v", &bitrate.to_string()]);
+        } else {
+            let default_crf = if format == VideoFormat::Hevc { 23 } else { 18 };
+            command.args(["-crf", &config.crf.unwrap_or(default_crf).to_string()]);
+        }
     }
     Ok(Encoder(
         command
