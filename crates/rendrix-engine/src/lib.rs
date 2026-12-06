@@ -248,6 +248,13 @@ impl Layout {
         self.media.lock().unwrap().audio_origin(path)
     }
 
+    /// Set before the first scene of a CPU export. Preview and GPU keep their
+    /// existing transport unless explicitly overridden.
+    #[doc(hidden)]
+    pub fn prefer_direct_video_frames(&mut self) {
+        self.media.lock().unwrap().prefer_direct_frames();
+    }
+
     pub fn media_stats(&self) -> serde_json::Value {
         self.media.lock().unwrap().stats()
     }

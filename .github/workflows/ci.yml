@@ -25,6 +25,12 @@ jobs:
         env:
           RENDRIX_ENGINE: target/debug/rendrix-engine
           VK_DRIVER_FILES: /nonexistent/no-gpu.json
+      - name: Verify legacy PNG video fallback
+        run: bun test tests/media.test.tsx
+        env:
+          RENDRIX_ENGINE: target/debug/rendrix-engine
+          RENDRIX_EXPERIMENT_RAW_VIDEO: "0"
+          VK_DRIVER_FILES: /nonexistent/no-gpu.json
       - name: Compare browser preview pixels with the native renderer output
         run: bun tests/browser/native-browser-ci.ts
         env:

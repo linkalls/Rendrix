@@ -56,6 +56,8 @@ integration("VFR video: exact PTS selection, overlap, out-of-order seeks, Unicod
         <VideoClip src="色 patterns.mp4" from={3} durationInFrames={6} trimStart={{numerator:11,denominator:100}} style={{position:"absolute",left:32,top:0,width:32,height:24}}/>
       </div>}`);
     const result=await render({input:entry,out:resolve(root,"result.mp4"),renderer:"cpu",rawFrames:pixels});
+    const videoOverride = process.env.RENDRIX_EXPERIMENT_RAW_VIDEO;
+    expect(result.media.frame_transport).toBe(videoOverride === undefined || videoOverride === "1" ? "rgba" : "png");
     expect(result.media.cache_hits).toBeGreaterThan(0);
     expect(result.media.decoder_starts).toBeGreaterThan(0);
     expect(result.media.decoder_starts).toBeLessThan(9);

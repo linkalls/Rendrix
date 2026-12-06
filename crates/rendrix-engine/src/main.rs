@@ -571,6 +571,9 @@ fn run() -> Result<()> {
     let font_registration_ms = font_start.elapsed().as_secs_f64() * 1000.0;
     let start = Instant::now();
     let mut backend = Backend::new(config.renderer, config.width, config.height)?;
+    if matches!(&backend, Backend::Cpu(_)) {
+        layout.prefer_direct_video_frames();
+    }
     eprintln!("Selected renderer: {}", backend.name());
     let init_ms = start.elapsed().as_secs_f64() * 1000.0;
     let tools_start = Instant::now();

@@ -384,9 +384,16 @@ pub struct Media {
 impl Media {
     pub fn new() -> Self {
         Self {
-            // Private opt-in until matched exports demonstrate a net win.
+            // Explicit overrides keep both modes reproducible in benchmarks.
             raw_rgba: std::env::var_os("RENDRIX_EXPERIMENT_RAW_VIDEO").is_some_and(|v| v == "1"),
             ..Self::default()
+        }
+    }
+
+    pub fn prefer_direct_frames(&mut self) {
+        debug_assert!(self.cache.is_empty());
+        if std::env::var_os("RENDRIX_EXPERIMENT_RAW_VIDEO").is_none() {
+            self.raw_rgba = true;
         }
     }
 
