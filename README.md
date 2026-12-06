@@ -230,6 +230,8 @@ For bandwidth-constrained MP4, pair `--max-rate 4M --buffer-size 8M` (API: `enco
 
 Use `--gop 60` (API: `gopSize: 60`) to cap the interval between video keyframes, in frames. Supported encoders are software H.264 and H.265 in MP4 and VP8 and VP9 in WebM. Scene changes can still insert earlier keyframes; `--gop 1` makes every frame independently seekable. Omitting the flag leaves the encoder's defaults unchanged. Short intervals can increase file size.
 
+For AAC or MP3, use `--sample-rate 44100` (API: `sampleRate: 44100`) for a 44.1 kHz soundtrack. The default remains 48 kHz. This applies to embedded AAC/MP3 and standalone or separate MP3/AAC/M4A exports. Rendrix still mixes at 48 kHz, then resamples at encode time; native WAV, embedded PCM and Opus remain fixed at 48 kHz. A silent video still omits audio unless you use `--enforce-audio-track`.
+
 To add container tags to MP4, ProRes MOV or WebM, repeat `--metadata KEY=VALUE` (API: `metadata: { title: "Example", "job.id": "42" }`). Tags survive audio muxing. Use ASCII keys beginning with a letter, with up to 64 letters, digits, underscores, periods or hyphens; names are case-insensitively unique, and container-generated keys are reserved. Values may contain spaces, Unicode or additional equals signs. GIF, image sequences and audio-only outputs do not support this option.
 
 ## Optional soundtrack

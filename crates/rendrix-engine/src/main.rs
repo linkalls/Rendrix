@@ -33,6 +33,7 @@ struct Config {
     #[serde(default)]
     audio_format: Option<audio_mux::AudioFormat>,
     audio_bitrate: Option<u32>,
+    sample_rate: Option<u32>,
     separate_audio_to: Option<PathBuf>,
     audio_codec: Option<audio_mux::VideoAudioCodec>,
     #[serde(default)]
@@ -1022,6 +1023,20 @@ fn run() -> Result<()> {
     } else {
         None
     };
+    let sample_rate = config.sample_rate.unwrap_or(SAMPLE_RATE);
+    ensure!(
+        matches!(sample_rate, 44_100 | SAMPLE_RATE) && (!is_gif || config.sample_rate.is_none()),
+        "Sample rate must be 44100 or 48000 Hz and is not available for GIF"
+    );
+    if sample_rate != SAMPLE_RATE {
+        let supported = if let Some(format) = separate_format.or(config.audio_format) {
+            format.compressed()
+        } else {
+            matches!(video_format, VideoFormat::Mp4 | VideoFormat::Hevc)
+                || (mov && config.audio_codec == Some(audio_mux::VideoAudioCodec::Aac))
+        };
+        ensure!(supported, "44100 Hz requires AAC or MP3 output");
+    }
     let mux_audio = MuxAudio::new(
         video_format,
         config.audio_format,
@@ -1033,6 +1048,11 @@ fn run() -> Result<()> {
         },
         is_gif,
         !config.metadata.is_empty(),
+        if separate_format.is_some() {
+            SAMPLE_RATE
+        } else {
+            sample_rate
+        },
     )?;
     ensure!(
         !config.transparent || ((webm || is_gif || mov) && !audio_only),
@@ -1550,7 +1570,13 @@ fn run() -> Result<()> {
                     .with_extension(format!("{}.partial.audio", std::process::id()));
                 drop(fs::File::create_new(&path)?);
                 let _pending_audio = PendingOutput(path.clone());
-                let metadata = format.encode(&temporary, &path, samples, config.audio_bitrate)?;
+                let metadata = format.encode(
+                    &temporary,
+                    &path,
+                    samples,
+                    config.audio_bitrate,
+                    sample_rate,
+                )?;
                 publish_render(&path, &config)?;
                 Some(metadata)
             } else {
@@ -1559,8 +1585,8 @@ fn run() -> Result<()> {
             };
             return emit(json!({
                 "complete":true,"backend":"audio","encoder":selected_encoder,
-                "frames":config.frames,"sample_rate":SAMPLE_RATE,"channels":2,
-                "samples":samples,"probe":probe,
+                "frames":config.frames,"sample_rate":sample_rate,"channels":2,
+                "samples":(samples * u64::from(sample_rate)).div_ceil(u64::from(SAMPLE_RATE)),"probe":probe,
                 "engine_ms":start.elapsed().as_secs_f64()*1000.0
             }));
         }
@@ -1778,7 +1804,13 @@ fn run() -> Result<()> {
                     .with_extension(format!("{}.partial.sidecar.audio", std::process::id()));
                 drop(fs::File::create_new(&path)?);
                 let pending = PendingOutput(path);
-                format.encode(&stage.0, &pending.0, samples, config.audio_bitrate)?;
+                format.encode(
+                    &stage.0,
+                    &pending.0,
+                    samples,
+                    config.audio_bitrate,
+                    sample_rate,
+                )?;
                 encoded = Some(pending);
             }
             let source = encoded.as_ref().unwrap_or(&stage);

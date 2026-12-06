@@ -504,3 +504,81 @@ test.skipIf(!engine)("rate limits reduce actual H.264 and H.265 bitrate with the
     await rm(dir, { recursive: true, force: true });
   }
 }, 45_000);
+
+test("sample rate rejects invalid values and unsupported 44.1 kHz outputs", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-sample-rate-invalid-"));
+  try {
+    const input = "tests/fixture.tsx";
+    for (const [cmd, target, flags, message] of [
+      ["render", "out.mp4", ["--sample-rate", "96000"], "requires 44100 or 48000"],
+      ["render", "out.mp4", ["--sample-rate", "44100", "--muted"], "cannot be used with --muted"],
+      ["render", "out.gif", ["--sample-rate", "48000"], "cannot be used with --muted or GIF"],
+      ["render", "out.wav", ["--sample-rate", "44100"], "requires AAC or MP3"],
+      ["render", "out.mov", ["--sample-rate", "44100"], "requires AAC or MP3"],
+      ["render", "out.webm", ["--sample-rate", "44100"], "requires AAC or MP3"],
+      ["render", "out.mp4", ["--sample-rate", "44100", "--separate-audio-to", join(dir, "side.wav")], "requires AAC or MP3"],
+      ["still", "out.png", ["--sample-rate", "44100"], "only applies"],
+      ["render", "frames", ["--sample-rate", "44100", "--sequence"], "only applies"],
+    ] as const) {
+      const result = await cli([cmd, input, join(dir, target), ...flags]);
+      expect(result.exit).not.toBe(0);
+      expect(result.stderr).toContain(message);
+    }
+    expect(await readdir(dir)).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test.skipIf(!engine)("sample rate resamples rendered audio while leaving the cropped video unchanged", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-sample-rate-"));
+  try {
+    const input = "tests/gop-fixture.tsx";
+    const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg", ffprobe = process.env.RENDRIX_FFPROBE ?? "ffprobe";
+    const tone = join(dir, "tone.wav");
+    expect(await Bun.spawn([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+      "sine=frequency=600:sample_rate=48000:duration=1", "-ac", "2", "-c:a", "pcm_s16le", tone],
+      { stderr: "inherit" }).exited).toBe(0);
+    const common = ["--engine", engine!, "--renderer", "cpu", "--frames=2-19", "--audio-wav", tone];
+    const go = async (name: string, ...opts: string[]) => {
+      const result = await cli(["render", input, join(dir, name), ...common, ...opts]);
+      if (result.exit !== 0) throw new Error(result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const probeAudio = async (name: string, codec: string, rate: string) => {
+      const p = Bun.spawn([ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries",
+        "stream=codec_name,sample_rate,channels,duration", "-of", "json", join(dir, name)], { stdout: "pipe" });
+      const parsed = JSON.parse(await new Response(p.stdout).text());
+      expect(await p.exited).toBe(0);
+      expect(parsed.streams[0]).toMatchObject({ codec_name: codec, sample_rate: rate, channels: 2 });
+      expect(Math.abs(Number(parsed.streams[0].duration) - 0.6)).toBeLessThan(0.08);
+    };
+    const checksum = async (name: string) => {
+      const p = Bun.spawn([ffmpeg, "-v", "error", "-i", join(dir, name),
+        "-map", "0:v:0", "-c", "copy", "-f", "hash", "-"], { stdout: "pipe" });
+      const hash = await new Response(p.stdout).text();
+      expect(await p.exited).toBe(0);
+      expect(hash).toMatch(/^SHA256=/);
+      return hash;
+    };
+    await go("default.mp4");
+    await go("aac.mp4", "--sample-rate=44100");
+    await go("mp3.mp4", "--sample-rate=44100", "--audio-codec", "mp3");
+    await go("aac.mov", "--sample-rate=44100", "--audio-codec", "aac");
+    await probeAudio("default.mp4", "aac", "48000");
+    await probeAudio("aac.mp4", "aac", "44100");
+    await probeAudio("mp3.mp4", "mp3", "44100");
+    await probeAudio("aac.mov", "aac", "44100");
+    expect(await checksum("aac.mp4")).toBe(await checksum("default.mp4"));
+    expect(await checksum("mp3.mp4")).toBe(await checksum("default.mp4"));
+    const side = await go("video.mp4", "--sample-rate=44100", "--separate-audio-to", join(dir, "video.m4a"));
+    expect(side.probe.streams).toHaveLength(1);
+    await probeAudio("video.m4a", "aac", "44100");
+    const only = await render({ input, out: join(dir, "only.mp3"), engine, renderer: "cpu",
+      audioWav: tone, startFrame: 2, endFrame: 20, sampleRate: 44100 });
+    expect(only).toMatchObject({ sample_rate: 44100, samples: 26460, channels: 2 });
+    await probeAudio("only.mp3", "mp3", "44100");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 45_000);

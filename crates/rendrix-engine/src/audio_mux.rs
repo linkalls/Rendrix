@@ -41,6 +41,7 @@ impl AudioFormat {
         output: &Path,
         samples: u64,
         bitrate: Option<u32>,
+        sample_rate: u32,
     ) -> Result<serde_json::Value> {
         let (muxer, codec) = match self {
             Self::Mp3 => ("mp3", "mp3"),
@@ -62,6 +63,9 @@ impl AudioFormat {
             ])
             .arg("-b:a")
             .arg(bitrate.map_or_else(|| "192k".to_owned(), |bps| bps.to_string()));
+        if sample_rate != SAMPLE_RATE {
+            command.args(["-ar", &sample_rate.to_string()]);
+        }
         if matches!(self, Self::M4a) {
             command.args(["-movflags", "+faststart"]);
         }
@@ -103,7 +107,7 @@ impl AudioFormat {
                 && stream["sample_rate"]
                     .as_str()
                     .and_then(|s| s.parse::<u32>().ok())
-                    == Some(SAMPLE_RATE)
+                    == Some(sample_rate)
                 && stream["channels"] == 2,
             "Unexpected audio format: {metadata}"
         );
@@ -553,6 +557,7 @@ pub(crate) struct MuxAudio {
     codec: VideoAudioCodec,
     bitrate: Option<u32>,
     preserve_metadata: bool,
+    sample_rate: u32,
 }
 
 impl MuxAudio {
@@ -563,6 +568,7 @@ impl MuxAudio {
         bitrate: Option<u32>,
         gif: bool,
         preserve_metadata: bool,
+        sample_rate: u32,
     ) -> Result<Self> {
         let default = format.default_audio_codec();
         let codec = requested.unwrap_or(default);
@@ -583,6 +589,7 @@ impl MuxAudio {
             codec,
             bitrate,
             preserve_metadata,
+            sample_rate,
         })
     }
 }
@@ -690,6 +697,7 @@ pub(crate) fn mux_pcm(
         codec,
         bitrate,
         preserve_metadata,
+        sample_rate,
     } = settings;
     let mut command = Command::new(ffmpeg);
     command
@@ -713,6 +721,9 @@ pub(crate) fn mux_pcm(
             "-c:a",
             codec.encoder(),
         ]);
+    if sample_rate != SAMPLE_RATE {
+        command.args(["-ar", &sample_rate.to_string()]);
+    }
     if codec != VideoAudioCodec::Pcm16 {
         command.arg("-b:a").arg(bitrate.map_or_else(
             || {
@@ -802,16 +813,21 @@ pub(crate) fn verify(
     expected_seconds: f64,
     settings: MuxAudio,
 ) -> Result<()> {
-    let MuxAudio { format, codec, .. } = settings;
+    let MuxAudio {
+        format,
+        codec,
+        sample_rate,
+        ..
+    } = settings;
     ensure!(
         stream["codec_type"] == "audio"
             && stream["codec_name"] == codec.name()
             && stream["sample_rate"]
                 .as_str()
                 .and_then(|s| s.parse::<u32>().ok())
-                == Some(SAMPLE_RATE)
+                == Some(sample_rate)
             && stream["channels"] == 2,
-        "Expected stereo 48 kHz {}: {stream}",
+        "Expected stereo {sample_rate} Hz {}: {stream}",
         codec.name()
     );
     let duration = if format.is_webm() {
@@ -828,9 +844,9 @@ pub(crate) fn verify(
         .parse::<f64>()?;
     // Opus packet timestamps start before the presentation timeline because of codec delay.
     let (duration_margin, start_margin) = match codec {
-        VideoAudioCodec::Aac => (1024.0 / f64::from(SAMPLE_RATE), 0.001),
-        VideoAudioCodec::Mp3 => (1152.0 / f64::from(SAMPLE_RATE), 0.001),
-        VideoAudioCodec::Pcm16 => (2.0 / f64::from(SAMPLE_RATE), 0.001),
+        VideoAudioCodec::Aac => (1024.0 / f64::from(sample_rate), 0.001),
+        VideoAudioCodec::Mp3 => (1152.0 / f64::from(sample_rate), 0.001),
+        VideoAudioCodec::Pcm16 => (2.0 / f64::from(sample_rate), 0.001),
         VideoAudioCodec::Opus => (0.025, 0.008),
     };
     ensure!(
