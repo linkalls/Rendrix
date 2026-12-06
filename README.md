@@ -103,6 +103,17 @@ The programmatic equivalents are `listCompositions(file, { remotionEntry: true }
 
 Use `--props='{"title":"Intro"}'` or `--props ./props.json` with `compositions`, `render`, `still`, or `preview`. Use a JSON file to avoid shell-quoting issues, especially on Windows. The file must contain a JSON object, paths are relative to the working directory, and preview reads the file once at startup.
 
+## Export audio only
+
+Use a `.wav` output to mix a composition as stereo 48 kHz PCM16 without rasterizing or encoding any video frames. The same frame range, props, mute behavior and supported audio clips apply. Rendrix still evaluates the React composition to discover its audio. Source decoding or resampling can still require FFmpeg; the WAV writer itself does not.
+
+```bash
+bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/intro.wav
+bun run rendrix render tests/audio-timeline-fixture.tsx --audio-wav source.wav --frames 1-4 --out out/crop.wav
+```
+
+`--codec wav` is optional with an explicit WAV filename. MP3 and AAC audio-only output are not supported yet.
+
 ## Preview one frame
 
 `bun run rendrix still INPUT --frame N --out frame.png` renders one native PNG without starting FFmpeg or rendering earlier frames. The frame defaults to 0. Negative indices count back from the resolved composition duration: `--frame -1` exports the last frame. You can put the output file after INPUT or use `--out FILE` or `--output FILE`. The same composition, props, metadata, local assets, fonts and renderer selection apply as in video export, including `--remotion-entry` for supported projects. For JPEG thumbnails, pass `--image-format jpeg --out frame.jpg` (or `.jpeg`) and optionally `--jpeg-quality 0..100` (default 80; 0 uses the minimum encoder quality). Both write natively without FFmpeg. Preview and per-frame video stills remain PNG.

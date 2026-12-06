@@ -25,6 +25,8 @@ struct Config {
     start_frame: u32,
     #[serde(default)]
     no_overwrite: bool,
+    #[serde(default)]
+    audio_only: bool,
     renderer: Mode,
     out: PathBuf,
     base_url: String,
@@ -575,11 +577,15 @@ fn run() -> Result<()> {
         (config.crf.is_none() && config.x264_preset.is_none()) || config.encoder == "libx264",
         "CRF and x264 preset require the libx264 encoder"
     );
+    ensure!(
+        !config.audio_only || (config.stills.is_none() && config.raw_frames.is_none()),
+        "WAV cannot produce video frames"
+    );
     if config.no_overwrite {
         match fs::symlink_metadata(&config.out) {
             Ok(_) => anyhow::bail!("Output already exists: {}", config.out.display()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error).context("Could not inspect MP4 destination"),
+            Err(error) => return Err(error).context("Could not inspect render destination"),
         }
     }
     let end_frame = config
@@ -634,78 +640,52 @@ fn run() -> Result<()> {
         .collect::<Result<Vec<_>>>()?;
 
     let font_start = Instant::now();
-    let mut layout = Layout::new(config.width, config.height, config.base_url)?;
-    for font in &config.fonts {
-        layout.add_font(font)?;
+    let mut layout = Layout::new(config.width, config.height, config.base_url.clone())?;
+    if !config.audio_only {
+        for font in &config.fonts {
+            layout.add_font(font)?;
+        }
     }
     let font_registration_ms = font_start.elapsed().as_secs_f64() * 1000.0;
     let start = Instant::now();
-    let mut backend = Backend::new(config.renderer, config.width, config.height)?;
-    if matches!(&backend, Backend::Cpu(_)) {
+    let mut backend = if config.audio_only {
+        None
+    } else {
+        Some(Backend::new(config.renderer, config.width, config.height)?)
+    };
+    if matches!(&backend, Some(Backend::Cpu(_))) {
         layout.prefer_direct_video_frames();
     }
-    eprintln!("Selected renderer: {}", backend.name());
+    let backend_name = backend.as_ref().map_or("audio", Backend::name).to_owned();
+    eprintln!("Selected renderer: {backend_name}");
     let init_ms = start.elapsed().as_secs_f64() * 1000.0;
     let tools_start = Instant::now();
-    check_tool("ffmpeg")?;
-    check_tool("ffprobe")?;
-    let selected_encoder = choose_encoder(&config.encoder)?;
+    let selected_encoder = if config.audio_only {
+        "pcm_s16le".to_owned()
+    } else {
+        check_tool("ffmpeg")?;
+        check_tool("ffprobe")?;
+        choose_encoder(&config.encoder)?
+    };
     let tool_probe_ms = tools_start.elapsed().as_secs_f64() * 1000.0;
-    eprintln!("Selected encoder: {selected_encoder} (codec h264)");
+    eprintln!("Selected encoder: {selected_encoder}");
     if let Some(parent) = config.out.parent() {
         fs::create_dir_all(parent)?;
     }
     // Same filesystem, output becomes visible only after encoding and verification.
+    let extension = if config.audio_only { "wav" } else { "mp4" };
     let temporary = config
         .out
-        .with_extension(format!("{}.partial.mp4", std::process::id()));
-    let _pending_output = PendingOutput(temporary.clone());
-    let mut command = Command::new(executable("ffmpeg"));
-    command.args([
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-f",
-        "rawvideo",
-        "-pixel_format",
-        "rgba",
-        "-video_size",
-        &format!("{}x{}", config.width, config.height),
-        "-framerate",
-        &config.fps.to_string(),
-        "-i",
-        "pipe:0",
-        "-an",
-        "-c:v",
-        &selected_encoder,
-        "-pix_fmt",
-        "yuv420p",
-        "-threads",
-        "2",
-        "-movflags",
-        "+faststart",
-    ]);
-    if selected_encoder == "libx264" {
-        command.args([
-            "-preset",
-            config.x264_preset.unwrap_or(X264Preset::Veryfast).as_str(),
-            "-crf",
-            &config.crf.unwrap_or(18).to_string(),
-        ]);
-    }
-    let mut encoder = Encoder(
-        command
-            .arg(&temporary)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .context("Could not start FFmpeg")?,
-    );
+        .with_extension(format!("{}.partial.{extension}", std::process::id()));
+    let _pending_output = (!config.audio_only).then(|| PendingOutput(temporary.clone()));
+    let mut encoder = if config.audio_only {
+        None
+    } else {
+        Some(spawn_video_encoder(&config, &selected_encoder, &temporary)?)
+    };
     let render_result = (|| -> Result<()> {
-        let mut pipe = encoder.stdin.take().context("FFmpeg stdin unavailable")?;
-        emit(json!({"ready":true,"backend":backend.name(),"init_ms":init_ms}))?;
+        let mut pipe = encoder.as_mut().and_then(|encoder| encoder.stdin.take());
+        emit(json!({"ready":true,"backend":backend_name,"init_ms":init_ms}))?;
         let mut pixels = Vec::new();
         let mut raw_guard = None;
         let mut raw = if let Some(path) = &config.raw_frames {
@@ -726,7 +706,7 @@ fn run() -> Result<()> {
         let mut gpu_phases = std::collections::BTreeMap::<&str, f64>::new();
         // Reuse the current output buffer in place, with no second raster allocation.
         let static_cache_enabled =
-            backend.name() == "cpu" && std::env::var("RENDRIX_STATIC_CACHE").as_deref() == Ok("1");
+            backend_name == "cpu" && std::env::var("RENDRIX_STATIC_CACHE").as_deref() == Ok("1");
         let mut previous_static_html = None;
         let mut static_reuses = 0_u32;
         let mut encode_write_ms = 0.0;
@@ -735,7 +715,18 @@ fn run() -> Result<()> {
             .out
             .with_extension(format!("{}.partial.pcm", std::process::id()));
         let mut pcm_guard = None;
-        let mut pcm = None;
+        let mut wav_stage = None;
+        let mut pcm = if config.audio_only {
+            let samples = audio_clock.sample_offset(end_frame)
+                - audio_clock.sample_offset(config.start_frame);
+            let file = fs::File::create_new(&temporary)?;
+            wav_stage = Some((PendingOutput(temporary.clone()), samples));
+            let mut writer = BufWriter::new(file);
+            audio_mux::write_wav_header(&mut writer, samples)?;
+            Some(writer)
+        } else {
+            None
+        };
 
         for expected in 0..config.frames {
             let frame: Frame =
@@ -808,7 +799,14 @@ fn run() -> Result<()> {
                 pcm_guard = Some(PendingOutput(pcm_path.clone()));
                 let mut writer = BufWriter::new(spool);
                 for preceding in config.start_frame..composition_frame {
-                    audio_mux::write_frame(&mut writer, &audio_clock, preceding, &soundtrack, &[])?;
+                    audio_mux::write_frame(
+                        &mut writer,
+                        &audio_clock,
+                        preceding,
+                        &soundtrack,
+                        &[],
+                        false,
+                    )?;
                 }
                 pcm = Some(writer);
             }
@@ -899,8 +897,13 @@ fn run() -> Result<()> {
                     composition_frame,
                     &soundtrack,
                     &clips,
+                    config.audio_only,
                 )?;
             }
+            let Some(backend) = &mut backend else {
+                emit(json!({"frame":expected}))?;
+                continue;
+            };
             if previous_static_html.as_deref() == Some(frame.html.as_str()) {
                 static_reuses += 1;
             } else {
@@ -941,15 +944,41 @@ fn run() -> Result<()> {
                 raw.write_all(&pixels)?;
             }
             let t = Instant::now();
-            pipe.write_all(&pixels)
+            pipe.as_mut()
+                .context("FFmpeg stdin unavailable")?
+                .write_all(&pixels)
                 .context("FFmpeg stopped accepting frames")?;
             encode_write_ms += t.elapsed().as_secs_f64() * 1000.0;
             emit(json!({"frame":expected}))?;
         }
         ensure!(lines.next().is_none(), "Unexpected data after final frame");
+        if let Some((_guard, samples)) = wav_stage {
+            let expected_size = 44 + samples * 4;
+            let mut writer = pcm.context("WAV output unavailable")?;
+            writer.flush()?;
+            drop(writer);
+            ensure!(
+                fs::metadata(&temporary)?.len() == expected_size,
+                "Incorrect WAV sample count"
+            );
+            publish_render(&temporary, &config)?;
+            return emit(json!({
+                "complete":true,"backend":"audio","encoder":selected_encoder,
+                "frames":config.frames,"sample_rate":SAMPLE_RATE,"channels":2,
+                "samples":(expected_size-44)/4,
+                "engine_ms":start.elapsed().as_secs_f64()*1000.0
+            }));
+        }
         drop(pipe);
         let t = Instant::now();
-        ensure!(encoder.wait()?.success(), "FFmpeg encoding failed");
+        ensure!(
+            encoder
+                .as_mut()
+                .context("FFmpeg encoder unavailable")?
+                .wait()?
+                .success(),
+            "FFmpeg encoding failed"
+        );
         let encode_drain_ms = t.elapsed().as_secs_f64() * 1000.0;
         let muxed = config
             .out
@@ -1037,32 +1066,88 @@ fn run() -> Result<()> {
         if let Some((staging, destination)) = raw_guard.as_ref().zip(config.raw_frames.as_ref()) {
             fs::rename(&staging.0, destination).context("Could not publish raw frames")?;
         }
-        if config.no_overwrite {
-            fs::hard_link(final_stage, &config.out).with_context(|| {
-                format!(
-                    "Could not publish {} without overwriting",
-                    config.out.display()
-                )
-            })?;
-        } else {
-            fs::rename(final_stage, &config.out).with_context(|| {
-                format!(
-                    "Could not replace output {}; close programs holding it open",
-                    config.out.display()
-                )
-            })?;
-        }
+        publish_render(final_stage, &config)?;
         emit(
-            json!({"complete":true,"backend":backend.name(),"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"startup_profile":{"font_registration_ms":font_registration_ms,"tool_encoder_probe_ms":tool_probe_ms},"layout_profile":layout.profile(),"resource_cache":layout.cache_stats(),"static_cache":{"enabled":static_cache_enabled,"reuses":static_reuses},"media":layout.media_stats(),"raster_ms":raster_ms,"transfer_ms":transfer_ms,"gpu_profile":gpu_phases,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
+            json!({"complete":true,"backend":backend_name,"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"startup_profile":{"font_registration_ms":font_registration_ms,"tool_encoder_probe_ms":tool_probe_ms},"layout_profile":layout.profile(),"resource_cache":layout.cache_stats(),"static_cache":{"enabled":static_cache_enabled,"reuses":static_reuses},"media":layout.media_stats(),"raster_ms":raster_ms,"transfer_ms":transfer_ms,"gpu_profile":gpu_phases,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
         )?;
         Ok(())
     })();
-    if render_result.is_err() {
+    if render_result.is_err()
+        && let Some(encoder) = &mut encoder
+    {
         let _ = encoder.kill();
         let _ = encoder.wait();
-        let _ = fs::remove_file(temporary);
     }
     render_result
+}
+
+fn spawn_video_encoder(
+    config: &Config,
+    selected_encoder: &str,
+    temporary: &Path,
+) -> Result<Encoder> {
+    let mut command = Command::new(executable("ffmpeg"));
+    command.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "rawvideo",
+        "-pixel_format",
+        "rgba",
+        "-video_size",
+        &format!("{}x{}", config.width, config.height),
+        "-framerate",
+        &config.fps.to_string(),
+        "-i",
+        "pipe:0",
+        "-an",
+        "-c:v",
+        selected_encoder,
+        "-pix_fmt",
+        "yuv420p",
+        "-threads",
+        "2",
+        "-movflags",
+        "+faststart",
+    ]);
+    if selected_encoder == "libx264" {
+        command.args([
+            "-preset",
+            config.x264_preset.unwrap_or(X264Preset::Veryfast).as_str(),
+            "-crf",
+            &config.crf.unwrap_or(18).to_string(),
+        ]);
+    }
+    Ok(Encoder(
+        command
+            .arg(temporary)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .context("Could not start FFmpeg")?,
+    ))
+}
+
+fn publish_render(final_stage: &Path, config: &Config) -> Result<()> {
+    if config.no_overwrite {
+        fs::hard_link(final_stage, &config.out).with_context(|| {
+            format!(
+                "Could not publish {} without overwriting",
+                config.out.display()
+            )
+        })?;
+    } else {
+        fs::rename(final_stage, &config.out).with_context(|| {
+            format!(
+                "Could not replace output {}; close programs holding it open",
+                config.out.display()
+            )
+        })?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

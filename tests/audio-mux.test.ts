@@ -2,7 +2,9 @@ import { test, expect } from "bun:test";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { render } from "../packages/rendrix/src/render";
+import { createElement } from "react";
+import { AudioClip } from "../packages/rendrix/src/index";
+import { render, renderLoadedComponent } from "../packages/rendrix/src/render";
 
 const engine = process.env.RENDRIX_ENGINE;
 
@@ -318,3 +320,82 @@ test.skipIf(!engine)("CLI --muted removes Audio, video sound and an explicit WAV
     await rm(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test.skipIf(!engine)("audio-only WAV CLI keeps exact cropped stereo samples without a renderer or FFmpeg", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-wav-export-"));
+  try {
+    const wav = join(dir, "音声 input.wav");
+    const out = join(dir, "output.wav");
+    const input = "tests/audio-timeline-fixture.tsx";
+    const source = waveform();
+    await Bun.write(wav, source);
+    const env = { ...process.env, RENDRIX_FFMPEG: join(dir, "does-not-exist"),
+      RENDRIX_FFPROBE: join(dir, "does-not-exist") };
+    const cmd = (args: string[]) => Bun.spawnSync([process.execPath, "packages/rendrix/src/cli.ts",
+      "render", input, out, "--engine", engine!, "--renderer", "gpu", "--codec", "wav",
+      "--frames", "1-2", "--audio-wav", wav, ...args], { env });
+    const rendered = cmd([]);
+    expect(rendered.stderr.toString()).not.toContain("Rendrix failed");
+    expect(rendered.exitCode).toBe(0);
+    const info = JSON.parse(rendered.stdout.toString());
+    expect(info.backend).toBe("audio");
+    expect(info.frames).toBe(2);
+    const start = Math.floor(48_000 / 29);
+    const end = Math.floor(3 * 48_000 / 29);
+    expect(info.samples).toBe(end - start);
+    const result = Buffer.from(await Bun.file(out).arrayBuffer());
+    expect(result.toString("ascii", 0, 4)).toBe("RIFF");
+    expect(result.readUInt16LE(20)).toBe(1);
+    expect(result.readUInt16LE(22)).toBe(2);
+    expect(result.readUInt32LE(24)).toBe(48_000);
+    expect(result.readUInt16LE(34)).toBe(16);
+    expect(result.readUInt32LE(40)).toBe((end - start) * 4);
+    const expected = Buffer.alloc((end - start) * 4);
+    source.copy(expected, 0, 44 + start * 4);
+    expect(result.subarray(44)).toEqual(expected);
+    const probe = Bun.spawnSync([process.env.RENDRIX_FFPROBE || "ffprobe", "-v", "error", "-show_streams", "-of", "json", out]);
+    expect(probe.exitCode).toBe(0);
+    const streams = JSON.parse(probe.stdout.toString()).streams;
+    expect(streams).toHaveLength(1);
+    expect(streams[0].codec_name).toBe("pcm_s16le");
+    expect(streams[0].duration_ts).toBe(end - start);
+    expect(cmd(["--no-overwrite"]).exitCode).not.toBe(0);
+    expect(Buffer.from(await Bun.file(out).arrayBuffer())).toEqual(result);
+    await expect(render({ input, out: wav, engine, audioWav: wav })).rejects.toThrow();
+    expect(Buffer.from(await Bun.file(wav).arrayBuffer())).toEqual(source);
+    const controller = new AbortController();
+    await expect(render({ input, out, engine, audioWav: wav, signal: controller.signal,
+      onProgress: () => controller.abort(new Error("cancel WAV")) })).rejects.toThrow("cancel WAV");
+    expect(Buffer.from(await Bun.file(out).arrayBuffer())).toEqual(result);
+    expect((await readdir(dir)).sort()).toEqual(["output.wav", "音声 input.wav"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(!engine)("audio-only WAV mixes scheduled tracks and can export silence without opening sources", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-wav-mix-"));
+  try {
+    const sound = join(dir, "sample.wav");
+    const out = join(dir, "mix.wav");
+    const input = "tests/audio-timeline-fixture.tsx";
+    const source = waveform();
+    await Bun.write(sound, source);
+    await render({ input, out, engine, frames: 5,
+      audioTracks: [{ path: sound, startFrame: 1, gain: 0.25 }, { path: sound, startFrame: 1, gain: 0.75 }] });
+    const mixed = Buffer.from(await Bun.file(out).arrayBuffer()).subarray(44);
+    const offset = Math.floor(48_000 / 29) * 4;
+    const expected = Buffer.alloc(Math.floor(5 * 48_000 / 29) * 4);
+    source.copy(expected, offset, 44);
+    expect(mixed).toEqual(expected);
+    await renderLoadedComponent({ input, out, engine },
+      () => createElement(AudioClip, { src: sound, from: 1, durationInFrames: 4 }),
+      { width: 320, height: 180, fps: 29, durationInFrames: 5 });
+    expect(Buffer.from(await Bun.file(out).arrayBuffer()).subarray(44)).toEqual(expected);
+    await render({ input, out, engine, frames: 5, muted: true, audioWav: join(dir, "missing.wav") });
+    const silence = Buffer.from(await Bun.file(out).arrayBuffer()).subarray(44);
+    expect(silence).toEqual(Buffer.alloc(expected.length));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -284,7 +284,7 @@ pub(crate) fn mux(
     let clock = CompositionClock::new(fps)?;
     mux_pcm(ffmpeg, video, output, |pipe| {
         for frame in frames {
-            write_frame(pipe, &clock, frame, sources, &[])?;
+            write_frame(pipe, &clock, frame, sources, &[], false)?;
         }
         Ok(())
     })
@@ -296,6 +296,7 @@ pub(crate) fn write_frame(
     frame: u32,
     sources: &[SoundTrack],
     clips: &[Track<'_>],
+    pcm16: bool,
 ) -> Result<()> {
     let mut tracks = Vec::with_capacity(sources.len() + clips.len());
     for source in sources {
@@ -317,12 +318,39 @@ pub(crate) fn write_frame(
     }
     tracks.extend_from_slice(clips);
     let block = clock.mix_frame(frame, &tracks)?;
-    let mut bytes = Vec::with_capacity(block.samples.len() * 8);
+    let mut bytes = Vec::with_capacity(block.samples.len() * if pcm16 { 4 } else { 8 });
     for [left, right] in block.samples {
-        bytes.extend_from_slice(&left.to_le_bytes());
-        bytes.extend_from_slice(&right.to_le_bytes());
+        for sample in [left, right] {
+            if pcm16 {
+                let value = (sample * 32768.0).round() as i16;
+                bytes.extend_from_slice(&value.to_le_bytes());
+            } else {
+                bytes.extend_from_slice(&sample.to_le_bytes());
+            }
+        }
     }
     output.write_all(&bytes)?;
+    Ok(())
+}
+
+pub(crate) fn write_wav_header(output: &mut impl Write, samples: u64) -> Result<()> {
+    let data_bytes = samples
+        .checked_mul(4)
+        .and_then(|bytes| u32::try_from(bytes).ok())
+        .filter(|bytes| *bytes <= u32::MAX - 36)
+        .context("WAV export exceeds the RIFF size limit")?;
+    output.write_all(b"RIFF")?;
+    output.write_all(&(36 + data_bytes).to_le_bytes())?;
+    output.write_all(b"WAVEfmt ")?;
+    output.write_all(&16_u32.to_le_bytes())?;
+    output.write_all(&1_u16.to_le_bytes())?;
+    output.write_all(&2_u16.to_le_bytes())?;
+    output.write_all(&SAMPLE_RATE.to_le_bytes())?;
+    output.write_all(&(SAMPLE_RATE * 4).to_le_bytes())?;
+    output.write_all(&4_u16.to_le_bytes())?;
+    output.write_all(&16_u16.to_le_bytes())?;
+    output.write_all(b"data")?;
+    output.write_all(&data_bytes.to_le_bytes())?;
     Ok(())
 }
 
