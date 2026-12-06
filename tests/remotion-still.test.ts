@@ -26,6 +26,64 @@ registerRoot(() => <Composition id="Preview" component={Video} width={64} height
   durationInFrames={7} defaultProps={{color:"#ff0000"}}
   calculateMetadata={async({props})=>({width:80,durationInFrames:6,props})} />);`;
 
+test("JPEG still options reject invalid input before starting a renderer", async () => {
+  const args = { input: "does-not-exist.tsx", out: "x.jpg", frame: 0 };
+  await expect(renderStill({ ...args, jpegQuality: 90 })).rejects.toThrow("requires JPEG");
+  for (const jpegQuality of [-1, 101, 12.5, NaN]) {
+    await expect(renderStill({ ...args, imageFormat: "jpeg", jpegQuality })).rejects.toThrow("0 to 100");
+  }
+  const p = Bun.spawn([process.execPath, cli, "still", args.input, "--out", args.out,
+    "--frame", "0", "--image-format", "jpeg", "--jpeg-quality="], { stderr: "pipe", stdout: "ignore" });
+  const [stderr, status] = await Promise.all([new Response(p.stderr).text(), p.exited]);
+  expect(status).not.toBe(0);
+  expect(stderr).toContain("--jpeg-quality requires an integer");
+});
+
+if (process.env.RENDRIX_ENGINE) test("native CLI still writes a real JPEG and preserves an existing file on failure", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-jpeg-"));
+  try {
+    const input = join(dir, "scene.jsx"), out = join(dir, "still.JPG"), low = join(dir, "low.jpeg");
+    await mkdir(join(dir, "public"));
+    await writeFile(join(dir, "public", "badge.png"), png);
+    await writeFile(input, scene);
+    await writeFile(out, "existing");
+    const bad = join(dir, "ffmpeg-must-not-exist");
+    const run = async (target: string, frame: number, quality: number) => {
+      const p = Bun.spawn([process.execPath, cli, "still", input, "--renderer", "cpu", "--remotion-entry",
+        "--frame", String(frame), "--out", target, "--image-format=jpeg", "--jpeg-quality", String(quality),
+        "--props", '{"color":"#0000ff"}'],
+        { env: { ...process.env, RENDRIX_FFMPEG: bad, RENDRIX_FFPROBE: bad }, stdout: "pipe", stderr: "pipe" });
+      const [stdout, stderr, status] = await Promise.all([
+        new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited,
+      ]);
+      return { stdout, stderr, status };
+    };
+    expect((await run(out, 6, 100)).status).not.toBe(0);
+    expect(await readFile(out, "utf8")).toBe("existing");
+    expect((await run(join(dir, "wrong.png"), 4, 100)).stderr).toContain(".jpg or .jpeg extension");
+    for (const [target, quality] of [[out, 100], [low, 0]] as const) {
+      const result = await run(target, 4, quality);
+      if (result.status !== 0) throw new Error(result.stderr);
+      expect(JSON.parse(result.stdout)).toMatchObject({ complete: true, frame: 4, format: "jpeg", width: 80, height: 48 });
+      const jpg = await readFile(target);
+      expect([...jpg.subarray(0, 3)]).toEqual([255, 216, 255]);
+      expect([...jpg.subarray(-2)]).toEqual([255, 217]);
+    }
+    expect((await readFile(out)).equals(await readFile(low))).toBe(false);
+    const decoder = Bun.spawn([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-hide_banner", "-loglevel", "error",
+      "-i", out, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { stdout: "pipe", stderr: "inherit" });
+    const [bytes, status] = await Promise.all([new Response(decoder.stdout).arrayBuffer(), decoder.exited]);
+    expect(status).toBe(0);
+    expect(bytes.byteLength).toBe(80 * 48 * 3);
+    const rgb = new Uint8Array(bytes);
+    const middle = (80 * 24 + 40) * 3;
+    expect(rgb[middle]!).toBeLessThan(10);
+    expect(rgb[middle + 1]!).toBeLessThan(10);
+    expect(rgb[middle + 2]!).toBeGreaterThan(245);
+    expect((await readdir(dir)).filter(x => x.includes(".partial.") || x === "wrong.png")).toEqual([]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 45000);
+
 if (process.env.RENDRIX_ENGINE) test("random-access PNG exactly matches its native MP4 render frame without FFmpeg", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-still-"));
   try {

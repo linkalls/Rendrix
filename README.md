@@ -105,7 +105,7 @@ Use `--props='{"title":"Intro"}'` or `--props ./props.json` with `compositions`,
 
 ## Preview one frame
 
-`bun run rendrix still INPUT --frame N --out frame.png` renders one native PNG without starting FFmpeg or rendering earlier frames. The frame number is absolute and zero-based, from 0 through the resolved composition duration minus 1. The same composition, props, metadata, local assets, fonts and renderer selection apply as in video export, including `--remotion-entry` for supported projects.
+`bun run rendrix still INPUT --frame N --out frame.png` renders one native PNG without starting FFmpeg or rendering earlier frames. The frame number is absolute and zero-based, from 0 through the resolved composition duration minus 1. The same composition, props, metadata, local assets, fonts and renderer selection apply as in video export, including `--remotion-entry` for supported projects. For JPEG thumbnails, pass `--image-format jpeg --out frame.jpg` (or `.jpeg`) and optionally `--jpeg-quality 0..100` (default 80; 0 uses the minimum encoder quality). Both write natively without FFmpeg. Preview and per-frame video stills remain PNG.
 
 ```bash
 bun run rendrix still tests/composition-fixture.tsx --composition Detail --frame 4 --out artifacts/detail.png --renderer cpu

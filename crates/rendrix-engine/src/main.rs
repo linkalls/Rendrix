@@ -250,6 +250,38 @@ fn main() {
     }
 }
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum StillFormat {
+    #[default]
+    Png,
+    Jpeg,
+}
+
+impl StillFormat {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpeg",
+        }
+    }
+
+    fn check_extension(self, out: &Path) -> Result<()> {
+        let extension = out.extension().and_then(|x| x.to_str()).unwrap_or("");
+        match self {
+            Self::Png => ensure!(
+                extension.eq_ignore_ascii_case("png"),
+                "Still output must use a .png extension"
+            ),
+            Self::Jpeg => ensure!(
+                extension.eq_ignore_ascii_case("jpg") || extension.eq_ignore_ascii_case("jpeg"),
+                "JPEG output must use a .jpg or .jpeg extension"
+            ),
+        }
+        Ok(())
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StillRequest {
@@ -263,6 +295,9 @@ struct StillRequest {
     base_url: String,
     #[serde(default)]
     fonts: Vec<PathBuf>,
+    #[serde(default)]
+    image_format: StillFormat,
+    jpeg_quality: Option<u8>,
 }
 
 fn run_still() -> Result<()> {
@@ -274,14 +309,22 @@ fn run_still() -> Result<()> {
     )?;
     ensure!(lines.next().is_none(), "Expected exactly one still request");
     ensure!((1..=240).contains(&request.fps), "fps must be 1..240");
-    ensure!(
-        request
-            .out
-            .extension()
-            .and_then(|x| x.to_str())
-            .is_some_and(|x| x.eq_ignore_ascii_case("png")),
-        "Still output must use a .png extension"
-    );
+    let format = request.image_format;
+    format.check_extension(&request.out)?;
+    let jpeg_quality = match format {
+        StillFormat::Png => {
+            ensure!(
+                request.jpeg_quality.is_none(),
+                "JPEG quality requires JPEG image format"
+            );
+            None
+        }
+        StillFormat::Jpeg => {
+            let quality = request.jpeg_quality.unwrap_or(80);
+            ensure!(quality <= 100, "JPEG quality must be from 0 to 100");
+            Some(quality.max(1))
+        }
+    };
     let mut layout = Layout::new(request.width, request.height, request.base_url)?;
     for font in &request.fonts {
         layout.add_font(font)?;
@@ -298,26 +341,56 @@ fn run_still() -> Result<()> {
         "Invalid RGBA frame length"
     );
 
-    write_still_png(&request.out, &pixels, request.width, request.height)?;
+    write_still(&request.out, format, |file| {
+        if let Some(quality) = jpeg_quality {
+            let rgb: Vec<u8> = pixels
+                .chunks_exact(4)
+                .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+                .collect();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(file, quality).encode(
+                &rgb,
+                request.width,
+                request.height,
+                image::ExtendedColorType::Rgb8,
+            )?;
+        } else {
+            encode_still_png(file, &pixels, request.width, request.height)?;
+        }
+        Ok(())
+    })?;
     emit(json!({
-        "complete": true, "frame": request.frame, "format": "png",
+        "complete": true, "frame": request.frame, "format": format.name(),
         "width": request.width, "height": request.height, "backend": backend.name()
     }))
 }
 
 fn write_still_png(out: &Path, pixels: &[u8], width: u32, height: u32) -> Result<()> {
-    use image::ImageEncoder;
+    write_still(out, StillFormat::Png, |file| {
+        encode_still_png(file, pixels, width, height)
+    })
+}
 
-    ensure!(
-        out.extension()
-            .and_then(|x| x.to_str())
-            .is_some_and(|x| x.eq_ignore_ascii_case("png")),
-        "Still output must use a .png extension"
-    );
+fn encode_still_png(file: &mut fs::File, pixels: &[u8], width: u32, height: u32) -> Result<()> {
+    use image::ImageEncoder;
+    image::codecs::png::PngEncoder::new(file).write_image(
+        pixels,
+        width,
+        height,
+        image::ExtendedColorType::Rgba8,
+    )?;
+    Ok(())
+}
+
+fn write_still(
+    out: &Path,
+    format: StillFormat,
+    encode: impl FnOnce(&mut fs::File) -> Result<()>,
+) -> Result<()> {
+    format.check_extension(out)?;
     if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
-    let temp = out.with_extension(format!("{}.partial.png", std::process::id()));
+    let temp = out.with_extension(format!("{}.partial.{}", std::process::id(), format.name()));
     let file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -325,12 +398,7 @@ fn write_still_png(out: &Path, pixels: &[u8], width: u32, height: u32) -> Result
     let _pending = PendingOutput(temp.clone());
     // Close the file before the guard attempts cleanup, including after errors on Windows.
     let mut file = file;
-    image::codecs::png::PngEncoder::new(&mut file).write_image(
-        pixels,
-        width,
-        height,
-        image::ColorType::Rgba8.into(),
-    )?;
+    encode(&mut file)?;
     file.sync_all()?;
     drop(file);
     fs::rename(temp, out)

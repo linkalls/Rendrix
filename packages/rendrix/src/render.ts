@@ -3,7 +3,7 @@ import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
 import { withPreviewProtocol, type PreviewSeek } from "./preview-session-core.ts";
 import { launchPreviewTransport } from "./preview-transport.ts";
 import { stat } from "node:fs/promises";
-import { resolve, dirname, isAbsolute, sep } from "node:path";
+import { resolve, dirname, extname, isAbsolute, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { withRemotionRoot } from "./remotion-entry";
@@ -128,9 +128,12 @@ function renderFonts(options: Pick<RenderOptions, "fonts">, input: string, modul
     ...(options.fonts ?? []).map(font => font.startsWith("file:") ? fileURLToPath(font) : resolve(font))])];
 }
 
-async function resolveStillDestination(path: string, protectedPaths: string[]): Promise<string> {
+async function resolveStillDestination(path: string, protectedPaths: string[], format: StillFormat = "png"): Promise<string> {
   const out = resolve(path);
-  if (!out.toLowerCase().endsWith(".png")) throw new Error("Still output must use a .png extension");
+  const extension = extname(out).toLowerCase();
+  if (format === "png" ? extension !== ".png" : ![".jpg", ".jpeg"].includes(extension)) {
+    throw new Error(format === "png" ? "Still output must use a .png extension" : "JPEG output must use a .jpg or .jpeg extension");
+  }
   const existing = await stat(out).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
     throw error;
@@ -198,8 +201,17 @@ async function previewInput<T>(
   }), use, options.signal);
 }
 
-export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir"> & { frame: number };
+export type StillFormat = "png" | "jpeg";
+export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir"> & { frame: number; imageFormat?: StillFormat; jpegQuality?: number };
 export async function renderStill(options: RenderStillOptions) {
+  const imageFormat = options.imageFormat ?? "png";
+  if (imageFormat !== "png" && imageFormat !== "jpeg") throw new Error("Still image format must be png or jpeg");
+  if (options.jpegQuality !== undefined) {
+    if (imageFormat !== "jpeg") throw new Error("JPEG quality requires JPEG image format");
+    if (!Number.isInteger(options.jpegQuality) || options.jpegQuality < 0 || options.jpegQuality > 100) {
+      throw new Error("JPEG quality must be an integer from 0 to 100");
+    }
+  }
   const input = inputPath(options.input);
   if (options.remotionEntry) {
     return withRemotionRoot(input, root => renderStillInput(options, input, { root }), { ...options, isRendering: true });
@@ -214,11 +226,13 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
     throw new Error("Still frame must be between 0 and durationInFrames - 1");
   }
   const fonts = renderFonts(options, input, module);
-  const out = await resolveStillDestination(options.out, [input, ...fonts]);
+  const format = options.imageFormat ?? "png";
+  const out = await resolveStillDestination(options.out, [input, ...fonts], format);
   const renderer = previewRenderer(options.renderer);
   const request = {
     width: config.width, height: config.height, fps: config.fps, frame,
     html: frameHtml(Component, config, frame, props), renderer, fonts, out,
+    ...(format === "jpeg" ? { image_format: format, jpeg_quality: options.jpegQuality } : {}),
     base_url: pathToFileURL(dirname(input) + sep).href,
   };
   const engine = await resolveEngine(options.engine);
@@ -244,7 +258,7 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
   }
   if (exitCode !== 0) throw new Error(`Still render failed (exit ${exitCode}); see diagnostics above`);
   const result = JSON.parse(content);
-  if (!result?.complete || result.format !== "png" || result.frame !== frame || result.width !== config.width || result.height !== config.height) {
+  if (!result?.complete || result.format !== format || result.frame !== frame || result.width !== config.width || result.height !== config.height) {
     throw new Error("Invalid still-render acknowledgement");
   }
   return { ...result, out };
