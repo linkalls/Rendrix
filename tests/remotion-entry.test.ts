@@ -32,3 +32,72 @@ if (process.env.RENDRIX_ENGINE) test("unmodified Remotion-style entry renders CP
     expect((await readFile(out)).subarray(4,8).toString()).toBe("ftyp");
   } finally { await rm(dir,{recursive:true,force:true}); }
 }, 25000);
+
+const cliPath = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+async function runCli(args: string[]) {
+  const child = Bun.spawn([process.execPath, cliPath, ...args], { stdout: "pipe", stderr: "pipe" });
+  const [code, stdout, stderr] = await Promise.all([
+    child.exited, new Response(child.stdout).text(), new Response(child.stderr).text(),
+  ]);
+  return { code, stdout, stderr };
+}
+
+test("CLI rejects duplicate destinations and composition IDs before loading input", async () => {
+  const input = "does-not-exist.tsx";
+  for (const [cmd, flags, expected] of [
+    ["render", ["Intro", "one.mp4", "--composition", "Other"], "composition ID only once"],
+    ["render", ["Intro", "one.mp4", "--out", "two.mp4"], "output only once"],
+    ["render", ["--out", "one.mp4", "--output", "two.mp4"], "output only once"],
+    ["still", ["Intro", "--output", "one.png", "--composition", "Other"], "composition ID only once"],
+    ["render", ["Intro", "one", "--output", "two", "--sequence"], "output only once"],
+  ] as const) {
+    const result = await runCli([cmd, input, ...flags]);
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain(expected);
+  }
+});
+
+if (process.env.RENDRIX_ENGINE) test("Render and still accept Remotion's positional composition and output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-positional-"));
+  try {
+    const input = join(dir, "entry.jsx");
+    await Bun.write(input, `
+      import {AbsoluteFill, Composition, registerRoot} from "remotion";
+      const Scene = ({color}) => <AbsoluteFill style={{backgroundColor:color}}/>;
+      registerRoot(() => <>
+        <Composition id="First" component={Scene} width={64} height={64} fps={25} durationInFrames={2} defaultProps={{color:"#00ff00"}}/>
+        <Composition id="Detail" component={Scene} width={80} height={48} fps={30} durationInFrames={4} defaultProps={{color:"#0000ff"}}/>
+      </>);
+    `);
+    const common = ["--remotion-entry", "--renderer", "cpu"];
+    const path = (name: string) => join(dir, name);
+    const success = async (cmd: string, args: string[]) => {
+      const result = await runCli([cmd, input, ...args, ...common]);
+      if (result.code) throw new Error(result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const named = await success("render", ["--composition", "Detail", "--out", path("named.mp4")]);
+    for (const [flags, file] of [
+      [["Detail", path("positional.mp4")], "positional.mp4"],
+      [["Detail", "--output", path("output.mp4")], "output.mp4"],
+    ] as const) {
+      const result = await success("render", [...flags]);
+      expect(result.probe.streams).toEqual(named.probe.streams);
+      expect(result.probe.streams[0]).toMatchObject({ width: 80, height: 48, nb_read_frames: "4" });
+      expect(await readFile(path(file))).toEqual(await readFile(path("named.mp4")));
+    }
+    const audio = await success("render", ["Detail", path("four.wav")]);
+    expect(audio).toMatchObject({ frames: 4, samples: 6400, channels: 2 });
+    const still = await success("still", ["Detail", path("last.png"), "--frame=-1"]);
+    expect(still).toMatchObject({ width: 80, height: 48, frame: 3 });
+    await success("still", ["Detail", "--output", path("last-alias.png"), "--frame=-1"]);
+    expect(await readFile(path("last-alias.png"))).toEqual(await readFile(path("last.png")));
+    await success("render", ["--output", path("first.mp4"), "--composition", "First"]);
+    const unknown = await runCli(["render", input, "Missing", path("missing.mp4"), ...common]);
+    expect(unknown.code).not.toBe(0);
+    expect(unknown.stderr).toContain("Missing");
+    expect(await Bun.file(path("missing.mp4")).exists()).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 45_000);

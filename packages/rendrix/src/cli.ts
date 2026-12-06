@@ -75,6 +75,18 @@ function sequenceRanges(value: string | undefined, start?: string, end?: string)
   return { frameRanges };
 }
 
+function cliDestination(positionals: string[], values: { composition?: string; out?: string; output?: string }, allowComposition = true) {
+  const [, , first, second] = positionals;
+  const named = [values.out, values.output].filter(value => value !== undefined);
+  const positionalComposition = allowComposition && (second !== undefined || (first !== undefined && named.length === 1));
+  if (positionalComposition && values.composition !== undefined) {
+    throw new Error("Specify the composition ID only once, either as an argument or with --composition");
+  }
+  const outputs = [positionalComposition ? second : first, ...named].filter(value => value !== undefined);
+  if (outputs.length > 1) throw new Error("Specify the output only once, either as an argument, --out or --output");
+  return { composition: positionalComposition ? first : values.composition, out: outputs[0] };
+}
+
 const configFlags = { width: "width", height: "height", fps: "fps", duration: "durationInFrames" } as const;
 function cliConfigOverrides(values: Partial<Record<keyof typeof configFlags, string>>, command: string | undefined) {
   const overrides: Partial<VideoConfig> = {};
@@ -148,8 +160,8 @@ try {
   if (values.codec !== undefined && positionals[0] !== "render") {
     throw new Error("--codec is only supported by rendrix render");
   }
-  if (!sequence && positionals[0] !== "still" && values.output !== undefined) {
-    throw new Error("--output is only supported by rendrix still");
+  if (!["render", "still"].includes(positionals[0] ?? "") && values.output !== undefined) {
+    throw new Error("--output is only supported by rendrix render and still");
   }
   if (!sequence && !["still", "render-frames"].includes(positionals[0] ?? "") && (values["image-format"] !== undefined || values["jpeg-quality"] !== undefined)) {
     throw new Error("--image-format and --jpeg-quality are only supported by rendrix still and render-frames");
@@ -226,22 +238,12 @@ try {
       process.off("SIGTERM", cancel);
     }
   } else if (positionals[0] === "render-frames" || sequence) {
-    // When both composition and output directory are positional, use the
-    // Remotion order. A single positional argument remains the output.
-    const namedOutput = values.out !== undefined || values.output !== undefined;
-    const positionalComposition = sequence &&
-      (positionals.length === 4 && !namedOutput || positionals.length === 3 && namedOutput);
-    const composition = positionalComposition ? positionals[2] : values.composition;
-    const positionalOut = positionalComposition ? positionals[3] : positionals[2];
-    const outputs = [positionalOut, values.out, values.output].filter(value => value !== undefined);
-    const out = outputs[0];
+    const { out, composition } = cliDestination(positionals, values, sequence);
     const allowed = ["out", "renderer", "engine", "font", "remotion-entry", "public-dir",
       "composition", "props", "timeout-ms", "start", "end", "frames", "scale", "progress", "transparent", "image-format", "jpeg-quality"];
     if (sequence) allowed.push("sequence", "output", "image-sequence-pattern");
     if (positionals.length < 2 || positionals.length > (sequence ? 4 : 3) ||
-        (positionals.length === 4 && !positionalComposition) ||
-        (positionalComposition && values.composition !== undefined) ||
-        outputs.length !== 1 || !out || Object.keys(values).some(key => !allowed.includes(key))) {
+        !out || Object.keys(values).some(key => !allowed.includes(key))) {
       if (sequence) throw new Error("Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] --sequence [--frames 0,30-59,90-] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME]. Video-only flags are not supported with --sequence.");
       throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--frames N|START-END|START-] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
     }
@@ -268,11 +270,10 @@ try {
     }
   } else if (positionals[0] === "still") {
     const { frame } = values;
-    const outputs = [values.out, values.output, positionals[2]].filter(value => value !== undefined);
-    const out = outputs[0];
+    const { out, composition } = cliDestination(positionals, values);
     const allowed = ["image-format", "jpeg-quality", "scale", "transparent", "frame", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props"];
-    if (positionals.length < 2 || positionals.length > 3 || outputs.length !== 1 || !out || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix still INPUT [FILE | --out FILE | --output FILE] [--frame N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
+    if (positionals.length < 2 || positionals.length > 4 || !out || Object.keys(values).some(key => !allowed.includes(key))) {
+      throw new Error("Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
     }
     if (frame !== undefined && !/^-?\d+$/.test(frame)) throw new Error("--frame requires a signed integer");
     console.log(JSON.stringify(await renderStill({ input: positionals[1]!, out, frame: frame === undefined ? undefined : Number(frame),
@@ -280,14 +281,13 @@ try {
       jpegQuality: jpegQuality === undefined ? undefined : Number(jpegQuality),
       scale, transparent: values.transparent,
       renderer: values.renderer as Renderer, remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
-      composition: values.composition, inputProps: await readInputProps(values.props),
+      composition, inputProps: await readInputProps(values.props),
       fonts: values.font, engine: values.engine,
     }), null, 2));
   } else {
   if (values.audio) throw new Error("--audio is only supported by rendrix preview");
   if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still; use --frames with rendrix render");
-  const outputs = [positionals[2], values.out].filter(value => value !== undefined);
-  const renderOut = outputs[0];
+  const { out: renderOut, composition } = cliDestination(positionals, values);
   if (renderOut && pixelFormat !== undefined && audioFormatForOutput(renderOut)) throw new Error("--pixel-format requires a video output");
   if (renderOut && pixelFormat !== undefined && isGifOutput(renderOut)) throw new Error("GIF uses a palette; use --transparent instead of --pixel-format");
   const hevc = values.codec === "h265" || values.encoder === "libx265";
@@ -336,7 +336,7 @@ try {
       throw new Error("--codec must match the audio output filename (.wav, .mp3, .aac or .m4a)");
     }
   }
-  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 3 || outputs.length !== 1 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [FILE | --out FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h265] [--prores-profile PROFILE] [--number-of-gif-loops N] [--every-nth-frame N] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--x264-preset PRESET] [--audio-wav PATH] [--audio-bitrate RATE] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
+  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h265] [--prores-profile PROFILE] [--number-of-gif-loops N] [--every-nth-frame N] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--x264-preset PRESET] [--audio-wav PATH] [--audio-bitrate RATE] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
   const frameRange = cliFrameRange(values);
   const controller = new AbortController();
   const cancel = () => controller.abort(new Error("Render cancelled"));
@@ -344,7 +344,7 @@ try {
   process.on("SIGTERM", cancel);
   try {
     const result = await render({ input: positionals[1], out: renderOut, scale, everyNthFrame: nth === undefined ? undefined : Number(nth), numberOfGifLoops: gifLoops === undefined ? undefined : Number(gifLoops), transparent, proResProfile: profile, hevcPixelFormat, avcChromaFormat, signal: controller.signal, timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), renderer: values.renderer as Renderer,
-      remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition: values.composition, inputProps: await readInputProps(values.props),
+      remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition, inputProps: await readInputProps(values.props),
       onProgress: values.progress ? event => console.error(`Rendrix progress ${JSON.stringify(event)}`) : undefined,
       overwrite: values["no-overwrite"] ? false : undefined, muted: values.muted, enforceAudioTrack: values["enforce-audio-track"], separateAudioTo: values["separate-audio-to"], audioBitrate: values["audio-bitrate"], audioCodec: values["audio-codec"] as VideoAudioCodec | undefined, crf: values.crf === undefined ? undefined : Number(values.crf), x264Preset: values["x264-preset"] as X264Preset | undefined, videoBitrate: values["video-bitrate"], metadata, audioWav: values["audio-wav"], encoder, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, configOverrides, ...frameRange });
     console.log(JSON.stringify(result, null, 2));
