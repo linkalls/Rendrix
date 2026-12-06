@@ -2,8 +2,8 @@ import { stopRenderWorker, waitForRenderOperation } from "./render-process.ts";
 import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
 import { withPreviewProtocol, type PreviewSeek } from "./preview-session-core.ts";
 import { launchPreviewTransport } from "./preview-transport.ts";
-import { stat } from "node:fs/promises";
-import { resolve, dirname, extname, isAbsolute, sep } from "node:path";
+import { mkdir, stat } from "node:fs/promises";
+import { resolve, dirname, extname, isAbsolute, join, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { withRemotionRoot } from "./remotion-entry";
@@ -160,7 +160,7 @@ function previewRenderer(requested: Renderer | undefined): Renderer {
   return renderer;
 }
 
-export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame"> & Pick<RenderOptions, "timeoutMs" | "signal">;
+export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame" | "imageFormat" | "jpegQuality"> & Pick<RenderOptions, "timeoutMs" | "signal">;
 export type PreviewFrame = { readonly frame: number; readonly format: "png"; readonly out: string };
 export type PreviewSession = {
   readonly durationInFrames: number;
@@ -191,12 +191,16 @@ async function previewInput<T>(
   if (!Number.isSafeInteger(duration) || duration < 1 || duration > 0xffffffff) {
     throw new Error("Preview durationInFrames must fit the native engine");
   }
+  const scale = options.scale ?? 1;
+  validateScale(scale);
+  scaledDimensions(config, scale);
   const renderer = previewRenderer(options.renderer);
   const fonts = renderFonts(options, input, module);
   const engine = await resolveEngine(options.engine);
   const request = {
     width: config.width, height: config.height, fps: config.fps,
     duration_in_frames: duration, renderer, fonts,
+    ...(scale === 1 ? {} : { scale }),
     base_url: pathToFileURL(dirname(input) + sep).href,
   };
   options.signal?.throwIfAborted();
@@ -289,6 +293,53 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
   return { ...result, out };
 }
 
+type RangeOptions = Pick<RenderOptions, "startFrame" | "endFrame" | "frames">;
+function renderFrameRange(options: RangeOptions, durationInFrames: number) {
+  const startFrame = options.startFrame ?? 0;
+  if (options.frames !== undefined && options.endFrame !== undefined) {
+    throw new Error("Choose either frames or endFrame");
+  }
+  const endFrame = options.endFrame ?? (options.frames === undefined
+    ? durationInFrames : startFrame + options.frames);
+  if (!Number.isSafeInteger(startFrame) || !Number.isSafeInteger(endFrame)
+    || startFrame < 0 || endFrame <= startFrame || endFrame > durationInFrames || endFrame > 0xffffffff) {
+    throw new Error("Render range must be nonempty and inside the composition durationInFrames");
+  }
+  return { startFrame, endFrame };
+}
+
+export type RenderFramesOptions = PreviewSessionOptions & RangeOptions & Pick<RenderOptions, "out" | "onProgress">;
+
+/** Write a contiguous PNG sequence into a new directory, without a video encoder. */
+export async function renderFrames(options: RenderFramesOptions) {
+  const out = resolve(options.out);
+  const started = performance.now();
+  return withPreviewSession(options, async session => {
+    const { startFrame, endFrame } = renderFrameRange(options, session.durationInFrames);
+    const totalFrames = endFrame - startFrame;
+    // Reserve the directory with a nonrecursive mkdir. Never overwrite an existing
+    // frame set, and leave completed PNGs available if a later frame fails.
+    options.signal?.throwIfAborted();
+    await mkdir(dirname(out), { recursive: true });
+    options.signal?.throwIfAborted();
+    try {
+      await mkdir(out);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      throw new Error("Image sequence output directory must not already exist", { cause: error });
+    }
+    for (let frame = startFrame; frame < endFrame; frame++) {
+      const filename = `frame-${String(frame).padStart(6, "0")}.png`;
+      await session.seek({ frame, out: join(out, filename) });
+      const completedFrames = frame - startFrame + 1;
+      const elapsedMs = performance.now() - started;
+      options.onProgress?.({ completedFrames, totalFrames, compositionFrame: frame, elapsedMs,
+        fps: elapsedMs > 0 ? completedFrames * 1000 / elapsedMs : 0 });
+    }
+    return { out, format: "png" as const, frames: totalFrames, startFrame, endFrame, fps: session.fps };
+  });
+}
+
 async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number) {
   const { Component, config: authored, props } = await selectRenderScene(options, module);
   // Resolve authored metadata first; overrides affect this export, not the catalog.
@@ -312,16 +363,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     const { width, height } = scaledDimensions(config, scale);
     if (width % 2 || height % 2) throw new Error("H.264 requires even width and height after scaling");
   }
-  const startFrame = options.startFrame ?? 0;
-  if (options.frames !== undefined && options.endFrame !== undefined) {
-    throw new Error("Choose either frames or endFrame");
-  }
-  const endFrame = options.endFrame ?? (options.frames === undefined
-    ? config.durationInFrames : startFrame + options.frames);
-  if (!Number.isSafeInteger(startFrame) || !Number.isSafeInteger(endFrame)
-    || startFrame < 0 || endFrame <= startFrame || endFrame > config.durationInFrames || endFrame > 0xffffffff) {
-    throw new Error("Render range must be nonempty and inside the composition durationInFrames");
-  }
+  const { startFrame, endFrame } = renderFrameRange(options, config.durationInFrames);
   const frames = endFrame - startFrame;
   const renderer = options.renderer ?? "auto";
   const fonts = audioOnly ? [] : renderFonts(options, input, module);

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { readFile, stat } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { audioFormatForOutput, listCompositions, render, renderStill, resolveEngine, type Encoder, type StillFormat, type X264Preset } from "./render";
+import { audioFormatForOutput, listCompositions, render, renderFrames, renderStill, resolveEngine, type Encoder, type StillFormat, type X264Preset } from "./render";
 import { withPreviewServer } from "./player";
 import type { Renderer, VideoConfig } from "./index";
 import { propsObject } from "./compositions";
@@ -96,8 +96,8 @@ try {
   if (positionals[0] !== "still" && (values.output !== undefined || values["image-format"] !== undefined || values["jpeg-quality"] !== undefined)) {
     throw new Error("--output, --image-format and --jpeg-quality are only supported by rendrix still");
   }
-  if (values.scale !== undefined && positionals[0] !== "still" && positionals[0] !== "render") {
-    throw new Error("--scale is only supported by rendrix still and render");
+  if (values.scale !== undefined && !["still", "render", "render-frames"].includes(positionals[0] ?? "")) {
+    throw new Error("--scale is only supported by rendrix still, render and render-frames");
   }
   const scale = values.scale === undefined ? undefined : Number(values.scale);
   const configOverrides = cliConfigOverrides(values, positionals[0]);
@@ -110,8 +110,8 @@ try {
   if (values.muted && positionals[0] !== "render") {
     throw new Error("--muted is only supported by rendrix render");
   }
-  if (values.progress && positionals[0] !== "render") {
-    throw new Error("--progress is only supported by rendrix render");
+  if (values.progress && !["render", "render-frames"].includes(positionals[0] ?? "")) {
+    throw new Error("--progress is only supported by rendrix render and render-frames");
   }
   if (positionals[0] === "doctor" && positionals.length === 1) {
     const child = Bun.spawn([await resolveEngine(values.engine), "doctor"], { stdout: "inherit", stderr: "inherit" });
@@ -145,6 +145,32 @@ try {
       });
     } catch (error) {
       if (!stop.signal.aborted || error !== stop.signal.reason) throw error;
+    } finally {
+      process.off("SIGINT", cancel);
+      process.off("SIGTERM", cancel);
+    }
+  } else if (positionals[0] === "render-frames") {
+    const outputs = [positionals[2], values.out].filter(value => value !== undefined);
+    const out = outputs[0];
+    const allowed = ["out", "renderer", "engine", "font", "remotion-entry", "public-dir",
+      "composition", "props", "timeout-ms", "start", "end", "frames", "scale", "progress"];
+    if (positionals.length < 2 || positionals.length > 3 || outputs.length !== 1 || !out || Object.keys(values).some(key => !allowed.includes(key))) {
+      throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--frames N|START-END|START-] [--scale N] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
+    }
+    const controller = new AbortController();
+    const cancel = () => controller.abort(new Error("Image sequence cancelled"));
+    process.on("SIGINT", cancel);
+    process.on("SIGTERM", cancel);
+    try {
+      const result = await renderFrames({ input: positionals[1]!, out, scale,
+        ...cliFrameRange(values), signal: controller.signal,
+        timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]),
+        renderer: values.renderer as Renderer, engine: values.engine, fonts: values.font,
+        remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
+        composition: values.composition, inputProps: await readInputProps(values.props),
+        onProgress: values.progress ? event => console.error(`Rendrix progress ${JSON.stringify(event)}`) : undefined,
+      });
+      console.log(JSON.stringify(result, null, 2));
     } finally {
       process.off("SIGINT", cancel);
       process.off("SIGTERM", cancel);
