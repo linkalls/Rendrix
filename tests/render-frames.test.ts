@@ -161,3 +161,76 @@ test.skipIf(!engine)("lossless WebP stills and sequences match decoded PNG RGBA"
     await rm(dir, { recursive: true, force: true });
   }
 }, 30000);
+
+test.skipIf(!engine)("Remotion-style sequence uses actual sparse frames, portable naming, and JPEG by default", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-sequence-alias-"));
+  const entry = fileURLToPath(new URL("./fixtures/remotion-scope/freeze.jsx", import.meta.url));
+  const invoke = async (...args: string[]) => {
+    const child = Bun.spawn([process.execPath, cli, ...args, "--renderer", "cpu"], {
+      stdout: "pipe", stderr: "pipe",
+      env: { ...process.env, RENDRIX_FFMPEG: join(dir, "unavailable"), RENDRIX_FFPROBE: join(dir, "unavailable") },
+    });
+    const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    return { stdout, stderr, code };
+  };
+  try {
+    const def = join(dir, "defaults");
+    const defaults = await invoke("render", input, "Intro", "--output", def, "--sequence", "--frames", "2");
+    if (defaults.code) throw new Error(defaults.stderr);
+    expect(JSON.parse(defaults.stdout)).toMatchObject({ format: "jpeg", frames: 1, startFrame: 2, endFrame: 3 });
+    expect(await readdir(def)).toEqual(["element-2.jpeg"]);
+    expect([...(await readFile(join(def, "element-2.jpeg"))).subarray(0, 3)]).toEqual([255, 216, 255]);
+
+    const out = join(dir, "画像");
+    const result = await invoke("render", entry, "HoldClock", out, "--sequence", "--remotion-entry",
+      "--frames", "4-,0,2-3", "--image-format", "png", "--image-sequence-pattern", "shot_[frame]_[frame].[ext]",
+      "--transparent", "--scale", "1.5", "--progress");
+    if (result.code) throw new Error(result.stderr);
+    expect(JSON.parse(result.stdout)).toEqual({ out, format: "png", frames: 5, startFrame: 0, endFrame: 6, fps: 12 });
+    expect([...result.stderr.matchAll(/"compositionFrame":(\d+)/g)].map(match => Number(match[1]))).toEqual([0, 2, 3, 4, 5]);
+    expect((await readdir(out)).sort()).toEqual(["shot_0_0.png", "shot_2_2.png", "shot_3_3.png", "shot_4_4.png", "shot_5_5.png"]);
+    for (const frame of [0, 2, 3, 4, 5]) {
+      const still = join(dir, `still-${frame}.png`);
+      const rendered = await invoke("still", entry, still, "--remotion-entry", "--composition", "HoldClock", "--frame", String(frame), "--transparent", "--scale", "1.5");
+      if (rendered.code) throw new Error(rendered.stderr);
+      expect(await readFile(join(out, `shot_${frame}_${frame}.png`))).toEqual(await readFile(still));
+    }
+    for (const [flags, reason] of [
+      [["--image-sequence-pattern", "../escape-[frame].[ext]"], "portable filename"],
+      [["--image-sequence-pattern", "one.[ext]"], "must contain [frame]"],
+      [["--frames", "0,0-2"], "not overlap"],
+      [["--frames", "2-,3"], "not overlap"],
+      [["--frames", "0,999"], "inside the composition"],
+      [["--codec", "h264"], "Video-only flags"],
+    ] as const) {
+      const bad = join(dir, "bad");
+      const rejected = await invoke("render", input, "--sequence", "--out", bad, "--composition", "Intro", ...flags);
+      expect(rejected.code).toBe(1);
+      expect(rejected.stderr).toContain(reason);
+      expect(await readdir(dir)).not.toContain("bad");
+    }
+    const exists = await invoke("render", input, "--sequence", "--out", def, "--composition", "Intro");
+    expect(exists.code).toBe(1);
+    expect(exists.stderr).toContain("must not already exist");
+    expect(await readdir(def)).toEqual(["element-2.jpeg"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);
+
+test.skipIf(!engine)("sequence frame names pad through the last selected source frame", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-sequence-padding-"));
+  try {
+    const out = join(dir, "frames");
+    const result = await renderFrames({
+      input: fileURLToPath(new URL("../examples/intro.tsx", import.meta.url)),
+      out, renderer: "cpu", scale: 0.25, imageFormat: "png",
+      imageSequencePattern: "element-[frame].[ext]",
+      frameRanges: [{ startFrame: 2, endFrame: 3 }, { startFrame: 101, endFrame: 102 }],
+    });
+    expect(result).toMatchObject({ frames: 2, startFrame: 2, endFrame: 102 });
+    expect((await readdir(out)).sort()).toEqual(["element-002.png", "element-101.png"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);

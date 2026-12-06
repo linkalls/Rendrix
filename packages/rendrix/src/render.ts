@@ -407,17 +407,59 @@ function renderFrameRange(options: RangeOptions, durationInFrames: number) {
   return { startFrame, endFrame };
 }
 
-export type RenderFramesOptions = PreviewSessionOptions & RangeOptions & ImageOptions & Pick<RenderOptions, "out" | "onProgress">;
+export type RenderFramesOptions = PreviewSessionOptions & RangeOptions & ImageOptions & Pick<RenderOptions, "out" | "onProgress"> & {
+  /** Disjoint ranges with an exclusive end. Omit the last end to use the composition duration. */
+  frameRanges?: readonly { startFrame: number; endFrame?: number }[];
+  /** Portable basename pattern using [frame] and optionally [ext]. */
+  imageSequencePattern?: string;
+};
 
-/** Write a contiguous image sequence into a new directory, without a video encoder. */
+function imageFrameRanges(options: RenderFramesOptions, duration: number) {
+  if (options.frameRanges === undefined) return [renderFrameRange(options, duration)];
+  if (!Array.isArray(options.frameRanges) || options.frameRanges.length === 0 ||
+    options.startFrame !== undefined || options.endFrame !== undefined || options.frames !== undefined) {
+    throw new Error("Use nonempty frameRanges or the single-range options, not both");
+  }
+  const ranges = options.frameRanges.map(range => renderFrameRange(range, duration))
+    .sort((a, b) => a.startFrame - b.startFrame);
+  for (let i = 1; i < ranges.length; i++) {
+    if (ranges[i]!.startFrame < ranges[i - 1]!.endFrame) {
+      throw new Error("Image sequence frame ranges must not overlap");
+    }
+  }
+  return ranges;
+}
+
+function imageSequenceFilename(pattern: string | undefined, format: StillFormat, lastFrame: number) {
+  if (pattern === undefined) {
+    const extension = format === "jpeg" ? "jpg" : format;
+    return (frame: number) => `frame-${String(frame).padStart(6, "0")}.${extension}`;
+  }
+  const digits = String(lastFrame).length;
+  if (typeof pattern !== "string" || !pattern.includes("[frame]")) {
+    throw new Error("Image sequence pattern must contain [frame]");
+  }
+  const name = (frame: number) => pattern.replaceAll("[frame]", String(frame).padStart(digits, "0")).replaceAll("[ext]", format);
+  const example = name(lastFrame);
+  if (!/^[A-Za-z0-9._-]{1,240}$/.test(example) || example.startsWith(".") ||
+    /^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])\./i.test(example) ||
+    !(example.toLowerCase().endsWith("." + format) || (format === "jpeg" && example.toLowerCase().endsWith(".jpg")))) {
+    throw new Error("Image sequence pattern must be a portable filename with the matching image extension");
+  }
+  return name;
+}
+
+/** Write selected images into a new directory, without a video encoder. */
 export async function renderFrames(options: RenderFramesOptions) {
   const out = resolve(options.out);
   const started = performance.now();
   const format = options.imageFormat ?? "png";
-  const extension = format === "jpeg" ? "jpg" : format;
   return withImageSession(options, format, options.jpegQuality, async session => {
-    const { startFrame, endFrame } = renderFrameRange(options, session.durationInFrames);
-    const totalFrames = endFrame - startFrame;
+    const ranges = imageFrameRanges(options, session.durationInFrames);
+    const { startFrame } = ranges[0]!;
+    const { endFrame } = ranges.at(-1)!;
+    const filename = imageSequenceFilename(options.imageSequencePattern, format, endFrame - 1);
+    const totalFrames = ranges.reduce((total, range) => total + range.endFrame - range.startFrame, 0);
     // Reserve the directory with a nonrecursive mkdir. Never overwrite an existing
     // frame set, and leave completed images available if a later frame fails.
     options.signal?.throwIfAborted();
@@ -429,13 +471,15 @@ export async function renderFrames(options: RenderFramesOptions) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       throw new Error("Image sequence output directory must not already exist", { cause: error });
     }
-    for (let frame = startFrame; frame < endFrame; frame++) {
-      const filename = `frame-${String(frame).padStart(6, "0")}.${extension}`;
-      await session.seek({ frame, out: join(out, filename) });
-      const completedFrames = frame - startFrame + 1;
-      const elapsedMs = performance.now() - started;
-      options.onProgress?.({ completedFrames, totalFrames, compositionFrame: frame, elapsedMs,
-        fps: elapsedMs > 0 ? completedFrames * 1000 / elapsedMs : 0 });
+    let completedFrames = 0;
+    for (const range of ranges) {
+      for (let frame = range.startFrame; frame < range.endFrame; frame++) {
+        await session.seek({ frame, out: join(out, filename(frame)) });
+        completedFrames++;
+        const elapsedMs = performance.now() - started;
+        options.onProgress?.({ completedFrames, totalFrames, compositionFrame: frame, elapsedMs,
+          fps: elapsedMs > 0 ? completedFrames * 1000 / elapsedMs : 0 });
+      }
     }
     return { out, format, frames: totalFrames, startFrame, endFrame, fps: session.fps };
   });

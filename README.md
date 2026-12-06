@@ -188,6 +188,14 @@ This writes `frame-000010.png` through `frame-000029.png` into a **new** directo
 
 PNG is the default for sequences. Use `--image-format jpeg --jpeg-quality 80` to write numbered `.jpg` files. The quality range is 0–100 (default 80); JPEG is lossy. Use `--image-format webp` for lossless `.webp` sequences.
 
+For Remotion CLI migration, `render --sequence` also accepts a positional composition ID and output directory:
+
+```sh
+bun run rendrix render src/index.tsx MyComposition artifacts/frames --remotion-entry --sequence --frames 0,30-35,90- --image-format png --image-sequence-pattern 'shot-[frame].[ext]'
+```
+
+This form defaults to JPEG (`element-[frame].jpeg`); use PNG or WebP with `--transparent` for alpha. The source frame number is padded to the width of the last selected frame. With `--sequence`, a bare `--frames N` means a single source frame; without it, Rendrix's existing count syntax is unchanged. Ranges are inclusive, nonoverlapping, and written in source order. Patterns must be portable basenames with a frame token and a matching extension. The destination must be new; separated ranges are not supported for video export.
+
 Add `--transparent` to `still` or `render-frames` for PNG or WebP overlays with transparent canvas pixels and straight (unassociated) alpha. It does not remove backgrounds painted by the composition. White remains the default. JPEG and MP4 do not support transparency; see [Export WebM](#export-webm) for transparent video.
 
 For a host application that needs to scrub a trusted local composition, `withPreviewPlayer(options, async player => ...)` from `rendrix/player` reuses one native engine and returns PNG bytes from `player.request(frame)`. Rapid requests coalesce to the latest pending frame; `subscribe` and `getSnapshot` expose loading and frame state without clearing the last good image. The handle closes when the callback returns. This is a headless host API and does not run the native renderer inside a browser.
