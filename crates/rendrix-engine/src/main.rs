@@ -60,6 +60,7 @@ struct Config {
     crf: Option<u8>,
     #[serde(default)]
     video_bitrate: Option<u32>,
+    gop_size: Option<u32>,
     #[serde(default)]
     metadata: BTreeMap<String, String>,
     #[serde(default)]
@@ -868,6 +869,18 @@ fn run() -> Result<()> {
             (false, _) => VideoFormat::Mp4,
         }
     };
+    if let Some(gop) = config.gop_size {
+        ensure!(
+            (1..=i32::MAX as u32).contains(&gop),
+            "GOP size must be in 1..=2147483647 frames"
+        );
+        let software_mp4 = suffix.eq_ignore_ascii_case("mp4")
+            && matches!(requested_encoder, "libx264" | "libx265");
+        ensure!(
+            config.audio_format.is_none() && (software_mp4 || video_format.is_webm()),
+            "GOP size requires software H.264, H.265, VP8 or VP9 video"
+        );
+    }
     if let Some(bitrate) = config.video_bitrate {
         ensure!(
             suffix.eq_ignore_ascii_case("mp4")
@@ -1904,6 +1917,9 @@ fn spawn_video_encoder(
                 "+faststart+use_metadata_tags"
             },
         ]);
+    }
+    if let Some(gop) = config.gop_size {
+        command.args(["-g", &gop.to_string()]);
     }
     for (key, value) in &config.metadata {
         command.args(["-metadata", &format!("{key}={value}")]);

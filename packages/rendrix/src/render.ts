@@ -55,7 +55,7 @@ export type X264Preset = typeof x264Presets[number];
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -130,6 +130,17 @@ function resolveVideoBitrate(options: RenderOptions) {
 }
 
 function validateEncoderOptions(options: RenderOptions) {
+  if (options.gopSize !== undefined) {
+    if (!Number.isInteger(options.gopSize) || options.gopSize < 1 || options.gopSize > 0x7fffffff) {
+      throw new Error("--gop requires an integer from 1 to 2147483647 frames");
+    }
+    const webm = isWebmOutput(options.out);
+    const enc = options.encoder ?? (webm ? "libvpx-vp9" : "libx264");
+    if (!((isMp4Output(options.out) && (enc === "libx264" || enc === "libx265"))
+        || (webm && (enc === "libvpx" || enc === "libvpx-vp9")))) {
+      throw new Error("--gop requires software H.264, H.265, VP8 or VP9 video");
+    }
+  }
   if (options.metadata !== undefined) {
     const tags = options.metadata;
     if (!tags || typeof tags !== "object" || ![Object.prototype, null].includes(Object.getPrototypeOf(tags))) {
@@ -722,6 +733,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         ...(options.enforceAudioTrack && !options.muted && !audioOnly ? { enforce_audio_track: true } : {}),
         ...(options.crf === undefined ? {} : { crf: options.crf }),
         ...(videoBitrate === undefined ? {} : { video_bitrate: videoBitrate }),
+        ...(options.gopSize === undefined ? {} : { gop_size: options.gopSize }),
         ...(options.metadata === undefined ? {} : { metadata: options.metadata }),
         ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),
         ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,

@@ -386,3 +386,62 @@ test.skipIf(!engine)("separate audio exports premux video and matching cropped W
     await rm(dir, { recursive: true, force: true });
   }
 }, 45_000);
+
+test("GOP rejects invalid sizes, stills, and unsupported encoders before export", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-gop-invalid-"));
+  try {
+    const input = "tests/fixture.tsx";
+    for (const [cmd, ext, flags, message] of [
+      ["render", "mp4", ["--gop=0"], "integer from 1"],
+      ["render", "mp4", ["--gop=2147483648"], "integer from 1"],
+      ["render", "mp4", ["--gop=2.5"], "positive integer"],
+      ["render", "mp4", ["--gop=10", "--encoder", "auto"], "requires software"],
+      ["render", "mp4", ["--gop=10", "--encoder", "h264_nvenc"], "requires software"],
+      ["render", "mov", ["--gop=10"], "requires software"],
+      ["render", "wav", ["--gop=10"], "requires software"],
+      ["render", "gif", ["--gop=10"], "requires software"],
+      ["render", "frames", ["--gop=10", "--sequence"], "only applies to video"],
+      ["still", "png", ["--gop=10"], "only applies to video"],
+    ] as const) {
+      const result = await cli([cmd, input, join(dir, "out." + ext), ...flags]);
+      expect(result.exit).not.toBe(0);
+      expect(result.stderr).toContain(message);
+    }
+    await expect(render({ input, out: join(dir, "api.mp4"), gopSize: NaN }))
+      .rejects.toThrow("integer from 1");
+    expect(await readdir(dir)).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test.skipIf(!engine)("GOP caps actual keyframe gaps in software MP4 and WebM exports", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-gop-"));
+  try {
+    const input = join(dir, "static.jsx");
+    await Bun.write(input, 'export const config = {width:64,height:64,fps:30,durationInFrames:20}; export default function Scene() { return <div style={{width:64,height:64,background:"#2d70ab"}}/>; }');
+    const ffprobe = process.env.RENDRIX_FFPROBE ?? "ffprobe";
+    const keyFrames = async (out: string) => {
+      const proc = Bun.spawn([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_frames",
+        "-show_entries", "frame=key_frame", "-of", "json", out], { stdout: "pipe" });
+      const frames = JSON.parse(await new Response(proc.stdout).text()).frames as { key_frame: number }[];
+      expect(await proc.exited).toBe(0);
+      expect(frames).toHaveLength(18);
+      return frames.flatMap((frame, i) => frame.key_frame ? [i] : []);
+    };
+    for (const [codec, ext] of [["h264", "mp4"], ["h265", "mp4"], ["vp8", "webm"], ["vp9", "webm"]] as const) {
+      const out = join(dir, codec + "." + ext);
+      const result = await cli(["render", input, out, "--codec", codec, "--gop", "5", "--frames=2-19", "--renderer", "cpu"]);
+      if (result.exit !== 0) throw new Error(result.stderr);
+      expect(await keyFrames(out)).toEqual([0, 5, 10, 15]);
+    }
+    const all = join(dir, "all.mp4"), defaults = join(dir, "defaults.mp4");
+    const common = { input, engine: engine!, renderer: "cpu", startFrame: 2, endFrame: 20 } as const;
+    await render({ ...common, out: all, gopSize: 1 });
+    expect(await keyFrames(all)).toEqual(Array.from({length:18}, (_, i) => i));
+    await render({ ...common, out: defaults });
+    expect(await keyFrames(defaults)).toEqual([0]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 45_000);
