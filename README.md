@@ -234,6 +234,8 @@ For AAC or MP3, use `--sample-rate 44100` (API: `sampleRate: 44100`) for a 44.1 
 
 To add container tags to MP4, ProRes MOV or WebM, repeat `--metadata KEY=VALUE` (API: `metadata: { title: "Example", "job.id": "42" }`). Tags survive audio muxing. Use ASCII keys beginning with a letter, with up to 64 letters, digits, underscores, periods or hyphens; names are case-insensitively unique, and container-generated keys are reserved. Values may contain spaces, Unicode or additional equals signs. GIF, image sequences and audio-only outputs do not support this option.
 
+Use `--overwrite=false` (or `--no-overwrite`, API: `overwrite: false`) on a single-file `render` or `still` to refuse an existing output. If two jobs race, only one can publish to a new path; the destination filesystem must support hard links. Existing defaults are unchanged, and image sequences and split video/audio outputs still require new destinations.
+
 ## Optional soundtrack
 
 Use `--separate-audio-to out/music.wav` (API: `separateAudioTo`) to export a video without an embedded soundtrack and mix the same selected frame range into a separate audio file. The audio path is resolved from the current directory and its extension selects WAV, MP3, AAC or M4A. A silent composition still gets an audio file. Both output paths must be new to prevent accidentally replacing one part of an existing pair. This is for unmuted MP4, ProRes MOV and WebM, not audio-only, GIF, image sequences or renders with raw-frame/still side outputs. For compressed separate audio use `--audio-bitrate`; omit the embedded-only `--audio-codec`.

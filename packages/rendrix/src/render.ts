@@ -373,7 +373,7 @@ function previewRenderer(requested: Renderer | undefined): Renderer {
   return renderer;
 }
 
-export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame" | "imageFormat" | "jpegQuality"> & Pick<RenderOptions, "timeoutMs" | "signal">;
+export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame" | "imageFormat" | "jpegQuality" | "overwrite"> & Pick<RenderOptions, "timeoutMs" | "signal">;
 type ImageFrame<Format extends StillFormat> = { readonly frame: number; readonly format: Format; readonly out: string };
 type ImageSession<Format extends StillFormat> = {
   readonly durationInFrames: number;
@@ -466,7 +466,7 @@ function validateImageOptions(format: StillFormat, jpegQuality: number | undefin
 }
 
 type ImageOptions = { imageFormat?: StillFormat; jpegQuality?: number };
-export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir"> & ImageOptions & { frame?: number; scale?: number; transparent?: boolean };
+export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir" | "overwrite"> & ImageOptions & { frame?: number; scale?: number; transparent?: boolean };
 export async function renderStill(options: RenderStillOptions) {
   validateScale(options.scale ?? 1);
   validateImageOptions(options.imageFormat ?? "png", options.jpegQuality, options.transparent);
@@ -494,6 +494,7 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
   const request = {
     width: config.width, height: config.height, fps: config.fps, frame,
     html: frameHtml(Component, config, frame, props, { transparent: options.transparent }), renderer, fonts, out,
+    ...(options.overwrite === false ? { no_overwrite: true } : {}),
     ...(scale !== 1 ? { scale } : {}),
     ...(options.transparent ? { transparent: true } : {}),
     ...(format !== "png" ? { image_format: format, jpeg_quality: options.jpegQuality } : {}),

@@ -115,8 +115,23 @@ try {
     }
   }
   const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true,
-    options: { sequence: { type: "boolean" }, "image-sequence-pattern": { type: "string" }, transparent: { type: "boolean" }, "number-of-gif-loops": { type: "string" }, "prores-profile": { type: "string" }, "every-nth-frame": { type: "string" }, "pixel-format": { type: "string" }, scale: { type: "string" }, codec: { type: "string" }, output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "video-bitrate": { type: "string" }, "max-rate": { type: "string" }, "buffer-size": { type: "string" }, gop: { type: "string" }, metadata: { type: "string", multiple: true }, "x264-preset": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, "enforce-audio-track": { type: "boolean" }, "separate-audio-to": { type: "string" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, audio: { type: "boolean" }, "audio-bitrate": { type: "string" }, "audio-codec": { type: "string" }, "sample-rate": { type: "string" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
+    options: { sequence: { type: "boolean" }, "image-sequence-pattern": { type: "string" }, transparent: { type: "boolean" }, "number-of-gif-loops": { type: "string" }, "prores-profile": { type: "string" }, "every-nth-frame": { type: "string" }, "pixel-format": { type: "string" }, scale: { type: "string" }, codec: { type: "string" }, output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "video-bitrate": { type: "string" }, "max-rate": { type: "string" }, "buffer-size": { type: "string" }, gop: { type: "string" }, metadata: { type: "string", multiple: true }, "x264-preset": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, "enforce-audio-track": { type: "boolean" }, "separate-audio-to": { type: "string" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, overwrite: { type: "string", multiple: true }, audio: { type: "boolean" }, "audio-bitrate": { type: "string" }, "audio-codec": { type: "string" }, "sample-rate": { type: "string" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
   const sequence = values.sequence === true && positionals[0] === "render";
+  if ((values.overwrite?.length ?? 0) > 1) throw new Error("Pass --overwrite only once");
+  const overwriteFlag = values.overwrite?.[0];
+  if (overwriteFlag !== undefined || values["no-overwrite"]) {
+    if (!["render", "still"].includes(positionals[0] ?? "") || sequence) {
+      throw new Error("Overwrite options only apply to single-file render and still exports");
+    }
+    if (overwriteFlag !== undefined && overwriteFlag !== "true" && overwriteFlag !== "false") {
+      throw new Error("--overwrite accepts true or false");
+    }
+    if (overwriteFlag === "true" && values["no-overwrite"]) {
+      throw new Error("--overwrite=true conflicts with --no-overwrite");
+    }
+  }
+  const overwrite = values["no-overwrite"] || overwriteFlag === "false" ? false
+    : overwriteFlag === "true" ? true : undefined;
   if (values.metadata !== undefined && (positionals[0] !== "render" || sequence)) {
     throw new Error("--metadata only applies to rendrix render video exports");
   }
@@ -289,15 +304,15 @@ try {
   } else if (positionals[0] === "still") {
     const { frame } = values;
     const { out, composition } = cliDestination(positionals, values);
-    const allowed = ["image-format", "jpeg-quality", "scale", "transparent", "frame", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props"];
+    const allowed = ["image-format", "jpeg-quality", "scale", "transparent", "frame", "overwrite", "no-overwrite", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props"];
     if (positionals.length < 2 || positionals.length > 4 || !out || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
     }
     if (frame !== undefined && !/^-?\d+$/.test(frame)) throw new Error("--frame requires a signed integer");
     console.log(JSON.stringify(await renderStill({ input: positionals[1]!, out, frame: frame === undefined ? undefined : Number(frame),
       imageFormat,
       jpegQuality: jpegQuality === undefined ? undefined : Number(jpegQuality),
-      scale, transparent: values.transparent,
+      scale, transparent: values.transparent, overwrite,
       renderer: values.renderer as Renderer, remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
       composition, inputProps: await readInputProps(values.props),
       fonts: values.font, engine: values.engine,
@@ -354,7 +369,7 @@ try {
       throw new Error("--codec must match the audio output filename (.wav, .mp3, .aac or .m4a)");
     }
   }
-  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h265] [--prores-profile PROFILE] [--number-of-gif-loops N] [--every-nth-frame N] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--audio-wav PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
+  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h265] [--prores-profile PROFILE] [--number-of-gif-loops N] [--every-nth-frame N] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--audio-wav PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
   const frameRange = cliFrameRange(values);
   const controller = new AbortController();
   const cancel = () => controller.abort(new Error("Render cancelled"));
@@ -364,7 +379,7 @@ try {
     const result = await render({ input: positionals[1], out: renderOut, scale, everyNthFrame: nth === undefined ? undefined : Number(nth), numberOfGifLoops: gifLoops === undefined ? undefined : Number(gifLoops), transparent, proResProfile: profile, hevcPixelFormat, avcChromaFormat, signal: controller.signal, timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), renderer: values.renderer as Renderer,
       remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition, inputProps: await readInputProps(values.props),
       onProgress: values.progress ? event => console.error(`Rendrix progress ${JSON.stringify(event)}`) : undefined,
-      overwrite: values["no-overwrite"] ? false : undefined, muted: values.muted, enforceAudioTrack: values["enforce-audio-track"], separateAudioTo: values["separate-audio-to"], audioBitrate: values["audio-bitrate"], sampleRate: sampleRate === undefined ? undefined : Number(sampleRate), audioCodec: values["audio-codec"] as VideoAudioCodec | undefined, crf: values.crf === undefined ? undefined : Number(values.crf), x264Preset: values["x264-preset"] as X264Preset | undefined, videoBitrate: values["video-bitrate"], encodingMaxRate: values["max-rate"], encodingBufferSize: values["buffer-size"], gopSize: gop === undefined ? undefined : Number(gop), metadata, audioWav: values["audio-wav"], encoder, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, configOverrides, ...frameRange });
+      overwrite, muted: values.muted, enforceAudioTrack: values["enforce-audio-track"], separateAudioTo: values["separate-audio-to"], audioBitrate: values["audio-bitrate"], sampleRate: sampleRate === undefined ? undefined : Number(sampleRate), audioCodec: values["audio-codec"] as VideoAudioCodec | undefined, crf: values.crf === undefined ? undefined : Number(values.crf), x264Preset: values["x264-preset"] as X264Preset | undefined, videoBitrate: values["video-bitrate"], encodingMaxRate: values["max-rate"], encodingBufferSize: values["buffer-size"], gopSize: gop === undefined ? undefined : Number(gop), metadata, audioWav: values["audio-wav"], encoder, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, configOverrides, ...frameRange });
     console.log(JSON.stringify(result, null, 2));
   } finally {
     process.off("SIGINT", cancel);

@@ -432,6 +432,8 @@ struct StillRequest {
     html: String,
     renderer: Mode,
     out: PathBuf,
+    #[serde(default)]
+    no_overwrite: bool,
     base_url: String,
     #[serde(default)]
     fonts: Vec<PathBuf>,
@@ -454,6 +456,9 @@ fn run_still() -> Result<()> {
     ensure!((1..=240).contains(&request.fps), "fps must be 1..240");
     let format = request.image_format;
     format.check_extension(&request.out)?;
+    if request.no_overwrite {
+        ensure_absent(&request.out)?;
+    }
     let jpeg_quality = format.jpeg_quality(request.jpeg_quality, request.transparent)?;
     let mut layout = Layout::with_scale(
         request.width,
@@ -483,6 +488,7 @@ fn run_still() -> Result<()> {
     write_still_image(
         &request.out,
         format,
+        request.no_overwrite,
         jpeg_quality,
         &pixels,
         (width, height),
@@ -513,12 +519,13 @@ fn straighten_image_alpha(pixels: &mut [u8]) {
 fn write_still_image(
     out: &Path,
     format: StillFormat,
+    no_overwrite: bool,
     jpeg_quality: Option<u8>,
     pixels: &[u8],
     (width, height): (u32, u32),
     rgb: &mut Vec<u8>,
 ) -> Result<()> {
-    write_still(out, format, |file| {
+    write_still(out, format, no_overwrite, |file| {
         if let Some(quality) = jpeg_quality {
             rgb.clear();
             rgb.reserve(pixels.len() / 4 * 3);
@@ -564,6 +571,7 @@ fn encode_still_png(file: &mut fs::File, pixels: &[u8], width: u32, height: u32)
 fn write_still(
     out: &Path,
     format: StillFormat,
+    no_overwrite: bool,
     encode: impl FnOnce(&mut fs::File) -> Result<()>,
 ) -> Result<()> {
     format.check_extension(out)?;
@@ -581,8 +589,17 @@ fn write_still(
     encode(&mut file)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(temp, out)
-        .with_context(|| format!("Could not replace still output {}", out.display()))?;
+    if no_overwrite {
+        fs::hard_link(&temp, out).with_context(|| {
+            format!(
+                "Could not publish still output {} without overwriting",
+                out.display()
+            )
+        })?;
+    } else {
+        fs::rename(&temp, out)
+            .with_context(|| format!("Could not replace still output {}", out.display()))?;
+    }
     Ok(())
 }
 
@@ -666,6 +683,7 @@ fn run_preview() -> Result<()> {
             write_still_image(
                 &req.out,
                 format,
+                false,
                 jpeg_quality,
                 &pixels,
                 (width, height),
@@ -2052,6 +2070,38 @@ fn publish_render(final_stage: &Path, config: &Config) -> Result<()> {
         })?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod still_destination_tests {
+    use super::*;
+
+    #[test]
+    fn non_overwriting_still_preserves_a_destination_created_during_encoding() -> Result<()> {
+        struct TestDir(PathBuf);
+        impl Drop for TestDir {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("rendrix-still-{}-{id}", std::process::id()));
+        fs::create_dir(&path)?;
+        let dir = TestDir(path);
+        let out = dir.0.join("frame.png");
+        ensure_absent(&out)?;
+        let result = write_still(&out, StillFormat::Png, true, |file| {
+            file.write_all(b"completed still")?;
+            fs::write(&out, b"winner")?;
+            Ok(())
+        });
+        assert!(format!("{:#}", result.unwrap_err()).contains("without overwriting"));
+        assert_eq!(fs::read(&out)?, b"winner");
+        assert_eq!(fs::read_dir(&dir.0)?.count(), 1);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
