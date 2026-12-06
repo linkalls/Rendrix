@@ -181,6 +181,9 @@ impl Gpu {
     pub fn name(&self) -> &str {
         &self.label
     }
+    pub(crate) fn pixels_are_premultiplied(&self) -> bool {
+        matches!(&self.renderer, Raster::Hybrid { .. })
+    }
     pub fn new(width: u32, height: u32, hybrid: bool) -> Result<Self> {
         guarded(|| {
             inject("adapter")?;

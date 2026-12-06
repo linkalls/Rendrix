@@ -97,6 +97,14 @@ impl Backend {
             Self::Gpu(r) => r.name(),
         }
     }
+    /// CPU and hybrid outputs are premultiplied; compute Vello separates alpha on write.
+    pub fn pixels_are_premultiplied(&self) -> bool {
+        match self {
+            Self::Cpu(_) => true,
+            #[cfg(feature = "gpu")]
+            Self::Gpu(gpu) => gpu.pixels_are_premultiplied(),
+        }
+    }
     pub fn render(&mut self, scene: Scene, pixels: &mut Vec<u8>) -> Result<RenderTiming> {
         let start = Instant::now();
         match self {

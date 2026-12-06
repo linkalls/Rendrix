@@ -125,3 +125,7 @@ Use a new output directory. The API preserves completed files on cancellation or
 supports `signal` and the same per-frame `onProgress` shape as `render`. The native worker defaults
 to 60 seconds per operation; set `timeoutMs` to change that. It does not provide audio,
 video-export plugin hooks or parallel workers.
+
+For overlays, use `transparent: true` with `renderStill` (PNG) or `renderFrames` to remove
+the default white canvas and keep the scene's alpha. PNG pixels use straight alpha so external
+compositors can place the overlay over another image. Authored CSS backgrounds remain visible.
