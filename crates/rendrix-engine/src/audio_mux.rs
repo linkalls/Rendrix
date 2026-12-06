@@ -126,12 +126,13 @@ impl AudioFormat {
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub(crate) struct Tempo {
     rate_bits: u64,
+    varispeed: bool,
     start: u32,
     end: Option<u32>,
 }
 
 impl Tempo {
-    pub(crate) fn new(rate: f64, start: u32, end: Option<u32>) -> Result<Self> {
+    pub(crate) fn new(rate: f64, start: u32, end: Option<u32>, varispeed: bool) -> Result<Self> {
         ensure!(
             (0.5..=2.0).contains(&rate),
             "Audio playback rate must be 0.5..=2"
@@ -142,6 +143,7 @@ impl Tempo {
         );
         Ok(Self {
             rate_bits: rate.to_bits(),
+            varispeed,
             start,
             end,
         })
@@ -327,10 +329,16 @@ fn decode_with_ffmpeg(
             trim.push_str(&format!(":end_sample={end}"));
         }
         filters.push(trim);
-        filters.push(format!(
-            "asetpts=N/SR/TB,atempo={}",
-            f64::from_bits(tempo.rate_bits)
-        ));
+        filters.push("asetpts=N/SR/TB".to_owned());
+        let rate = f64::from_bits(tempo.rate_bits);
+        if tempo.varispeed {
+            // Reinterpret the trimmed 48 kHz PCM at the requested speed, then
+            // resample to the mix clock. FFmpeg accepts only integral sample rates.
+            let playback_hz = (f64::from(SAMPLE_RATE) * rate).round() as u32;
+            filters.push(format!("asetrate={playback_hz},aresample={SAMPLE_RATE}"));
+        } else {
+            filters.push(format!("atempo={rate}"));
+        }
     }
     if !filters.is_empty() {
         command.args(["-af", &filters.join(",")]);

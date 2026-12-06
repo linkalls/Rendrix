@@ -206,6 +206,8 @@ struct AudioClipRequest {
 #[serde(deny_unknown_fields)]
 struct AudioTempo {
     rate: f64,
+    #[serde(default)]
+    varispeed: bool,
     end: Option<AudioTrim>,
 }
 
@@ -795,6 +797,7 @@ fn run() -> Result<()> {
                                 tempo.rate,
                                 clip.trim.samples()?,
                                 tempo.end.as_ref().map(AudioTrim::samples).transpose()?,
+                                tempo.varispeed,
                             )
                         })
                         .transpose()?;

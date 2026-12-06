@@ -1,6 +1,6 @@
 import { mediaTrimEnd } from "./remotion-media-duration";
 import { useVideoConfig } from "./index";
-import { AudioClip, rationalPlaybackRate, validateAudioStreamIndex, type AudioClipProps } from "./media";
+import { AudioClip, rationalPlaybackRate, validateAudioStreamIndex, validatePreservePitch, type AudioClipProps } from "./media";
 
 type RemotionAudioProps = {
   src: string;
@@ -13,16 +13,18 @@ type RemotionAudioProps = {
   volume?: AudioClipProps["volume"];
   muted?: boolean;
   playbackRate?: number;
+  preservePitch?: boolean;
   loop?: boolean;
   loopVolumeCurveBehavior?: "repeat" | "extend";
 };
 
 export function RemotionAudio({
-  src, audioStreamIndex, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, volume, muted, playbackRate = 1, loop = false, loopVolumeCurveBehavior = "repeat",
+  src, audioStreamIndex, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, volume, muted, playbackRate = 1, preservePitch, loop = false, loopVolumeCurveBehavior = "repeat",
   ...unsupported
 }: RemotionAudioProps) {
   const { fps, durationInFrames } = useVideoConfig();
   validateAudioStreamIndex(audioStreamIndex);
+  validatePreservePitch(preservePitch);
   const keys = Object.keys(unsupported);
   if (keys.length) throw new Error(`Unsupported Remotion Audio props: ${keys.join(", ")}`);
   if (!Number.isFinite(playbackRate) || playbackRate < 0.5 || playbackRate > 2) {
@@ -57,6 +59,6 @@ export function RemotionAudio({
   const length = loop || end === undefined ? durationInFrames : Math.min(durationInFrames, Math.ceil((end - start) / playbackRate));
   return <AudioClip src={src} audioStreamIndex={audioStreamIndex} durationInFrames={length} trimStart={{ numerator: start, denominator: fps }}
     loop={loop ? { end: trimEnd, rate: loopRate } : undefined}
-    tempo={playbackRate === 1 ? undefined : { rate: playbackRate, end: trimEnd }}
+    tempo={playbackRate === 1 ? undefined : { rate: playbackRate, end: trimEnd, preservePitch }}
     volume={nativeVolume} muted={muted} />;
 }

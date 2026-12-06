@@ -65,15 +65,19 @@ export type AudioClipProps = {
   /** Zero-based audio stream ordinal, not a channel or container stream ID. */
   audioStreamIndex?: number;
   loop?: AudioLoop;
-  tempo?: { rate: number; end?: Rational };
+  tempo?: { rate: number; end?: Rational; preservePitch?: boolean };
 };
 type AudioLoop = { end?: Rational; rate?: Rational };
-export type AudioRequest = { src: string; frame: number; trim: Rational; gain: number; duration: number; fade_in: number; fade_out: number; video_audio?: true; stream_index?: number; repeat?: AudioLoop; tempo?: AudioClipProps["tempo"] };
+export type AudioRequest = { src: string; frame: number; trim: Rational; gain: number; duration: number; fade_in: number; fade_out: number; video_audio?: true; stream_index?: number; repeat?: AudioLoop; tempo?: { rate: number; end?: Rational; varispeed?: true } };
 
 export function validateAudioStreamIndex(index: number | undefined) {
   if (index !== undefined && (!Number.isInteger(index) || index < 0 || index > 0xffffffff)) {
     throw new Error("audioStreamIndex requires a zero-based unsigned integer");
   }
+}
+
+export function validatePreservePitch(value: boolean | undefined) {
+  if (value !== undefined && typeof value !== "boolean") throw new Error("preservePitch must be a boolean");
 }
 
 export const AudioDeclarations = createContext<AudioRequest[] | null>(null);
@@ -96,6 +100,7 @@ function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero
     throw new Error("AudioClip requires valid src and integer timeline/fades");
   validateAudioStreamIndex(audioStreamIndex);
   if (tempo) {
+    validatePreservePitch(tempo.preservePitch);
     if (!Number.isFinite(tempo.rate) || tempo.rate < 0.5 || tempo.rate > 2 || (loop && (!loop.rate || (videoAudio && !loop.end)))) {
       throw new Error("AudioClip tempo requires a rate from 0.5 to 2, a rational loop rate, and explicit trim bounds for video audio loops");
     }
@@ -113,6 +118,8 @@ function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero
   const gain = typeof volume === "function" ? volume(frame) : volume;
   if (!Number.isFinite(gain) || gain < 0 || gain > 8) throw new Error("AudioClip volume must be finite and between 0 and 8; leave headroom when mixing");
   if (declarations.length >= 64) throw new Error("Too many active AudioClips");
-  declarations.push({ src, frame, trim: trimStart, gain, duration: durationInFrames, fade_in: fadeInFrames, fade_out: fadeOutFrames, ...(loop ? { repeat: loop } : {}), ...(videoAudio ? { video_audio: true } : {}), ...(audioStreamIndex === undefined ? {} : { stream_index: audioStreamIndex }), tempo });
+  const nativeTempo = tempo?.preservePitch === undefined ? tempo : { rate: tempo.rate, end: tempo.end,
+    ...(tempo.preservePitch === false && tempo.rate !== 1 ? { varispeed: true as const } : {}) };
+  declarations.push({ src, frame, trim: trimStart, gain, duration: durationInFrames, fade_in: fadeInFrames, fade_out: fadeOutFrames, ...(loop ? { repeat: loop } : {}), ...(videoAudio ? { video_audio: true } : {}), ...(audioStreamIndex === undefined ? {} : { stream_index: audioStreamIndex }), tempo: nativeTempo });
   return null;
 }
