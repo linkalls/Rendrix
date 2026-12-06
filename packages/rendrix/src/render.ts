@@ -53,7 +53,9 @@ export type RenderProgress = Readonly<{
 const x264Presets = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"] as const;
 export type X264Preset = typeof x264Presets[number];
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; audioBitrate?: string; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
+
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; audioBitrate?: string; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -92,8 +94,8 @@ function resolveAudioBitrate(options: RenderOptions) {
   const value = options.audioBitrate;
   if (value === undefined) return undefined;
   const format = audioFormatForOutput(options.out);
-  if (options.muted || isGifOutput(options.out) || isMovOutput(options.out) || format === "wav") {
-    throw new Error("--audio-bitrate requires compressed audio; it cannot be used with --muted, GIF, WAV or ProRes MOV");
+  if (options.muted || isGifOutput(options.out) || (isMovOutput(options.out) && options.audioCodec !== "aac") || format === "wav") {
+    throw new Error("--audio-bitrate requires compressed audio; it cannot be used with --muted, GIF or PCM");
   }
   const match = typeof value === "string" ? /^(\d+)(?:\.(\d+))?([kKmM]?)$/.exec(value) : null;
   const unit = match?.[3]?.toLowerCase();
@@ -103,7 +105,7 @@ function resolveAudioBitrate(options: RenderOptions) {
   if (!Number.isSafeInteger(bps) || bps < 8000 || bps > 512000) {
     throw new Error("--audio-bitrate requires 8k to 512k (for example, 128k or 128000)");
   }
-  if (format === "mp3" && ![32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320].includes(bps / 1000)) {
+  if ((format === "mp3" || options.audioCodec === "mp3") && ![32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320].includes(bps / 1000)) {
     throw new Error("MP3 requires a standard 32k–320k bitrate at 48 kHz");
   }
   return bps;
@@ -112,6 +114,14 @@ function resolveAudioBitrate(options: RenderOptions) {
 function validateEncoderOptions(options: RenderOptions) {
   const webm = isWebmOutput(options.out);
   const gif = isGifOutput(options.out);
+  if (options.audioCodec !== undefined) {
+    const choices: readonly VideoAudioCodec[] = webm ? ["opus"] : isMovOutput(options.out) ? ["pcm-16", "aac"]
+      : isMp4Output(options.out) ? (options.encoder === "libx265" ? ["aac"] : ["aac", "mp3"]) : [];
+    if (!choices.includes(options.audioCodec)) {
+      throw new Error(choices.length ? `--audio-codec for this video output must be ${choices.join(" or ")}`
+        : "--audio-codec only selects audio embedded in MP4, WebM or ProRes MOV; use --codec for audio-only output");
+    }
+  }
   if (options.enforceAudioTrack !== undefined && typeof options.enforceAudioTrack !== "boolean") {
     throw new Error("enforceAudioTrack must be a boolean");
   }
@@ -655,6 +665,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         ...(step === 1 ? {} : { gif_sampling: { step, source_frames: sourceFrames } }),
         ...(audioFormat ? { audio_format: audioFormat } : {}),
         ...(audioBitrate !== undefined ? { audio_bitrate: audioBitrate } : {}),
+        ...(options.audioCodec !== undefined ? { audio_codec: options.audioCodec } : {}),
         ...(options.enforceAudioTrack && !options.muted && !audioOnly ? { enforce_audio_track: true } : {}),
         ...(options.crf === undefined ? {} : { crf: options.crf }),
         ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),

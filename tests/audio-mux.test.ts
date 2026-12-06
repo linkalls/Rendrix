@@ -699,3 +699,70 @@ test("GIF refuses a forced audio stream", async () => {
   await expect(render({ input: "tests/fixture.tsx", out: "not-written.gif", enforceAudioTrack: true }))
     .rejects.toThrow("GIF cannot contain an audio track");
 });
+
+test.skipIf(!engine)("explicit AAC in ProRes and MP3 in H.264 keep the video and the cropped soundtrack", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-audio-codec-"));
+  const input = "tests/audio-timeline-fixture.tsx";
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  const run = async (args: string[]) => {
+    const child = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" });
+    const [out, err, code] = await Promise.all([new Response(child.stdout).arrayBuffer(), new Response(child.stderr).text(), child.exited]);
+    if (code !== 0) throw new Error(err);
+    return Buffer.from(out);
+  };
+  const hash = async (file: string, stream: string) => (await run([ffmpeg, "-v", "error", "-i", file,
+    "-map", stream, "-c", "copy", "-f", "hash", "-hash", "sha256", "pipe:1"])).toString();
+  const audioWav = join(dir, "source.wav");
+  try {
+    await Bun.write(audioWav, toneInChannel(0, 970, 16000));
+    const base = { input, renderer: "cpu" as const, engine, audioWav, startFrame: 2, endFrame: 7 };
+    const aac = join(dir, "edit-aac.mov"), pcm = join(dir, "edit-pcm.mov");
+    const mp3 = join(dir, "delivery-mp3.mp4"), avcAac = join(dir, "delivery-default.mp4");
+    const cli = await run([process.execPath, "packages/rendrix/src/cli.ts", "render", input, "--out", aac,
+      "--renderer", "cpu", "--frames", "2-6", "--codec", "prores", "--prores-profile", "4444",
+      "--audio-wav", audioWav, "--audio-codec", "aac", "--audio-bitrate", "128k"]);
+    const proresAac = JSON.parse(cli.toString()).probe.streams;
+    expect(proresAac[0]).toMatchObject({ codec_name: "prores", codec_tag_string: "ap4h", nb_read_frames: "5" });
+    expect(proresAac[1]).toMatchObject({ codec_name: "aac", channels: 2, start_time: "0.000000" });
+
+    const proresPcm = (await render({ ...base, out: pcm, proResProfile: "4444", audioCodec: "pcm-16" })).probe.streams;
+    expect(proresPcm[1]).toMatchObject({ codec_name: "pcm_s16le", channels: 2 });
+    expect(await hash(aac, "0:v:0")).toBe(await hash(pcm, "0:v:0"));
+
+    const explicitMp3 = (await render({ ...base, out: mp3, audioCodec: "mp3", audioBitrate: "128k" })).probe.streams;
+    const defaultMp4 = (await render({ ...base, out: avcAac })).probe.streams;
+    expect(explicitMp3[0]).toMatchObject({ codec_name: "h264", nb_read_frames: "5" });
+    expect(explicitMp3[1]).toMatchObject({ codec_name: "mp3", channels: 2, start_time: "0.000000" });
+    expect(defaultMp4[1]).toMatchObject({ codec_name: "aac", channels: 2 });
+    expect(await hash(mp3, "0:v:0")).toBe(await hash(avcAac, "0:v:0"));
+    for (const file of [aac, mp3]) {
+      const decoded = await run([ffmpeg, "-v", "error", "-i", file, "-map", "0:a:0", "-f", "s16le", "pipe:1"]);
+      expect(Math.abs(decoded.length / 4 - 5 * 48000 / 29)).toBeLessThan(1152);
+      let left = 0, right = 0;
+      for (let i = 1200; i < 3200; i++) {
+        left += (decoded.readInt16LE(i * 4) / 32768) ** 2;
+        right += (decoded.readInt16LE(i * 4 + 2) / 32768) ** 2;
+      }
+      expect(left / 2000).toBeGreaterThan(.04);
+      expect(right / 2000).toBeLessThan(.001);
+    }
+
+    const silent = join(dir, "compat.mp4");
+    const forced = await render({ ...base, out: silent, audioWav: undefined, enforceAudioTrack: true, audioCodec: "mp3" });
+    expect(forced.probe.streams[1].codec_name).toBe("mp3");
+    const muted = await render({ ...base, out: join(dir, "muted.mov"), muted: true, audioCodec: "aac", enforceAudioTrack: true });
+    expect(muted.probe.streams).toHaveLength(1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("embedded-audio codec rejects unsupported combinations and invalid bitrate before rendering", async () => {
+  const input = "tests/fixture.tsx";
+  await expect(render({ input, out: "no.webm", audioCodec: "aac" })).rejects.toThrow("must be opus");
+  await expect(render({ input, out: "no.mp4", encoder: "libx265", audioCodec: "mp3" })).rejects.toThrow("must be aac");
+  await expect(render({ input, out: "no.mov", audioCodec: "opus" })).rejects.toThrow("must be pcm-16 or aac");
+  await expect(render({ input, out: "no.wav", audioCodec: "pcm-16" })).rejects.toThrow("use --codec for audio-only");
+  await expect(render({ input, out: "no.mp4", audioCodec: "mp3", audioBitrate: "99k" })).rejects.toThrow("MP3 requires a standard");
+  await expect(render({ input, out: "no.mov", audioCodec: "pcm-16", audioBitrate: "128k" })).rejects.toThrow("requires compressed audio");
+});

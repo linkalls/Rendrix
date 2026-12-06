@@ -472,30 +472,69 @@ impl VideoFormat {
         }
     }
 
-    fn audio_codec(self) -> &'static str {
+    fn default_audio_codec(self) -> VideoAudioCodec {
         match self {
-            Self::Mp4 | Self::Hevc => "aac",
-            Self::ProRes => "pcm_s16le",
-            Self::WebmVp8 | Self::WebmVp9 => "opus",
+            Self::Mp4 | Self::Hevc => VideoAudioCodec::Aac,
+            Self::ProRes => VideoAudioCodec::Pcm16,
+            Self::WebmVp8 | Self::WebmVp9 => VideoAudioCodec::Opus,
         }
     }
 }
 
-pub(crate) fn validate_bitrate(
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum VideoAudioCodec {
+    Aac,
+    Mp3,
+    Opus,
+    #[serde(rename = "pcm-16")]
+    Pcm16,
+}
+
+impl VideoAudioCodec {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Aac => "aac",
+            Self::Mp3 => "mp3",
+            Self::Opus => "opus",
+            Self::Pcm16 => "pcm_s16le",
+        }
+    }
+
+    fn encoder(self) -> &'static str {
+        match self {
+            Self::Mp3 => "libmp3lame",
+            Self::Opus => "libopus",
+            _ => self.name(),
+        }
+    }
+}
+
+fn validate_bitrate(
     bps: u32,
-    audio: Option<AudioFormat>,
-    video: VideoFormat,
+    kind: Option<AudioFormat>,
+    codec: VideoAudioCodec,
     gif: bool,
 ) -> Result<()> {
+    let (pcm, mp3) = match kind {
+        Some(format) => (
+            matches!(format, AudioFormat::Wav),
+            matches!(format, AudioFormat::Mp3),
+        ),
+        None => (
+            codec == VideoAudioCodec::Pcm16,
+            codec == VideoAudioCodec::Mp3,
+        ),
+    };
     ensure!(
-        !gif && !matches!(audio, Some(AudioFormat::Wav)) && video != VideoFormat::ProRes,
-        "audio_bitrate requires compressed audio; it cannot be used with GIF, WAV or ProRes MOV"
+        !gif && !pcm,
+        "audio_bitrate requires compressed audio, not GIF or PCM"
     );
     ensure!(
         (8000..=512000).contains(&bps),
         "audio_bitrate must be 8000..512000 bits per second"
     );
-    if matches!(audio, Some(AudioFormat::Mp3)) {
+    if mp3 {
         ensure!(
             bps.is_multiple_of(1000)
                 && [
@@ -510,8 +549,39 @@ pub(crate) fn validate_bitrate(
 
 #[derive(Clone, Copy)]
 pub(crate) struct MuxAudio {
-    pub format: VideoFormat,
-    pub bitrate: Option<u32>,
+    format: VideoFormat,
+    codec: VideoAudioCodec,
+    bitrate: Option<u32>,
+}
+
+impl MuxAudio {
+    pub(crate) fn new(
+        format: VideoFormat,
+        audio_only: Option<AudioFormat>,
+        requested: Option<VideoAudioCodec>,
+        bitrate: Option<u32>,
+        gif: bool,
+    ) -> Result<Self> {
+        let default = format.default_audio_codec();
+        let codec = requested.unwrap_or(default);
+        ensure!(
+            requested.is_none()
+                || (!gif
+                    && audio_only.is_none()
+                    && (codec == default
+                        || (format == VideoFormat::ProRes && codec == VideoAudioCodec::Aac)
+                        || (format == VideoFormat::Mp4 && codec == VideoAudioCodec::Mp3))),
+            "audio_codec is not supported for this output"
+        );
+        if let Some(bps) = bitrate {
+            validate_bitrate(bps, audio_only, codec, gif)?;
+        }
+        Ok(Self {
+            format,
+            codec,
+            bitrate,
+        })
+    }
 }
 
 /// Write an exact-length soundtrack alongside pre-encoded video, using a
@@ -612,7 +682,11 @@ pub(crate) fn mux_pcm(
     settings: MuxAudio,
     feed: impl FnOnce(&mut BufWriter<std::process::ChildStdin>) -> Result<()>,
 ) -> Result<()> {
-    let MuxAudio { format, bitrate } = settings;
+    let MuxAudio {
+        format,
+        codec,
+        bitrate,
+    } = settings;
     let mut command = Command::new(ffmpeg);
     command
         .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
@@ -633,15 +707,18 @@ pub(crate) fn mux_pcm(
             "-c:v",
             "copy",
             "-c:a",
-            match format {
-                VideoFormat::Mp4 | VideoFormat::Hevc => "aac",
-                VideoFormat::ProRes => "pcm_s16le",
-                VideoFormat::WebmVp8 | VideoFormat::WebmVp9 => "libopus",
-            },
+            codec.encoder(),
         ]);
-    if format != VideoFormat::ProRes {
+    if codec != VideoAudioCodec::Pcm16 {
         command.arg("-b:a").arg(bitrate.map_or_else(
-            || if format.is_webm() { "128k" } else { "192k" }.to_owned(),
+            || {
+                if codec == VideoAudioCodec::Opus {
+                    "128k"
+                } else {
+                    "192k"
+                }
+                .to_owned()
+            },
             |bps| bps.to_string(),
         ));
     }
@@ -709,18 +786,19 @@ pub(crate) fn webm_duration(stream: &serde_json::Value) -> Result<f64> {
 pub(crate) fn verify(
     stream: &serde_json::Value,
     expected_seconds: f64,
-    format: VideoFormat,
+    settings: MuxAudio,
 ) -> Result<()> {
+    let MuxAudio { format, codec, .. } = settings;
     ensure!(
         stream["codec_type"] == "audio"
-            && stream["codec_name"] == format.audio_codec()
+            && stream["codec_name"] == codec.name()
             && stream["sample_rate"]
                 .as_str()
                 .and_then(|s| s.parse::<u32>().ok())
                 == Some(SAMPLE_RATE)
             && stream["channels"] == 2,
         "Expected stereo 48 kHz {}: {stream}",
-        format.audio_codec()
+        codec.name()
     );
     let duration = if format.is_webm() {
         webm_duration(stream)?
@@ -735,10 +813,11 @@ pub(crate) fn verify(
         .context("Missing audio start time")?
         .parse::<f64>()?;
     // Opus packet timestamps start before the presentation timeline because of codec delay.
-    let (duration_margin, start_margin) = match format {
-        VideoFormat::Mp4 | VideoFormat::Hevc => (1024.0 / f64::from(SAMPLE_RATE), 0.001),
-        VideoFormat::ProRes => (2.0 / f64::from(SAMPLE_RATE), 0.001),
-        VideoFormat::WebmVp8 | VideoFormat::WebmVp9 => (0.025, 0.008),
+    let (duration_margin, start_margin) = match codec {
+        VideoAudioCodec::Aac => (1024.0 / f64::from(SAMPLE_RATE), 0.001),
+        VideoAudioCodec::Mp3 => (1152.0 / f64::from(SAMPLE_RATE), 0.001),
+        VideoAudioCodec::Pcm16 => (2.0 / f64::from(SAMPLE_RATE), 0.001),
+        VideoAudioCodec::Opus => (0.025, 0.008),
     };
     ensure!(
         duration.is_finite()

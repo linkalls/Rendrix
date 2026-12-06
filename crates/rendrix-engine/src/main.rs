@@ -32,6 +32,7 @@ struct Config {
     #[serde(default)]
     audio_format: Option<audio_mux::AudioFormat>,
     audio_bitrate: Option<u32>,
+    audio_codec: Option<audio_mux::VideoAudioCodec>,
     #[serde(default)]
     enforce_audio_track: bool,
     #[serde(default)]
@@ -919,13 +920,13 @@ fn run() -> Result<()> {
         !is_gif || !config.enforce_audio_track,
         "GIF cannot contain an audio track"
     );
-    if let Some(bps) = config.audio_bitrate {
-        audio_mux::validate_bitrate(bps, config.audio_format, video_format, is_gif)?;
-    }
-    let mux_audio = MuxAudio {
-        format: video_format,
-        bitrate: config.audio_bitrate,
-    };
+    let mux_audio = MuxAudio::new(
+        video_format,
+        config.audio_format,
+        config.audio_codec,
+        config.audio_bitrate,
+        is_gif,
+    )?;
     ensure!(
         !config.transparent || ((webm || is_gif || mov) && !audio_only),
         "Transparent video output requires WebM, GIF or ProRes MOV"
@@ -1526,7 +1527,7 @@ fn run() -> Result<()> {
                 audio_mux::verify(
                     &streams[1],
                     config.frames as f64 / config.fps as f64,
-                    video_format,
+                    mux_audio,
                 )?;
             }
             ensure!(
