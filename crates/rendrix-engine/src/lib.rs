@@ -202,6 +202,7 @@ impl NetProvider for Assets {
 pub struct Layout {
     width: u32,
     height: u32,
+    scale: f64,
     base_url: String,
     fonts: parley::FontContext,
     profile: blitz_dom::profile::Profile,
@@ -222,9 +223,27 @@ impl Layout {
         Ok(())
     }
     pub fn new(width: u32, height: u32, base_url: String) -> Result<Self> {
-        if width == 0 || height == 0 || width > 8192 || height > 8192 {
-            bail!("Dimensions must be between 1 and 8192");
-        }
+        Self::with_scale(width, height, 1.0, base_url)
+    }
+
+    pub fn with_scale(width: u32, height: u32, scale: f64, base_url: String) -> Result<Self> {
+        ensure!(
+            width > 0 && height > 0 && width <= 8192 && height <= 8192,
+            "Dimensions must be between 1 and 8192"
+        );
+        ensure!(
+            scale > 0.0 && scale <= 16.0,
+            "Still scale must be greater than 0 and at most 16"
+        );
+        let dimension = |size| {
+            let output = f64::from(size) * scale;
+            ensure!(
+                (1.0..=8192.0).contains(&output) && output.fract() == 0.0,
+                "Scaled still dimensions must be whole pixels between 1 and 8192"
+            );
+            Ok(output as u32)
+        };
+        let (width, height) = (dimension(width)?, dimension(height)?);
         let mut fonts = parley::FontContext::new();
         fonts.collection.register_fonts(
             include_bytes!("../../../assets/Roboto.ttf").to_vec().into(),
@@ -233,6 +252,7 @@ impl Layout {
         Ok(Self {
             width,
             height,
+            scale,
             base_url,
             fonts,
             profile: Default::default(),
@@ -240,6 +260,10 @@ impl Layout {
             media: Arc::new(Mutex::new(media::Media::new())),
         })
     }
+    pub fn dimensions(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
     pub fn profile(&self) -> blitz_dom::profile::Timings {
         self.profile.timings()
     }
@@ -277,7 +301,7 @@ impl Layout {
             viewport: Some(Viewport::new(
                 self.width,
                 self.height,
-                1.0,
+                self.scale as f32,
                 ColorScheme::Light,
             )),
             base_url: Some(self.base_url.clone()),
@@ -318,7 +342,7 @@ impl Layout {
         blitz_paint::paint_scene(
             &mut scene,
             &mut document,
-            1.0,
+            self.scale,
             self.width,
             self.height,
             0,

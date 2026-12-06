@@ -207,8 +207,12 @@ async function previewInput<T>(
 }
 
 export type StillFormat = "png" | "jpeg";
-export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir"> & { frame?: number; imageFormat?: StillFormat; jpegQuality?: number };
+export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir"> & { frame?: number; imageFormat?: StillFormat; jpegQuality?: number; scale?: number };
 export async function renderStill(options: RenderStillOptions) {
+  const scale = options.scale ?? 1;
+  if (typeof scale !== "number" || !(scale > 0 && scale <= 16)) {
+    throw new Error("Still scale must be greater than 0 and at most 16");
+  }
   const imageFormat = options.imageFormat ?? "png";
   if (imageFormat !== "png" && imageFormat !== "jpeg") throw new Error("Still image format must be png or jpeg");
   if (options.jpegQuality !== undefined) {
@@ -226,6 +230,11 @@ export async function renderStill(options: RenderStillOptions) {
 }
 async function renderStillInput(options: RenderStillOptions, input: string, module: InputModule) {
   const { Component, config, props } = await selectRenderScene(options, module);
+  const scale = options.scale ?? 1;
+  const width = config.width * scale, height = config.height * scale;
+  if ([width, height].some(size => !Number.isInteger(size) || size < 1 || size > 8192)) {
+    throw new Error("Scaled still dimensions must be whole pixels between 1 and 8192");
+  }
   const requested = options.frame ?? 0;
   const { durationInFrames } = config;
   const frame = requested < 0 ? durationInFrames + requested : requested;
@@ -239,6 +248,7 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
   const request = {
     width: config.width, height: config.height, fps: config.fps, frame,
     html: frameHtml(Component, config, frame, props), renderer, fonts, out,
+    ...(scale !== 1 ? { scale } : {}),
     ...(format === "jpeg" ? { image_format: format, jpeg_quality: options.jpegQuality } : {}),
     base_url: pathToFileURL(dirname(input) + sep).href,
   };
@@ -265,7 +275,7 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
   }
   if (exitCode !== 0) throw new Error(`Still render failed (exit ${exitCode}); see diagnostics above`);
   const result = JSON.parse(content);
-  if (!result?.complete || result.format !== format || result.frame !== frame || result.width !== config.width || result.height !== config.height) {
+  if (!result?.complete || result.format !== format || result.frame !== frame || result.width !== width || result.height !== height) {
     throw new Error("Invalid still-render acknowledgement");
   }
   return { ...result, out };

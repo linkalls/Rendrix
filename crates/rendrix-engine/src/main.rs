@@ -300,6 +300,7 @@ struct StillRequest {
     #[serde(default)]
     image_format: StillFormat,
     jpeg_quality: Option<u8>,
+    scale: Option<f64>,
 }
 
 fn run_still() -> Result<()> {
@@ -327,11 +328,17 @@ fn run_still() -> Result<()> {
             Some(quality.max(1))
         }
     };
-    let mut layout = Layout::new(request.width, request.height, request.base_url)?;
+    let mut layout = Layout::with_scale(
+        request.width,
+        request.height,
+        request.scale.unwrap_or(1.0),
+        request.base_url,
+    )?;
+    let (width, height) = layout.dimensions();
     for font in &request.fonts {
         layout.add_font(font)?;
     }
-    let mut backend = Backend::new(request.renderer, request.width, request.height)?;
+    let mut backend = Backend::new(request.renderer, width, height)?;
     let scene = layout.scene(
         &request.html,
         f64::from(request.frame) / f64::from(request.fps),
@@ -339,7 +346,7 @@ fn run_still() -> Result<()> {
     let mut pixels = Vec::new();
     backend.render(scene, &mut pixels)?;
     ensure!(
-        pixels.len() == request.width as usize * request.height as usize * 4,
+        pixels.len() == width as usize * height as usize * 4,
         "Invalid RGBA frame length"
     );
 
@@ -353,18 +360,18 @@ fn run_still() -> Result<()> {
                 .collect();
             image::codecs::jpeg::JpegEncoder::new_with_quality(file, quality).encode(
                 &rgb,
-                request.width,
-                request.height,
+                width,
+                height,
                 image::ExtendedColorType::Rgb8,
             )?;
         } else {
-            encode_still_png(file, &pixels, request.width, request.height)?;
+            encode_still_png(file, &pixels, width, height)?;
         }
         Ok(())
     })?;
     emit(json!({
         "complete": true, "frame": request.frame, "format": format.name(),
-        "width": request.width, "height": request.height, "backend": backend.name()
+        "width": width, "height": height, "backend": backend.name()
     }))
 }
 

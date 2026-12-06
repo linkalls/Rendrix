@@ -282,3 +282,68 @@ if (process.env.RENDRIX_ENGINE) test("preview playback uses resolved timing and 
     });
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30000);
+
+test("still scale rejects invalid factors before loading the project", async () => {
+  for (const scale of [0, -1, 17, NaN, Infinity]) {
+    await expect(renderStill({ input: "missing.tsx", out: "x.png", scale })).rejects.toThrow("at most 16");
+  }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("still scale rasterizes at a new pixel density while preserving CSS layout", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-scaled-still-"));
+  try {
+    const input = join(dir, "scene.jsx"), out = join(dir, "out.png"), jpeg = join(dir, "out.jpg");
+    await writeFile(input, `
+      import { AbsoluteFill, Composition, registerRoot, useVideoConfig } from "remotion";
+      function Scene() {
+        const {width,height} = useVideoConfig();
+        return <AbsoluteFill style={{background:width===80 && height===48 ? "#0000ff" : "#ff00ff"}}>
+          <style>{".patch { background:#00ff00 } @media (max-width: 81px) and (min-resolution: 1.5dppx) { .patch { background:#ff0000 } }"}</style>
+          <div className="patch" style={{position:"absolute",left:8,top:8,width:16,height:16}} />
+        </AbsoluteFill>;
+      }
+      registerRoot(() => <Composition id="Scale" component={Scene}
+        width={64} height={48} durationInFrames={2} fps={30}
+        calculateMetadata={async()=>({width:80})} />);
+    `);
+    async function run(path: string, scale: number, ...flags: string[]) {
+      const result = Bun.spawn([process.execPath, cli, "still", input, path, "--remotion-entry",
+        "--renderer", "cpu", "--scale", String(scale), ...flags], { stdout: "pipe", stderr: "pipe" });
+      const [code, stdout, stderr] = await Promise.all([result.exited,
+        new Response(result.stdout).text(), new Response(result.stderr).text()]);
+      return { code, stdout, stderr };
+    }
+    async function decode(path: string) {
+      const child = Bun.spawn([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error",
+        "-i", path, "-f", "rawvideo", "-pix_fmt", "rgb24", "-threads", "1", "pipe:1"],
+        { stdout: "pipe", stderr: "inherit" });
+      const bytes = new Uint8Array(await new Response(child.stdout).arrayBuffer());
+      expect(await child.exited).toBe(0);
+      return bytes;
+    }
+    for (const scale of [0.5, 1.5, 2]) {
+      const width = 80 * scale, height = 48 * scale;
+      const result = await run(out, scale);
+      if (result.code !== 0) throw new Error(result.stderr);
+      expect(JSON.parse(result.stdout)).toMatchObject({ width, height, format: "png", frame: 0 });
+      const file = await readFile(out);
+      expect([file.readUInt32BE(16), file.readUInt32BE(20)]).toEqual([width, height]);
+      const bytes = await decode(out);
+      expect(bytes.length).toBe(width * height * 3);
+      const at = (x: number,y: number) => [...bytes.subarray((y * width + x) * 3, (y * width + x) * 3 + 3)];
+      expect(at(8 * scale - 1, 12 * scale)).toEqual([0,0,255]);
+      expect(at(8 * scale, 12 * scale)).toEqual(scale >= 1.5 ? [255,0,0] : [0,255,0]);
+      expect(at(24 * scale, 12 * scale)).toEqual([0,0,255]);
+    }
+    const jpg = await run(jpeg, 1.5, "--image-format", "jpeg");
+    if (jpg.code !== 0) throw new Error(jpg.stderr);
+    expect(JSON.parse(jpg.stdout)).toMatchObject({ width: 120, height: 72, format: "jpeg" });
+    expect((await decode(jpeg)).length).toBe(120 * 72 * 3);
+
+    const preserved = await readFile(out);
+    expect((await run(out, 1.01)).stderr).toContain("whole pixels");
+    expect(await readFile(out)).toEqual(preserved);
+    await expect(renderStill({ input, out, scale: 1.1, remotionEntry: true })).rejects.toThrow("whole pixels");
+    expect(await readFile(out)).toEqual(preserved);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 45000);

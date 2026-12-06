@@ -89,12 +89,12 @@ try {
     }
   }
   const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true,
-    options: { codec: { type: "string" }, output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "x264-preset": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, audio: { type: "boolean" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
+    options: { scale: { type: "string" }, codec: { type: "string" }, output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "x264-preset": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, audio: { type: "boolean" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
   if (values.codec !== undefined && positionals[0] !== "render") {
     throw new Error("--codec is only supported by rendrix render");
   }
-  if (positionals[0] !== "still" && (values.output !== undefined || values["image-format"] !== undefined || values["jpeg-quality"] !== undefined)) {
-    throw new Error("--output, --image-format and --jpeg-quality are only supported by rendrix still");
+  if (positionals[0] !== "still" && (values.output !== undefined || values["image-format"] !== undefined || values["jpeg-quality"] !== undefined || values.scale !== undefined)) {
+    throw new Error("--output, --image-format, --jpeg-quality and --scale are only supported by rendrix still");
   }
   const configOverrides = cliConfigOverrides(values, positionals[0]);
   if ((values.crf !== undefined || values["x264-preset"] !== undefined) && positionals[0] !== "render") {
@@ -149,15 +149,16 @@ try {
     const { frame, "image-format": imageFormat, "jpeg-quality": jpegQuality } = values;
     const outputs = [values.out, values.output, positionals[2]].filter(value => value !== undefined);
     const out = outputs[0];
-    const allowed = ["image-format", "jpeg-quality", "frame", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props"];
+    const allowed = ["image-format", "jpeg-quality", "scale", "frame", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props"];
     if (positionals.length < 2 || positionals.length > 3 || outputs.length !== 1 || !out || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix still INPUT [FILE | --out FILE | --output FILE] [--frame N] [--image-format png|jpeg] [--jpeg-quality 0..100] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix still INPUT [FILE | --out FILE | --output FILE] [--frame N] [--image-format png|jpeg] [--jpeg-quality 0..100] [--scale N] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
     }
     if (frame !== undefined && !/^-?\d+$/.test(frame)) throw new Error("--frame requires a signed integer");
     if (jpegQuality !== undefined && !/^\d+$/.test(jpegQuality)) throw new Error("--jpeg-quality requires an integer from 0 to 100");
     console.log(JSON.stringify(await renderStill({ input: positionals[1]!, out, frame: frame === undefined ? undefined : Number(frame),
       imageFormat: imageFormat as StillFormat | undefined,
       jpegQuality: jpegQuality === undefined ? undefined : Number(jpegQuality),
+      scale: values.scale === undefined ? undefined : Number(values.scale),
       renderer: values.renderer as Renderer, remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
       composition: values.composition, inputProps: await readInputProps(values.props),
       fonts: values.font, engine: values.engine,
