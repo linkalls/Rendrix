@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { render } from "../packages/rendrix/src/render";
@@ -123,4 +123,90 @@ test.skipIf(!engine)("software H.264 MP4 embeds chosen CRF and preset, with unch
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}, 60_000);
+
+test("video scale rejects noninteger, odd, oversized and audio-only outputs before writing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-video-scale-invalid-"));
+  try {
+    for (const [extension, flags, error] of [
+      ["mp4", ["--scale=NaN"], "at most 16"],
+      ["mp4", ["--scale=0"], "at most 16"],
+      ["mp4", ["--scale=1.001"], "whole pixels"],
+      ["mp4", ["--scale=0.5", "--width=66"], "requires even width"],
+      ["mp4", ["--scale=2", "--width=5000"], "whole pixels"],
+      ["wav", ["--scale=1"], "Audio-only output does not accept scale"],
+    ] as const) {
+      const result = await cli(["render", "tests/fixture.tsx", join(dir, "result." + extension), ...flags]);
+      expect(result.exit).not.toBe(0);
+      expect(result.stderr).toContain(error);
+    }
+    expect(await readdir(dir)).toEqual([]);
+  } finally { await rm(dir, { recursive:true, force:true }); }
+}, 30_000);
+
+test.skipIf(!engine)("video scale preserves the composition, cropped audio and scaled PNG/raw side outputs", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-video-scale-"));
+  try {
+    const input = join(dir, "entry.jsx"), source = join(dir, "cue.wav");
+    const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
+    const generated = Bun.spawn([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+      "sine=frequency=600:sample_rate=48000:duration=0.2", "-ac", "2", "-c:a", "pcm_s16le", source],
+      { stderr: "inherit" });
+    expect(await generated.exited).toBe(0);
+    await Bun.write(input, `import {AbsoluteFill, Composition, Html5Audio, Sequence, registerRoot,
+      staticFile, useCurrentFrame, useVideoConfig} from "remotion";
+      const Scene = () => {
+        const {width,height} = useVideoConfig();
+        const frame = useCurrentFrame();
+        return <AbsoluteFill style={{background: width===80 && height===48 ? "#0000ff" : "#ff00ff"}}>
+          <style>{".flag{background:#00ff00} @media(max-width:81px) and (min-resolution:1.5dppx){.flag{background:#ff0000}}"}</style>
+          <div className="flag" style={{position:"absolute",left:frame*4,top:8,width:8,height:8}} />
+          <Sequence from={3}><Html5Audio src={staticFile("cue.wav")}/></Sequence>
+        </AbsoluteFill>;
+      };
+      registerRoot(() => <Composition id="Scale" component={Scene} width={64} height={48} fps={30}
+        durationInFrames={9} calculateMetadata={async()=>({width:80})} />);
+    `);
+    async function audio(path: string) {
+      const child = Bun.spawn([ffmpeg, "-v", "error", "-i", path, "-map", "0:a:0",
+        "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"], { stdout:"pipe", stderr:"inherit" });
+      const bytes = Buffer.from(await new Response(child.stdout).arrayBuffer());
+      expect(await child.exited).toBe(0);
+      return bytes;
+    }
+    const common = { input, engine, renderer:"cpu", remotionEntry:true, publicDir:dir, startFrame:2, endFrame:6 } as const;
+    const base = join(dir,"base.mp4");
+    await render({ ...common, out:base });
+    const baseAudio = await audio(base);
+    expect(baseAudio.length).toBeGreaterThanOrEqual(6400 * 4);
+    expect(baseAudio.subarray(2000 * 4, 3000 * 4).some(byte => byte !== 0)).toBe(true);
+    for (const scale of [0.5, 1.5, 2]) {
+      const out = join(dir, `scaled-${scale}.mp4`), raw = join(dir,`raw-${scale}.rgba`), stills = join(dir,`stills-${scale}`);
+      const result = await cli(["render", input, out, "--renderer", "cpu", "--remotion-entry",
+        "--frames=2-5", "--scale", String(scale), "--raw-frames", raw, "--stills", stills]);
+      if (result.exit !== 0) throw new Error(result.stderr);
+      const [video, sound] = JSON.parse(result.stdout).probe.streams;
+      const [width, height] = [80 * scale, 48 * scale];
+      expect(video).toMatchObject({width,height,codec_name:"h264",nb_read_frames:"4",r_frame_rate:"30/1"});
+      expect(sound).toMatchObject({codec_name:"aac",sample_rate:"48000"});
+      expect(Number(video.duration)).toBeCloseTo(4 / 30, 5);
+      expect(await audio(out)).toEqual(baseAudio);
+      const bytes = await readFile(raw);
+      expect(bytes.length).toBe(width * height * 4 * 4);
+      const at = (f: number, x: number,y: number) => {
+        const i = ((f * height + y) * width + x) * 4;
+        return [...bytes.subarray(i,i+4)];
+      };
+      const flag = scale >= 1.5 ? [255,0,0,255] : [0,255,0,255];
+      expect(at(0, 8*scale - 1, 10*scale)).toEqual([0,0,255,255]);
+      expect(at(0, 8*scale, 10*scale)).toEqual(flag);
+      expect(at(1, 8*scale, 10*scale)).toEqual([0,0,255,255]);
+      expect(at(1, 12*scale, 10*scale)).toEqual(flag);
+      const png = await readFile(join(stills,"00000.png"));
+      expect([png.readUInt32BE(16),png.readUInt32BE(20)]).toEqual([width,height]);
+      expect((await readdir(stills)).length).toBe(4);
+    }
+    const odd = await render({ ...common, scale:2, configOverrides:{width:81,height:49}, out:join(dir,"odd-logical.mp4") });
+    expect(odd.probe.streams[0]).toMatchObject({width:162,height:98});
+  } finally { await rm(dir,{ recursive:true, force:true }); }
 }, 60_000);

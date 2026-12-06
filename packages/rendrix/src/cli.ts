@@ -93,9 +93,13 @@ try {
   if (values.codec !== undefined && positionals[0] !== "render") {
     throw new Error("--codec is only supported by rendrix render");
   }
-  if (positionals[0] !== "still" && (values.output !== undefined || values["image-format"] !== undefined || values["jpeg-quality"] !== undefined || values.scale !== undefined)) {
-    throw new Error("--output, --image-format, --jpeg-quality and --scale are only supported by rendrix still");
+  if (positionals[0] !== "still" && (values.output !== undefined || values["image-format"] !== undefined || values["jpeg-quality"] !== undefined)) {
+    throw new Error("--output, --image-format and --jpeg-quality are only supported by rendrix still");
   }
+  if (values.scale !== undefined && positionals[0] !== "still" && positionals[0] !== "render") {
+    throw new Error("--scale is only supported by rendrix still and render");
+  }
+  const scale = values.scale === undefined ? undefined : Number(values.scale);
   const configOverrides = cliConfigOverrides(values, positionals[0]);
   if ((values.crf !== undefined || values["x264-preset"] !== undefined) && positionals[0] !== "render") {
     throw new Error("--crf and --x264-preset are only supported by rendrix render");
@@ -158,7 +162,7 @@ try {
     console.log(JSON.stringify(await renderStill({ input: positionals[1]!, out, frame: frame === undefined ? undefined : Number(frame),
       imageFormat: imageFormat as StillFormat | undefined,
       jpegQuality: jpegQuality === undefined ? undefined : Number(jpegQuality),
-      scale: values.scale === undefined ? undefined : Number(values.scale),
+      scale,
       renderer: values.renderer as Renderer, remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
       composition: values.composition, inputProps: await readInputProps(values.props),
       fonts: values.font, engine: values.engine,
@@ -177,14 +181,14 @@ try {
       throw new Error("--codec must match the audio output filename (.wav, .mp3, .aac or .m4a)");
     }
   }
-  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 3 || outputs.length !== 1 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [FILE | --out FILE] [--codec wav|mp3|aac] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv] [--font PATH] [--stills DIR] [--width N] [--height N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--no-overwrite] [--progress] [--muted] [--crf N] [--x264-preset PRESET] [--audio-wav PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
+  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 3 || outputs.length !== 1 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [FILE | --out FILE] [--codec wav|mp3|aac] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--no-overwrite] [--progress] [--muted] [--crf N] [--x264-preset PRESET] [--audio-wav PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
   const frameRange = cliFrameRange(values);
   const controller = new AbortController();
   const cancel = () => controller.abort(new Error("Render cancelled"));
   process.on("SIGINT", cancel);
   process.on("SIGTERM", cancel);
   try {
-    const result = await render({ input: positionals[1], out: renderOut, signal: controller.signal, timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), renderer: values.renderer as Renderer,
+    const result = await render({ input: positionals[1], out: renderOut, scale, signal: controller.signal, timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), renderer: values.renderer as Renderer,
       remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition: values.composition, inputProps: await readInputProps(values.props),
       onProgress: values.progress ? event => console.error(`Rendrix progress ${JSON.stringify(event)}`) : undefined,
       overwrite: values["no-overwrite"] ? false : undefined, muted: values.muted, crf: values.crf === undefined ? undefined : Number(values.crf), x264Preset: values["x264-preset"] as X264Preset | undefined, audioWav: values["audio-wav"], encoder: values.encoder as Encoder | undefined, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, configOverrides, ...frameRange });

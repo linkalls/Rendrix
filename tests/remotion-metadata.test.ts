@@ -20,11 +20,11 @@ test("selectComposition resolves scoped metadata from explicit input props", asy
     { id: "Dynamic", folder: [], width: 80, height: 48, fps: 10, durationInFrames: 3 },
   );
   await expect(selectComposition({ ...options, id: "Missing" })).rejects.toThrow("Unknown composition");
-  await expect(selectComposition({ ...options, inputProps: { invalid: true } }))
-    .rejects.toThrow("H.264 requires even width and height");
+  // Odd logical sizes are valid until the encoded output size is chosen.
+  expect(await selectComposition({ ...options, inputProps: { invalid: true } })).toMatchObject({ width: 81, height: 48 });
 });
 
-test("invalid resolved metadata is rejected before starting a render", async () => {
+test("odd encoded dimensions are rejected before starting a render", async () => {
   await expect(render({ input, remotionEntry, inputProps: { invalid: true }, out: "unused.mp4" }))
     .rejects.toThrow("H.264 requires even width and height");
 });

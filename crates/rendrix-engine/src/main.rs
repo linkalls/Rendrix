@@ -19,6 +19,7 @@ use std::{
 struct Config {
     width: u32,
     height: u32,
+    scale: Option<f64>,
     fps: u32,
     frames: u32,
     #[serde(default)]
@@ -565,10 +566,6 @@ fn run() -> Result<()> {
         "fps must be 1..240 and frames must be positive"
     );
     ensure!(
-        config.width.is_multiple_of(2) && config.height.is_multiple_of(2),
-        "H.264 yuv420p requires even dimensions"
-    );
-    ensure!(
         config.audio_wav.is_none() || config.audio_tracks.is_empty(),
         "Choose either audio_wav or audio_tracks"
     );
@@ -585,6 +582,10 @@ fn run() -> Result<()> {
         "CRF and x264 preset require the libx264 encoder"
     );
     let audio_only = config.audio_format.is_some();
+    ensure!(
+        !audio_only || config.scale.is_none(),
+        "Audio-only output does not accept scale"
+    );
     ensure!(
         !audio_only || (config.stills.is_none() && config.raw_frames.is_none()),
         "Audio-only output cannot produce video frames"
@@ -648,8 +649,18 @@ fn run() -> Result<()> {
         .collect::<Result<Vec<_>>>()?;
 
     let font_start = Instant::now();
-    let mut layout = Layout::new(config.width, config.height, config.base_url.clone())?;
+    let mut layout = Layout::with_scale(
+        config.width,
+        config.height,
+        config.scale.unwrap_or(1.0),
+        config.base_url.clone(),
+    )?;
+    let (out_width, out_height) = layout.dimensions();
     if !audio_only {
+        ensure!(
+            out_width.is_multiple_of(2) && out_height.is_multiple_of(2),
+            "H.264 yuv420p requires even dimensions after scaling"
+        );
         for font in &config.fonts {
             layout.add_font(font)?;
         }
@@ -659,7 +670,7 @@ fn run() -> Result<()> {
     let mut backend = if audio_only {
         None
     } else {
-        Some(Backend::new(config.renderer, config.width, config.height)?)
+        Some(Backend::new(config.renderer, out_width, out_height)?)
     };
     if matches!(&backend, Some(Backend::Cpu(_))) {
         layout.prefer_direct_video_frames();
@@ -693,7 +704,12 @@ fn run() -> Result<()> {
     let mut encoder = if audio_only {
         None
     } else {
-        Some(spawn_video_encoder(&config, &selected_encoder, &temporary)?)
+        Some(spawn_video_encoder(
+            &config,
+            (out_width, out_height),
+            &selected_encoder,
+            &temporary,
+        )?)
     };
     let render_result = (|| -> Result<()> {
         let mut pipe = encoder.as_mut().and_then(|encoder| encoder.stdin.take());
@@ -939,7 +955,7 @@ fn run() -> Result<()> {
                     .then_some(frame.html);
             }
             ensure!(
-                pixels.len() == config.width as usize * config.height as usize * 4,
+                pixels.len() == out_width as usize * out_height as usize * 4,
                 "Invalid RGBA frame length"
             );
             if let Some(dir) = &config.stills {
@@ -947,8 +963,8 @@ fn run() -> Result<()> {
                 image::save_buffer(
                     dir.join(format!("{expected:05}.png")),
                     &pixels,
-                    config.width,
-                    config.height,
+                    out_width,
+                    out_height,
                     image::ColorType::Rgba8,
                 )?;
             }
@@ -1063,8 +1079,8 @@ fn run() -> Result<()> {
         ensure!(
             stream["codec_type"] == "video"
                 && stream["codec_name"] == "h264"
-                && stream["width"] == config.width
-                && stream["height"] == config.height,
+                && stream["width"] == out_width
+                && stream["height"] == out_height,
             "Unexpected output format: {metadata}"
         );
         ensure!(
@@ -1107,6 +1123,7 @@ fn run() -> Result<()> {
 
 fn spawn_video_encoder(
     config: &Config,
+    (width, height): (u32, u32),
     selected_encoder: &str,
     temporary: &Path,
 ) -> Result<Encoder> {
@@ -1121,7 +1138,7 @@ fn spawn_video_encoder(
         "-pixel_format",
         "rgba",
         "-video_size",
-        &format!("{}x{}", config.width, config.height),
+        &format!("{width}x{height}"),
         "-framerate",
         &config.fps.to_string(),
         "-i",

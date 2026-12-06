@@ -132,12 +132,12 @@ export function spring({ frame, fps, config = {} }: {
   const value = 1 - displacement;
   return overshootClamping ? Math.max(0, Math.min(1, value)) : value;
 }
-export function validateConfig(config: VideoConfig) {
+export function validateConfig(config: VideoConfig, requireEvenDimensions = true) {
   for (const [key, value] of Object.entries(config)) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${key} must be a positive integer`);
   }
   if (config.width > 8192 || config.height > 8192 || config.fps > 240) throw new Error("Dimensions <= 8192 and fps <= 240 required");
-  if (config.width % 2 || config.height % 2) throw new Error("H.264 requires even width and height");
+  if (requireEvenDimensions && (config.width % 2 || config.height % 2)) throw new Error("H.264 requires even width and height");
 }
 export function frameHtml<P extends object = Record<string, never>>(Component: ComponentType<P>, config: VideoConfig, frame: number, props = {} as P) {
   return renderFrameMarkup(Component, config, frame, props, null);

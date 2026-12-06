@@ -233,13 +233,13 @@ impl Layout {
         );
         ensure!(
             scale > 0.0 && scale <= 16.0,
-            "Still scale must be greater than 0 and at most 16"
+            "Scale must be greater than 0 and at most 16"
         );
         let dimension = |size| {
             let output = f64::from(size) * scale;
             ensure!(
                 (1.0..=8192.0).contains(&output) && output.fract() == 0.0,
-                "Scaled still dimensions must be whole pixels between 1 and 8192"
+                "Scaled output dimensions must be whole pixels between 1 and 8192"
             );
             Ok(output as u32)
         };

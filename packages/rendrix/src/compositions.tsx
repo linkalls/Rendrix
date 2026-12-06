@@ -46,7 +46,7 @@ export function Composition<P extends object = InputProps>({ id, width, height, 
   if (calculateMetadata !== undefined && typeof calculateMetadata !== "function") {
     throw new Error("Composition " + id + " requires calculateMetadata to be a function");
   }
-  if (!calculateMetadata) validateConfig({ width, height, fps, durationInFrames } as VideoConfig);
+  if (!calculateMetadata) validateConfig({ width, height, fps, durationInFrames } as VideoConfig, false);
   entries.set(id, { info, defaults: propsObject(defaultProps, "defaultProps"),
     component: component as unknown as ComponentType<InputProps>,
     calculateMetadata: calculateMetadata as unknown as CalculateMetadata | undefined });
@@ -81,7 +81,7 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
     if (newProps !== undefined) props = propsObject(newProps, "calculateMetadata props");
   }
   const config = { width, height, fps, durationInFrames } as VideoConfig;
-  validateConfig(config);
+  validateConfig(config, false);
   const info: CompositionInfo = { id, folder, ...config };
   return { info, component: entry.component, props };
 }

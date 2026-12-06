@@ -38,7 +38,7 @@ export type RenderProgress = Readonly<{
 const x264Presets = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"] as const;
 export type X264Preset = typeof x264Presets[number];
 
-export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -122,7 +122,7 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
     for (const key of ["width", "height", "fps", "durationInFrames"] as const) {
       if (config[key] === undefined) throw new Error(`Input config is missing ${key}`);
     }
-    validateConfig(config);
+    validateConfig(config, false);
   }
   return { Component, config, props };
 }
@@ -206,13 +206,24 @@ async function previewInput<T>(
   }), use, options.signal);
 }
 
+function validateScale(scale: number) {
+  if (typeof scale !== "number" || !(scale > 0 && scale <= 16)) {
+    throw new Error("Scale must be greater than 0 and at most 16");
+  }
+}
+
+function scaledDimensions(config: VideoConfig, scale: number) {
+  const width = config.width * scale, height = config.height * scale;
+  if ([width, height].some(size => !Number.isInteger(size) || size < 1 || size > 8192)) {
+    throw new Error("Scaled output dimensions must be whole pixels between 1 and 8192");
+  }
+  return { width, height };
+}
+
 export type StillFormat = "png" | "jpeg";
 export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir"> & { frame?: number; imageFormat?: StillFormat; jpegQuality?: number; scale?: number };
 export async function renderStill(options: RenderStillOptions) {
-  const scale = options.scale ?? 1;
-  if (typeof scale !== "number" || !(scale > 0 && scale <= 16)) {
-    throw new Error("Still scale must be greater than 0 and at most 16");
-  }
+  validateScale(options.scale ?? 1);
   const imageFormat = options.imageFormat ?? "png";
   if (imageFormat !== "png" && imageFormat !== "jpeg") throw new Error("Still image format must be png or jpeg");
   if (options.jpegQuality !== undefined) {
@@ -231,10 +242,7 @@ export async function renderStill(options: RenderStillOptions) {
 async function renderStillInput(options: RenderStillOptions, input: string, module: InputModule) {
   const { Component, config, props } = await selectRenderScene(options, module);
   const scale = options.scale ?? 1;
-  const width = config.width * scale, height = config.height * scale;
-  if ([width, height].some(size => !Number.isInteger(size) || size < 1 || size > 8192)) {
-    throw new Error("Scaled still dimensions must be whole pixels between 1 and 8192");
-  }
+  const { width, height } = scaledDimensions(config, scale);
   const requested = options.frame ?? 0;
   const { durationInFrames } = config;
   const frame = requested < 0 ? durationInFrames + requested : requested;
@@ -286,6 +294,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
   // Resolve authored metadata first; overrides affect this export, not the catalog.
   const audioFormat = audioFormatForOutput(options.out);
   const audioOnly = audioFormat !== undefined;
+  if (audioOnly && options.scale !== undefined) throw new Error("Audio-only output does not accept scale");
   if (audioOnly && (options.stills !== undefined || options.rawFrames !== undefined ||
     options.encoder !== undefined || options.crf !== undefined || options.x264Preset !== undefined)) {
     throw new Error("Audio-only output does not accept video encoder or frame output options");
@@ -296,7 +305,13 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     const value = overrides?.[key];
     if (value !== undefined) config[key] = value;
   }
-  validateConfig(config);
+  validateConfig(config, false);
+  const scale = options.scale ?? 1;
+  validateScale(scale);
+  if (!audioOnly) {
+    const { width, height } = scaledDimensions(config, scale);
+    if (width % 2 || height % 2) throw new Error("H.264 requires even width and height after scaling");
+  }
   const startFrame = options.startFrame ?? 0;
   if (options.frames !== undefined && options.endFrame !== undefined) {
     throw new Error("Choose either frames or endFrame");
@@ -403,6 +418,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     }
     try {
       await send({ width: config.width, height: config.height, fps: config.fps, frames, ...(startFrame ? { start_frame: startFrame } : {}),
+        ...(scale !== 1 ? { scale } : {}),
         renderer, encoder: options.encoder ?? "libx264", ...(audioFormat ? { audio_format: audioFormat } : {}),
         ...(options.crf === undefined ? {} : { crf: options.crf }),
         ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),
