@@ -238,6 +238,10 @@ To add container tags to MP4, ProRes MOV or WebM, repeat `--metadata KEY=VALUE` 
 
 Use `--overwrite=false` (or `--no-overwrite`, API: `overwrite: false`) on a single-file `render` or `still` to refuse an existing output. If two jobs race, only one can publish to a new path; the destination filesystem must support hard links. Existing defaults are unchanged, and image sequences and split video/audio outputs still require new destinations.
 
+### Per-run environment file
+
+Pass `--env-file ./config/staging.env` to `render`, `still`, `compositions`, `preview`, or `render-frames`. Rendrix reads a local UTF-8 dotenv file (up to 1 MiB) before evaluating the scene, including its module initialization and metadata hooks. File keys override inherited values for this CLI process only. Use only a trusted file: the scene and child tools can read these environment values. Rendrix does not add them to its JSON output. Existing Bun environment loading and calls without this flag are unchanged.
+
 ## Optional soundtrack
 
 Use `--separate-audio-to out/music.wav` (API: `separateAudioTo`) to export a video without an embedded soundtrack and mix the same selected frame range into a separate audio file. The audio path is resolved from the current directory and its extension selects WAV, MP3, AAC or M4A. A silent composition still gets an audio file. Both output paths must be new to prevent accidentally replacing one part of an existing pair. This is for unmuted MP4, ProRes MOV and WebM, not audio-only, GIF, image sequences or renders with raw-frame/still side outputs. For compressed separate audio use `--audio-bitrate`; omit the embedded-only `--audio-codec`.

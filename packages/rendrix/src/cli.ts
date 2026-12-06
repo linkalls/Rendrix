@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { readFile, stat } from "node:fs/promises";
-import { parseArgs } from "node:util";
+import { parseArgs, parseEnv } from "node:util";
 import { audioFormatForOutput, isGifOutput, isMovOutput, isMp4Output, isWebmOutput, listCompositions, proResSettings, render, renderFrames, renderStill, resolveEngine, type AvcChromaFormat, type Encoder, type ProResProfile, type StillFormat, type VideoAudioCodec, type X264Preset } from "./render";
 import { withPreviewServer } from "./player";
 import type { Renderer, VideoConfig } from "./index";
@@ -27,6 +27,29 @@ async function readInputProps(value: string | undefined) {
     }
   }
   return propsObject(parsed, "inputProps");
+}
+
+async function loadCliEnvironment(path: string) {
+  const maxBytes = 1024 * 1024;
+  const file = await stat(path).catch(() => undefined);
+  if (!file?.isFile() || file.size > maxBytes) {
+    throw new Error("--env-file requires a readable local dotenv file no larger than 1 MiB");
+  }
+  let parsed: ReturnType<typeof parseEnv>;
+  try {
+    const data = await readFile(path);
+    if (data.byteLength > maxBytes) throw new Error("File grew beyond the size limit");
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(data);
+    if (text.includes("\0")) throw new Error("NUL is not valid dotenv text");
+    parsed = parseEnv(text);
+  } catch {
+    throw new Error("Could not load --env-file as UTF-8 dotenv text");
+  }
+  // The CLI and its explicitly trusted scene run in the same Bun process.
+  // Do not print the file's contents or add its values to the command output.
+  for (const [name, value] of Object.entries(parsed)) {
+    if (value !== undefined) process.env[name] = value;
+  }
 }
 
 function cliFrameRange({ frames, start, end }: { frames?: string; start?: string; end?: string }) {
@@ -115,7 +138,15 @@ try {
     }
   }
   const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true,
-    options: { sequence: { type: "boolean" }, "image-sequence-pattern": { type: "string" }, transparent: { type: "boolean" }, "number-of-gif-loops": { type: "string" }, "prores-profile": { type: "string" }, "every-nth-frame": { type: "string" }, "pixel-format": { type: "string" }, scale: { type: "string" }, codec: { type: "string" }, output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "video-bitrate": { type: "string" }, "max-rate": { type: "string" }, "buffer-size": { type: "string" }, gop: { type: "string" }, metadata: { type: "string", multiple: true }, "x264-preset": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, "enforce-audio-track": { type: "boolean" }, "separate-audio-to": { type: "string" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, overwrite: { type: "string", multiple: true }, audio: { type: "boolean" }, "audio-bitrate": { type: "string" }, "audio-codec": { type: "string" }, "sample-rate": { type: "string" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
+    options: { sequence: { type: "boolean" }, "image-sequence-pattern": { type: "string" }, transparent: { type: "boolean" }, "number-of-gif-loops": { type: "string" }, "prores-profile": { type: "string" }, "every-nth-frame": { type: "string" }, "pixel-format": { type: "string" }, scale: { type: "string" }, codec: { type: "string" }, output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "video-bitrate": { type: "string" }, "max-rate": { type: "string" }, "buffer-size": { type: "string" }, gop: { type: "string" }, metadata: { type: "string", multiple: true }, "x264-preset": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, "enforce-audio-track": { type: "boolean" }, "separate-audio-to": { type: "string" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, overwrite: { type: "string", multiple: true }, audio: { type: "boolean" }, "audio-bitrate": { type: "string" }, "audio-codec": { type: "string" }, "sample-rate": { type: "string" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, "env-file": { type: "string", multiple: true }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
+  const envFiles = values["env-file"] ?? [];
+  if (envFiles.length > 1) throw new Error("Pass --env-file only once");
+  if (envFiles[0] !== undefined) {
+    if (!["render", "still", "compositions", "preview", "render-frames"].includes(positionals[0] ?? "")) {
+      throw new Error("--env-file requires render, still, compositions, preview or render-frames");
+    }
+    await loadCliEnvironment(envFiles[0]);
+  }
   const implicitSequence = positionals[0] === "render" && /^\d+(?:,\d+)+$/.test(values.frames ?? "");
   const sequence = positionals[0] === "render" && (values.sequence === true || implicitSequence);
   if ((values.overwrite?.length ?? 0) > 1) throw new Error("Pass --overwrite only once");
@@ -243,12 +274,12 @@ try {
     const report = await checkCompatibility(positionals[1]!);
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.issues.length ? 1 : 0;
-  } else if (positionals[0] === "compositions" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer" || key === "remotion-entry" || key === "public-dir" || key === "props")) {
+  } else if (positionals[0] === "compositions" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer" || key === "remotion-entry" || key === "public-dir" || key === "env-file" || key === "props")) {
     console.log(JSON.stringify(await listCompositions(positionals[1]!, { remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], inputProps: await readInputProps(values.props) }), null, 2));
   } else if (positionals[0] === "preview") {
-    const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props", "audio", "audio-wav", "timeout-ms"];
+    const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props", "audio", "audio-wav", "timeout-ms"];
     if (positionals.length !== 2 || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix preview INPUT [--audio] [--audio-wav PATH] [--timeout-ms N] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix preview INPUT [--audio] [--audio-wav PATH] [--timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
     }
     const stop = new AbortController();
     const cancel = () => stop.abort();
@@ -273,7 +304,7 @@ try {
     }
   } else if (positionals[0] === "render-frames" || sequence) {
     const { out, composition } = cliDestination(positionals, values, sequence);
-    const allowed = ["out", "renderer", "engine", "font", "remotion-entry", "public-dir",
+    const allowed = ["out", "renderer", "engine", "font", "remotion-entry", "public-dir", "env-file",
       "composition", "props", "timeout-ms", "start", "end", "frames", "scale", "progress", "transparent", "image-format", "jpeg-quality"];
     if (sequence) allowed.push("sequence", "output", "image-sequence-pattern");
     if (implicitSequence && !values.sequence && out &&
@@ -284,7 +315,7 @@ try {
     if (positionals.length < 2 || positionals.length > (sequence ? 4 : 3) ||
         !out || Object.keys(values).some(key => !allowed.includes(key))) {
       if (sequence) throw new Error("Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--frames 0,30,90] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME]. Use --sequence for ranges like 0,30-59,90-. Video-only flags are not supported in image sequence mode.");
-      throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--frames N|START-END|START-] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--frames N|START-END|START-] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
     }
     const controller = new AbortController();
     const cancel = () => controller.abort(new Error("Image sequence cancelled"));
@@ -310,9 +341,9 @@ try {
   } else if (positionals[0] === "still") {
     const { frame } = values;
     const { out, composition } = cliDestination(positionals, values);
-    const allowed = ["image-format", "jpeg-quality", "scale", "transparent", "frame", "timeout-ms", "overwrite", "no-overwrite", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "composition", "props"];
+    const allowed = ["image-format", "jpeg-quality", "scale", "transparent", "frame", "timeout-ms", "overwrite", "no-overwrite", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props"];
     if (positionals.length < 2 || positionals.length > 4 || !out || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
     }
     if (frame !== undefined && !/^-?\d+$/.test(frame)) throw new Error("--frame requires a signed integer");
     const controller = new AbortController();
@@ -385,7 +416,7 @@ try {
       throw new Error("--codec must match the audio output filename (.wav, .mp3, .aac or .m4a)");
     }
   }
-  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h265] [--prores-profile PROFILE] [--number-of-gif-loops N] [--every-nth-frame N] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--audio-wav PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
+  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h265] [--prores-profile PROFILE] [--number-of-gif-loops N] [--every-nth-frame N] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-] [--timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--audio-wav PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
   const frameRange = cliFrameRange(values);
   const controller = new AbortController();
   const cancel = () => controller.abort(new Error("Render cancelled"));

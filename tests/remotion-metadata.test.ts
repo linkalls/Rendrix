@@ -156,3 +156,53 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native CLI render sees the environment
     expect((await readFile(out)).subarray(4, 8).toString()).toBe("ftyp");
   } finally { await rm(dir, {recursive: true, force: true}); }
 }, 25000);
+
+const envFileInput = fileURLToPath(new URL("./fixtures/remotion-scope/env-file.jsx", import.meta.url));
+test("CLI --env-file reaches module evaluation and metadata without modifying its parent", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-dotenv-"));
+  const name = "動画 profile.env";
+  const args = [process.execPath, cli, "compositions", envFileInput, "--remotion-entry"];
+  const env = {...process.env, REMOTION_RENDRIX_ENV_PROFILE: "Inherited", REMOTION_RENDRIX_ENV_WIDTH: "18"};
+  try {
+    await writeFile(join(dir, name), '\uFEFF# UTF-8 dotenv\r\nREMOTION_RENDRIX_ENV_PROFILE="Configured"\r\nREMOTION_RENDRIX_ENV_WIDTH=28\r\n');
+    const configured = Bun.spawnSync([...args, `--env-file=${name}`], { cwd: dir, env });
+    if (configured.exitCode !== 0) throw new Error(configured.stderr.toString());
+    expect(JSON.parse(configured.stdout.toString())).toMatchObject([{id: "Configured", width: 28}]);
+    const inherited = Bun.spawnSync(args, {cwd: dir, env});
+    expect(inherited.exitCode).toBe(0);
+    expect(JSON.parse(inherited.stdout.toString())).toMatchObject([{id: "Inherited", width: 18}]);
+    for (const [extra, message] of [
+      [["--env-file", "absent.env"], "requires a readable local dotenv file"],
+      [["--env-file", "."], "requires a readable local dotenv file"],
+      [["--env-file", name, "--env-file", name], "Pass --env-file only once"],
+    ] as const) {
+      const result = Bun.spawnSync([...args, ...extra], {cwd: dir, env});
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout.toString()).toBe("");
+      expect(result.stderr.toString()).toContain(message);
+    }
+    await writeFile(join(dir, name), "x".repeat(1024 * 1024 + 1));
+    const large = Bun.spawnSync([...args, "--env-file", name], {cwd: dir, env});
+    expect(large.exitCode).toBe(1);
+    expect(large.stderr.toString()).toContain("no larger than 1 MiB");
+    await writeFile(join(dir, name), Buffer.from([0xff, 0xfe, 0x58, 0]));
+    const badEncoding = Bun.spawnSync([...args, "--env-file", name], {cwd: dir, env});
+    expect(badEncoding.exitCode).toBe(1);
+    expect(badEncoding.stderr.toString()).toContain("UTF-8 dotenv text");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("CLI video export draws a quoted color read from --env-file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-dotenv-native-"));
+  try {
+    const out = join(dir, "configured.mp4"), raw = join(dir, "configured.rgba");
+    const file = join(dir, "configured.env");
+    await writeFile(file, 'REMOTION_RENDRIX_ENV_PROFILE=Configured\nREMOTION_RENDRIX_ENV_WIDTH=28\nREMOTION_RENDRIX_ENV_COLOR="#123456"\n');
+    runCli("render", envFileInput, "Configured", out, "--remotion-entry", "--renderer", "cpu",
+      "--raw-frames", raw, "--env-file", file);
+    const frame = await readFile(raw);
+    expect(frame.length).toBe(28 * 16 * 4);
+    expect([...frame.subarray(0, 4)]).toEqual([18, 52, 86, 255]);
+    expect((await readFile(out)).subarray(4, 8).toString()).toBe("ftyp");
+  } finally { await rm(dir, {recursive: true, force: true}); }
+}, 25000);
