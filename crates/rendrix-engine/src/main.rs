@@ -344,7 +344,7 @@ fn run_still() -> Result<()> {
     write_still(&request.out, format, |file| {
         if let Some(quality) = jpeg_quality {
             let rgb: Vec<u8> = pixels
-                .chunks_exact(4)
+                .as_chunks::<4>().0.iter()
                 .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
                 .collect();
             image::codecs::jpeg::JpegEncoder::new_with_quality(file, quality).encode(
