@@ -269,6 +269,11 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
 async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number) {
   const { Component, config: authored, props } = await selectRenderScene(options, module);
   // Resolve authored metadata first; overrides affect this export, not the catalog.
+  const audioOnly = extname(options.out).toLowerCase() === ".wav";
+  if (audioOnly && (options.stills !== undefined || options.rawFrames !== undefined ||
+    options.encoder !== undefined || options.crf !== undefined || options.x264Preset !== undefined)) {
+    throw new Error("WAV output does not accept video encoder or frame output options");
+  }
   const overrides = options.configOverrides;
   const config = { ...authored };
   for (const key of ["width", "height", "fps", "durationInFrames"] as const) {
@@ -288,7 +293,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
   }
   const frames = endFrame - startFrame;
   const renderer = options.renderer ?? "auto";
-  const fonts = renderFonts(options, input, module);
+  const fonts = audioOnly ? [] : renderFonts(options, input, module);
   if (!["auto", "cpu", "gpu", "hybrid"].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
   // Mute before declaring or opening any soundtrack; video frames still render.
   const wavInput = options.muted ? undefined : options.audioWav;
@@ -382,7 +387,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     }
     try {
       await send({ width: config.width, height: config.height, fps: config.fps, frames, ...(startFrame ? { start_frame: startFrame } : {}),
-        renderer, encoder: options.encoder ?? "libx264",
+        renderer, encoder: options.encoder ?? "libx264", ...(audioOnly ? { audio_only: true } : {}),
         ...(options.crf === undefined ? {} : { crf: options.crf }),
         ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),
         ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,
@@ -412,7 +417,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
           }
           return { ...clip, path: src.startsWith("file:") ? fileURLToPath(src) : resolve(dirname(input), src) };
         });
-        await send({ frame, html, ...(clips.length ? { audio: clips } : {}) });
+        await send({ frame, html: audioOnly ? "" : html, ...(clips.length ? { audio: clips } : {}) });
         if ((await next(`frame ${compositionFrame} acknowledgement`)).frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
         if (options.onProgress) {
           const elapsedMs = performance.now() - started;
@@ -425,7 +430,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
       options.signal?.throwIfAborted();
       finalizing = true;
       await wait(async () => { await child.stdin.end(); }, "engine input close");
-      const result = await next("MP4 finalization");
+      const result = await next(audioOnly ? "WAV finalization" : "MP4 finalization");
       if (!result.complete || await wait(() => child.exited, "engine exit") !== 0) throw new Error("Render did not complete successfully");
       const usage = child.resourceUsage();
       // Bun's Windows implementation returns bigint CPU times despite its typings.
