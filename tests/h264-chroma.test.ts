@@ -1,0 +1,86 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { render } from "../packages/rendrix/src/render";
+
+const engine = process.env.RENDRIX_ENGINE;
+const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+const input = fileURLToPath(new URL("./fixtures/h264-chroma.tsx", import.meta.url));
+const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
+
+async function run(command: string[]) {
+  const child = Bun.spawn(command, { stdout: "pipe", stderr: "pipe" });
+  const [data, error, code] = await Promise.all([new Response(child.stdout).arrayBuffer(), new Response(child.stderr).text(), child.exited]);
+  return { data, error, code };
+}
+
+async function output(command: string[]) {
+  const r = await run(command);
+  if (r.code !== 0) throw new Error(r.error);
+  return r.data;
+}
+
+function invoke(...args: string[]) {
+  return [process.execPath, cli, "render", input, ...args, "--renderer", "cpu"];
+}
+
+test.skipIf(!engine)("H.264 4:4:4 keeps adjacent colors at odd dimensions, with opt-in 4:2:2", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-avc-chroma-"));
+  try {
+    const full = join(root, "full.MP4");
+    const sound = join(root, "tone.wav");
+    await output([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=900:sample_rate=48000", "-t", "0.1", "-ac", "2", sound]);
+    const raw = await output(invoke(full, "--codec", "h264", "--pixel-format", "yuv444p", "--width", "65", "--height", "33", "--crf", "0", "--audio-wav", sound));
+    const report = JSON.parse(new TextDecoder().decode(raw));
+    expect(report.encoder).toBe("libx264");
+    expect(report.probe.streams[0]).toMatchObject({ codec_name: "h264", codec_tag_string: "avc1", pix_fmt: "yuv444p", width: 65, height: 33, nb_read_frames: "2" });
+    expect(report.probe.streams[1]).toMatchObject({ codec_name: "aac", sample_rate: "48000", channels: 2 });
+    const decoded = new Uint8Array(await output([ffmpeg, "-v", "error", "-i", full, "-an", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]));
+    expect(decoded.length).toBe(2 * 65 * 33 * 3);
+    for (const x of [16, 17, 18, 19]) {
+      const [r, g, b] = decoded.slice((65 * 10 + x) * 3, (65 * 10 + x) * 3 + 3);
+      if (x % 2 === 0) {
+        expect(r).toBeGreaterThan(235);
+        expect(g + b).toBeLessThan(25);
+      } else {
+        expect(b).toBeGreaterThan(235);
+        expect(r).toBeLessThan(15);
+        expect(g).toBeGreaterThan(38);
+      }
+    }
+    const half = await render({ input, out: join(root, "half.mp4"), avcChromaFormat: "yuv422p",
+      configOverrides: { width: 64, height: 33 }, renderer: "cpu", frames: 1, muted: true });
+    expect(half.probe.streams[0]).toMatchObject({ codec_name: "h264", pix_fmt: "yuv422p", width: 64, height: 33, nb_read_frames: "1" });
+    expect((await readdir(root)).sort()).toEqual(["full.MP4", "half.mp4", "tone.wav"]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30000);
+
+test.skipIf(!engine)("explicit --codec h264 retains the existing 4:2:0 default", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-avc-default-"));
+  try {
+    const first = join(root, "implicit.mp4");
+    const second = join(root, "explicit.mp4");
+    await output(invoke(first));
+    await output(invoke(second, "--codec", "h264"));
+    const probe = await output([ffprobe, "-v", "error", "-show_entries", "stream=codec_name,pix_fmt", "-of", "json", first]);
+    expect(JSON.parse(new TextDecoder().decode(probe)).streams[0]).toMatchObject({ codec_name: "h264", pix_fmt: "yuv420p" });
+    expect(Buffer.from(await Bun.file(first).arrayBuffer()).equals(Buffer.from(await Bun.file(second).arrayBuffer()))).toBe(true);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30000);
+
+test("H.264 rejects ambiguous container, encoder and invalid 4:2:2 dimensions", async () => {
+  for (const [out, args, message] of [
+    ["bad.webm", ["--codec", "h264"], "requires a .mp4"],
+    ["bad.mp4", ["--codec", "h264", "--encoder", "libx265"], "conflicts"],
+    ["bad.mp4", ["--pixel-format", "yuv444p", "--encoder", "auto"], "requires the libx264"],
+    ["bad.webm", ["--pixel-format", "yuv444p"], "requires opaque .mp4"],
+    ["bad.mp4", ["--codec", "h264", "--pixel-format", "yuv422p", "--width", "65"], "requires even width"],
+  ] as const) {
+    const r = await run(invoke(out, ...args));
+    expect(r.code).toBe(1);
+    expect(r.error).toContain(message);
+  }
+});

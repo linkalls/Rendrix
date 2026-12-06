@@ -11,6 +11,8 @@ import { listRoot, selectRoot, type InputProps } from "./compositions";
 import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx" | "libvpx-vp9" | "prores_ks" | "libx265";
+export type AvcChromaFormat = "yuv422p" | "yuv444p";
+export const isMp4Output = (out: string) => extname(out).toLowerCase() === ".mp4";
 export type HevcPixelFormat = "yuv420p" | "yuv420p10le";
 type AudioFormat = "wav" | "mp3" | "aac" | "m4a";
 export function audioFormatForOutput(out: string): AudioFormat | undefined {
@@ -51,7 +53,7 @@ export type RenderProgress = Readonly<{
 const x264Presets = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"] as const;
 export type X264Preset = typeof x264Presets[number];
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -103,8 +105,13 @@ function validateEncoderOptions(options: RenderOptions) {
   }
   if (options.transparent !== undefined && typeof options.transparent !== "boolean") throw new Error("Transparent must be a boolean");
   const mov = isMovOutput(options.out);
+  if (options.avcChromaFormat !== undefined) {
+    if (!isMp4Output(options.out) || options.transparent) throw new Error("H.264 4:2:2/4:4:4 requires opaque .mp4 output");
+    if (options.encoder !== undefined && options.encoder !== "libx264") throw new Error("H.264 4:2:2/4:4:4 requires the libx264 encoder");
+    if (options.avcChromaFormat !== "yuv422p" && options.avcChromaFormat !== "yuv444p") throw new Error("H.264 chroma format must be yuv422p or yuv444p");
+  }
   if (options.encoder === "libx265") {
-    if (extname(options.out).toLowerCase() !== ".mp4") throw new Error("H.265 requires a .mp4 output filename");
+    if (!isMp4Output(options.out)) throw new Error("H.265 requires a .mp4 output filename");
     if (options.transparent) throw new Error("H.265 export does not support transparency");
     if (options.x264Preset !== undefined) throw new Error("H.265 does not accept an x264 preset");
   }
@@ -462,6 +469,8 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     const { width, height } = scaledDimensions(config, scale);
     if (prores) {
       if (!prores.fullChroma && width % 2) throw new Error("ProRes 4:2:2 requires even width after scaling");
+    } else if (options.avcChromaFormat) {
+      if (options.avcChromaFormat === "yuv422p" && width % 2) throw new Error("H.264 4:2:2 requires even width after scaling");
     } else if (width % 2 || height % 2) throw new Error(`${webm ? (options.encoder === "libvpx" ? "VP8" : "VP9") : options.encoder === "libx265" ? "H.265" : "H.264"} requires even width and height after scaling`);
     if (options.encoder === "libx265" && (width < 64 || height < 64)) throw new Error("H.265 requires at least 64×64 after scaling");
   }
@@ -571,6 +580,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         renderer, ...(!gif ? { encoder: options.encoder ?? (prores ? "prores_ks" : webm ? "libvpx-vp9" : "libx264") } : {}),
         ...(prores ? { prores_profile: prores.profile } : {}),
         ...(options.hevcPixelFormat ? { hevc_pixel_format: options.hevcPixelFormat } : {}),
+        ...(options.avcChromaFormat ? { avc_chroma_format: options.avcChromaFormat } : {}),
         ...(options.numberOfGifLoops === undefined ? {} : { gif_loops: options.numberOfGifLoops }),
         ...(step === 1 ? {} : { gif_sampling: { step, source_frames: sourceFrames } }),
         ...(audioFormat ? { audio_format: audioFormat } : {}),
