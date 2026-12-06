@@ -20,7 +20,10 @@ const [width, height] = match[1].split("x").map(Number);
 const fps = Number(match[2]);
 const media = workload === "media";
 const compareRaw = media && process.env.RENDRIX_COMPARE_RAW_VIDEO === "1";
-const nativeEnv = (raw: boolean) => ({...process.env, RENDRIX_EXPERIMENT_RAW_VIDEO: raw ? "1" : "0"});
+// Ordinary exports measure the configured renderer, not the legacy PNG opt-out.
+const nativeEnv = (raw: boolean) => compareRaw
+  ? {...process.env, RENDRIX_EXPERIMENT_RAW_VIDEO: raw ? "1" : "0"}
+  : process.env;
 const mediaRepeat = media && process.env.RENDRIX_BENCH_MEDIA_REPEAT === "1";
 const mediaSegments = mediaRepeat ? 6 : 2;
 const defaultFrames = fps * (workload === "dashboard" ? 15 : media ? mediaSegments * 3 : 5);

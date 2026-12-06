@@ -38,29 +38,31 @@ def summarize(root: Path) -> str:
         raise ValueError("Expected three verified runs per renderer")
 
     rnd, rem = (statistics.median(runs[name]) for name in ("rendrix", "remotion"))
+    png_comparison = "rendrix-rgba" in runs
+    rendrix_label = "Rendrix CPU (legacy PNG)" if png_comparison else "Rendrix CPU"
     summary = [
         f"### {config['width']}×{config['height']} @ {fps} fps, {frames} frames",
         f"- Commit: `{os.environ.get('GITHUB_SHA', 'local')}`",
         f"- CPU: {data['hardware']['cpu']}; Bun {data['bun']}; Remotion {data['remotion']}",
         "- Median of three exports per renderer; one warmup each, rotating order.",
-        f"- Rendrix CPU: **{rnd / 1000:.3f} s**; Remotion: **{rem / 1000:.3f} s**.",
-        f"- Remotion / Rendrix elapsed ratio: **{rem / rnd:.2f}×**.",
+        f"- {rendrix_label}: **{rnd / 1000:.3f} s**; Remotion: **{rem / 1000:.3f} s**.",
+        f"- Remotion / {rendrix_label} elapsed ratio: **{rem / rnd:.2f}×**.",
         "- All timed videos passed ffprobe. Build, setup and warmup excluded.",
         "- Compare within this run; independent sizes can land on different machines.",
     ]
     if "rendrix-rgba" in runs:
         raw = statistics.median(runs["rendrix-rgba"])
-        summary.append(f"- Raw RGBA experiment: **{raw / 1000:.3f} s**; PNG / raw **{rnd / raw:.2f}×**; Remotion / raw **{rem / raw:.2f}×**.")
+        summary.append(f"- Rendrix CPU (direct RGBA): **{raw / 1000:.3f} s**; PNG / raw **{rnd / raw:.2f}×**; Remotion / raw **{rem / raw:.2f}×**.")
         for variant in runs:
             rss = [entry["process_tree_memory"]["peak_rss_bytes"] for entry in data["results"] if entry["name"] == variant]
             if all(value is not None for value in rss):
                 summary.append(f"- {variant} sampled process-tree peak RSS: {statistics.median(rss) / (2 ** 20):.0f} MiB (median).")
     if config.get("workload") == "media":
         for variant in (name for name in runs if name.startswith("rendrix")):
-            raw_mode = variant == "rendrix-rgba"
             names = ("source_index", "decoder_start", "frame_read", "png_encode")
             phases = {name: [] for name in names}
             hits, starts, retained = [], [], []
+            transports = set()
             for entry in data["results"]:
                 if entry["name"] != variant:
                     continue
@@ -68,11 +70,12 @@ def summarize(root: Path) -> str:
                 hits.append(media["cache_hits"])
                 starts.append(media["decoder_starts"])
                 retained.append(media["cached_png_bytes"] + media.get("cached_rgba_bytes", 0))
-                if "rendrix-rgba" in runs:
-                    expected_mode = "rgba" if raw_mode else "png"
-                    cache_bytes = media["cached_rgba_bytes"] + media["cached_png_bytes"]
-                    if media["frame_transport"] != expected_mode or not 0 < cache_bytes <= media["limit_bytes"]:
-                        raise ValueError(f"Unexpected transport or cache size: {media}")
+                transport = media["frame_transport"]
+                transports.add(transport)
+                expected_mode = ("rgba" if variant == "rendrix-rgba" else "png") if png_comparison else transport
+                cache_bytes = media["cached_rgba_bytes"] + media["cached_png_bytes"]
+                if transport not in ("rgba", "png") or transport != expected_mode or not 0 < cache_bytes <= media["limit_bytes"]:
+                    raise ValueError(f"Unexpected transport or cache size: {media}")
                 repeat = config.get("media_repeat", False)
                 if media["sources"] != 2 or media["decoder_starts"] < 2 or media["decoded_frames"] < frames:
                     raise ValueError(f"Unexpected video decoder counters: {media}")
@@ -82,11 +85,13 @@ def summarize(root: Path) -> str:
                     raise ValueError(f"Unexpected seek in sequential workload: {media}")
                 for name in names:
                     elapsed = float(media["timings_ms"][name])
-                    expected_zero = raw_mode and name == "png_encode"
+                    expected_zero = transport == "rgba" and name == "png_encode"
                     if not math.isfinite(elapsed) or (elapsed != 0 if expected_zero else elapsed <= 0):
                         raise ValueError(f"Invalid video decoder timing for {name}: {elapsed}")
                     phases[name].append(elapsed)
-            summary.append(f"- {variant} media phases (median elapsed, not additive to wall time): " +
+            if len(transports) != 1:
+                raise ValueError(f"{variant}: frame transport changed between runs: {transports}")
+            summary.append(f"- {variant} ({next(iter(transports))}) media phases (median elapsed, not additive to wall time): " +
                            "; ".join(f"{name}: {statistics.median(samples):.1f} ms"
                                      for name, samples in phases.items()) + ".")
             summary.append(f"- {variant} median cache hits: {statistics.median(hits):g}; "
