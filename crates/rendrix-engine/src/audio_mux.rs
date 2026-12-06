@@ -594,6 +594,71 @@ impl MuxAudio {
     }
 }
 
+/// Source-clock frames with a dense, zero-origin destination clock for cut exports.
+#[derive(Clone, Copy)]
+pub(crate) struct AudioTimeline<'a> {
+    pub(crate) ranges: &'a [std::ops::Range<u32>],
+    pub(crate) dense: bool,
+}
+
+impl AudioTimeline<'_> {
+    pub(crate) fn samples(&self, clock: &CompositionClock) -> u64 {
+        if self.dense {
+            clock.sample_offset(
+                self.ranges
+                    .iter()
+                    .map(|range| range.end - range.start)
+                    .sum(),
+            )
+        } else {
+            let range = &self.ranges[0];
+            clock.sample_offset(range.end) - clock.sample_offset(range.start)
+        }
+    }
+
+    pub(crate) fn frames<'a>(
+        self,
+        clock: &'a CompositionClock,
+    ) -> impl Iterator<Item = (u32, i64)> + 'a
+    where
+        Self: 'a,
+    {
+        let mut output_start = 0;
+        self.ranges
+            .iter()
+            .cloned()
+            .enumerate()
+            .filter_map(move |(index, mut range)| {
+                // Coalesce physically adjacent ranges so only actual cuts can alter PCM.
+                if index > 0 && self.ranges[index - 1].end == range.start {
+                    return None;
+                }
+                for next in &self.ranges[index + 1..] {
+                    if next.start != range.end {
+                        break;
+                    }
+                    range.end = next.end;
+                }
+                let output_end = output_start + (range.end - range.start);
+                let delta = if self.dense {
+                    let output_samples =
+                        clock.sample_offset(output_end) - clock.sample_offset(output_start);
+                    let source_samples =
+                        clock.sample_offset(range.end) - clock.sample_offset(range.start);
+                    output_samples as i64 - source_samples as i64
+                } else {
+                    0
+                };
+                output_start = output_end;
+                Some((range, delta))
+            })
+            .flat_map(|(range, delta)| {
+                let end = range.end;
+                range.map(move |frame| (frame, if frame + 1 == end { delta } else { 0 }))
+            })
+    }
+}
+
 /// Write an exact-length soundtrack alongside pre-encoded video, using a
 /// separate staged file. The caller validates and publishes that file.
 pub(crate) fn mux(
@@ -602,7 +667,7 @@ pub(crate) fn mux(
     output: &Path,
     sources: &[SoundTrack],
     fps: u32,
-    ranges: &[std::ops::Range<u32>],
+    timeline: AudioTimeline<'_>,
     settings: MuxAudio,
 ) -> Result<()> {
     let clock = CompositionClock::new(fps)?;
@@ -610,15 +675,12 @@ pub(crate) fn mux(
         if sources.is_empty() {
             // A forced track without sources uses the same absolute sample
             // boundaries as the mixer, but needs no scratch file or per-frame allocation.
-            let samples = ranges
-                .iter()
-                .map(|range| clock.sample_offset(range.end) - clock.sample_offset(range.start))
-                .sum::<u64>();
+            let samples = timeline.samples(&clock);
             io::copy(&mut io::repeat(0).take(samples * 8), pipe)?;
             return Ok(());
         }
-        for frame in ranges.iter().cloned().flatten() {
-            write_frame(pipe, &clock, frame, sources, &[], false)?;
+        for (frame, correction) in timeline.frames(&clock) {
+            write_frame(pipe, &clock, frame, sources, &[], false, correction)?;
         }
         Ok(())
     })
@@ -631,6 +693,7 @@ pub(crate) fn write_frame(
     sources: &[SoundTrack],
     clips: &[Track<'_>],
     pcm16: bool,
+    cut_correction: i64,
 ) -> Result<()> {
     let mut tracks = Vec::with_capacity(sources.len() + clips.len());
     for source in sources {
@@ -651,7 +714,19 @@ pub(crate) fn write_frame(
         }
     }
     tracks.extend_from_slice(clips);
-    let block = clock.mix_frame(frame, &tracks)?;
+    let mut block = clock.mix_frame(frame, &tracks)?;
+    // Keep all interior source samples. At a cut, source and output floor
+    // quantization can differ by one sample, corrected at the outgoing edge.
+    match cut_correction {
+        -1 => {
+            block.samples.pop();
+        }
+        0 => {}
+        1 => block
+            .samples
+            .push(*block.samples.last().context("Empty audio frame at cut")?),
+        _ => anyhow::bail!("Invalid audio cut sample correction"),
+    }
     let mut bytes = Vec::with_capacity(block.samples.len() * if pcm16 { 4 } else { 8 });
     for [left, right] in block.samples {
         for sample in [left, right] {

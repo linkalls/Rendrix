@@ -818,9 +818,60 @@ test.skipIf(!engine)("disjoint range audio follows the source cuts with exact sa
     const separate = Buffer.from(await Bun.file(separateAudioTo).arrayBuffer());
     expect(separate.readUInt32LE(40)).toBe(4 * n * 4);
     expect(separate.subarray(44)).toEqual(Buffer.concat([Buffer.alloc(2 * n * 4), segment(0), segment(1)]));
-    await expect(renderLoadedComponent({...base, out: join(dir, "wrong.mp4")}, Solid, {...config, fps: 29}))
-      .rejects.toThrow("FPS that divides 48000");
-    expect(await Bun.file(join(dir, "wrong.mp4")).exists()).toBe(false);
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
+}, 30_000);
+
+test.skipIf(!engine)("29 fps range cuts only correct the outgoing edge, preserving all interior PCM", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-cut-29fps-"));
+  const sample = (frame: number) => Math.floor(frame * 48000 / 29);
+  const source = Buffer.alloc(44 + 4 * sample(8));
+  waveform().subarray(0, 44).copy(source);
+  source.writeUInt32LE(source.length - 8, 4);
+  source.writeUInt32LE(source.length - 44, 40);
+  for (let i = 0; i < sample(8); i++) {
+    source.writeInt16LE(i + 1, 44 + 4 * i);
+    source.writeInt16LE(-i - 1, 46 + 4 * i);
+  }
+  const wav = join(dir, "ramp.wav");
+  const pcm = (start: number, end: number) => source.subarray(44 + 4 * start, 44 + 4 * end);
+  // [1,6) needs one fewer sample and [7,8) needs one more.
+  // Splitting contiguous [1,6) into two ranges should not add another cut.
+  const first = pcm(sample(1), sample(6) - 1);
+  const last = pcm(sample(7), sample(8));
+  const expected = Buffer.concat([first, last, last.subarray(-4)]);
+  expect(expected.length).toBe(4 * sample(6));
+  const frameRanges = [{startFrame: 1, endFrame: 3}, {startFrame: 3, endFrame: 6}, {startFrame: 7, endFrame: 8}];
+  const config = {width: 64, height: 32, fps: 29, durationInFrames: 8};
+  const Solid = () => createElement("div", {style: {width: "100%", height: "100%", background: "#369"}});
+  const Late = () => [createElement(Solid, {key: "visual"}),
+    createElement(AudioClip, {key: "audio", src: wav, from: 7, durationInFrames: 1})];
+  const base = {input: "tests/fixture.tsx", engine, renderer: "cpu" as const, frameRanges};
+  const decode = (out: string) => {
+    const decoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", out,
+      "-map", "0:a:0", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]);
+    if (decoded.exitCode !== 0) throw new Error(decoded.stderr.toString());
+    return Buffer.from(decoded.stdout);
+  };
+  try {
+    await Bun.write(wav, source);
+    const external = join(dir, "external.mov");
+    const result = await renderLoadedComponent({...base, out: external, audioWav: wav}, Solid, config);
+    expect(result.probe.streams[0].nb_read_frames).toBe("6");
+    expect(decode(external)).toEqual(expected);
+    const late = join(dir, "late.mov");
+    await renderLoadedComponent({...base, out: late}, Late, config);
+    const clip = pcm(0, sample(8) - sample(7));
+    expect(decode(late)).toEqual(Buffer.concat([Buffer.alloc(first.length), clip, clip.subarray(-4)]));
+    const separateAudioTo = join(dir, "cut.wav");
+    await renderLoadedComponent({...base, out: join(dir, "cut.mp4"), audioWav: wav, separateAudioTo}, Solid, config);
+    const separate = Buffer.from(await Bun.file(separateAudioTo).arrayBuffer());
+    expect(separate.readUInt32LE(40)).toBe(4 * sample(6));
+    expect(separate.subarray(44)).toEqual(expected);
+    const silent = join(dir, "silent.mov");
+    await renderLoadedComponent({...base, out: silent, enforceAudioTrack: true}, Solid, config);
+    expect(decode(silent)).toEqual(Buffer.alloc(4 * sample(6)));
   } finally {
     await rm(dir, {recursive: true, force: true});
   }

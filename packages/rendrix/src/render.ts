@@ -677,9 +677,6 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     if (options.encoder === "libx265" && (width < 64 || height < 64)) throw new Error("H.265 requires at least 64×64 after scaling");
   }
   const multiRanges = options.frameRanges === undefined ? undefined : normalizeFrameRanges(options, config.durationInFrames);
-  if (multiRanges && !options.muted && 48_000 % config.fps !== 0) {
-    throw new Error("Audio across multiple ranges requires FPS that divides 48000; use --muted or choose an exact audio rate such as 24, 25, 30 or 60 fps");
-  }
   const { startFrame, endFrame } = multiRanges
     ? { startFrame: multiRanges[0]!.startFrame, endFrame: multiRanges.at(-1)!.endFrame }
     : renderFrameRange(options, config.durationInFrames);

@@ -1098,7 +1098,6 @@ fn run() -> Result<()> {
         .as_deref()
         .unwrap_or(std::slice::from_ref(&contiguous_range));
     let disjoint = config.source_ranges.is_some();
-    let exact_audio_windows = SAMPLE_RATE.is_multiple_of(config.fps);
     if disjoint {
         ensure!(
             !is_gif
@@ -1114,17 +1113,11 @@ fn run() -> Result<()> {
                     == u64::from(config.frames),
             "Invalid video source ranges"
         );
-        ensure!(
-            exact_audio_windows
-                || (config.audio_wav.is_none()
-                    && config.audio_tracks.is_empty()
-                    && !config.enforce_audio_track
-                    && config.separate_audio_to.is_none()),
-            "Audio across multiple ranges requires FPS that divides 48000"
-        );
     }
-    let audio_frames = || ranges.iter().cloned().flatten();
-    let mut selected_frames = disjoint.then(audio_frames);
+    let timeline = audio_mux::AudioTimeline {
+        ranges,
+        dense: disjoint,
+    };
     let source_end = ranges.last().context("Missing video source range")?.end;
     let legacy_track = config.audio_wav.as_ref().map(|path| AudioTrackConfig {
         path: path.clone(),
@@ -1322,6 +1315,7 @@ fn run() -> Result<()> {
         let mut static_reuses = 0_u32;
         let mut encode_write_ms = 0.0;
         let audio_clock = CompositionClock::new(config.fps)?;
+        let mut selected_frames = disjoint.then(|| timeline.frames(&audio_clock));
         let pcm_path = config
             .out
             .with_extension(format!("{}.partial.pcm", std::process::id()));
@@ -1338,8 +1332,7 @@ fn run() -> Result<()> {
                 destination.with_extension(format!("{}.partial.sidecar.wav", std::process::id()));
             let file = fs::File::create_new(&stage)?;
             let guard = PendingOutput(stage);
-            let samples = audio_clock.sample_offset(end_frame)
-                - audio_clock.sample_offset(config.start_frame);
+            let samples = timeline.samples(&audio_clock);
             let mut writer = BufWriter::new(file);
             audio_mux::write_wav_header(&mut writer, samples)?;
             Some((guard, writer, samples))
@@ -1347,8 +1340,7 @@ fn run() -> Result<()> {
             None
         };
         let mut pcm = if audio_only {
-            let samples = audio_clock.sample_offset(end_frame)
-                - audio_clock.sample_offset(config.start_frame);
+            let samples = timeline.samples(&audio_clock);
             let file = fs::File::create_new(&temporary)?;
             wav_stage = Some((PendingOutput(temporary.clone()), samples));
             let mut writer = BufWriter::new(file);
@@ -1366,17 +1358,14 @@ fn run() -> Result<()> {
                 "Frame order mismatch: expected {expected}, received {}",
                 frame.frame
             );
-            let composition_frame = if let Some(frames) = selected_frames.as_mut() {
+            let (composition_frame, cut_correction) = if let Some(frames) = selected_frames.as_mut()
+            {
                 frames
                     .next()
                     .context("Missing source frame for video range")?
             } else {
-                config.start_frame + expected * sampling.step
+                (config.start_frame + expected * sampling.step, 0)
             };
-            ensure!(
-                !disjoint || exact_audio_windows || frame.audio.is_empty(),
-                "Audio across multiple ranges requires FPS that divides 48000"
-            );
             ensure!(
                 !is_gif || frame.audio.is_empty(),
                 "GIF output does not accept AudioClips"
@@ -1442,8 +1431,7 @@ fn run() -> Result<()> {
                 && separate_stage.is_none()
                 && sources.iter().any(|(source, _)| source.is_some())
             {
-                let samples = audio_clock.sample_offset(end_frame)
-                    - audio_clock.sample_offset(config.start_frame);
+                let samples = timeline.samples(&audio_clock);
                 ensure!(
                     samples * 8 <= 512 * 1024 * 1024,
                     "AudioClip export exceeds 512 MiB PCM spool budget"
@@ -1451,7 +1439,8 @@ fn run() -> Result<()> {
                 let spool = fs::File::create_new(&pcm_path)?;
                 pcm_guard = Some(PendingOutput(pcm_path.clone()));
                 let mut writer = BufWriter::new(spool);
-                for preceding in audio_frames().take(expected as usize) {
+                for (preceding, correction) in timeline.frames(&audio_clock).take(expected as usize)
+                {
                     audio_mux::write_frame(
                         &mut writer,
                         &audio_clock,
@@ -1459,6 +1448,7 @@ fn run() -> Result<()> {
                         &soundtrack,
                         &[],
                         false,
+                        correction,
                     )?;
                 }
                 pcm = Some(writer);
@@ -1556,6 +1546,7 @@ fn run() -> Result<()> {
                     &soundtrack,
                     &clips,
                     pcm16,
+                    cut_correction,
                 )?;
             }
             let Some(backend) = &mut backend else {
@@ -1704,7 +1695,7 @@ fn run() -> Result<()> {
                     &muxed,
                     &soundtrack,
                     config.fps,
-                    ranges,
+                    timeline,
                     mux_audio,
                 )?;
                 &muxed
