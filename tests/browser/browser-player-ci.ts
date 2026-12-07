@@ -27,7 +27,7 @@ try {
   if (result.status !== 0 || !result.stdout.includes('data-result="PASS"')) {
     throw new Error("Chromium fixture did not pass: " + result.stderr.slice(-1024) + "\n" + result.stdout.slice(-2048));
   }
-  console.log("PASS: Chromium canvas pixels, stale scrub, rejection/retry, last frame, independent teardown and MP4 Player rate controls");
+  console.log("PASS: Chromium canvas pixels, stale scrub, rejection/retry, last frame, independent teardown and MP4 Player rate and frame callbacks");
 } finally {
   await rm(out, { recursive: true, force: true });
 }

@@ -57,19 +57,42 @@ export function Player({
   const lastRate = useRef(1);
   const lastMuted = useRef<boolean>(muted ?? false);
   const [events] = useState(() => new EventTarget());
+  const clampFrame = (frame: number) => Math.max(0, Math.min(durationInFrames - 1, frame));
   const frameAt = (element: HTMLVideoElement | null) =>
-    Math.max(0, Math.min(durationInFrames - 1, Math.floor((element?.currentTime ?? 0) * fps + 1e-7)));
-  const notify = (name: PlayerEvent, element: HTMLVideoElement) => {
+    clampFrame(Math.floor((element?.currentTime ?? 0) * fps + 1e-7));
+  const notify = (name: PlayerEvent, element: HTMLVideoElement, frame = frameAt(element)) => {
     events.dispatchEvent(new CustomEvent<PlayerDetail>(name, {
-      detail: { frame: frameAt(element), muted: element.muted, volume: element.volume, playbackRate: element.playbackRate },
+      detail: { frame, muted: element.muted, volume: element.volume, playbackRate: element.playbackRate },
     }));
   };
-  const updateFrame = (element: HTMLVideoElement) => {
-    const frame = frameAt(element);
+  const updateFrame = (element: HTMLVideoElement, frame = frameAt(element)) => {
     if (frame === lastFrame.current) return;
     lastFrame.current = frame;
-    notify("frameupdate", element);
+    notify("frameupdate", element, frame);
   };
+  const hasPresentedFrameCallback = (element: HTMLVideoElement) =>
+    typeof element.requestVideoFrameCallback === "function" &&
+    typeof element.cancelVideoFrameCallback === "function";
+  useLayoutEffect(() => {
+    const element = video.current;
+    if (!element || !hasPresentedFrameCallback(element)) return;
+    let active = true;
+    let pending: number;
+    const onFrame: VideoFrameRequestCallback = (_, metadata) => {
+      if (!active) return;
+      // Use the presented frame timestamp, not the independently sampled playhead.
+      if (!element.seeking && Number.isFinite(metadata.mediaTime)) {
+        // A native snapshot is CFR; round its PTS to absorb browser timestamp quantization.
+        updateFrame(element, clampFrame(Math.round(metadata.mediaTime * fps)));
+      }
+      if (active) pending = element.requestVideoFrameCallback(onFrame);
+    };
+    pending = element.requestVideoFrameCallback(onFrame);
+    return () => {
+      active = false;
+      element.cancelVideoFrameCallback(pending);
+    };
+  }, [src, fps, durationInFrames, events]);
 
   useImperativeHandle(ref, () => ({
     play: async () => { await video.current?.play(); },
@@ -110,7 +133,10 @@ export function Player({
     }}
     onPause={event => notify("pause", event.currentTarget)}
     onEnded={event => notify("ended", event.currentTarget)}
-    onTimeUpdate={event => updateFrame(event.currentTarget)}
+    onTimeUpdate={event => {
+      const element = event.currentTarget;
+      if (!hasPresentedFrameCallback(element)) updateFrame(element);
+    }}
     onSeeked={event => {
       updateFrame(event.currentTarget);
       notify("seeked", event.currentTarget);

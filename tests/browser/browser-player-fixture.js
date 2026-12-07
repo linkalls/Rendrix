@@ -145,6 +145,54 @@ void (async () => {
   good(rates.length===1,"React rate listener removal");
   flushSync(() => root.render(createElement(Player, {src:"data:video/mp4,other",fps:30,durationInFrames:4,ref})));
   good(video.playbackRate===1,"Removing the rate prop restores normal speed");
+  // Drive the browser callback explicitly; the fixture has no playable media.
+  const videoPrototype = HTMLVideoElement.prototype;
+  const originalRequest = videoPrototype.requestVideoFrameCallback;
+  const originalCancel = videoPrototype.cancelVideoFrameCallback;
+  const callbacks = new Map();
+  const cancelled = [];
+  let callbackId = 0;
+  videoPrototype.requestVideoFrameCallback = function(callback) {
+    callbacks.set(++callbackId, callback);
+    return callbackId;
+  };
+  videoPrototype.cancelVideoFrameCallback = function(id) {
+    cancelled.push(id);
+    callbacks.delete(id);
+  };
+  const present = (mediaTime) => {
+    good(callbacks.size===1,"exactly one pending presentation callback");
+    const [[id, callback]] = callbacks;
+    callbacks.delete(id);
+    callback(0, {mediaTime});
+  };
+  const playerProps = {fps:30,durationInFrames:20,ref};
+  flushSync(() => root.render(createElement(Player, {...playerProps,src:"data:video/mp4,presented"})));
+  const frames = [];
+  ref.current.addEventListener("frameupdate", event => frames.push(event.detail.frame));
+  video.currentTime = 10/30;
+  video.dispatchEvent(new Event("timeupdate"));
+  present(0.033333); present(0.066666); present(0.066666);
+  good(frames.join()==="1,2","presented timestamps win over timeupdate and duplicate frames are filtered");
+  const [[staleId, stale]] = callbacks;
+  flushSync(() => root.render(createElement(Player, {...playerProps,src:"data:video/mp4,replacement"})));
+  stale(0, {mediaTime:15/30});
+  good(cancelled.includes(staleId) && callbacks.size===1 && frames.join()==="1,2","source change cancels and ignores stale callback");
+  present(3/30);
+  good(frames.join()==="1,2,3","replacement source emits presented frames");
+  flushSync(() => root.render(null));
+  good(callbacks.size===0,"unmount cancels pending presentation callback");
+  videoPrototype.requestVideoFrameCallback = undefined;
+  videoPrototype.cancelVideoFrameCallback = undefined;
+  flushSync(() => root.render(createElement(Player, {...playerProps,src:"data:video/mp4,fallback"})));
+  const fallback = host.querySelector("video");
+  const fallbackFrames = [];
+  ref.current.addEventListener("frameupdate",event => fallbackFrames.push(event.detail.frame));
+  fallback.currentTime=4/30;
+  fallback.dispatchEvent(new Event("timeupdate"));
+  good(fallbackFrames.join()==="4","legacy browser timeupdate fallback");
+  videoPrototype.requestVideoFrameCallback = originalRequest;
+  videoPrototype.cancelVideoFrameCallback = originalCancel;
   flushSync(() => root.unmount());
   host.remove();
   document.body.dataset.result="PASS";
