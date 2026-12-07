@@ -87,6 +87,16 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^@remotion\/animation-utils$/ }, () => ({
             path: import.meta.resolve("./remotion-transform.ts"), external: true,
           }));
+          build.onResolve({ filter: /^rendrix-shared-audio-metadata$/ }, () => ({
+            path: import.meta.resolve("./remotion-audio-metadata.ts"), external: true,
+          }));
+          build.onResolve({ filter: /^@remotion\/media-utils$/ }, () => ({
+            path: "media-utils", namespace: "rendrix-remotion-media-utils",
+          }));
+          build.onLoad({ filter: /.*/, namespace: "rendrix-remotion-media-utils" }, () => ({
+            loader: "ts",
+            contents: `export { getAudioDurationInSeconds } from ${JSON.stringify(facade)};`,
+          }));
           build.onResolve({ filter: /^@remotion\/captions$/ }, () => ({
             path: import.meta.resolve("./remotion-captions.ts"), external: true,
           }));
@@ -146,6 +156,10 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
                 const file = assetMap.get(src);
                 if (!file) throw new Error("Remote media URL requires a local mapping in RENDRIX_ASSET_MAP: " + src);
                 return file;
+              }
+              import { probeLocalAudioDuration } from "rendrix-shared-audio-metadata";
+              export function getAudioDurationInSeconds(src) {
+                return probeLocalAudioDuration(resolveSource(src), ${JSON.stringify(dirname(entry))});
               }
               function withSource(component) {
                 return ({ src, ...props }) => createElement(component, { ...props, src: resolveSource(src) });
