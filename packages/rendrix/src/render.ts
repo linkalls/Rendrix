@@ -307,6 +307,53 @@ export async function render(options: RenderOptions) {
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   return renderInput(options, input, await import(pathToFileURL(input).href), started, audioBitrate, rateControl);
 }
+export type RenderMediaOptions = Pick<RenderOptions,
+  "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
+  "enforceAudioTrack" | "crf" | "x264Preset" | "overwrite" | "signal"> & {
+  composition: { id: string };
+  codec: "h264";
+  outputLocation: string;
+  frameRange?: number | readonly [number, number | null] | null;
+};
+
+const renderMediaKeys = new Set<string>([
+  "input", "inputProps", "publicDir", "renderer", "engine", "scale", "muted",
+  "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal",
+  "composition", "codec", "outputLocation", "frameRange",
+]);
+
+/** Migrate a local H.264 server export without a browser bundle. */
+export async function renderMedia(options: RenderMediaOptions) {
+  for (const key of Object.keys(options)) {
+    if (!renderMediaKeys.has(key)) throw new Error(`Unsupported native renderMedia option: ${key}`);
+  }
+  const { codec, composition, outputLocation, frameRange, ...native } = options;
+  if (codec !== "h264") throw new Error("Native renderMedia supports only codec h264");
+  if (typeof outputLocation !== "string" || !isMp4Output(outputLocation) || outputLocation.includes("://")) {
+    throw new Error("Native renderMedia requires a local .mp4 outputLocation");
+  }
+  if (typeof native.input !== "string" || !/\.[cm]?[jt]sx?$/iu.test(native.input)
+    || (!native.input.startsWith("file:") && native.input.includes("://"))) {
+    throw new Error("Native renderMedia requires a trusted local JS/TS input entry, not a browser bundle URL");
+  }
+  if (typeof composition?.id !== "string" || !composition.id) {
+    throw new Error("Native renderMedia requires a composition id");
+  }
+  let startFrame: number | undefined, endFrame: number | undefined;
+  if (frameRange != null) {
+    const tuple = typeof frameRange === "number" ? [frameRange, frameRange] : frameRange;
+    if (!Array.isArray(tuple) || tuple.length !== 2 ||
+      !Number.isSafeInteger(tuple[0]) || tuple[0] < 0 ||
+      (tuple[1] !== null && (!Number.isSafeInteger(tuple[1]) || tuple[1] < tuple[0] || tuple[1] >= 0xffffffff))) {
+      throw new Error("Native renderMedia frameRange must be one nonnegative frame or one inclusive range");
+    }
+    startFrame = tuple[0];
+    endFrame = tuple[1] === null ? undefined : tuple[1] + 1;
+  }
+  return render({ ...native, remotionEntry: true, composition: composition.id, out: outputLocation,
+    encoder: "libx264", startFrame, endFrame });
+}
+
 /** Render an already loaded scene, using input as its local asset base. */
 export async function renderLoadedComponent(
   options: Omit<RenderOptions, "composition" | "inputProps" | "remotionEntry" | "publicDir">,
