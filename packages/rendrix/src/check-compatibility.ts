@@ -5,7 +5,7 @@ import ts from "typescript";
 const transitions = new Set(["fade", "slide", "wipe", "none", "iris", "clock-wipe"]);
 const exportsByModule = new Map<string, Set<string>>([
   ["remotion", new Set(["AbsoluteFill", "Audio", "Composition", "Easing", "Folder", "Freeze", "Html5Audio", "Html5Video", "Img",
-    "Loop", "OffthreadVideo", "Sequence", "Series", "Still", "Video", "interpolate", "interpolateColors", "measureSpring", "random", "registerRoot",
+    "Loop", "OffthreadVideo", "Sequence", "Series", "Solid", "Still", "Video", "interpolate", "interpolateColors", "measureSpring", "random", "registerRoot",
     "cancelRender", "getInputProps", "getRemotionEnvironment", "getStaticFiles", "spring", "staticFile", "useCurrentFrame", "useRemotionEnvironment", "useVideoConfig"])],
   ["@remotion/animation-utils", new Set(["interpolateStyles", "makeTransform", "matrix", "rotate", "scale", "scaleX", "scaleY", "skew", "skewX", "skewY", "translate", "translateX", "translateY"])],
   ["@remotion/studio", new Set(["getStaticFiles"])],
