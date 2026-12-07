@@ -8,22 +8,37 @@ type SeriesItemProps = {
   offset?: number;
   trimBefore?: number;
   layout?: TimelineLayout;
+  className?: string;
+  style?: CSSProperties;
+  freeze?: number | null;
+  playbackRate?: number;
   children?: ReactNode;
 };
 
-export function Series({ children, layout = "none" }: { children: ReactNode; layout?: TimelineLayout }) {
+export function Series({ children, layout = "none", playbackRate = 1 }: {
+  children: ReactNode; layout?: TimelineLayout; playbackRate?: number;
+}) {
+  if (playbackRate !== 1) throw new Error("Series playbackRate other than 1 is not supported");
   let cursor = 0;
   const sequences = Children.map(children, child => {
     if (child === null) return null;
     if (!isValidElement<SeriesItemProps>(child) || child.type !== SeriesItem)
       throw new Error("Series accepts only Series.Sequence or Series.Item children");
-    const { durationInFrames, offset = 0, trimBefore, layout: itemLayout } = child.props;
+    const {
+      durationInFrames, offset = 0, trimBefore, layout: itemLayout,
+      className, style, freeze, playbackRate = 1,
+    } = child.props;
+    if (itemLayout === "none" && (className !== undefined || style !== undefined)) {
+      throw new Error('Series.Sequence style and className require layout="absolute-fill"');
+    }
+    if (playbackRate !== 1) throw new Error("Series.Sequence playbackRate other than 1 is not supported");
     if (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0 || !Number.isSafeInteger(offset))
       throw new Error("Series requires a positive integer duration and integer offset");
     const from = cursor + offset;
     cursor = from + durationInFrames;
     if (!Number.isSafeInteger(from) || !Number.isSafeInteger(cursor)) throw new Error("Series timeline exceeds the safe integer range");
-    return <Sequence from={from} durationInFrames={durationInFrames} trimBefore={trimBefore} layout={itemLayout}>{child}</Sequence>;
+    return <Sequence from={from} durationInFrames={durationInFrames} trimBefore={trimBefore}
+      layout={itemLayout} className={className} style={style} freeze={freeze}>{child}</Sequence>;
   });
   return layout === "absolute-fill" ? <AbsoluteFill>{sequences}</AbsoluteFill> : <>{sequences}</>;
 }
