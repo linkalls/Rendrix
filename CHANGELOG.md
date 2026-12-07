@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Recover valid captions from mixed-quality SRT imports in scoped Remotion entries.
+
 - Repeat a finite trimmed visual range with the Remotion Sequence loop prop.
 
 - Support the Remotion Sequence freeze prop for native visual frames.

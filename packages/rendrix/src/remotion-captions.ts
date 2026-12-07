@@ -1,4 +1,4 @@
-import { parseSrt as readSrt, parseWebVtt, type Subtitle } from "./timeline";
+import { parseWebVtt, type Subtitle } from "./timeline";
 
 export type Caption = Subtitle & {
   timestampMs: number | null;
@@ -56,8 +56,38 @@ function parseStrictSrt(input: string): Subtitle[] {
   return cues;
 }
 
+// Keep the scoped import tolerant without weakening Rendrix's native SRT parser.
+function parseLooseSrt(input: string): Subtitle[] {
+  const lines = input.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/);
+  const cues: Subtitle[] = [];
+  const timingLine = /^\s*(\S+)\s+-->\s+(\S+)(?:\s+.*)?$/;
+  const indexLine = /^\s*\d+\s*$/;
+  const readTime = (token: string) => {
+    const fields = /^(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})$/.exec(token);
+    if (!fields) return undefined;
+    const [, hours, minutes, seconds, milliseconds] = fields;
+    const ms = ((Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1000 + Number(milliseconds);
+    return Number.isSafeInteger(ms) ? ms : undefined;
+  };
+  for (let i = 0; i < lines.length;) {
+    if (indexLine.test(lines[i])) i++;
+    const timing = timingLine.exec(lines[i++] ?? "");
+    if (!timing) continue;
+    const first = i;
+    while (i < lines.length && lines[i].trim()) {
+      if (indexLine.test(lines[i]) && timingLine.test(lines[i + 1] ?? "")) break;
+      i++;
+    }
+    const startMs = readTime(timing[1]);
+    const endMs = readTime(timing[2]);
+    if (startMs === undefined || endMs === undefined || endMs <= startMs) continue;
+    cues.push({ startMs, endMs, text: lines.slice(first, i).join("\n").trimEnd() });
+  }
+  return cues;
+}
+
 export function parseSrt({ input, strict = false }: { input: string; strict?: boolean }) {
-  return toCaptions(strict ? parseStrictSrt(input) : readSrt(input));
+  return toCaptions(strict ? parseStrictSrt(input) : parseLooseSrt(input));
 }
 
 export function parseVtt({ input }: { input: string }) {
