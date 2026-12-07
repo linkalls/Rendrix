@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { LoopVolumeOffset } from "./loop-clock";
 import { mediaTrimEnd } from "./remotion-media-duration";
 import { useVideoConfig } from "./index";
 import { AudioClip, rationalPlaybackRate, validateAudioStreamIndex, validatePreservePitch, validateToneFrequency, type AudioClipProps } from "./media";
@@ -24,6 +26,7 @@ export function RemotionAudio({
   ...unsupported
 }: RemotionAudioProps) {
   const { fps, durationInFrames } = useVideoConfig();
+  const outerLoopOffset = useContext(LoopVolumeOffset);
   validateAudioStreamIndex(audioStreamIndex);
   validatePreservePitch(preservePitch);
   validateToneFrequency(toneFrequency);
@@ -58,6 +61,9 @@ export function RemotionAudio({
     } else {
       nativeVolume = (frame) => volume(frame % loopFrames);
     }
+  }
+  if (!muted && !loop && outerLoopOffset !== 0 && loopVolumeCurveBehavior === "extend" && typeof volume === "function") {
+    nativeVolume = frame => volume(frame + outerLoopOffset);
   }
   const length = loop || end === undefined ? durationInFrames : Math.min(durationInFrames, Math.ceil((end - start) / playbackRate));
   return <AudioClip src={src} audioStreamIndex={audioStreamIndex} durationInFrames={length} trimStart={{ numerator: start, denominator: fps }}

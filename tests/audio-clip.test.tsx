@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { AudioClip, Sequence, frameData, frameHtml } from "rendrix";
+import { AudioClip, Loop, Sequence, frameData, frameHtml } from "rendrix";
 import { render } from "rendrix/render";
 import { RemotionAudio } from "../packages/rendrix/src/remotion-audio";
 
@@ -41,6 +41,23 @@ test("scoped Audio repeats the volume callback on the fractional output timeline
   const extend = () => <RemotionAudio src="cue.wav" loop playbackRate={1.5}
     loopVolumeCurveBehavior="extend" volume={frame => frame / 4} />;
   expect(frameData(extend, config, 7).audio[0]?.gain).toBe(1.75);
+});
+
+test("an enclosing Loop extends the scoped Audio volume clock without moving the source clock", () => {
+  const scene = (behavior?: "repeat" | "extend", muted = false) => () =>
+    <Sequence from={1}><Loop durationInFrames={4} times={2}><Sequence from={1}>
+      <RemotionAudio src="cue.wav" trimBefore={2} trimAfter={5}
+        loopVolumeCurveBehavior={behavior} volume={frame => frame / 8} muted={muted} />
+    </Sequence></Loop></Sequence>;
+  expect(frameData(scene("extend"), config, 5).audio).toEqual([]);
+  expect(frameData(scene("extend"), config, 3).audio[0]).toMatchObject({ frame: 1, gain: 0.125 });
+  expect(frameData(scene(), config, 7).audio[0]).toMatchObject({ frame: 1, gain: 0.125 });
+  expect(frameData(scene("repeat"), config, 7).audio[0]).toMatchObject({ frame: 1, gain: 0.125 });
+  expect(frameData(scene("extend"), config, 7).audio[0]).toMatchObject({
+    frame: 1, gain: 0.625, trim: { numerator: 2, denominator: config.fps },
+  });
+  expect(frameData(scene("extend", true), config, 7).audio).toEqual([]);
+  expect(frameData(scene("extend"), config, 9).audio).toEqual([]);
 });
 
 test.skipIf(!engine)("AudioClip mixes with a static bed on a cropped timeline and preserves previous outputs on failure", async () => {
@@ -227,6 +244,58 @@ test.skipIf(!engine)("scoped Audio loops at changed speed to the decoded source 
       }
       expect(crossings).toBeGreaterThanOrEqual(26);
       expect(crossings).toBeLessThanOrEqual(30);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test.skipIf(!engine)("scoped Audio and Html5Audio keep source restarts while extending enclosing Loop volume", async () => {
+  await mkdir("artifacts", { recursive: true });
+  const dir = await mkdtemp(resolve("artifacts/rendrix-outer-audio-"));
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  async function command(args: string[]) {
+    const process = Bun.spawn([ffmpeg, "-v", "error", ...args], { stdout: "pipe", stderr: "inherit" });
+    const bytes = await new Response(process.stdout).arrayBuffer();
+    expect(await process.exited).toBe(0);
+    return bytes;
+  }
+  try {
+    await command(["-f", "lavfi", "-i", "sine=frequency=900:sample_rate=48000:duration=1",
+      "-af", "volume=4", join(dir, "cue.wav")]);
+    const input = join(dir, "entry.tsx");
+    const out = join(dir, "audio.mp4");
+    await Bun.write(input, `import {Composition, Sequence, Loop, Html5Audio, registerRoot, staticFile} from "remotion";
+      import {Audio} from "@remotion/media";
+      const Scene = ({modern, behavior}) => {
+        const Track = modern ? Audio : Html5Audio;
+        return <Sequence from={2}><Loop durationInFrames={6} times={3}><Sequence from={1}>
+          <Track src={staticFile("cue.wav")} trimBefore={2} trimAfter={7} volume={f => f < 6 ? 1 : 0}
+            loopVolumeCurveBehavior={behavior} />
+        </Sequence></Loop></Sequence>;
+      };
+      registerRoot(() => <Composition id="Sound" component={Scene} defaultProps={{modern:true,behavior:"extend"}}
+        width={64} height={48} fps={30} durationInFrames={22} />);`);
+    for (const modern of [true, false]) for (const behavior of ["repeat", "extend"]) {
+      const result = await render({ input, out, engine, renderer: "cpu", remotionEntry: true, publicDir: dir,
+        inputProps: { modern, behavior } });
+      expect(result.probe.streams[0].nb_read_frames).toBe("22");
+      expect(result.probe.streams[1].codec_name).toBe("aac");
+      const pcm = new DataView(await command(["-i", out, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"]));
+      const peakAt = (frame: number) => {
+        let max = 0;
+        for (let i = frame * 1600 + 400; i < frame * 1600 + 1000; ++i) {
+          max = Math.max(max, Math.abs(pcm.getFloat32(i * 4, true)));
+        }
+        return max;
+      };
+      expect(peakAt(1)).toBeLessThan(0.01);
+      expect(peakAt(4)).toBeGreaterThan(0.15);
+      for (const frame of [10, 16]) {
+        if (behavior === "repeat") expect(peakAt(frame)).toBeGreaterThan(0.15);
+        else expect(peakAt(frame)).toBeLessThan(0.01);
+      }
+      expect(peakAt(21)).toBeLessThan(0.01);
     }
   } finally {
     await rm(dir, { recursive: true, force: true });

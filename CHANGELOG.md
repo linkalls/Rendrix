@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Support repeat and extend volume callbacks for scoped audio inside a single enclosing Loop.
+
 - Support scoped `cancelRender()` for native exports without losing authored errors or replacing existing output.
 
 - Let scoped video volume curves extend across an enclosing Loop without extending the source video clock.
