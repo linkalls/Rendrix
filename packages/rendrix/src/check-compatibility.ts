@@ -166,17 +166,26 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       expression = declaration.initializer;
     }
   }
-  function isRemotionSequence(tag: ts.JsxTagNameExpression) {
-    if (ts.isPropertyAccessExpression(tag)) {
-      return tag.name.text === "Sequence" && namespaceModule(tag.expression) === "remotion";
+  function remotionTimelineTag(tag: ts.JsxTagNameExpression): "Sequence" | "Series" | "Series.Sequence" | undefined {
+    function exportName(expression: ts.Expression): "Sequence" | "Series" | undefined {
+      if (ts.isPropertyAccessExpression(expression)) {
+        const name = expression.name.text;
+        return (name === "Sequence" || name === "Series") && namespaceModule(expression.expression) === "remotion"
+          ? name : undefined;
+      }
+      if (!ts.isIdentifier(expression)) return undefined;
+      const [declaration, ...other] = getDeclarations(expression);
+      if (!declaration || other.length || !ts.isImportSpecifier(declaration) || declaration.isTypeOnly) return undefined;
+      const name = (declaration.propertyName ?? declaration.name).text;
+      if (name !== "Sequence" && name !== "Series") return undefined;
+      const clause = declaration.parent.parent;
+      return !clause.isTypeOnly && ts.isImportDeclaration(clause.parent) &&
+        ts.isStringLiteralLike(clause.parent.moduleSpecifier) && clause.parent.moduleSpecifier.text === "remotion"
+        ? name : undefined;
     }
-    if (!ts.isIdentifier(tag)) return false;
-    const [declaration, ...other] = getDeclarations(tag);
-    if (!declaration || other.length || !ts.isImportSpecifier(declaration) || declaration.isTypeOnly ||
-        (declaration.propertyName ?? declaration.name).text !== "Sequence") return false;
-    const clause = declaration.parent.parent;
-    return !clause.isTypeOnly && ts.isImportDeclaration(clause.parent) &&
-      ts.isStringLiteralLike(clause.parent.moduleSpecifier) && clause.parent.moduleSpecifier.text === "remotion";
+    if (ts.isPropertyAccessExpression(tag) && tag.name.text === "Sequence" && exportName(tag.expression) === "Series")
+      return "Series.Sequence";
+    return ts.isJsxNamespacedName(tag) ? undefined : exportName(tag);
   }
   function literalNumber(input: ts.Expression | undefined): number | undefined {
     while (input && ts.isParenthesizedExpression(input)) input = input.expression;
@@ -188,35 +197,57 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     }
     return undefined;
   }
-  function checkSequenceProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
+  function checkTimelineProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
     const attributes = node.attributes.properties;
-    for (let i = 0; i < attributes.length; i++) {
-      const attr = attributes[i]!;
-      if (!ts.isJsxAttribute(attr) || !ts.isIdentifier(attr.name)) continue;
-      const prop = attr.name.text;
-      if (prop !== "playbackRate" && prop !== "premountFor" && prop !== "postmountFor") continue;
-      // A later spread or duplicate may override this attribute at runtime.
-      if (attributes.slice(i + 1).some(next => ts.isJsxSpreadAttribute(next) ||
-          (ts.isIdentifier(next.name) && next.name.text === prop))) continue;
+    if (!attributes.some(attr => ts.isJsxAttribute(attr) && ts.isIdentifier(attr.name) &&
+        /^(playbackRate|premountFor|postmountFor|layout)$/.test(attr.name.text))) return;
+    const component = remotionTimelineTag(node.tagName);
+    if (!component) return;
+    // A later spread may override any earlier attribute, so keep only the known suffix.
+    const effective = new Map<string, ts.JsxAttribute>();
+    for (const attr of attributes) {
+      if (ts.isJsxSpreadAttribute(attr)) effective.clear();
+      else if (ts.isIdentifier(attr.name)) {
+        effective.delete(attr.name.text);
+        effective.set(attr.name.text, attr);
+      }
+    }
+    const valueOf = (attr: ts.JsxAttribute | undefined) => {
+      const value = attr?.initializer;
+      if (!value || !ts.isJsxExpression(value)) return value;
+      let expression = value.expression;
+      while (expression && ts.isParenthesizedExpression(expression)) expression = expression.expression;
+      return expression;
+    };
+    const layout = valueOf(effective.get("layout"));
+    for (const [prop, attr] of effective) {
       const initializer = attr.initializer;
-      if (!initializer || !ts.isJsxExpression(initializer)) continue;
-      const value = literalNumber(initializer.expression);
-      if (value === undefined) continue;
-      if (prop === "playbackRate" && value !== 1) {
-        add(attr.name, "remotion:Sequence.playbackRate",
-          "Native Sequence only accepts 1×. Retiming a whole scene requires adapting its frame math or rendering it separately.");
-      } else if (prop !== "playbackRate" && value > 0) {
-        add(attr.name, "remotion:Sequence." + prop,
-          "This browser mounting hint is ignored by native rendering; load required data in calculateMetadata and use explicit frame ranges for visibility.");
+      if (prop === "playbackRate" || (component === "Sequence" && (prop === "premountFor" || prop === "postmountFor"))) {
+        if (!initializer || !ts.isJsxExpression(initializer)) continue;
+        const value = literalNumber(initializer.expression);
+        if (value === undefined) continue;
+        if (prop === "playbackRate" && value !== 1) {
+          add(attr.name, "remotion:" + component + "." + prop,
+            "Native " + component + " only accepts 1×. Retiming a whole scene requires adapting its frame math or rendering it separately.");
+        } else if (prop !== "playbackRate" && value > 0) {
+          add(attr.name, "remotion:Sequence." + prop,
+            "This browser mounting hint is ignored by native rendering; load required data in calculateMetadata and use explicit frame ranges for visibility.");
+        }
+      }
+      if (component === "Series.Sequence" && (prop === "style" || prop === "className") && layout &&
+          ts.isStringLiteralLike(layout) && layout.text === "none") {
+        const value = valueOf(attr);
+        // Report only a definitely defined attribute, not an arbitrary dynamic expression.
+        if (!initializer || (value && (ts.isStringLiteralLike(value) || ts.isObjectLiteralExpression(value) ||
+            value.kind === ts.SyntaxKind.NullKeyword))) {
+          add(attr.name, "remotion:Series.Sequence." + prop,
+            'Use layout="absolute-fill" to style the Series wrapper, or style a child instead.');
+        }
       }
     }
   }
   function visit(node: ts.Node) {
-    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
-        node.attributes.properties.some(attr => ts.isJsxAttribute(attr) && ts.isIdentifier(attr.name) &&
-          /^(playbackRate|premountFor|postmountFor)$/.test(attr.name.text)) && isRemotionSequence(node.tagName)) {
-      checkSequenceProps(node);
-    }
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) checkTimelineProps(node);
     // An object pattern reads its top-level keys from the namespace. A local
     // rename, nested pattern or default value does not change those keys.
     if (ts.isVariableDeclaration(node) && node.initializer && ts.isObjectBindingPattern(node.name)) {

@@ -211,3 +211,42 @@ test("CLI reports explicit unsupported Sequence timing without executing the sce
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("CLI diagnoses unsupported Series timing and wrapper styles before rendering", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-series-"));
+  try {
+    const scene = join(root, "series.tsx");
+    await Bun.write(scene, [
+      'import { Series as Timeline } from "remotion";',
+      'import * as R from "remotion";',
+      'const M = await import("remotion");',
+      'const outer = <Timeline playbackRate={2} />;',
+      'const item = <Timeline.Sequence playbackRate={0.5} layout="none" style={{ opacity: 0.5 }} />;',
+      'const namespace = <R.Series.Sequence layout={"none"} className="clip" />;',
+      'const dynamicNamespace = <M.Series.Sequence playbackRate={(-2)} />;',
+      'const unaffected = <Timeline.Sequence playbackRate={1} layout="absolute-fill" className="clip" />;',
+      'const hidden = <R.Series.Sequence playbackRate={2} layout="none" style={{}} {...props} />;',
+      'const unknown = <R.Series.Sequence layout={layout} className="clip" />;',
+      'const unknownStyle = <R.Series.Sequence layout="none" style={maybeUndefined} />;',
+      'const afterSpread = <R.Series.Sequence {...props} layout="none" style={{}} />;',
+      'function shadow(Timeline: any) { return <Timeline.Sequence playbackRate={2} />; }',
+      'const override = <Timeline.Sequence layout="none" layout="absolute-fill" style={{}} />;',
+      'throw new Error("must never be executed");',
+    ].join("\n"));
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", scene],
+      { stdout: "pipe", stderr: "inherit" });
+    const report = await new Response(cli.stdout).json() as Awaited<ReturnType<typeof checkCompatibility>>;
+    expect(report.issues.map(({ line, api }) => [line, api])).toEqual([
+      [4, "remotion:Series.playbackRate"],
+      [5, "remotion:Series.Sequence.playbackRate"],
+      [5, "remotion:Series.Sequence.style"],
+      [6, "remotion:Series.Sequence.className"],
+      [7, "remotion:Series.Sequence.playbackRate"],
+      [12, "remotion:Series.Sequence.style"],
+    ]);
+    expect(report.issues.every(issue => issue.file === "series.tsx" && issue.column > 1 && issue.migration)).toBe(true);
+    expect(await cli.exited).toBe(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
