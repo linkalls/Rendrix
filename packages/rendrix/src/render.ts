@@ -330,19 +330,23 @@ export type RenderMediaOptions = Pick<RenderOptions,
 } & (
   | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: never } & VideoRenderMediaOptions)
   | ({ codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" } & VideoRenderMediaOptions)
+  | { codec: "prores"; proResProfile?: ProResProfile; imageFormat?: "png";
+      pixelFormat?: "yuv422p10le" | "yuv444p10le" | "yuva444p10le"; enforceAudioTrack?: boolean;
+      x264Preset?: never; crf?: never; numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never }
   | { codec: "gif"; x264Preset?: never; pixelFormat?: never; crf?: never; enforceAudioTrack?: never;
-      numberOfGifLoops?: number | null; everyNthFrame?: number; transparent?: boolean }
+      proResProfile?: never; imageFormat?: never; numberOfGifLoops?: number | null; everyNthFrame?: number; transparent?: boolean }
 );
 
 type VideoRenderMediaOptions = Pick<RenderOptions, "crf" | "enforceAudioTrack"> & {
   numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never;
+  proResProfile?: never; imageFormat?: never;
 };
 
 const renderMediaKeys = new Set<string>([
   "input", "inputProps", "publicDir", "renderer", "engine", "scale", "muted",
   "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal",
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat",
-  "numberOfGifLoops", "everyNthFrame", "transparent",
+  "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "imageFormat",
 ]);
 
 function nativeRenderMediaRange(tuple: unknown): FrameRange {
@@ -375,24 +379,29 @@ function nativeRenderMediaRanges(frameRange: RenderMediaOptions["frameRange"]): 
   return ranges.length === 1 ? ranges[0]! : { frameRanges: ranges };
 }
 
-/** Migrate a local MP4, WebM or GIF server export without a browser bundle. */
+/** Migrate a local MP4, WebM, ProRes MOV or GIF server export without a browser bundle. */
 export async function renderMedia(options: RenderMediaOptions) {
   for (const key of Object.keys(options)) {
     if (!renderMediaKeys.has(key)) throw new Error(`Unsupported native renderMedia option: ${key}`);
   }
   const { codec, composition, outputLocation, frameRange, pixelFormat, numberOfGifLoops,
-    everyNthFrame, transparent, ...native } = options;
-  if (codec !== "h264" && codec !== "vp8" && codec !== "vp9" && codec !== "gif") {
-    throw new Error("Native renderMedia supports codecs h264, vp8, vp9 and gif");
+    everyNthFrame, transparent, proResProfile, imageFormat, ...native } = options;
+  if (codec !== "h264" && codec !== "vp8" && codec !== "vp9" && codec !== "prores" && codec !== "gif") {
+    throw new Error("Native renderMedia supports codecs h264, vp8, vp9, prores and gif");
   }
   const gif = codec === "gif";
   const webm = codec === "vp8" || codec === "vp9";
-  const extension = gif ? ".gif" : webm ? ".webm" : ".mp4";
+  const mov = codec === "prores";
+  const extension = gif ? ".gif" : webm ? ".webm" : mov ? ".mov" : ".mp4";
   if (typeof outputLocation !== "string" || outputLocation.includes("://") ||
       extname(outputLocation).toLowerCase() !== extension) {
     throw new Error(`Native renderMedia requires a local ${extension} outputLocation`);
   }
-  if (pixelFormat !== undefined && (!webm || (pixelFormat !== "yuv420p" && pixelFormat !== "yuva420p"))) {
+  if (proResProfile !== undefined && !mov) throw new Error("Native renderMedia proResProfile is ProRes-only");
+  if (imageFormat !== undefined && (!mov || imageFormat !== "png")) {
+    throw new Error("Native renderMedia imageFormat accepts png for ProRes only");
+  }
+  if (!mov && pixelFormat !== undefined && (!webm || (pixelFormat !== "yuv420p" && pixelFormat !== "yuva420p"))) {
     throw new Error("Native renderMedia pixelFormat accepts yuv420p or yuva420p for WebM only");
   }
   if (!gif && (numberOfGifLoops !== undefined || everyNthFrame !== undefined || transparent !== undefined)) {
@@ -411,6 +420,14 @@ export async function renderMedia(options: RenderMediaOptions) {
   const common = { ...native, remotionEntry: true, composition: composition.id, out: outputLocation,
     ...nativeRenderMediaRanges(frameRange) };
   if (gif) return render({ ...common, numberOfGifLoops: numberOfGifLoops ?? undefined, everyNthFrame, transparent });
+  if (mov) {
+    const alpha = pixelFormat === "yuva444p10le";
+    const selected = proResSettings(proResProfile === undefined ? "hq" : proResProfile, alpha);
+    if (pixelFormat !== undefined && pixelFormat !== selected.pixelFormat) {
+      throw new Error(`ProRes profile ${selected.profile} requires pixelFormat ${selected.pixelFormat}`);
+    }
+    return render({ ...common, encoder: "prores_ks", proResProfile: selected.profile, transparent: alpha });
+  }
   return render({ ...common, encoder: codec === "vp8" ? "libvpx" : codec === "vp9" ? "libvpx-vp9" : "libx264",
     ...(pixelFormat === "yuva420p" ? { transparent: true } : {}) });
 }

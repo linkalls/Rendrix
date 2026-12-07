@@ -163,3 +163,43 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia exports sampled GIF
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
+
+test("native renderMedia rejects inconsistent ProRes profiles and pixel formats", async () => {
+  const base = { ...options, input: "not-an-entry.jsx", codec: "prores", outputLocation: "out.mov" } as const;
+  await expect(renderMedia({ ...base, outputLocation: "out.mp4" })).rejects.toThrow("local .mov");
+  await expect(renderMedia({ ...base, pixelFormat: "yuva444p10le" })).rejects.toThrow("4444 or 4444-xq");
+  await expect(renderMedia({ ...base, proResProfile: "4444", pixelFormat: "yuv422p10le" }))
+    .rejects.toThrow("requires pixelFormat yuv444p10le");
+  await expect(renderMedia({ ...base, ...({ imageFormat: "jpeg" } as object) })).rejects.toThrow("png for ProRes only");
+  await expect(renderMedia({ ...options, ...({ proResProfile: "hq" } as object) })).rejects.toThrow("ProRes-only");
+  await expect(renderMedia({ ...base, ...({ crf: 18 } as object) })).rejects.toThrow("does not accept CRF");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia emits editable ProRes MOV with decoded alpha and PCM", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-prores-"));
+  try {
+    const input = fileURLToPath(new URL("./fixtures/remotion-scope/transparent.tsx", import.meta.url));
+    const base = { input, composition: { id: "Overlay" }, codec: "prores",
+      frameRange: [0, 1], renderer: "cpu" } as const;
+    const outputLocation = join(dir, "alpha.MOV");
+    const alpha = await renderMedia({ ...base, outputLocation, imageFormat: "png",
+      proResProfile: "4444", pixelFormat: "yuva444p10le", enforceAudioTrack: true });
+    expect(alpha.probe.streams[0]).toMatchObject({ codec_name: "prores",
+      codec_tag_string: "ap4h", width: 48, height: 24, nb_read_frames: "2", start_time: "0.000000" });
+    expect(alpha.probe.streams[1]).toMatchObject({ codec_name: "pcm_s16le", sample_rate: "48000", channels: 2 });
+    const decoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", outputLocation,
+      "-an", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"]);
+    if (decoded.exitCode !== 0) throw new Error(decoded.stderr.toString());
+    expect(decoded.stdout.length).toBe(2 * 48 * 24 * 4);
+    const at = (frame: number, x: number, y: number) => decoded.stdout[((frame * 24 + y) * 48 + x) * 4 + 3]!;
+    for (const frame of [0, 1]) {
+      expect(at(frame, 46, 20)).toBeLessThanOrEqual(2);
+      expect(Math.abs(at(frame, 6 + frame * 16, 6) - 128)).toBeLessThanOrEqual(2);
+      expect(at(frame, 40, 6)).toBeGreaterThanOrEqual(253);
+    }
+    const opaque = await renderMedia({ ...base, outputLocation: join(dir, "opaque.mov") });
+    expect(opaque.probe.streams).toHaveLength(1);
+    expect(opaque.probe.streams[0]).toMatchObject({ codec_name: "prores", codec_tag_string: "apch",
+      pix_fmt: "yuv422p10le", nb_read_frames: "2" });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
