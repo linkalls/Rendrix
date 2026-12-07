@@ -313,17 +313,19 @@ export async function render(options: RenderOptions) {
 type InclusiveFrameRange = readonly [number, number | null];
 export type RenderMediaOptions = Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
-  "enforceAudioTrack" | "crf" | "x264Preset" | "overwrite" | "signal"> & {
+  "enforceAudioTrack" | "crf" | "overwrite" | "signal"> & {
   composition: { id: string };
-  codec: "h264";
   outputLocation: string;
   frameRange?: number | InclusiveFrameRange | readonly InclusiveFrameRange[] | null;
-};
+} & (
+  | { codec: "h264"; x264Preset?: X264Preset; pixelFormat?: never }
+  | { codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" }
+);
 
 const renderMediaKeys = new Set<string>([
   "input", "inputProps", "publicDir", "renderer", "engine", "scale", "muted",
   "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal",
-  "composition", "codec", "outputLocation", "frameRange",
+  "composition", "codec", "outputLocation", "frameRange", "pixelFormat",
 ]);
 
 function nativeRenderMediaRange(tuple: unknown): FrameRange {
@@ -356,15 +358,22 @@ function nativeRenderMediaRanges(frameRange: RenderMediaOptions["frameRange"]): 
   return ranges.length === 1 ? ranges[0]! : { frameRanges: ranges };
 }
 
-/** Migrate a local H.264 server export without a browser bundle. */
+/** Migrate a local MP4 or WebM server export without a browser bundle. */
 export async function renderMedia(options: RenderMediaOptions) {
   for (const key of Object.keys(options)) {
     if (!renderMediaKeys.has(key)) throw new Error(`Unsupported native renderMedia option: ${key}`);
   }
-  const { codec, composition, outputLocation, frameRange, ...native } = options;
-  if (codec !== "h264") throw new Error("Native renderMedia supports only codec h264");
-  if (typeof outputLocation !== "string" || !isMp4Output(outputLocation) || outputLocation.includes("://")) {
-    throw new Error("Native renderMedia requires a local .mp4 outputLocation");
+  const { codec, composition, outputLocation, frameRange, pixelFormat, ...native } = options;
+  if (codec !== "h264" && codec !== "vp8" && codec !== "vp9") {
+    throw new Error("Native renderMedia supports codecs h264, vp8 and vp9");
+  }
+  const webm = codec !== "h264";
+  if (typeof outputLocation !== "string" || outputLocation.includes("://") ||
+      !(webm ? isWebmOutput(outputLocation) : isMp4Output(outputLocation))) {
+    throw new Error(`Native renderMedia requires a local ${webm ? ".webm" : ".mp4"} outputLocation`);
+  }
+  if (pixelFormat !== undefined && (!webm || (pixelFormat !== "yuv420p" && pixelFormat !== "yuva420p"))) {
+    throw new Error("Native renderMedia pixelFormat accepts yuv420p or yuva420p for WebM only");
   }
   if (typeof native.input !== "string" || !/\.[cm]?[jt]sx?$/iu.test(native.input)
     || (!native.input.startsWith("file:") && native.input.includes("://"))) {
@@ -374,7 +383,8 @@ export async function renderMedia(options: RenderMediaOptions) {
     throw new Error("Native renderMedia requires a composition id");
   }
   return render({ ...native, remotionEntry: true, composition: composition.id, out: outputLocation,
-    encoder: "libx264", ...nativeRenderMediaRanges(frameRange) });
+    encoder: codec === "vp8" ? "libvpx" : codec === "vp9" ? "libvpx-vp9" : "libx264",
+    ...(pixelFormat === "yuva420p" ? { transparent: true } : {}), ...nativeRenderMediaRanges(frameRange) });
 }
 
 /** Render an already loaded scene, using input as its local asset base. */

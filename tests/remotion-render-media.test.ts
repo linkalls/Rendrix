@@ -90,3 +90,41 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia keeps only the ma
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("native renderMedia checks WebM options before loading the entry", async () => {
+  const input = "not-an-entry.jsx";
+  await expect(renderMedia({ ...options, input, codec: "vp8" })).rejects.toThrow("local .webm");
+  await expect(renderMedia({ ...options, input, codec: "vp9", outputLocation: "https://example.com/out.webm" })).rejects.toThrow("local .webm");
+  await expect(renderMedia({ ...options, input, ...({ pixelFormat: "yuva420p" } as object) })).rejects.toThrow("WebM only");
+  await expect(renderMedia({ ...options, input, codec: "vp9", outputLocation: "out.webm",
+    ...({ pixelFormat: "rgba" } as object) })).rejects.toThrow("yuv420p or yuva420p");
+  await expect(renderMedia({ ...options, input, codec: "vp9", outputLocation: "out.webm",
+    ...({ x264Preset: "slow" } as object) })).rejects.toThrow("does not accept an x264 preset");
+});
+
+for (const [codec, decoder] of [["vp8", "libvpx"], ["vp9", "libvpx-vp9"]] as const) {
+  test.skipIf(!process.env.RENDRIX_ENGINE)(`native renderMedia exports ${codec} WebM with selectable alpha`, async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-webm-"));
+    try {
+      const input = fileURLToPath(new URL("./fixtures/remotion-scope/transparent.tsx", import.meta.url));
+      for (const transparent of [true, false]) {
+        const outputLocation = join(dir, transparent ? "overlay.WEBM" : "opaque.webm");
+        const result = await renderMedia({ input, composition: { id: "Overlay" }, codec, outputLocation,
+          frameRange: [0, 1], renderer: "cpu", muted: true, pixelFormat: transparent ? "yuva420p" : "yuv420p" });
+        const [video] = result.probe.streams;
+        expect(result.probe.streams).toHaveLength(1);
+        expect(video).toMatchObject({ codec_name: codec, width: 48, height: 24, nb_read_frames: "2" });
+        const decoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-c:v", decoder,
+          "-i", outputLocation, "-an", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"]);
+        if (decoded.exitCode !== 0) throw new Error(decoded.stderr.toString());
+        expect(decoded.stdout.length).toBe(2 * 48 * 24 * 4);
+        const alpha = (frame: number, x: number, y: number) => decoded.stdout[((frame * 24 + y) * 48 + x) * 4 + 3]!;
+        for (const frame of [0, 1]) {
+          expect(alpha(frame, 40, 6)).toBeGreaterThanOrEqual(252);
+          expect(Math.abs(alpha(frame, 6 + frame * 16, 6) - (transparent ? 128 : 255))).toBeLessThanOrEqual(4);
+          expect(Math.abs(alpha(frame, 22 - frame * 16, 6) - (transparent ? 0 : 255))).toBeLessThanOrEqual(3);
+        }
+      }
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 30_000);
+}
