@@ -128,6 +128,23 @@ supports `signal` and the same per-frame `onProgress` shape as `render`. The nat
 to 60 seconds per operation; set `timeoutMs` to change that. It does not provide audio,
 video-export plugin hooks or parallel workers.
 
+For a server-side thumbnail migration, pass an object composition selected from a
+trusted local Remotion entry rather than supplying a browser bundle URL:
+
+```ts
+import {renderStill, selectComposition} from "rendrix/render";
+
+const input = "./src/video.tsx";
+const inputProps = {title: "Preview"};
+const composition = await selectComposition({input, id: "Intro", inputProps, remotionEntry: true});
+const {buffer, contentType} = await renderStill({input, composition, inputProps, frame: -1});
+```
+
+Provide a local `output` filename to write the image and get `buffer: null`.
+The adapter selects fresh metadata from the local entry and given input props;
+it does not trust dimensions or props carried in the composition object.
+The original `renderStill({input, out, ...})` signature and result are unchanged.
+
 For overlays, use `transparent: true` with `renderStill` (PNG) or `renderFrames` to remove
 the default white canvas and keep the scene's alpha. PNG pixels use straight alpha so external
 compositors can place the overlay over another image. Authored CSS backgrounds remain visible.

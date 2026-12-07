@@ -3,7 +3,8 @@ import { waitForRenderOperation } from "./render-wait.ts";
 import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
 import { withPreviewProtocol, type PreviewSeek } from "./preview-session-core.ts";
 import { launchPreviewTransport } from "./preview-transport.ts";
-import { mkdir, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { resolve, dirname, extname, isAbsolute, join, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
@@ -592,7 +593,61 @@ function validateImageOptions(format: StillFormat, jpegQuality: number | undefin
 
 type ImageOptions = { imageFormat?: StillFormat; jpegQuality?: number };
 export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir" | "overwrite" | "timeoutMs" | "signal" | "configOverrides"> & ImageOptions & { frame?: number; scale?: number; transparent?: boolean };
-export async function renderStill(options: RenderStillOptions) {
+/** Local-entry counterpart of the Remotion server-side still API. */
+export type RenderStillCompositionOptions = Omit<RenderStillOptions, "composition" | "out" | "remotionEntry"> & {
+  composition: { id: string };
+  output?: string | null;
+};
+
+const stillCompositionKeys = new Set([
+  "input", "composition", "output", "renderer", "engine", "fonts", "inputProps", "publicDir",
+  "overwrite", "timeoutMs", "signal", "configOverrides", "imageFormat", "jpegQuality", "frame", "scale", "transparent",
+]);
+const stillContentType = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp" } as const;
+type StillBufferResult = { buffer: Buffer | null; contentType: typeof stillContentType[StillFormat] };
+
+export function renderStill(options: RenderStillCompositionOptions): Promise<StillBufferResult>;
+export function renderStill(options: RenderStillOptions): ReturnType<typeof renderNativeStill>;
+export async function renderStill(options: RenderStillOptions | RenderStillCompositionOptions) {
+  // Preserve the original string-ID/out-path API and return report.
+  if (!Object.hasOwn(options, "output") && !Object.hasOwn(options, "serveUrl") &&
+      (options.composition === undefined || typeof options.composition === "string")) {
+    return renderNativeStill(options as RenderStillOptions);
+  }
+  const shaped = options as RenderStillCompositionOptions;
+  for (const key of Object.keys(shaped)) {
+    if (!stillCompositionKeys.has(key)) throw new Error(`Unsupported native renderStill option: ${key}`);
+  }
+  const { composition, output, imageFormat = "png", transparent = imageFormat !== "jpeg", ...native } = shaped;
+  if (typeof composition?.id !== "string" || !composition.id) {
+    throw new Error("Native renderStill requires a composition id");
+  }
+  if (typeof native.input !== "string" || !/\.[cm]?[jt]sx?$/iu.test(native.input) ||
+      (!native.input.startsWith("file:") && native.input.includes("://"))) {
+    throw new Error("Native renderStill requires a trusted local JS/TS input entry, not a browser bundle URL");
+  }
+  if (output != null && (typeof output !== "string" || !output || output.includes("://"))) {
+    throw new Error("Native renderStill output must be a local path or null");
+  }
+  native.signal?.throwIfAborted();
+  validateImageOptions(imageFormat, native.jpegQuality, transparent);
+  const args = { ...native, composition: composition.id, remotionEntry: true, imageFormat, transparent };
+  const contentType = stillContentType[imageFormat];
+  if (output != null) {
+    await renderNativeStill({ ...args, out: output }, true);
+    return { buffer: null, contentType };
+  }
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-still-buffer-"));
+  try {
+    const out = join(dir, `still.${imageFormat}`);
+    await renderNativeStill({ ...args, out }, true);
+    return { buffer: await readFile(out, { signal: native.signal }), contentType };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function renderNativeStill(options: RenderStillOptions, opaqueBlack = false) {
   const timeout = options.timeoutMs;
   if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2_147_483_647)) {
     throw new Error("Invalid still timeoutMs");
@@ -602,12 +657,12 @@ export async function renderStill(options: RenderStillOptions) {
   validateImageOptions(options.imageFormat ?? "png", options.jpegQuality, options.transparent);
   const input = inputPath(options.input);
   if (options.remotionEntry) {
-    return withRemotionRoot(input, root => renderStillInput(options, input, { root }), { ...options, isRendering: true });
+    return withRemotionRoot(input, root => renderStillInput(options, input, { root }, opaqueBlack), { ...options, isRendering: true });
   }
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
-  return renderStillInput(options, input, await import(pathToFileURL(input).href));
+  return renderStillInput(options, input, await import(pathToFileURL(input).href), opaqueBlack);
 }
-async function renderStillInput(options: RenderStillOptions, input: string, module: InputModule) {
+async function renderStillInput(options: RenderStillOptions, input: string, module: InputModule, opaqueBlack: boolean) {
   const { Component, config: authored, props } = await selectRenderScene(options, module);
   const config = exportConfig(authored, options.configOverrides);
   const scale = options.scale ?? 1;
@@ -624,7 +679,7 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
   const renderer = previewRenderer(options.renderer);
   const request = {
     width: config.width, height: config.height, fps: config.fps, frame,
-    html: frameHtml(Component, config, frame, props, { transparent: options.transparent }), renderer, fonts, out,
+    html: frameHtml(Component, config, frame, props, { transparent: options.transparent, opaqueBlack }), renderer, fonts, out,
     ...(options.overwrite === false ? { no_overwrite: true } : {}),
     ...(scale !== 1 ? { scale } : {}),
     ...(options.transparent ? { transparent: true } : {}),
