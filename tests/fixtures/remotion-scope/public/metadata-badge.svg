@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Intrinsic size differs from the SVG's coordinate system. -->
+<svg width="64px" viewBox="0 0 16 12" xmlns="http://www.w3.org/2000/svg" height='48'>
+  <rect x="0" y="0" width="8" height="12" fill="#ff0000" />
+  <rect x="8" y="0" width="8" height="12" fill="#0000ff" />
+</svg>

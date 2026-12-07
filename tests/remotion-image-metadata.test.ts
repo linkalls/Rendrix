@@ -62,3 +62,52 @@ registerRoot(() => <Composition id="AssetSize" component={() => <AbsoluteFill st
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30000);
+
+test("ordinary local SVG dimensions are read without FFprobe and fail closed for unknown sizing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-svg-metadata-"));
+  const prefix = '<svg xmlns="http://www.w3.org/2000/svg"';
+  try {
+    const source = join(dir, "file.svg");
+    await writeFile(source, '\uFEFF<!-- width="500" -->' + prefix + " viewBox='0 0 8 4' height='20px' width=\"40\"/>");
+    expect(await probeLocalImageDimensions(source, dir)).toEqual({ width: 40, height: 20 });
+    for (const [value, reason] of [
+      [prefix + ' viewBox="0 0 40 20"/>', "explicit positive integer"],
+      [prefix + ' width="100%" height="20"/>', "explicit positive integer"],
+      [prefix + ' width="40" height="20" style="width:80px"/>', "no root style"],
+      [prefix + ' width="40" height="20"><style>svg{width:80px}</style></svg>', "CSS sizing"],
+      [prefix + ' width="40" width="80" height="20"/>', "root attributes"],
+      ['<!DOCTYPE svg SYSTEM "file:///no-access">' + prefix + ' width="40" height="20"/>', "supports local"],
+      [prefix + ' width="0" height="20"/>', "explicit positive integer"],
+      [prefix + ' width="40" height="20"><!--' + " ".repeat(1024 * 1024) + '--></svg>', "exceeds 1 MiB"],
+    ] as const) {
+      await writeFile(source, value);
+      await expect(probeLocalImageDimensions(source, dir)).rejects.toThrow(reason);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("a local SVG drives actual native MP4 dimensions and renders as an image", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-svg-still-"));
+  const entry = fileURLToPath(new URL("./fixtures/remotion-scope/svg-metadata.jsx", import.meta.url));
+  const assetDir = fileURLToPath(new URL("./fixtures/remotion-scope/public/", import.meta.url));
+  try {
+    const out = join(dir, "asset.mp4"), raw = join(dir, "asset.rgba");
+    // Composition discovery reads the SVG without spawning FFprobe.
+    const catalog = Bun.spawnSync([process.execPath, cli, "compositions", entry, "--remotion-entry", "--public-dir", assetDir],
+    { env: { ...process.env, RENDRIX_FFPROBE: join(dir, "unavailable-ffprobe-for-svg") } });
+    if (catalog.exitCode !== 0) throw new Error(catalog.stderr.toString());
+    expect(JSON.parse(catalog.stdout.toString())).toEqual([
+      { id: "SvgBadge", folder: [], width: 64, height: 48, fps: 10, durationInFrames: 2 },
+    ]);
+    const render = Bun.spawnSync([process.execPath, cli, "render", entry, "--remotion-entry", "--public-dir", assetDir,
+      "--renderer", "cpu", "--composition", "SvgBadge", "--out", out, "--raw-frames", raw]);
+    if (render.exitCode !== 0) throw new Error(render.stderr.toString());
+    expect(JSON.parse(render.stdout.toString()).probe.streams[0]).toMatchObject({
+      width: 64, height: 48, nb_read_frames: "2", duration: "0.200000",
+    });
+    const pixels = await readFile(raw);
+    const at = (x: number, y: number) => [...pixels.subarray((y * 64 + x) * 4, (y * 64 + x) * 4 + 4)];
+    expect(at(16, 24)).toEqual([255, 0, 0, 255]);
+    expect(at(48, 24)).toEqual([0, 0, 255, 255]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
