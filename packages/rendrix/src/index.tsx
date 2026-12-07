@@ -24,19 +24,29 @@ const fillStyle: CSSProperties = { position: "absolute", left: 0, top: 0, width:
 export function AbsoluteFill({ style, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div {...props} style={style ? { ...fillStyle, ...style } : fillStyle} />;
 }
-export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = "absolute-fill", children }: {
-  from?: number; durationInFrames?: number; trimBefore?: number; layout?: "absolute-fill" | "none"; children?: ReactNode;
+export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = "absolute-fill", width, height, className, style, children }: {
+  from?: number; durationInFrames?: number; trimBefore?: number; layout?: "absolute-fill" | "none";
+  width?: number; height?: number; className?: string; style?: CSSProperties; children?: ReactNode;
 }) {
   const context = useFrameContext();
   const duration = durationInFrames ?? Infinity;
   if (!Number.isSafeInteger(from) || (durationInFrames !== undefined && (!Number.isSafeInteger(duration) || duration <= 0))) throw new Error("Sequence requires integer from and positive integer duration");
   if (!Number.isSafeInteger(trimBefore) || trimBefore < 0) throw new Error("Sequence trimBefore requires a nonnegative integer");
+  if ((width !== undefined && (!Number.isFinite(width) || width <= 0)) ||
+      (height !== undefined && (!Number.isFinite(height) || height <= 0))) throw new Error("Sequence width and height must be positive finite numbers");
   const relativeFrame = context.frame - from;
   if (relativeFrame < 0 || relativeFrame >= duration) return null;
   const frame = relativeFrame + trimBefore;
   if (!Number.isSafeInteger(frame)) throw new Error("Sequence child frame exceeds the safe integer range");
-  const content = <Context.Provider value={{ ...context, frame }}>{children}</Context.Provider>;
-  return layout === "none" ? content : <AbsoluteFill>{content}</AbsoluteFill>;
+  const content = <Context.Provider value={{ ...context, frame, width: width ?? context.width, height: height ?? context.height }}>
+    {children}
+  </Context.Provider>;
+  if (layout === "none") return content;
+  const dimensions = width === undefined && height === undefined ? undefined : {
+    ...(width === undefined ? {} : { width }),
+    ...(height === undefined ? {} : { height }),
+  };
+  return <AbsoluteFill className={className} style={dimensions ? { ...dimensions, ...style } : style}>{content}</AbsoluteFill>;
 }
 
 /** Hold a visual subtree on a local frame without inserting a layout box. */

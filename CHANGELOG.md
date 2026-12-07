@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Keep Sequence wrapper styles, CSS classes and child dimensions when migrating Remotion entries.
+
 - Support repeat and extend volume callbacks for scoped Html5Audio inside a single enclosing Loop.
 
 - Support scoped `cancelRender()` for native exports without losing authored errors or replacing existing output.

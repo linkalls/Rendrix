@@ -32,3 +32,26 @@ if (process.env.RENDRIX_ENGINE) test("native sequence trim preserves mount range
     expect((await readFile(out)).subarray(4, 8).toString()).toBe("ftyp");
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 25000);
+
+if (process.env.RENDRIX_ENGINE) test("native Sequence applies class and box styling with scoped child dimensions", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-sequence-layout-"));
+  try {
+    const out = join(dir, "layout.mp4"), raw = join(dir, "layout.rgba");
+    const styled = fileURLToPath(new URL("./fixtures/remotion-scope/sequence-layout.jsx", import.meta.url));
+    const result = await render({ input: styled, remotionEntry, renderer: "cpu", out, rawFrames: raw });
+    expect(result.probe.streams[0].nb_read_frames).toBe("4");
+    const bytes = await readFile(raw);
+    const at = (frame: number, x: number, y: number) => {
+      const offset = ((frame * 48 + y) * 64 + x) * 4;
+      return [...bytes.subarray(offset, offset + 4)];
+    };
+    expect(at(0, 31, 12)).toEqual([0, 0, 0, 255]);
+    expect(at(1, 13, 11)).toEqual([255, 0, 255, 255]);
+    expect(at(2, 13, 11)).toEqual([0, 255, 0, 255]);
+    expect(at(2, 31, 12)).toEqual([255, 0, 0, 255]); // beyond width prop, inside style width
+    expect(at(2, 34, 12)).toEqual([0, 0, 0, 255]);
+    expect(at(2, 20, 27)).toEqual([255, 0, 0, 255]); // inner layout="none" adds no box
+    expect(at(2, 20, 28)).toEqual([0, 0, 0, 255]);
+    expect(at(3, 31, 12)).toEqual([0, 0, 0, 255]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 25000);
