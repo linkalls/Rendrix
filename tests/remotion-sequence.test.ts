@@ -55,3 +55,24 @@ if (process.env.RENDRIX_ENGINE) test("native Sequence applies class and box styl
     expect(at(3, 31, 12)).toEqual([0, 0, 0, 255]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 25000);
+
+if (process.env.RENDRIX_ENGINE) test("Sequence freeze holds a nested visual clock and null resumes the trimmed clock", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-sequence-freeze-"));
+  try {
+    const out = join(dir, "freeze.mp4"), raw = join(dir, "freeze.rgba");
+    const frozen = fileURLToPath(new URL("./fixtures/remotion-scope/sequence-freeze.jsx", import.meta.url));
+    const result = await render({ input: frozen, remotionEntry, renderer: "cpu", out, rawFrames: raw });
+    expect(result.probe.streams[0].nb_read_frames).toBe("5");
+    const bytes = await readFile(raw);
+    const at = (f: number, x: number) => {
+      const offset = ((f * 16 + 6) * 32 + x) * 4;
+      return [...bytes.subarray(offset, offset + 4)];
+    };
+    const rgb = {
+      black: [0, 0, 0, 255], white: [255, 255, 255, 255], red: [255, 0, 0, 255],
+      green: [0, 255, 0, 255], blue: [0, 0, 255, 255],
+    };
+    expect(Array.from({length: 5}, (_, f) => at(f, 6))).toEqual([rgb.black, rgb.red, rgb.red, rgb.blue, rgb.black]);
+    expect(Array.from({length: 5}, (_, f) => at(f, 22))).toEqual([rgb.white, rgb.blue, rgb.green, rgb.red, rgb.white]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 25000);

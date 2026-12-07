@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Support the Remotion Sequence freeze prop for native visual frames.
+
 - Keep Sequence wrapper styles, CSS classes and child dimensions when migrating Remotion entries.
 
 - Support repeat and extend volume callbacks for scoped Html5Audio inside a single enclosing Loop.

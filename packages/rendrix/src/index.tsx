@@ -24,9 +24,9 @@ const fillStyle: CSSProperties = { position: "absolute", left: 0, top: 0, width:
 export function AbsoluteFill({ style, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div {...props} style={style ? { ...fillStyle, ...style } : fillStyle} />;
 }
-export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = "absolute-fill", width, height, className, style, children }: {
+export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = "absolute-fill", width, height, className, style, freeze, children }: {
   from?: number; durationInFrames?: number; trimBefore?: number; layout?: "absolute-fill" | "none";
-  width?: number; height?: number; className?: string; style?: CSSProperties; children?: ReactNode;
+  width?: number; height?: number; className?: string; style?: CSSProperties; freeze?: number | null; children?: ReactNode;
 }) {
   const context = useFrameContext();
   const duration = durationInFrames ?? Infinity;
@@ -39,7 +39,7 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
   const frame = relativeFrame + trimBefore;
   if (!Number.isSafeInteger(frame)) throw new Error("Sequence child frame exceeds the safe integer range");
   const content = <Context.Provider value={{ ...context, frame, width: width ?? context.width, height: height ?? context.height }}>
-    {children}
+    {freeze == null ? children : <Freeze frame={freeze}>{children}</Freeze>}
   </Context.Provider>;
   if (layout === "none") return content;
   const dimensions = width === undefined && height === undefined ? undefined : {
