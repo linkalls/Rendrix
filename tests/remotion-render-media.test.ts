@@ -128,3 +128,38 @@ for (const [codec, decoder] of [["vp8", "libvpx"], ["vp9", "libvpx-vp9"]] as con
     } finally { await rm(dir, { recursive: true, force: true }); }
   }, 30_000);
 }
+
+test("native renderMedia rejects GIF options on video and incompatible GIF destinations", async () => {
+  await expect(renderMedia({ ...options, ...({ everyNthFrame: 2 } as object) })).rejects.toThrow("GIF-only");
+  await expect(renderMedia({ ...options, codec: "gif" })).rejects.toThrow("local .gif");
+  await expect(renderMedia({ ...options, codec: "gif", outputLocation: "x.gif",
+    frameRange: [[0, 0], [2, 2]] })).rejects.toThrow("Multiple video frame ranges require MP4, MOV or WebM");
+  await expect(renderMedia({ ...options, codec: "gif", outputLocation: "x.gif",
+    numberOfGifLoops: -1 })).rejects.toThrow("0 to 65535");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia exports sampled GIFs with correct holds and loop metadata", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-gif-"));
+  try {
+    for (const numberOfGifLoops of [0, null, 2] as const) {
+      const outputLocation = join(dir, `gif-${numberOfGifLoops}.GIF`);
+      const result = await renderMedia({ ...options, codec: "gif", outputLocation, frameRange: [1, null],
+        everyNthFrame: 2, numberOfGifLoops });
+      expect(result.probe.streams).toEqual([{ codec_name: "gif", codec_type: "video", width: 64, height: 48,
+        nb_read_frames: "2", duration: "0.4" }]);
+      const bytes = await readFile(outputLocation);
+      const loops = bytes.indexOf(Buffer.from([0x21, 0xff, 0x0b, ...Buffer.from("NETSCAPE2.0"), 0x03, 0x01]));
+      if (numberOfGifLoops === 0) expect(loops).toBe(-1);
+      else {
+        expect(loops).toBeGreaterThanOrEqual(0);
+        expect(bytes.readUInt16LE(loops + 16)).toBe(numberOfGifLoops ?? 0);
+      }
+      const decoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-ignore_loop", "1",
+        "-i", outputLocation, "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
+      if (decoded.exitCode !== 0) throw new Error(decoded.stderr.toString());
+      expect(decoded.stdout.length).toBe(2 * 64 * 48 * 3);
+      expect(decoded.stdout[0]).toBe(255);
+      expect(decoded.stdout[64 * 48 * 3]).toBe(255);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);

@@ -313,19 +313,26 @@ export async function render(options: RenderOptions) {
 type InclusiveFrameRange = readonly [number, number | null];
 export type RenderMediaOptions = Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
-  "enforceAudioTrack" | "crf" | "overwrite" | "signal"> & {
+  "overwrite" | "signal"> & {
   composition: { id: string };
   outputLocation: string;
   frameRange?: number | InclusiveFrameRange | readonly InclusiveFrameRange[] | null;
 } & (
-  | { codec: "h264"; x264Preset?: X264Preset; pixelFormat?: never }
-  | { codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" }
+  | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: never } & VideoRenderMediaOptions)
+  | ({ codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" } & VideoRenderMediaOptions)
+  | { codec: "gif"; x264Preset?: never; pixelFormat?: never; crf?: never; enforceAudioTrack?: never;
+      numberOfGifLoops?: number | null; everyNthFrame?: number; transparent?: boolean }
 );
+
+type VideoRenderMediaOptions = Pick<RenderOptions, "crf" | "enforceAudioTrack"> & {
+  numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never;
+};
 
 const renderMediaKeys = new Set<string>([
   "input", "inputProps", "publicDir", "renderer", "engine", "scale", "muted",
   "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal",
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat",
+  "numberOfGifLoops", "everyNthFrame", "transparent",
 ]);
 
 function nativeRenderMediaRange(tuple: unknown): FrameRange {
@@ -358,22 +365,31 @@ function nativeRenderMediaRanges(frameRange: RenderMediaOptions["frameRange"]): 
   return ranges.length === 1 ? ranges[0]! : { frameRanges: ranges };
 }
 
-/** Migrate a local MP4 or WebM server export without a browser bundle. */
+/** Migrate a local MP4, WebM or GIF server export without a browser bundle. */
 export async function renderMedia(options: RenderMediaOptions) {
   for (const key of Object.keys(options)) {
     if (!renderMediaKeys.has(key)) throw new Error(`Unsupported native renderMedia option: ${key}`);
   }
-  const { codec, composition, outputLocation, frameRange, pixelFormat, ...native } = options;
-  if (codec !== "h264" && codec !== "vp8" && codec !== "vp9") {
-    throw new Error("Native renderMedia supports codecs h264, vp8 and vp9");
+  const { codec, composition, outputLocation, frameRange, pixelFormat, numberOfGifLoops,
+    everyNthFrame, transparent, ...native } = options;
+  if (codec !== "h264" && codec !== "vp8" && codec !== "vp9" && codec !== "gif") {
+    throw new Error("Native renderMedia supports codecs h264, vp8, vp9 and gif");
   }
-  const webm = codec !== "h264";
+  const gif = codec === "gif";
+  const webm = codec === "vp8" || codec === "vp9";
+  const extension = gif ? ".gif" : webm ? ".webm" : ".mp4";
   if (typeof outputLocation !== "string" || outputLocation.includes("://") ||
-      !(webm ? isWebmOutput(outputLocation) : isMp4Output(outputLocation))) {
-    throw new Error(`Native renderMedia requires a local ${webm ? ".webm" : ".mp4"} outputLocation`);
+      extname(outputLocation).toLowerCase() !== extension) {
+    throw new Error(`Native renderMedia requires a local ${extension} outputLocation`);
   }
   if (pixelFormat !== undefined && (!webm || (pixelFormat !== "yuv420p" && pixelFormat !== "yuva420p"))) {
     throw new Error("Native renderMedia pixelFormat accepts yuv420p or yuva420p for WebM only");
+  }
+  if (!gif && (numberOfGifLoops !== undefined || everyNthFrame !== undefined || transparent !== undefined)) {
+    throw new Error("Native renderMedia numberOfGifLoops, everyNthFrame and transparent are GIF-only options");
+  }
+  if (gif && ((transparent !== undefined && typeof transparent !== "boolean") || native.enforceAudioTrack !== undefined)) {
+    throw new Error("Native renderMedia GIF requires boolean transparent and does not accept enforceAudioTrack");
   }
   if (typeof native.input !== "string" || !/\.[cm]?[jt]sx?$/iu.test(native.input)
     || (!native.input.startsWith("file:") && native.input.includes("://"))) {
@@ -382,9 +398,11 @@ export async function renderMedia(options: RenderMediaOptions) {
   if (typeof composition?.id !== "string" || !composition.id) {
     throw new Error("Native renderMedia requires a composition id");
   }
-  return render({ ...native, remotionEntry: true, composition: composition.id, out: outputLocation,
-    encoder: codec === "vp8" ? "libvpx" : codec === "vp9" ? "libvpx-vp9" : "libx264",
-    ...(pixelFormat === "yuva420p" ? { transparent: true } : {}), ...nativeRenderMediaRanges(frameRange) });
+  const common = { ...native, remotionEntry: true, composition: composition.id, out: outputLocation,
+    ...nativeRenderMediaRanges(frameRange) };
+  if (gif) return render({ ...common, numberOfGifLoops: numberOfGifLoops ?? undefined, everyNthFrame, transparent });
+  return render({ ...common, encoder: codec === "vp8" ? "libvpx" : codec === "vp9" ? "libvpx-vp9" : "libx264",
+    ...(pixelFormat === "yuva420p" ? { transparent: true } : {}) });
 }
 
 /** Render an already loaded scene, using input as its local asset base. */
