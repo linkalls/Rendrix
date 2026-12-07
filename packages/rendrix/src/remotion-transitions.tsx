@@ -58,12 +58,47 @@ export function slide(props: DirectionProps = {}): Presentation<DirectionProps> 
   return { component: Slide, props };
 }
 
-function Wipe({ children, presentationDirection, presentationProgress, passedProps }: PresentationArgs<DirectionProps>) {
+type DiagonalDirection = "from-top-left" | "from-top-right" | "from-bottom-left" | "from-bottom-right";
+type WipeProps = { direction?: NonNullable<DirectionProps["direction"]> | DiagonalDirection };
+
+const diagonalCorners = {
+  "from-top-left": [0, 0],
+  "from-top-right": [1, 0],
+  "from-bottom-left": [0, 1],
+  "from-bottom-right": [1, 1],
+} as const;
+
+function isDiagonal(direction: NonNullable<WipeProps["direction"]>): direction is DiagonalDirection {
+  return Object.hasOwn(diagonalCorners, direction);
+}
+
+function diagonalWipe(direction: DiagonalDirection, progress: number, exiting: boolean) {
+  const corner = diagonalCorners[direction];
+  const x = exiting ? 1 - corner[0] : corner[0];
+  const y = exiting ? 1 - corner[1] : corner[1];
+  const extent = (exiting ? 1 - progress : progress) * 2;
+  if (extent === 2) return undefined;
+  // Intersect the normalized frame rectangle with u + v <= extent,
+  // where u and v are distances measured from the revealing corner.
+  const points = extent <= 1
+    ? [[0, 0], [extent, 0], [0, extent]]
+    : [[0, 0], [1, 0], [1, extent - 1], [extent - 1, 1], [0, 1]];
+  return `polygon(${points.map(([u, v]) =>
+    `${(x === 0 ? u : 1 - u) * 100}% ${(y === 0 ? v : 1 - v) * 100}%`).join(", ")})`;
+}
+
+function Wipe({ children, presentationDirection, presentationProgress, passedProps }: PresentationArgs<WipeProps>) {
   const { width, height } = useVideoConfig();
-  if (presentationDirection === "exiting") return <AbsoluteFill>{children}</AbsoluteFill>;
   const progress = Math.max(0, Math.min(1, presentationProgress));
-  if (progress === 0) return null;
   const direction = passedProps.direction ?? "from-left";
+  const exiting = presentationDirection === "exiting";
+  if (isDiagonal(direction)) {
+    if (exiting ? progress === 1 : progress === 0) return null;
+    const clipPath = diagonalWipe(direction, progress, exiting);
+    return <AbsoluteFill style={{ justifyContent: "center", alignItems: "center", clipPath }}>{children}</AbsoluteFill>;
+  }
+  if (exiting) return <AbsoluteFill>{children}</AbsoluteFill>;
+  if (progress === 0) return null;
   const horizontal = direction === "from-left" || direction === "from-right";
   const backwards = direction === "from-right" || direction === "from-bottom";
   const hidden = 1 - progress;
@@ -74,7 +109,7 @@ function Wipe({ children, presentationDirection, presentationProgress, passedPro
     <AbsoluteFill style={{ left: -left, top: -top, width, height }}>{children}</AbsoluteFill>
   </AbsoluteFill>;
 }
-export function wipe(props: DirectionProps = {}): Presentation<DirectionProps> {
+export function wipe(props: WipeProps = {}): Presentation<WipeProps> {
   return { component: Wipe, props };
 }
 
