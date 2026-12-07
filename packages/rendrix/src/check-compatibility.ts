@@ -10,7 +10,7 @@ const exportsByModule = new Map<string, Set<string>>([
   ["@remotion/animation-utils", new Set(["interpolateStyles", "makeTransform", "matrix", "rotate", "scale", "scaleX", "scaleY", "translateX", "translateY"])],
   ["@remotion/studio", new Set(["getStaticFiles"])],
   ["@remotion/media", new Set(["Audio", "Video"])],
-  ["@remotion/media-utils", new Set(["getAudioDurationInSeconds"])],
+  ["@remotion/media-utils", new Set(["getAudioDurationInSeconds", "getImageDimensions"])],
   ["@remotion/captions", new Set(["parseSrt", "parseVtt", "serializeSrt", "createTikTokStyleCaptions"])],
   ["@remotion/transitions", new Set(["TransitionSeries", "linearTiming", "springTiming",
     "fade", "slide", "wipe", "none", "iris", "clockWipe"])],

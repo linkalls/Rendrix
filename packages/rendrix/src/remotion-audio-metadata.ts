@@ -1,6 +1,4 @@
-import { realpath, stat } from "node:fs/promises";
-import { resolve, isAbsolute } from "node:path";
-import { fileURLToPath } from "node:url";
+import { localProbePath } from "./remotion-local-asset";
 
 function positiveSeconds(value: unknown): number | undefined {
   if (typeof value !== "string" && typeof value !== "number") return;
@@ -10,23 +8,7 @@ function positiveSeconds(value: unknown): number | undefined {
 
 /** Read an audio stream's duration without decoding PCM or opening a browser. */
 export async function probeLocalAudioDuration(source: string, directory: string): Promise<number> {
-  if (typeof source !== "string" || !source.trim() || /[\x00-\x1f]/u.test(source)) {
-    throw new Error("getAudioDurationInSeconds requires a local audio file");
-  }
-  let path: string;
-  if (/^file:/i.test(source)) {
-    const url = new URL(source);
-    if (url.host || url.search || url.hash) throw new Error("getAudioDurationInSeconds requires a local file URL");
-    path = fileURLToPath(url);
-  } else {
-    if ((!isAbsolute(source) && /^[a-z][a-z\d+.-]*:/i.test(source)) || /^[\\/]{2}/.test(source)) {
-      throw new Error("getAudioDurationInSeconds requires a local audio file; map remote media to a local file first");
-    }
-    path = resolve(directory, source);
-  }
-
-  const local = await realpath(path);
-  if (!(await stat(local)).isFile()) throw new Error("getAudioDurationInSeconds requires an ordinary audio file");
+  const local = await localProbePath(source, directory, "getAudioDurationInSeconds", "audio");
   const binary = process.env.RENDRIX_FFPROBE || "ffprobe";
   const args = [binary, "-v", "error", "-protocol_whitelist", "file",
     "-format_whitelist", "wav,mp3,flac,ogg,mov,matroska,webm,aac,aiff",

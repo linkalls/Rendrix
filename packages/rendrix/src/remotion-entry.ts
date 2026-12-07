@@ -90,12 +90,15 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^rendrix-shared-audio-metadata$/ }, () => ({
             path: import.meta.resolve("./remotion-audio-metadata.ts"), external: true,
           }));
+          build.onResolve({ filter: /^rendrix-shared-image-metadata$/ }, () => ({
+            path: import.meta.resolve("./remotion-image-metadata.ts"), external: true,
+          }));
           build.onResolve({ filter: /^@remotion\/media-utils$/ }, () => ({
             path: "media-utils", namespace: "rendrix-remotion-media-utils",
           }));
           build.onLoad({ filter: /.*/, namespace: "rendrix-remotion-media-utils" }, () => ({
             loader: "ts",
-            contents: `export { getAudioDurationInSeconds } from ${JSON.stringify(facade)};`,
+            contents: `export { getAudioDurationInSeconds, getImageDimensions } from ${JSON.stringify(facade)};`,
           }));
           build.onResolve({ filter: /^@remotion\/captions$/ }, () => ({
             path: import.meta.resolve("./remotion-captions.ts"), external: true,
@@ -160,6 +163,21 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               import { probeLocalAudioDuration } from "rendrix-shared-audio-metadata";
               export function getAudioDurationInSeconds(src) {
                 return probeLocalAudioDuration(resolveSource(src), ${JSON.stringify(dirname(entry))});
+              }
+              import { probeLocalImageDimensions } from "rendrix-shared-image-metadata";
+              const imageDimensions = new Map();
+              export async function getImageDimensions(src) {
+                const source = resolveSource(src);
+                let pending = imageDimensions.get(source);
+                if (!pending) {
+                  pending = probeLocalImageDimensions(source, ${JSON.stringify(dirname(entry))});
+                  if (imageDimensions.size >= 256) imageDimensions.delete(imageDimensions.keys().next().value);
+                  imageDimensions.set(source, pending);
+                  pending.catch(() => {
+                    if (imageDimensions.get(source) === pending) imageDimensions.delete(source);
+                  });
+                }
+                return { ...await pending };
               }
               function withSource(component) {
                 return ({ src, ...props }) => createElement(component, { ...props, src: resolveSource(src) });
