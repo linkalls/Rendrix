@@ -12,7 +12,7 @@ const exportsByModule = new Map<string, Set<string>>([
   ["@remotion/media", new Set(["Audio", "Video"])],
   ["@remotion/media-utils", new Set(["getAudioDurationInSeconds", "getImageDimensions", "getVideoMetadata"])],
   ["@remotion/captions", new Set(["parseSrt", "parseVtt", "serializeSrt", "createTikTokStyleCaptions"])],
-  ["@remotion/transitions", new Set(["TransitionSeries", "linearTiming", "springTiming",
+  ["@remotion/transitions", new Set(["TransitionSeries", "linearTiming", "springTiming", "useTransitionProgress",
     "fade", "slide", "wipe", "none", "iris", "clockWipe"])],
 ]);
 for (const name of transitions) {

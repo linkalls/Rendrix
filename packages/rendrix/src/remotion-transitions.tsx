@@ -1,4 +1,4 @@
-import { Children, isValidElement, type ComponentType, type CSSProperties, type ReactNode } from "react";
+import { Children, createContext, isValidElement, useContext, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from "./index";
 import { measureSpring, spring } from "./remotion-spring";
 
@@ -6,6 +6,12 @@ type Timing = {
   getDurationInFrames(options: { fps: number }): number;
   getProgress(options: { frame: number; fps: number }): number;
 };
+const TransitionProgressContext = createContext({ entering: 1, exiting: 0, isInTransitionSeries: false });
+
+export function useTransitionProgress() {
+  return useContext(TransitionProgressContext);
+}
+
 type Direction = "entering" | "exiting";
 type PresentationArgs<P> = {
   children: ReactNode;
@@ -271,8 +277,13 @@ function TransitionTimeline({ children }: { children: ReactNode }) {
     const local = frame - from;
     if (local < 0 || local >= durationInFrames) return null;
     const outStart = durationInFrames - (exiting?.length ?? 0);
+    const movingIn = entering !== undefined && local < entering.length;
+    const movingOut = exiting !== undefined && local >= outStart;
+    // Timings own their endpoints: a custom easing may map 0 or 1 away from the default.
+    const enterProgress = entering?.timing.getProgress({ frame: local, fps }) ?? 1;
+    const exitProgress = exiting?.timing.getProgress({ frame: local - outStart, fps }) ?? 0;
     let content: ReactNode = <Item durationInFrames={durationInFrames} style={style}>{children}</Item>;
-    const wrap = (boundary: Boundary | undefined, side: Direction, active: boolean, progressFrame: number) => {
+    const wrap = (boundary: Boundary | undefined, side: Direction, active: boolean, progress: number) => {
       if (!boundary || (!active && boundary.presentation?.component !== Slide)) return;
       const presentation = boundary.presentation ?? fade();
       const { component: Present, props } = presentation as Presentation<unknown>;
@@ -281,11 +292,15 @@ function TransitionTimeline({ children }: { children: ReactNode }) {
         const slideStyles = props as SlideProps;
         if (!(side === "entering" ? slideStyles.enterStyle : slideStyles.exitStyle)) return;
       }
-      const progress = active ? boundary.timing.getProgress({ frame: progressFrame, fps }) : side === "entering" ? 1 : 0;
       content = <Present presentationDirection={side} presentationProgress={progress} passedProps={props}>{content}</Present>;
     };
-    wrap(entering, "entering", entering !== undefined && local < entering.length, local);
-    wrap(exiting, "exiting", local >= outStart, local - outStart);
+    wrap(entering, "entering", movingIn, movingIn ? enterProgress : 1);
+    wrap(exiting, "exiting", movingOut, movingOut ? exitProgress : 0);
+    if (entering || exiting) {
+      content = <TransitionProgressContext.Provider value={{
+        entering: enterProgress, exiting: exitProgress, isInTransitionSeries: true,
+      }}>{content}</TransitionProgressContext.Provider>;
+    }
     return <Sequence key={index} from={from} durationInFrames={durationInFrames} trimBefore={trimBefore} layout="none">{content}</Sequence>;
   })}{overlays.map(({ from, durationInFrames, hidden, children }, index) => hidden ? null :
     <Sequence key={`overlay-${index}`} from={from} durationInFrames={durationInFrames}>{children}</Sequence>
