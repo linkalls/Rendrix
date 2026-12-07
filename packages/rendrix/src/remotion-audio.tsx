@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { LoopVolumeOffset } from "./loop-clock";
 import { mediaTrimEnd } from "./remotion-media-duration";
 import { useVideoConfig } from "./index";
 import { AudioClip, rationalPlaybackRate, validateAudioStreamIndex, validatePreservePitch, validateToneFrequency, type AudioClipProps } from "./media";
@@ -19,11 +21,13 @@ type RemotionAudioProps = {
   loopVolumeCurveBehavior?: "repeat" | "extend";
 };
 
-export function RemotionAudio({
+function ScopedAudio({
+  extendEnclosingLoop,
   src, audioStreamIndex, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, volume, muted, playbackRate = 1, preservePitch, toneFrequency, loop = false, loopVolumeCurveBehavior = "repeat",
   ...unsupported
-}: RemotionAudioProps) {
+}: RemotionAudioProps & { extendEnclosingLoop: boolean }) {
   const { fps, durationInFrames } = useVideoConfig();
+  const outerLoopOffset = useContext(LoopVolumeOffset);
   validateAudioStreamIndex(audioStreamIndex);
   validatePreservePitch(preservePitch);
   validateToneFrequency(toneFrequency);
@@ -59,9 +63,18 @@ export function RemotionAudio({
       nativeVolume = (frame) => volume(frame % loopFrames);
     }
   }
+  if (extendEnclosingLoop && !muted && !loop && outerLoopOffset !== 0 && loopVolumeCurveBehavior === "extend" && typeof volume === "function") {
+    nativeVolume = frame => volume(frame + outerLoopOffset);
+  }
   const length = loop || end === undefined ? durationInFrames : Math.min(durationInFrames, Math.ceil((end - start) / playbackRate));
   return <AudioClip src={src} audioStreamIndex={audioStreamIndex} durationInFrames={length} trimStart={{ numerator: start, denominator: fps }}
     loop={loop ? { end: trimEnd, rate: loopRate } : undefined}
     tempo={processAudio ? { rate: playbackRate, end: trimEnd, preservePitch, toneFrequency } : undefined}
     volume={nativeVolume} muted={muted} />;
 }
+
+
+// The pinned @remotion/media server renderer keeps the local curve for
+// a non-looping clip; the legacy Html5Audio renderer can extend it.
+export const RemotionAudio = (props: RemotionAudioProps) => <ScopedAudio {...props} extendEnclosingLoop />;
+export const RemotionMediaAudio = (props: RemotionAudioProps) => <ScopedAudio {...props} extendEnclosingLoop={false} />;

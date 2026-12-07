@@ -105,7 +105,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           }));
           build.onLoad({ filter: /.*/, namespace: "rendrix-remotion-media" }, () => ({
             loader: "ts",
-            contents: `export { Audio, Video } from ${JSON.stringify(facade)};`,
+            contents: `export { MediaAudio as Audio, Video } from ${JSON.stringify(facade)};`,
           }));
           build.onResolve({ filter: reactPaths }, ({ path }) => ({
             path: import.meta.resolve(path), external: true,
@@ -169,10 +169,11 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               import { createRemotionStaticFile, createRemotionStaticFiles } from ${JSON.stringify(assets)};
               export const staticFile = createRemotionStaticFile(${JSON.stringify(directory)});
               export const getStaticFiles = createRemotionStaticFiles(${JSON.stringify(directory)});
-              import { RemotionAudio } from ${JSON.stringify(audio)};
+              import { RemotionAudio, RemotionMediaAudio } from ${JSON.stringify(audio)};
               import { RemotionVideo } from ${JSON.stringify(video)};
               export const Img = withSource("img");
               export const Audio = withSource(RemotionAudio);
+              export const MediaAudio = withSource(RemotionMediaAudio);
               export const Video = withSource(RemotionVideo);
               export const OffthreadVideo = Video;
               export { Audio as Html5Audio, Video as Html5Video };
