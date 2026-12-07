@@ -7,7 +7,7 @@ const exportsByModule = new Map<string, Set<string>>([
   ["remotion", new Set(["AbsoluteFill", "Audio", "Composition", "Easing", "Folder", "Freeze", "Html5Audio", "Html5Video", "Img",
     "Loop", "OffthreadVideo", "Sequence", "Series", "Video", "interpolate", "interpolateColors", "measureSpring", "random", "registerRoot",
     "cancelRender", "getInputProps", "getRemotionEnvironment", "getStaticFiles", "spring", "staticFile", "useCurrentFrame", "useRemotionEnvironment", "useVideoConfig"])],
-  ["@remotion/animation-utils", new Set(["interpolateStyles", "makeTransform", "matrix", "rotate", "scale", "scaleX", "scaleY", "translateX", "translateY"])],
+  ["@remotion/animation-utils", new Set(["interpolateStyles", "makeTransform", "matrix", "rotate", "scale", "scaleX", "scaleY", "skew", "skewX", "skewY", "translate", "translateX", "translateY"])],
   ["@remotion/studio", new Set(["getStaticFiles"])],
   ["@remotion/media", new Set(["Audio", "Video"])],
   ["@remotion/media-utils", new Set(["getAudioDurationInSeconds", "getImageDimensions", "getVideoMetadata"])],

@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { interpolateStyles, makeTransform, matrix, rotate, scale, scaleX, scaleY, translateX, translateY } from "../packages/rendrix/src/remotion-transform";
+import { fileURLToPath } from "node:url";
+import { interpolateStyles, makeTransform, matrix, rotate, scale, scaleX, scaleY, skew, skewX, skewY, translate, translateX, translateY } from "../packages/rendrix/src/remotion-transform";
 import { checkCompatibility } from "../packages/rendrix/src/check-compatibility";
 import { listCompositions, render } from "../packages/rendrix/src/render";
 
@@ -17,6 +18,40 @@ test("2D CSS transform helpers retain units, defaults and composition order", ()
   expect(() => translateY(Infinity)).toThrow(TypeError);
   expect(() => rotate("invalid" as never)).toThrow(TypeError);
 });
+
+test("paired 2D transforms preserve CSS output and one-angle skew behavior", () => {
+  expect([translate(10), translate("12rem"), translate(10, 20), translate(10, "%"),
+    translate(0, "%", 10, "%"), translate("10px", "30%")]).toEqual([
+    "translate(10px)", "translate(12rem)", "translate(10px, 20px)", "translate(10%)",
+    "translate(0%, 10%)", "translate(10px, 30%)",
+  ]);
+  expect([skew(45), skew(45, 0), skew(1, "rad"), skew(1, "rad", 8, "grad"),
+    skew("1rad", "8grad"), skewX("2turn"), skewY(-45)]).toEqual([
+    "skew(45deg, 45deg)", "skew(45deg, 0deg)", "skew(1rad, 1rad)", "skew(1rad, 8grad)",
+    "skew(1rad, 8grad)", "skewX(2turn)", "skewY(-45deg)",
+  ]);
+  expect(() => translate(Infinity)).toThrow(TypeError);
+  expect(() => skew(2, "px" as never)).toThrow(TypeError);
+});
+
+test("Remotion entry can migrate paired translation and skew without edits", async () => {
+  const input = fileURLToPath(new URL("./fixtures/remotion-scope/axis-transforms.jsx", import.meta.url));
+  expect((await checkCompatibility(input)).issues).toEqual([]);
+  expect((await listCompositions(input, {remotionEntry: true}))[0].id).toBe("Axes");
+  if (!process.env.RENDRIX_ENGINE) return;
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-axis-transform-"));
+  try {
+    const rawFrames = join(dir, "axes.rgba");
+    await render({input, out: join(dir, "axes.mp4"), rawFrames, remotionEntry: true, renderer: "cpu"});
+    const bytes = await readFile(rawFrames);
+    expect(bytes.length).toBe(3 * 32 * 32 * 4);
+    const red = (frame: number, x: number, y: number) => bytes[(frame * 32 * 32 + y * 32 + x) * 4];
+    // Well inside the shapes, away from renderer-specific antialiasing edges.
+    expect([red(0, 15, 17), red(1, 15, 17), red(1, 23, 17), red(2, 17, 9)]).toEqual([255, 0, 255, 255]);
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
+}, 25_000);
 
 test("style keyframes preserve verified Remotion interpolation conventions", () => {
   const input = [0, 10, 20];
