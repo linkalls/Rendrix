@@ -93,12 +93,15 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^rendrix-shared-image-metadata$/ }, () => ({
             path: import.meta.resolve("./remotion-image-metadata.ts"), external: true,
           }));
+          build.onResolve({ filter: /^rendrix-shared-video-metadata$/ }, () => ({
+            path: import.meta.resolve("./remotion-video-metadata.ts"), external: true,
+          }));
           build.onResolve({ filter: /^@remotion\/media-utils$/ }, () => ({
             path: "media-utils", namespace: "rendrix-remotion-media-utils",
           }));
           build.onLoad({ filter: /.*/, namespace: "rendrix-remotion-media-utils" }, () => ({
             loader: "ts",
-            contents: `export { getAudioDurationInSeconds, getImageDimensions } from ${JSON.stringify(facade)};`,
+            contents: `export { getAudioDurationInSeconds, getImageDimensions, getVideoMetadata } from ${JSON.stringify(facade)};`,
           }));
           build.onResolve({ filter: /^@remotion\/captions$/ }, () => ({
             path: import.meta.resolve("./remotion-captions.ts"), external: true,
@@ -165,19 +168,27 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
                 return probeLocalAudioDuration(resolveSource(src), ${JSON.stringify(dirname(entry))});
               }
               import { probeLocalImageDimensions } from "rendrix-shared-image-metadata";
-              const imageDimensions = new Map();
-              export async function getImageDimensions(src) {
-                const source = resolveSource(src);
-                let pending = imageDimensions.get(source);
+              import { probeLocalVideoMetadata } from "rendrix-shared-video-metadata";
+              async function memoizedProbe(cache, probe, source) {
+                let pending = cache.get(source);
                 if (!pending) {
-                  pending = probeLocalImageDimensions(source, ${JSON.stringify(dirname(entry))});
-                  if (imageDimensions.size >= 256) imageDimensions.delete(imageDimensions.keys().next().value);
-                  imageDimensions.set(source, pending);
+                  pending = probe(source, ${JSON.stringify(dirname(entry))});
+                  if (cache.size >= 256) cache.delete(cache.keys().next().value);
+                  cache.set(source, pending);
                   pending.catch(() => {
-                    if (imageDimensions.get(source) === pending) imageDimensions.delete(source);
+                    if (cache.get(source) === pending) cache.delete(source);
                   });
                 }
                 return { ...await pending };
+              }
+              const imageDimensions = new Map();
+              export async function getImageDimensions(src) {
+                return memoizedProbe(imageDimensions, probeLocalImageDimensions, resolveSource(src));
+              }
+              const videoMetadata = new Map();
+              export async function getVideoMetadata(src) {
+                const metadata = await memoizedProbe(videoMetadata, probeLocalVideoMetadata, resolveSource(src));
+                return { ...metadata, isRemote: typeof src === "string" && /^https?:/i.test(src) };
               }
               function withSource(component) {
                 return ({ src, ...props }) => createElement(component, { ...props, src: resolveSource(src) });
