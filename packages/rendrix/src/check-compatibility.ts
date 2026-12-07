@@ -166,7 +166,57 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       expression = declaration.initializer;
     }
   }
+  function isRemotionSequence(tag: ts.JsxTagNameExpression) {
+    if (ts.isPropertyAccessExpression(tag)) {
+      return tag.name.text === "Sequence" && namespaceModule(tag.expression) === "remotion";
+    }
+    if (!ts.isIdentifier(tag)) return false;
+    const [declaration, ...other] = getDeclarations(tag);
+    if (!declaration || other.length || !ts.isImportSpecifier(declaration) || declaration.isTypeOnly ||
+        (declaration.propertyName ?? declaration.name).text !== "Sequence") return false;
+    const clause = declaration.parent.parent;
+    return !clause.isTypeOnly && ts.isImportDeclaration(clause.parent) &&
+      ts.isStringLiteralLike(clause.parent.moduleSpecifier) && clause.parent.moduleSpecifier.text === "remotion";
+  }
+  function literalNumber(input: ts.Expression | undefined): number | undefined {
+    while (input && ts.isParenthesizedExpression(input)) input = input.expression;
+    if (!input) return undefined;
+    if (ts.isNumericLiteral(input)) return Number(input.text);
+    if (ts.isPrefixUnaryExpression(input) && ts.isNumericLiteral(input.operand) &&
+        (input.operator === ts.SyntaxKind.PlusToken || input.operator === ts.SyntaxKind.MinusToken)) {
+      return Number(input.operand.text) * (input.operator === ts.SyntaxKind.MinusToken ? -1 : 1);
+    }
+    return undefined;
+  }
+  function checkSequenceProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
+    const attributes = node.attributes.properties;
+    for (let i = 0; i < attributes.length; i++) {
+      const attr = attributes[i]!;
+      if (!ts.isJsxAttribute(attr) || !ts.isIdentifier(attr.name)) continue;
+      const prop = attr.name.text;
+      if (prop !== "playbackRate" && prop !== "premountFor" && prop !== "postmountFor") continue;
+      // A later spread or duplicate may override this attribute at runtime.
+      if (attributes.slice(i + 1).some(next => ts.isJsxSpreadAttribute(next) ||
+          (ts.isIdentifier(next.name) && next.name.text === prop))) continue;
+      const initializer = attr.initializer;
+      if (!initializer || !ts.isJsxExpression(initializer)) continue;
+      const value = literalNumber(initializer.expression);
+      if (value === undefined) continue;
+      if (prop === "playbackRate" && value !== 1) {
+        add(attr.name, "remotion:Sequence.playbackRate",
+          "Native Sequence only accepts 1×. Retiming a whole scene requires adapting its frame math or rendering it separately.");
+      } else if (prop !== "playbackRate" && value > 0) {
+        add(attr.name, "remotion:Sequence." + prop,
+          "This browser mounting hint is ignored by native rendering; load required data in calculateMetadata and use explicit frame ranges for visibility.");
+      }
+    }
+  }
   function visit(node: ts.Node) {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+        node.attributes.properties.some(attr => ts.isJsxAttribute(attr) && ts.isIdentifier(attr.name) &&
+          /^(playbackRate|premountFor|postmountFor)$/.test(attr.name.text)) && isRemotionSequence(node.tagName)) {
+      checkSequenceProps(node);
+    }
     // An object pattern reads its top-level keys from the namespace. A local
     // rename, nested pattern or default value does not change those keys.
     if (ts.isVariableDeclaration(node) && node.initializer && ts.isObjectBindingPattern(node.name)) {

@@ -177,3 +177,37 @@ test("checker follows immutable module bindings but ignores promises and local l
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("CLI reports explicit unsupported Sequence timing without executing the scene", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-sequence-props-"));
+  try {
+    const scene = join(root, "scene.tsx");
+    await Bun.write(scene, [
+      'import { Sequence as Clip } from "remotion";',
+      'import * as R from "remotion";',
+      'import { Sequence as Local } from "./local";',
+      'const bad = <Clip playbackRate={2} premountFor={(12)} />;',
+      'const browser = <R.Sequence postmountFor={+5}>Text</R.Sequence>;',
+      'const valid = <Clip playbackRate={1.0} premountFor={0} />;',
+      'const dynamic = <Clip playbackRate={rate} />;',
+      'const spread = <Clip playbackRate={2} {...props} />;',
+      'const explicit = <Clip {...props} playbackRate={-0.5} />;',
+      'const override = <Clip playbackRate={2} playbackRate={1} />;',
+      'function shadow(Clip: any) { return <Clip playbackRate={2} />; }',
+      'const unrelated = <Local playbackRate={2} />;',
+      'throw new Error("must never be executed");',
+    ].join("\n"));
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", scene],
+      { stdout: "pipe", stderr: "inherit" });
+    const report = await new Response(cli.stdout).json() as Awaited<ReturnType<typeof checkCompatibility>>;
+    expect(report.issues.map(({ line, api }) => [line, api])).toEqual([
+      [4, "remotion:Sequence.playbackRate"],
+      [4, "remotion:Sequence.premountFor"],
+      [5, "remotion:Sequence.postmountFor"],
+      [9, "remotion:Sequence.playbackRate"],
+    ]);
+    expect(await cli.exited).toBe(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
