@@ -28,7 +28,7 @@ fn probe(path: &std::path::Path) -> Result<serde_json::Value> {
     let mut command = Command::new(executable("ffprobe"));
     command
         .args(["-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "v:0", "-show_frames", "-show_streams", "-show_entries",
-            "stream=width,height,time_base,duration_ts:stream_tags=rotate:stream_side_data=rotation:frame=best_effort_timestamp,duration,pkt_duration", "-of", "json"])
+            "stream=width,height,time_base,duration_ts:stream_tags=rotate:stream_side_data=rotation,displaymatrix:frame=best_effort_timestamp,duration,pkt_duration", "-of", "json"])
         .arg(path);
     let result = capture(&mut command, TIMEOUT, CACHE_LIMIT)
         .with_context(|| format!("Video probe failed: {}", path.display()))?;
@@ -139,6 +139,75 @@ pub fn frame_index(
         .saturating_sub(1))
 }
 
+#[derive(Clone, Copy)]
+enum Orientation {
+    Identity,
+    CounterClockwise,
+    HalfTurn,
+    Clockwise,
+}
+
+impl Orientation {
+    fn from_stream(stream: &serde_json::Value) -> Result<Self> {
+        ensure!(
+            stream["tags"]["rotate"]
+                .as_str()
+                .is_none_or(|angle| angle == "0"),
+            "Unsupported video rotation tag; normalize the clip first"
+        );
+        let mut orientation = None;
+        if let Some(items) = stream["side_data_list"].as_array() {
+            for item in items {
+                let Some(matrix) = item["displaymatrix"].as_str() else {
+                    ensure!(
+                        item["rotation"].is_null(),
+                        "Video rotation is missing its display matrix"
+                    );
+                    continue;
+                };
+                ensure!(orientation.is_none(), "Conflicting video display matrices");
+                let values: Vec<i32> = matrix
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .flat_map(|line| {
+                        line.split_once(':')
+                            .map_or("", |(_, values)| values)
+                            .split_whitespace()
+                    })
+                    .map(str::parse)
+                    .collect::<Result<_, _>>()
+                    .context("Invalid video display matrix")?;
+                orientation = Some(match values.as_slice() {
+                    [65536, 0, 0, 0, 65536, 0, 0, 0, 1073741824] => Self::Identity,
+                    [0, -65536, 0, 65536, 0, 0, 0, 0, 1073741824] => Self::CounterClockwise,
+                    [-65536, 0, 0, 0, -65536, 0, 0, 0, 1073741824] => Self::HalfTurn,
+                    [0, 65536, 0, -65536, 0, 0, 0, 0, 1073741824] => Self::Clockwise,
+                    _ => {
+                        anyhow::bail!("Unsupported video display matrix; normalize the clip first")
+                    }
+                });
+            }
+        }
+        Ok(orientation.unwrap_or(Self::Identity))
+    }
+
+    fn dimensions(self, width: u32, height: u32) -> (u32, u32) {
+        match self {
+            Self::CounterClockwise | Self::Clockwise => (height, width),
+            _ => (width, height),
+        }
+    }
+
+    fn filter(self) -> Option<&'static str> {
+        match self {
+            Self::Identity => None,
+            Self::CounterClockwise => Some("transpose=cclock"),
+            Self::HalfTurn => Some("hflip,vflip"),
+            Self::Clockwise => Some("transpose=clock"),
+        }
+    }
+}
+
 struct Decoder {
     child: Child,
     receiver: Option<Receiver<Result<Vec<u8>, String>>>,
@@ -146,8 +215,9 @@ struct Decoder {
     next: usize,
 }
 impl Decoder {
-    fn new(path: &std::path::Path, frame_bytes: usize) -> Result<Self> {
-        let mut child = Command::new(executable("ffmpeg"))
+    fn new(path: &std::path::Path, frame_bytes: usize, orientation: Orientation) -> Result<Self> {
+        let mut command = Command::new(executable("ffmpeg"));
+        command
             .args([
                 "-v",
                 "error",
@@ -160,7 +230,11 @@ impl Decoder {
                 "1",
                 "-i",
             ])
-            .arg(path)
+            .arg(path);
+        if let Some(filter) = orientation.filter() {
+            command.args(["-filter_threads", "1", "-vf", filter]);
+        }
+        let mut child = command
             .args([
                 "-map",
                 "0:v:0",
@@ -239,6 +313,7 @@ struct Source {
     identity: (u64, Option<SystemTime>),
     width: u32,
     height: u32,
+    orientation: Orientation,
     pts: Vec<i64>,
     origin: i64,
     time_base: (i64, i64),
@@ -273,15 +348,8 @@ impl Source {
                 && width as usize * height as usize * 4 <= FRAME_LIMIT,
             "Video dimensions exceed conservative decoder budget"
         );
-        ensure!(
-            stream["tags"]["rotate"]
-                .as_str()
-                .is_none_or(|angle| angle == "0")
-                && stream["side_data_list"].as_array().is_none_or(|items| items
-                    .iter()
-                    .all(|item| item["rotation"].as_i64().is_none_or(|angle| angle == 0))),
-            "Rotated video metadata is not supported; normalize the clip first"
-        );
+        let orientation = Orientation::from_stream(stream)?;
+        let (width, height) = orientation.dimensions(width, height);
         let tb = stream["time_base"]
             .as_str()
             .context("Video time base missing")?
@@ -339,6 +407,7 @@ impl Source {
             identity,
             width,
             height,
+            orientation,
             pts,
             origin,
             time_base,
@@ -492,6 +561,7 @@ impl Media {
             source.decoder = Some(Decoder::new(
                 &source.path,
                 source.width as usize * source.height as usize * 4,
+                source.orientation,
             )?);
             self.timings.decoder_start += started.elapsed();
             self.starts += 1;

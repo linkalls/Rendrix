@@ -49,7 +49,9 @@ if (ffmpeg && ffprobe) test("scoped video metadata controls native export and ke
       ? ["-display_rotation:v:0", "90", "-i", file, "-c", "copy"]
       : ["-i", file, "-c", "copy", "-metadata:s:v:0", "rotate=90"];
     await run([ffmpeg, "-v", "error", ...rotationArgs, rotation]);
-    await expect(probeLocalVideoMetadata(rotation, dir)).rejects.toThrow("rotated");
+    expect(await probeLocalVideoMetadata(rotation, dir)).toEqual({
+      width: 48, height: 64, durationInSeconds: 0.4, aspectRatio: 3 / 4,
+    });
     const invalid = join(dir, "invalid.mp4");
     await writeFile(invalid, "not a video");
     await expect(probeLocalVideoMetadata(invalid, dir)).rejects.toThrow("could not probe");
@@ -85,6 +87,77 @@ registerRoot(() => <Composition id="VideoSized" component={() => <AbsoluteFill s
         "stream=width,height,nb_frames,duration", "-of", "json", out])).streams).toEqual([
         { width: 64, height: 48, nb_frames: "8", duration: "0.400000" },
       ]);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+if (ffmpeg && ffprobe) test("canonical MP4 display rotations control portrait sizing and native frame orientation", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-rotated-source-"));
+  try {
+    const file = join(dir, "base.mp4");
+    const help = await run([ffmpeg, "-hide_banner", "-h", "full"]);
+    await run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x48:r=10:d=0.3",
+      "-vf", "drawbox=x=32:y=0:w=32:h=48:color=blue:t=fill", "-c:v", "libx264", "-pix_fmt", "yuv420p", file]);
+    const rotate = (angle: number, out: string) => run([ffmpeg, "-v", "error",
+      ...(help.includes("-display_rotation") ? ["-display_rotation:v:0", String(angle), "-i", file, "-c", "copy"]
+        : ["-i", file, "-c", "copy", "-metadata:s:v:0", "rotate=" + angle]), out]);
+    const input = join(dir, "entry.jsx");
+    await writeFile(input, `
+import React from "react";
+import { Composition, OffthreadVideo, registerRoot, staticFile } from "remotion";
+import { getVideoMetadata } from "@remotion/media-utils";
+function Scene({file}) {
+  return <OffthreadVideo muted src={staticFile(file)} style={{ width: "100%", height: "100%", objectFit: "contain" }} />;
+}
+registerRoot(() => (
+  <Composition id="Rotated" component={Scene} width={32} height={32} fps={10} durationInFrames={1}
+    defaultProps={{file: "base.mp4"}} calculateMetadata={async ({props}) => {
+      const {width, height, durationInSeconds} = await getVideoMetadata(staticFile(props.file));
+      return {width, height, durationInFrames: Math.round(10 * durationInSeconds)};
+    }} />
+));`);
+    for (const [angle, width, height, horizontal] of [[90, 48, 64, false], [-90, 48, 64, false], [180, 64, 48, true]] as const) {
+      const name = "rotated" + angle + ".mp4";
+      const rotated = join(dir, name);
+      await rotate(angle, rotated);
+      expect(await probeLocalVideoMetadata(rotated, dir)).toMatchObject({ width, height, aspectRatio: width / height });
+      if (process.env.RENDRIX_ENGINE) {
+        const out = join(dir, "output-" + angle + ".mp4"), raw = join(dir, "output-" + angle + ".rgba");
+        await run([process.execPath, cli, "render", input, "--remotion-entry", "--renderer", "cpu",
+          "--public-dir", dir, "--props", JSON.stringify({file: name}), "--out", out, "--raw-frames", raw]);
+        expect(JSON.parse(await run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+          "stream=width,height,nb_frames,duration", "-of", "json", out])).streams).toEqual([
+          {width, height, nb_frames: "3", duration: "0.300000"},
+        ]);
+        const ref = Bun.spawnSync([ffmpeg, "-v", "error", "-i", rotated, "-frames:v", "1", "-pix_fmt", "rgba",
+          "-threads", "1", "-f", "rawvideo", "pipe:1"]);
+        if (ref.exitCode !== 0) throw new Error(ref.stderr.toString());
+        const native = new Uint8Array(await Bun.file(raw).arrayBuffer());
+        const pixel = (bytes: Uint8Array, frac: number) => {
+          const x = Math.floor(width * (horizontal ? frac : 0.5));
+          const y = Math.floor(height * (horizontal ? 0.5 : frac));
+          const at = 4 * (y * width + x);
+          return [...bytes.subarray(at, at + 4)];
+        };
+        expect(pixel(native, 0.25)).toEqual(pixel(ref.stdout, 0.25));
+        expect(pixel(native, 0.75)).toEqual(pixel(ref.stdout, 0.75));
+        expect(pixel(native, 0.25)).not.toEqual(pixel(native, 0.75));
+      }
+    }
+    if (help.includes("-display_rotation")) {
+      const oblique = join(dir, "oblique.mp4");
+      await rotate(45, oblique);
+      await expect(probeLocalVideoMetadata(oblique, dir)).rejects.toThrow("display matrix");
+      if (process.env.RENDRIX_ENGINE) {
+        // Without calculateMetadata, the native decoder still independently rejects it.
+        const broken = join(dir, "oblique.jsx");
+        await writeFile(broken, `import React from "react";
+import { Composition, OffthreadVideo, registerRoot, staticFile } from "remotion";
+registerRoot(() => <Composition id="Oblique" component={() => <OffthreadVideo muted src={staticFile("oblique.mp4")} />}
+  width={64} height={48} fps={10} durationInFrames={1} />);`);
+        await expect(run([process.execPath, cli, "render", broken, "--remotion-entry", "--renderer", "cpu",
+          "--public-dir", dir, "--out", join(dir, "bad.mp4")])).rejects.toThrow("Unsupported video display matrix");
+      }
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
