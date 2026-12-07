@@ -119,7 +119,7 @@ await renderMedia({ input, composition, inputProps, codec: "h264",
   outputLocation: "intro.mp4", frameRange: [0, null], renderer: "cpu" });
 ```
 
-This adapter takes the trusted local entry in place of `serveUrl`, requires an MP4 file destination, and returns a Rendrix report. Frame ranges are inclusive. Browser-only options are not silently ignored; use `render` directly for alternate native formats.
+This adapter takes the trusted local entry in place of `serveUrl`, requires an MP4 file destination, and returns a Rendrix report. Frame ranges are inclusive; pass ordered, non-overlapping ranges (e.g. `[[0, 29], [90, null]]`) to join clips with their audio in one MP4. Only the final range can be open-ended. Browser-only options are not silently ignored; use `render` directly for alternate native formats.
 
 
 Use `--props='{"title":"Intro"}'` or `--props ./props.json` with `compositions`, `render`, `still`, `render-frames`, or `preview`. Use a JSON file to avoid shell-quoting issues, especially on Windows. The file must contain a JSON object, paths are relative to the working directory, and preview reads the file once at startup.

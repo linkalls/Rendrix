@@ -310,13 +310,14 @@ export async function render(options: RenderOptions) {
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   return renderInput(options, input, await import(pathToFileURL(input).href), started, audioBitrate, rateControl);
 }
+type InclusiveFrameRange = readonly [number, number | null];
 export type RenderMediaOptions = Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
   "enforceAudioTrack" | "crf" | "x264Preset" | "overwrite" | "signal"> & {
   composition: { id: string };
   codec: "h264";
   outputLocation: string;
-  frameRange?: number | readonly [number, number | null] | null;
+  frameRange?: number | InclusiveFrameRange | readonly InclusiveFrameRange[] | null;
 };
 
 const renderMediaKeys = new Set<string>([
@@ -324,6 +325,36 @@ const renderMediaKeys = new Set<string>([
   "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal",
   "composition", "codec", "outputLocation", "frameRange",
 ]);
+
+function nativeRenderMediaRange(tuple: unknown): FrameRange {
+  if (!Array.isArray(tuple) || tuple.length !== 2 ||
+    !Number.isSafeInteger(tuple[0]) || tuple[0] < 0 ||
+    (tuple[1] !== null && (!Number.isSafeInteger(tuple[1]) || tuple[1] < tuple[0] || tuple[1] >= 0xffffffff))) {
+    throw new Error("Native renderMedia frameRange must use nonnegative integer frames and inclusive range endpoints");
+  }
+  return { startFrame: tuple[0], endFrame: tuple[1] === null ? undefined : tuple[1] + 1 };
+}
+
+function nativeRenderMediaRanges(frameRange: RenderMediaOptions["frameRange"]): Pick<RenderOptions,
+  "startFrame" | "endFrame" | "frameRanges"> {
+  if (frameRange == null) return {};
+  if (typeof frameRange === "number") return nativeRenderMediaRange([frameRange, frameRange]);
+  if (!Array.isArray(frameRange) || frameRange.length === 0) throw new Error("Native renderMedia frameRange requires a nonempty range");
+  if (!Array.isArray(frameRange[0])) return nativeRenderMediaRange(frameRange);
+  const ranges: FrameRange[] = [];
+  // Preserve the caller's source order rather than rely on native render sorting.
+  for (const tuple of frameRange) {
+    const range = nativeRenderMediaRange(tuple);
+    const prev = ranges.at(-1);
+    if (prev) {
+      if (prev.endFrame === undefined) throw new Error("An open-ended range must be last");
+      if (range.startFrame < prev.endFrame) throw new Error("frameRange ranges must be ordered and must not overlap");
+    }
+    ranges.push(range);
+  }
+  // A singleton list uses the contiguous path, with identical frame semantics.
+  return ranges.length === 1 ? ranges[0]! : { frameRanges: ranges };
+}
 
 /** Migrate a local H.264 server export without a browser bundle. */
 export async function renderMedia(options: RenderMediaOptions) {
@@ -342,19 +373,8 @@ export async function renderMedia(options: RenderMediaOptions) {
   if (typeof composition?.id !== "string" || !composition.id) {
     throw new Error("Native renderMedia requires a composition id");
   }
-  let startFrame: number | undefined, endFrame: number | undefined;
-  if (frameRange != null) {
-    const tuple = typeof frameRange === "number" ? [frameRange, frameRange] : frameRange;
-    if (!Array.isArray(tuple) || tuple.length !== 2 ||
-      !Number.isSafeInteger(tuple[0]) || tuple[0] < 0 ||
-      (tuple[1] !== null && (!Number.isSafeInteger(tuple[1]) || tuple[1] < tuple[0] || tuple[1] >= 0xffffffff))) {
-      throw new Error("Native renderMedia frameRange must be one nonnegative frame or one inclusive range");
-    }
-    startFrame = tuple[0];
-    endFrame = tuple[1] === null ? undefined : tuple[1] + 1;
-  }
   return render({ ...native, remotionEntry: true, composition: composition.id, out: outputLocation,
-    encoder: "libx264", startFrame, endFrame });
+    encoder: "libx264", ...nativeRenderMediaRanges(frameRange) });
 }
 
 /** Render an already loaded scene, using input as its local asset base. */
