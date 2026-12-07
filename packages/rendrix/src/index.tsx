@@ -57,7 +57,7 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
   return <AbsoluteFill className={className} style={dimensions ? { ...dimensions, ...style } : style}>{content}</AbsoluteFill>;
 }
 
-/** Hold a visual subtree on a local frame without inserting a layout box. */
+/** Hold a subtree on a local frame and mute its native audio without inserting a layout box. */
 export function Freeze({ frame, active = true, children }: {
   frame: number; active?: boolean | ((currentFrame: number) => boolean); children?: ReactNode;
 }) {
@@ -70,7 +70,12 @@ export function Freeze({ frame, active = true, children }: {
   }
   const enabled = typeof active === "function" ? active(context.frame) : active;
   if (typeof enabled !== "boolean") throw new Error("Freeze frame predicate must return a boolean");
-  return enabled ? <Context.Provider value={{ ...context, frame }}>{children}</Context.Provider> : <>{children}</>;
+  if (!enabled) return <>{children}</>;
+  // Native audio is declared per output frame. Sampling one frozen source
+  // slice over and over would produce repeated sound instead of a pause.
+  return <Context.Provider value={{ ...context, frame }}>
+    <AudioDeclarations.Provider value={null}>{children}</AudioDeclarations.Provider>
+  </Context.Provider>;
 }
 
 type Ease = (t: number) => number;

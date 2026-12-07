@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { AudioClip, Loop, Sequence, frameData, frameHtml } from "rendrix";
+import { AudioClip, Freeze, Loop, Sequence, frameData, frameHtml } from "rendrix";
 import { render } from "rendrix/render";
 import { RemotionAudio } from "../packages/rendrix/src/remotion-audio";
+import { VideoAudio } from "../packages/rendrix/src/media";
 
 const config = { width: 64, height: 48, fps: 29, durationInFrames: 10 };
 const engine = process.env.RENDRIX_ENGINE;
@@ -16,6 +17,27 @@ test("AudioClip follows sequence-local time and leaves still markup silent", () 
   expect(frameData(scene, config, 4).audio[0]).toMatchObject({ src: "cue.wav", frame: 1, gain: 0.25 });
   expect(frameData(scene, config, 7).audio).toEqual([]);
   expect(frameHtml(scene, config, 4)).not.toContain("cue.wav");
+});
+
+test("Freeze suppresses native audio declarations only inside an active freeze", () => {
+  const scene = () => <>
+    <AudioClip src="bed.wav" durationInFrames={10} />
+    <Sequence from={1} durationInFrames={5}>
+      <Freeze frame={0} active={frame => frame === 2}>
+        <AudioClip src="voice.wav" durationInFrames={5} />
+        <Freeze frame={4} active={false}>
+          <VideoAudio src="clip.mp4" durationInFrames={5} />
+        </Freeze>
+      </Freeze>
+    </Sequence>
+    <Sequence from={1} durationInFrames={5} freeze={0}>
+      <AudioClip src="frozen.wav" durationInFrames={5} />
+    </Sequence>
+  </>;
+  const clocks = (frame: number) => frameData(scene, config, frame).audio.map(({ src, frame }) => [src, frame]);
+  expect(clocks(2)).toEqual([["bed.wav", 2], ["voice.wav", 1], ["clip.mp4", 1]]);
+  expect(clocks(3)).toEqual([["bed.wav", 3]]);
+  expect(clocks(4)).toEqual([["bed.wav", 4], ["voice.wav", 3], ["clip.mp4", 3]]);
 });
 
 test("scoped Audio resets a default loop callback at the authored bound", () => {
