@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +23,36 @@ test("native renderMedia rejects unsupported migration options before evaluating
   await expect(renderMedia({ ...options, frameRange: [3, 5] })).rejects.toThrow("inside the composition");
   await expect(renderMedia({ ...options, composition: { id: "Missing" } })).rejects.toThrow("Unknown composition");
 });
+
+test.skipIf(process.platform !== "linux")("native renderMedia times out a stalled encoder without replacing output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-timeout-"));
+  const engine = join(dir, "worker");
+  const outputLocation = join(dir, "previous.mp4");
+  const pidFile = join(dir, "worker.pid");
+  try {
+    await Bun.write(engine, `#!/bin/sh
+read -r configuration
+printf '%s' staged > "${dir}/previous.$$.partial.mp4"
+printf '%s' "$$" > "${pidFile}"
+printf '%s\n' '{"ready":true}'
+read -r frame
+printf '%s\n' '{"frame":0}'
+read -r eof
+exec sleep 90
+`);
+    await chmod(engine, 0o755);
+    await Bun.write(outputLocation, "previous video");
+    await expect(renderMedia({ ...options, outputLocation, engine, frameRange: 0, timeoutMs: 500 }))
+      .rejects.toThrow("timed out waiting for MP4 finalization after 500 ms");
+    const pid = Number((await Bun.file(pidFile).text()).trim());
+    expect(pid).toBeGreaterThan(0);
+    expect(() => process.kill(pid, 0)).toThrow();
+    expect(await Bun.file(outputLocation).text()).toBe("previous video");
+    expect((await readdir(dir)).filter(name => name.includes(".partial."))).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 8000);
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia selects local props and inclusive frames with zero-based MP4 timing", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-"));

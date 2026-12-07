@@ -141,6 +141,8 @@ Use `--every-nth-frame N` (API: `everyNthFrame`) to render every Nth source fram
 
 A `.mov` filename selects ProRes for editing; `--codec prores` makes the choice explicit. Rendrix uses FFmpeg's `prores_ks` encoder with the `proxy`, `light`, `standard`, `hq`, `4444`, or `4444-xq` profiles. The default is HQ for opaque video and 4444 for transparent video. 4:2:2 profiles require an even output width; 4:4:4 profiles allow odd dimensions. Audio is stereo 48 kHz PCM when present; `--muted` omits it. Frames are rendered from the same native pipeline; ProRes stores them in a 10-bit encoder input format but does not make the native RGBA source HDR.
 
+`renderMedia` also accepts Rendrix's optional `timeoutMs` to limit each native worker wait, including encoder finalization. This is not a whole-render or metadata deadline.
+
 The scoped `renderMedia` adapter accepts `codec: "prores"` with a local `.mov` output. For transparent editing clips, use `proResProfile: "4444"` and `pixelFormat: "yuva444p10le"`; `imageFormat: "png"` is also accepted when migrating an existing call. Opaque programmatic exports default to HQ.
 
 ```sh

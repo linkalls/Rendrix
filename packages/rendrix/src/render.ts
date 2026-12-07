@@ -323,7 +323,7 @@ export async function render(options: RenderOptions) {
 type InclusiveFrameRange = readonly [number, number | null];
 export type RenderMediaOptions = Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
-  "overwrite" | "signal"> & {
+  "overwrite" | "signal" | "timeoutMs"> & {
   composition: { id: string };
   outputLocation: string;
   frameRange?: number | InclusiveFrameRange | readonly InclusiveFrameRange[] | null;
@@ -345,7 +345,7 @@ type VideoRenderMediaOptions = Pick<RenderOptions, "crf" | "enforceAudioTrack"> 
 
 const renderMediaKeys = new Set<string>([
   "input", "inputProps", "publicDir", "renderer", "engine", "scale", "muted",
-  "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal",
+  "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal", "timeoutMs",
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "imageFormat",
 ]);
