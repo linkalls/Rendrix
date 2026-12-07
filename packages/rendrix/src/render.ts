@@ -388,7 +388,8 @@ function previewRenderer(requested: Renderer | undefined): Renderer {
   return renderer;
 }
 
-export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame" | "imageFormat" | "jpegQuality" | "overwrite"> & Pick<RenderOptions, "timeoutMs" | "signal">;
+export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame" | "imageFormat" | "jpegQuality" | "overwrite" | "configOverrides"> & Pick<RenderOptions, "timeoutMs" | "signal">;
+type ImageSessionOptions = PreviewSessionOptions & Pick<RenderOptions, "configOverrides">;
 type ImageFrame<Format extends StillFormat> = { readonly frame: number; readonly format: Format; readonly out: string };
 type ImageSession<Format extends StillFormat> = {
   readonly durationInFrames: number;
@@ -407,7 +408,7 @@ export async function withPreviewSession<T>(
 }
 
 async function withImageSession<T, Format extends StillFormat>(
-  options: PreviewSessionOptions,
+  options: ImageSessionOptions,
   format: Format,
   jpegQuality: number | undefined,
   use: (session: ImageSession<Format>) => Promise<T>,
@@ -423,11 +424,12 @@ async function withImageSession<T, Format extends StillFormat>(
 }
 
 async function imageSessionInput<T, Format extends StillFormat>(
-  options: PreviewSessionOptions, input: string, module: InputModule,
+  options: ImageSessionOptions, input: string, module: InputModule,
   format: Format, jpegQuality: number | undefined,
   use: (session: ImageSession<Format>) => Promise<T>,
 ): Promise<T> {
-  const { Component, config, props } = await selectRenderScene(options, module);
+  const { Component, config: authored, props } = await selectRenderScene(options, module);
+  const config = exportConfig(authored, options.configOverrides);
   const duration = config.durationInFrames;
   if (!Number.isSafeInteger(duration) || duration < 1 || duration > 0xffffffff) {
     throw new Error("Preview durationInFrames must fit the native engine");
@@ -574,7 +576,7 @@ function renderFrameRange(options: RangeOptions, durationInFrames: number) {
   return { startFrame, endFrame };
 }
 
-export type RenderFramesOptions = PreviewSessionOptions & RangeOptions & ImageOptions & Pick<RenderOptions, "out" | "onProgress"> & {
+export type RenderFramesOptions = ImageSessionOptions & RangeOptions & ImageOptions & Pick<RenderOptions, "out" | "onProgress"> & {
   /** Disjoint ranges with an exclusive end. Omit the last end to use the composition duration. */
   frameRanges?: readonly FrameRange[];
   /** Portable basename pattern using [frame] and optionally [ext]. */

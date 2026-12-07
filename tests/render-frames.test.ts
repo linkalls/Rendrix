@@ -256,3 +256,56 @@ test.skipIf(!engine)("sequence frame names pad through the last selected source 
     await rm(dir, { recursive: true, force: true });
   }
 }, 30000);
+
+test.skipIf(!engine)("image sequences select and render frames with per-export composition overrides", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-sequence-config-"));
+  try {
+    const entry = join(dir, "entry.jsx");
+    await writeFile(entry, `
+      import React from "react";
+      import {AbsoluteFill, Composition, registerRoot, useCurrentFrame, useVideoConfig} from "remotion";
+      function Scene() {
+        const {width, height, fps, durationInFrames} = useVideoConfig();
+        const frame = useCurrentFrame();
+        const valid = width === 81 && height === 49 && fps === 24 && durationInFrames === 5;
+        return <AbsoluteFill style={{backgroundColor: !valid ? "#ff00ff" : frame === 4 ? "#ff0000" : "#0000ff"}} />;
+      }
+      registerRoot(() => <Composition id="Variant" component={Scene} width={80} height={48}
+        fps={12} durationInFrames={8} calculateMetadata={() => ({width: 60, durationInFrames: 3})} />);
+    `);
+    const base = ["--renderer", "cpu", "--remotion-entry", "--composition", "Variant"];
+    const flags = ["--width", "81", "--height", "49", "--fps", "24", "--duration", "5"];
+    const invoke = async (...args: string[]) => {
+      const p = Bun.spawn([process.execPath, cli, ...args, ...base, ...flags], { stdout: "pipe", stderr: "pipe" });
+      const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+      return {stdout, stderr, code};
+    };
+    const alias = join(dir, "alias"), native = join(dir, "native"), api = join(dir, "api");
+    const variants = [
+      [alias, "element-4.png", ["render", entry, "--sequence", "--frames", "1,4-", "--image-format", "png"]],
+      [native, "frame-000004.png", ["render-frames", entry, "--frames", "3-"]],
+    ] as const;
+    for (const [out, filename, cmd] of variants) {
+      const result = await invoke(...cmd, "--out", out);
+      if (result.code !== 0) throw new Error(result.stderr);
+      expect(JSON.parse(result.stdout)).toMatchObject({ out, fps: 24, frames: 2, endFrame: 5 });
+      const png = await readFile(join(out, filename));
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([81, 49]);
+    }
+    const apiResult = await renderFrames({input: entry, out: api, renderer: "cpu", remotionEntry: true,
+      composition: "Variant", startFrame: 4, configOverrides: {width: 81, height: 49, fps: 24, durationInFrames: 5}});
+    expect(apiResult).toMatchObject({fps: 24, frames: 1, startFrame: 4, endFrame: 5});
+    const still = join(dir, "still.png");
+    const single = await invoke("still", entry, still, "--frame", "-1");
+    if (single.code !== 0) throw new Error(single.stderr);
+    const expected = await readFile(still);
+    for (const [out, filename] of [...variants, [api, "frame-000004.png"]] as const) {
+      expect((await readFile(join(out, filename))).equals(expected)).toBe(true);
+    }
+    const bad = join(dir, "bad");
+    const invalid = await invoke("render", entry, "--out", bad, "--sequence", "--frames", "5-");
+    expect(invalid.code).not.toBe(0);
+    expect(invalid.stderr).toContain("inside the composition");
+    expect(await readdir(dir)).not.toContain("bad");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30000);

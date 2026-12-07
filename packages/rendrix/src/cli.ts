@@ -116,7 +116,9 @@ function cliConfigOverrides(values: Partial<Record<keyof typeof configFlags, str
   for (const flag of Object.keys(configFlags) as (keyof typeof configFlags)[]) {
     const value = values[flag];
     if (value === undefined) continue;
-    if (command !== "render" && command !== "still") throw new Error("--" + flag + " is only supported by rendrix render and still");
+    if (command !== "render" && command !== "still" && command !== "render-frames") {
+      throw new Error("--" + flag + " is only supported by rendrix render, still, and render-frames");
+    }
     const number = Number(value);
     if (!/^\d+$/.test(value) || !Number.isSafeInteger(number) || number < 1) {
       throw new Error("--" + flag + " requires a positive integer");
@@ -305,7 +307,7 @@ try {
   } else if (positionals[0] === "render-frames" || sequence) {
     const { out, composition } = cliDestination(positionals, values, sequence);
     const allowed = ["out", "renderer", "engine", "font", "remotion-entry", "public-dir", "env-file",
-      "composition", "props", "timeout-ms", "start", "end", "frames", "scale", "progress", "transparent", "image-format", "jpeg-quality"];
+      "composition", "props", "timeout-ms", "start", "end", "frames", "scale", "progress", "transparent", "image-format", "jpeg-quality", ...Object.keys(configFlags)];
     if (sequence) allowed.push("sequence", "output", "image-sequence-pattern");
     if (implicitSequence && !values.sequence && out &&
         (isMp4Output(out) || isMovOutput(out) || isWebmOutput(out) || isGifOutput(out) ||
@@ -314,15 +316,15 @@ try {
     }
     if (positionals.length < 2 || positionals.length > (sequence ? 4 : 3) ||
         !out || Object.keys(values).some(key => !allowed.includes(key))) {
-      if (sequence) throw new Error("Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--frames 0,30,90] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME]. Use --sequence for ranges like 0,30-59,90-. Video-only flags are not supported in image sequence mode.");
-      throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--frames N|START-END|START-] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
+      if (sequence) throw new Error("Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--frames 0,30,90] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME] [--width N] [--height N] [--fps N] [--duration N]. Use --sequence for ranges like 0,30-59,90-. Video-only flags are not supported in image sequence mode.");
+      throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--frames N|START-END|START-] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
     }
     const controller = new AbortController();
     const cancel = () => controller.abort(new Error("Image sequence cancelled"));
     process.on("SIGINT", cancel);
     process.on("SIGTERM", cancel);
     try {
-      const result = await renderFrames({ input: positionals[1]!, out, scale, transparent: values.transparent,
+      const result = await renderFrames({ input: positionals[1]!, out, scale, configOverrides, transparent: values.transparent,
         imageFormat: imageFormat ?? (sequence ? (implicitSequence && !values.sequence ? "png" : "jpeg") : undefined),
         imageSequencePattern: sequence ? (values["image-sequence-pattern"] ?? "element-[frame].[ext]") : undefined,
         jpegQuality: jpegQuality === undefined ? undefined : Number(jpegQuality),
