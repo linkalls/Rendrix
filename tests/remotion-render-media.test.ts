@@ -203,3 +203,33 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia emits editable ProR
       pix_fmt: "yuv422p10le", nb_read_frames: "2" });
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
+
+test("native renderMedia validates the H.265 migration scope", async () => {
+  const base = { ...options, codec: "h265", input: "not-an-entry.jsx" } as const;
+  await expect(renderMedia({ ...base, outputLocation: "out.hevc" })).rejects.toThrow("local .mp4");
+  await expect(renderMedia({ ...base, ...{ pixelFormat: "yuva420p" } as object })).rejects.toThrow("opaque pixelFormat");
+  await expect(renderMedia({ ...base, ...{ transparent: true } as object })).rejects.toThrow("GIF-only");
+  await expect(renderMedia({ ...base, ...{ x264Preset: "slow" } as object })).rejects.toThrow("does not accept an x264 preset");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia writes decodable 8-bit and 10-bit SDR HEVC MP4", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-hevc-"));
+  try {
+    for (const [bitDepth, pixelFormat] of [[8, undefined], [10, "yuv420p10le"]] as const) {
+      const outputLocation = join(dir, `hevc-${bitDepth}.mp4`);
+      const result = await renderMedia({ ...options, codec: "h265", outputLocation, pixelFormat,
+        scale: 2, frameRange: [[0, 0], [3, 3]], enforceAudioTrack: true, crf: 18 });
+      expect(result.encoder).toBe("libx265");
+      expect(result.probe.streams[0]).toMatchObject({ codec_name: "hevc", codec_tag_string: "hvc1",
+        pix_fmt: pixelFormat ?? "yuv420p", width: 128, height: 96, nb_read_frames: "2", start_time: "0.000000" });
+      expect(result.probe.streams[1]).toMatchObject({ codec_name: "aac", sample_rate: "48000", channels: 2 });
+      const decoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error",
+        "-i", outputLocation, "-an", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
+      if (decoded.exitCode) throw new Error(decoded.stderr.toString());
+      const bytesPerFrame = 128 * 96 * 3;
+      expect(decoded.stdout.length).toBe(bytesPerFrame * 2);
+      expect(decoded.stdout[bytesPerFrame / 2]).toBeLessThan(4);
+      expect(decoded.stdout[bytesPerFrame * 1.5]).toBeGreaterThan(250);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);

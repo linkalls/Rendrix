@@ -329,6 +329,7 @@ export type RenderMediaOptions = Pick<RenderOptions,
   frameRange?: number | InclusiveFrameRange | readonly InclusiveFrameRange[] | null;
 } & (
   | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: never } & VideoRenderMediaOptions)
+  | ({ codec: "h265"; x264Preset?: never; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions)
   | ({ codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" } & VideoRenderMediaOptions)
   | { codec: "prores"; proResProfile?: ProResProfile; imageFormat?: "png";
       pixelFormat?: "yuv422p10le" | "yuv444p10le" | "yuva444p10le"; enforceAudioTrack?: boolean;
@@ -386,12 +387,13 @@ export async function renderMedia(options: RenderMediaOptions) {
   }
   const { codec, composition, outputLocation, frameRange, pixelFormat, numberOfGifLoops,
     everyNthFrame, transparent, proResProfile, imageFormat, ...native } = options;
-  if (codec !== "h264" && codec !== "vp8" && codec !== "vp9" && codec !== "prores" && codec !== "gif") {
-    throw new Error("Native renderMedia supports codecs h264, vp8, vp9, prores and gif");
+  if (codec !== "h264" && codec !== "h265" && codec !== "vp8" && codec !== "vp9" && codec !== "prores" && codec !== "gif") {
+    throw new Error("Native renderMedia supports codecs h264, h265, vp8, vp9, prores and gif");
   }
   const gif = codec === "gif";
   const webm = codec === "vp8" || codec === "vp9";
   const mov = codec === "prores";
+  const hevc = codec === "h265";
   const extension = gif ? ".gif" : webm ? ".webm" : mov ? ".mov" : ".mp4";
   if (typeof outputLocation !== "string" || outputLocation.includes("://") ||
       extname(outputLocation).toLowerCase() !== extension) {
@@ -401,7 +403,10 @@ export async function renderMedia(options: RenderMediaOptions) {
   if (imageFormat !== undefined && (!mov || imageFormat !== "png")) {
     throw new Error("Native renderMedia imageFormat accepts png for ProRes only");
   }
-  if (!mov && pixelFormat !== undefined && (!webm || (pixelFormat !== "yuv420p" && pixelFormat !== "yuva420p"))) {
+  if (hevc && pixelFormat !== undefined && pixelFormat !== "yuv420p" && pixelFormat !== "yuv420p10le") {
+    throw new Error("Native renderMedia H.265 supports opaque pixelFormat yuv420p or yuv420p10le");
+  }
+  if (!mov && !hevc && pixelFormat !== undefined && (!webm || (pixelFormat !== "yuv420p" && pixelFormat !== "yuva420p"))) {
     throw new Error("Native renderMedia pixelFormat accepts yuv420p or yuva420p for WebM only");
   }
   if (!gif && (numberOfGifLoops !== undefined || everyNthFrame !== undefined || transparent !== undefined)) {
@@ -427,6 +432,10 @@ export async function renderMedia(options: RenderMediaOptions) {
       throw new Error(`ProRes profile ${selected.profile} requires pixelFormat ${selected.pixelFormat}`);
     }
     return render({ ...common, encoder: "prores_ks", proResProfile: selected.profile, transparent: alpha });
+  }
+  if (hevc) {
+    return render({ ...common, encoder: "libx265",
+      hevcPixelFormat: pixelFormat === "yuv420p10le" ? pixelFormat : undefined });
   }
   return render({ ...common, encoder: codec === "vp8" ? "libvpx" : codec === "vp9" ? "libvpx-vp9" : "libx264",
     ...(pixelFormat === "yuva420p" ? { transparent: true } : {}) });
