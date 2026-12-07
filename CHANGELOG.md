@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Repeat a finite trimmed visual range with the Remotion Sequence loop prop.
+
 - Support the Remotion Sequence freeze prop for native visual frames.
 
 - Keep Sequence wrapper styles, CSS classes and child dimensions when migrating Remotion entries.

@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { createElement } from "react";
+import { frameHtml, Sequence } from "rendrix";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -76,3 +78,25 @@ if (process.env.RENDRIX_ENGINE) test("Sequence freeze holds a nested visual cloc
     expect(Array.from({length: 5}, (_, f) => at(f, 22))).toEqual([rgb.white, rgb.blue, rgb.green, rgb.red, rgb.white]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 25000);
+
+if (process.env.RENDRIX_ENGINE) test("Sequence loop replays trimmed frames and stops with its parent", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-sequence-loop-"));
+  try {
+    const out = join(dir, "loop.mp4"), raw = join(dir, "loop.rgba");
+    const looped = fileURLToPath(new URL("./fixtures/remotion-scope/sequence-loop.jsx", import.meta.url));
+    const result = await render({ input: looped, remotionEntry, renderer: "cpu", out, rawFrames: raw });
+    expect(result.probe.streams[0].nb_read_frames).toBe("9");
+    const bytes = await readFile(raw);
+    const at = (f: number) => [...bytes.subarray(f * 32 * 16 * 4, f * 32 * 16 * 4 + 4)];
+    const black = [0, 0, 0, 255], red = [255, 0, 0, 255], green = [0, 255, 0, 255], blue = [0, 0, 255, 255];
+    expect(Array.from({length: 9}, (_, f) => at(f))).toEqual([black, black, red, green, blue, red, green, blue, black]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 25000);
+
+
+test("Sequence loop requires a finite range and rejects unsupported speed", () => {
+  const config = { width: 32, height: 16, fps: 12, durationInFrames: 9 };
+  expect(() => frameHtml(() => createElement(Sequence, { loop: true }), config, 1)).toThrow("finite durationInFrames");
+  expect(() => frameHtml(() => createElement(Sequence, { loop: true, durationInFrames: 3, playbackRate: 2 }), config, 1))
+    .toThrow("playbackRate other than 1");
+});

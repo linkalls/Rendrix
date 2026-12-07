@@ -1,6 +1,7 @@
 import { createContext, useContext, type ComponentType, type ReactNode, type CSSProperties, type HTMLAttributes } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AudioDeclarations, type AudioRequest } from "./media";
+import { LoopVolumeOffset } from "./loop-clock";
 
 export type VideoConfig = { width: number; height: number; fps: number; durationInFrames: number };
 export type Renderer = "auto" | "cpu" | "gpu" | "hybrid";
@@ -24,9 +25,9 @@ const fillStyle: CSSProperties = { position: "absolute", left: 0, top: 0, width:
 export function AbsoluteFill({ style, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div {...props} style={style ? { ...fillStyle, ...style } : fillStyle} />;
 }
-export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = "absolute-fill", width, height, className, style, freeze, children }: {
+export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = "absolute-fill", width, height, className, style, freeze, loop = false, playbackRate = 1, children }: {
   from?: number; durationInFrames?: number; trimBefore?: number; layout?: "absolute-fill" | "none";
-  width?: number; height?: number; className?: string; style?: CSSProperties; freeze?: number | null; children?: ReactNode;
+  width?: number; height?: number; className?: string; style?: CSSProperties; freeze?: number | null; loop?: boolean; playbackRate?: number; children?: ReactNode;
 }) {
   const context = useFrameContext();
   const duration = durationInFrames ?? Infinity;
@@ -34,13 +35,20 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
   if (!Number.isSafeInteger(trimBefore) || trimBefore < 0) throw new Error("Sequence trimBefore requires a nonnegative integer");
   if ((width !== undefined && (!Number.isFinite(width) || width <= 0)) ||
       (height !== undefined && (!Number.isFinite(height) || height <= 0))) throw new Error("Sequence width and height must be positive finite numbers");
+  if (playbackRate !== 1) throw new Error("Sequence playbackRate other than 1 is not supported");
+  if (loop && durationInFrames === undefined) throw new Error("Sequence loop requires a finite durationInFrames");
   const relativeFrame = context.frame - from;
-  if (relativeFrame < 0 || relativeFrame >= duration) return null;
-  const frame = relativeFrame + trimBefore;
+  if (relativeFrame < 0 || (!loop && relativeFrame >= duration)) return null;
+  if (!Number.isSafeInteger(relativeFrame)) throw new Error("Sequence elapsed frame exceeds the safe integer range");
+  const cycleFrame = loop ? relativeFrame % duration : relativeFrame;
+  const frame = cycleFrame + trimBefore;
   if (!Number.isSafeInteger(frame)) throw new Error("Sequence child frame exceeds the safe integer range");
-  const content = <Context.Provider value={{ ...context, frame, width: width ?? context.width, height: height ?? context.height }}>
+  const child = <Context.Provider value={{ ...context, frame, width: width ?? context.width, height: height ?? context.height }}>
     {freeze == null ? children : <Freeze frame={freeze}>{children}</Freeze>}
   </Context.Provider>;
+  const content = loop
+    ? <LoopVolumeOffset.Provider value={relativeFrame - cycleFrame}>{child}</LoopVolumeOffset.Provider>
+    : child;
   if (layout === "none") return content;
   const dimensions = width === undefined && height === undefined ? undefined : {
     ...(width === undefined ? {} : { width }),
