@@ -46,15 +46,19 @@ export function fade(props: { shouldFadeOutExitingScene?: boolean } = {}): Prese
   return { component: Fade, props };
 }
 
-type DirectionProps = { direction?: "from-left" | "from-right" | "from-top" | "from-bottom" };
-function Slide({ children, presentationDirection, presentationProgress, passedProps }: PresentationArgs<DirectionProps>) {
+export type SlideDirection = "from-left" | "from-right" | "from-top" | "from-bottom";
+type DirectionProps = { direction?: SlideDirection };
+type SlideProps = DirectionProps & { enterStyle?: CSSProperties; exitStyle?: CSSProperties };
+function Slide({ children, presentationDirection, presentationProgress, passedProps }: PresentationArgs<SlideProps>) {
   const direction = passedProps.direction ?? "from-left";
   const horizontal = direction === "from-left" || direction === "from-right";
   const sign = direction === "from-left" || direction === "from-top" ? -1 : 1;
-  const distance = sign * 100 * (presentationDirection === "entering" ? 1 - presentationProgress : -presentationProgress);
-  return <AbsoluteFill style={{ transform: `translate${horizontal ? "X" : "Y"}(${distance}%)` }}>{children}</AbsoluteFill>;
+  const entering = presentationDirection === "entering";
+  const distance = sign * 100 * (entering ? 1 - presentationProgress : -presentationProgress);
+  return <AbsoluteFill style={{ transform: `translate${horizontal ? "X" : "Y"}(${distance}%)`,
+    ...(entering ? passedProps.enterStyle : passedProps.exitStyle) }}>{children}</AbsoluteFill>;
 }
-export function slide(props: DirectionProps = {}): Presentation<DirectionProps> {
+export function slide(props: SlideProps = {}): Presentation<SlideProps> {
   return { component: Slide, props };
 }
 
@@ -267,16 +271,21 @@ function TransitionTimeline({ children }: { children: ReactNode }) {
     const local = frame - from;
     if (local < 0 || local >= durationInFrames) return null;
     const outStart = durationInFrames - (exiting?.length ?? 0);
-    const entry = entering && local < entering.length;
-    const boundary = entry ? entering : local >= outStart ? exiting : undefined;
     let content: ReactNode = <Item durationInFrames={durationInFrames} style={style}>{children}</Item>;
-    if (boundary) {
+    const wrap = (boundary: Boundary | undefined, side: Direction, active: boolean, progressFrame: number) => {
+      if (!boundary || (!active && boundary.presentation?.component !== Slide)) return;
       const presentation = boundary.presentation ?? fade();
       const { component: Present, props } = presentation as Presentation<unknown>;
-      const progress = boundary.timing.getProgress({ frame: entry ? local : local - outStart, fps });
-      content = <Present presentationDirection={entry ? "entering" : "exiting"} presentationProgress={progress}
-        passedProps={props}>{content}</Present>;
-    }
+      if (!active) {
+        // A styled slide keeps its container around the scene outside its moving frames.
+        const slideStyles = props as SlideProps;
+        if (!(side === "entering" ? slideStyles.enterStyle : slideStyles.exitStyle)) return;
+      }
+      const progress = active ? boundary.timing.getProgress({ frame: progressFrame, fps }) : side === "entering" ? 1 : 0;
+      content = <Present presentationDirection={side} presentationProgress={progress} passedProps={props}>{content}</Present>;
+    };
+    wrap(entering, "entering", entering !== undefined && local < entering.length, local);
+    wrap(exiting, "exiting", local >= outStart, local - outStart);
     return <Sequence key={index} from={from} durationInFrames={durationInFrames} trimBefore={trimBefore} layout="none">{content}</Sequence>;
   })}{overlays.map(({ from, durationInFrames, hidden, children }, index) => hidden ? null :
     <Sequence key={`overlay-${index}`} from={from} durationInFrames={durationInFrames}>{children}</Sequence>
