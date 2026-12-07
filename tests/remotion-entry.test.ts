@@ -101,3 +101,37 @@ if (process.env.RENDRIX_ENGINE) test("Render and still accept Remotion's positio
     await rm(dir, { recursive: true, force: true });
   }
 }, 45_000);
+
+test("scoped cancelRender preserves the authored error from awaited metadata", async () => {
+  const { selectComposition } = await import("../packages/rendrix/src/render");
+  const options = { input: fixture("cancel"), id: "Cancel", remotionEntry };
+  await expect(selectComposition({ ...options, inputProps: { mode: "metadata" } }))
+    .rejects.toThrow("authored metadata error");
+  expect((await selectComposition(options)).id).toBe("Cancel");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("scoped cancelRender fails the CLI after the first frame without replacing the MP4", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-remotion-cancel-"));
+  try {
+    const out = join(dir, "cancel.mp4");
+    const args = ["render", fixture("cancel"), "Cancel", out, "--renderer", "cpu", "--remotion-entry", "--progress"];
+    const baseline = await runCli(args);
+    expect(baseline.stderr).not.toContain("authored");
+    expect(baseline.code).toBe(0);
+    const original = await readFile(out);
+    expect(original.subarray(4, 8).toString()).toBe("ftyp");
+    for (const mode of ["error", "text"]) {
+      const cancelled = await runCli([...args, "--props", JSON.stringify({ mode })]);
+      expect(cancelled.code).not.toBe(0);
+      expect(cancelled.stderr).toContain("Rendrix progress ");
+      expect(cancelled.stderr).toContain("authored frame " + mode);
+      expect(cancelled.stderr).not.toContain("unknown field");
+      expect(cancelled.stdout.trim()).toBe("");
+      expect(await readFile(out)).toEqual(original);
+    }
+    const { readdir } = await import("node:fs/promises");
+    expect(await readdir(dir)).toEqual(["cancel.mp4"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);

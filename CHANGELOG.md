@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Support scoped `cancelRender()` for native exports without losing authored errors or replacing existing output.
+
 - Let scoped video volume curves extend across an enclosing Loop without extending the source video clock.
 
 - Keep the original render failure diagnostic when the client cancels the native frame stream.

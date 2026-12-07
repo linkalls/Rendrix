@@ -126,6 +126,13 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
                   isReadOnlyStudio: false, isClientSideRendering: false };
               }
               export const useRemotionEnvironment = getRemotionEnvironment;
+              // The native export unwinds through its existing stream cleanup
+              // when authored code aborts. There is no browser or retry loop.
+              export function cancelRender(reason) {
+                if (typeof reason === "string") throw new Error(reason);
+                if (reason instanceof Error) throw reason;
+                throw new TypeError("cancelRender expects a string or Error");
+              }
               let stylesheets = "";
               let assetMap = new Map();
               export function configure(css, sources, props, isRendering) {
