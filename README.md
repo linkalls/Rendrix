@@ -110,6 +110,9 @@ The programmatic equivalents are `listCompositions(file, { remotionEntry: true }
 
 To migrate a local H.264, VP8, VP9 or GIF server export, use `renderMedia` from `rendrix/render` rather than bundling for Chromium:
 
+
+To inspect all compositions before batch export, use `getCompositions({ input, remotionEntry: true, inputProps })` from `rendrix/render`. Unlike the CLI catalog, it resolves metadata in export mode and returns computed `props` separately from declared `defaultProps`. Pass the original `inputProps` to each render.
+
 ```ts
 import { renderMedia, selectComposition } from "rendrix/render";
 const input = "./src/index.tsx";

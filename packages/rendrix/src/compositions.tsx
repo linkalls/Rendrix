@@ -98,6 +98,17 @@ export async function listRoot(Root: ComponentType, inputProps?: InputProps, sig
   return result;
 }
 
+/** Enumerate metadata in export mode without rendering a frame. */
+export async function listResolvedRoot(Root: ComponentType, inputProps?: InputProps, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const result: (CompositionInfo & { props: InputProps; defaultProps: InputProps })[] = [];
+  for (const entry of discoverRoot(Root).values()) {
+    const { info, props } = await resolveEntry(entry, true, inputProps, signal);
+    result.push({ ...info, props, defaultProps: { ...entry.defaults } });
+  }
+  return result;
+}
+
 export async function selectRoot(Root: ComponentType, id: string | undefined, inputProps: InputProps | undefined, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const entries = discoverRoot(Root);

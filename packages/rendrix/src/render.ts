@@ -8,7 +8,7 @@ import { resolve, dirname, extname, isAbsolute, join, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { withRemotionRoot } from "./remotion-entry";
-import { listRoot, selectRoot, type InputProps } from "./compositions";
+import { listRoot, listResolvedRoot, selectRoot, type InputProps } from "./compositions";
 import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx" | "libvpx-vp9" | "prores_ks" | "libx265";
@@ -79,6 +79,15 @@ export async function listCompositions(file: string, options: CompositionEntryOp
   const input = inputPath(file);
   const list = (root: ComponentType) => listRoot(root, options.inputProps, options.signal);
   if (options.remotionEntry) return withRemotionRoot(input, list, options);
+  return list(await loadNamedRoot(input, options.publicDir));
+}
+
+/** Resolve all compositions with export-mode metadata and the supplied raw input props. */
+export async function getCompositions(options: CompositionEntryOptions & { input: string }) {
+  options.signal?.throwIfAborted();
+  const input = inputPath(options.input);
+  const list = (root: ComponentType) => listResolvedRoot(root, options.inputProps, options.signal);
+  if (options.remotionEntry) return withRemotionRoot(input, list, { ...options, isRendering: true });
   return list(await loadNamedRoot(input, options.publicDir));
 }
 

@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { listCompositions, render, selectComposition } from "../packages/rendrix/src/render";
+import { getCompositions, listCompositions, render, selectComposition } from "../packages/rendrix/src/render";
 
 const input = fileURLToPath(new URL("./fixtures/remotion-scope/metadata.jsx", import.meta.url));
 const remotionEntry = true;
@@ -206,3 +206,45 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("CLI video export draws a quoted color 
     expect((await readFile(out)).subarray(4, 8).toString()).toBe("ftyp");
   } finally { await rm(dir, {recursive: true, force: true}); }
 }, 25000);
+
+test("renderer catalog runs export metadata and returns resolved and declared props separately", async () => {
+  const [catalog, selected] = await Promise.all([
+    getCompositions({ input, remotionEntry, inputProps: { frames: 3, color: "#ff0000" } }),
+    selectComposition({ input, remotionEntry, id: "Dynamic", inputProps: { frames: 4 } }),
+  ]);
+  expect(catalog).toEqual([{
+    id: "Dynamic", folder: [], width: 80, height: 48, fps: 10, durationInFrames: 3,
+    props: { color: "#ff0000" }, defaultProps: { frames: 2, color: "#00ff00" },
+  }]);
+  expect(selected.durationInFrames).toBe(4);
+  expect(await listCompositions(input, { remotionEntry })).toMatchObject([{ width: 64 }]);
+  const controller = new AbortController();
+  controller.abort(new Error("catalog stopped"));
+  await expect(getCompositions({ input: "entry-not-loaded", signal: controller.signal }))
+    .rejects.toThrow("catalog stopped");
+});
+
+test("renderer catalog discovers all compositions in registration order with folder paths", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-export-catalog-"));
+  try {
+    const fixture = join(dir, "catalog.jsx");
+    await writeFile(fixture, `
+      import { Composition, Folder, getInputProps, getRemotionEnvironment, registerRoot } from "remotion";
+      const Scene = () => { throw Error("catalog must not render the scene"); };
+      const config = { width: 16, height: 16, durationInFrames: 1, fps: 24, component: Scene };
+      registerRoot(() => <>
+        <Folder name="Nested"><Composition id="A" {...config} defaultProps={{ label: "declared", onlyA: true }}/></Folder>
+        <Composition id="B" {...config} calculateMetadata={async ({isRendering,props}) => {
+          if (!isRendering || !getRemotionEnvironment().isRendering || !getInputProps().label) throw Error("wrong scope");
+          return { props: { rendered: props.label } };
+        }}/>
+      </>);
+    `);
+    const results = await getCompositions({ input: fixture, remotionEntry, inputProps: { label: "input" } });
+    expect(results).toMatchObject([
+      { id: "A", folder: ["Nested"], defaultProps: { label: "declared", onlyA: true }, props: { label: "input", onlyA: true } },
+      { id: "B", folder: [], defaultProps: {}, props: { rendered: "input" } },
+    ]);
+    expect(results.map(({ id }) => id)).toEqual(["A", "B"]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
