@@ -131,6 +131,64 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia keeps only the ma
   }
 }, 30_000);
 
+test("native renderMedia validates audio-only options", async () => {
+  const sound = { ...options, codec: "wav", outputLocation: "unused.wav" } as const;
+  await expect(renderMedia({ ...sound, outputLocation: "unused.mp3" })).rejects.toThrow("local .wav");
+  await expect(renderMedia({ ...sound, codec: "aac", outputLocation: "unused.wav" })).rejects.toThrow("local .aac or .m4a");
+  for (const unsupported of [{ scale: 2 }, { enforceAudioTrack: false }, { crf: 20 }, { pixelFormat: "yuv420p" }]) {
+    await expect(renderMedia({ ...sound, ...(unsupported as object) })).rejects.toThrow("does not accept video options");
+  }
+  await expect(renderMedia({ ...sound, ...({ imageFormat: "png" } as object) })).rejects.toThrow("none for audio-only");
+  await expect(renderMedia({ ...options, ...({ imageFormat: "none" } as object) })).rejects.toThrow("none for audio-only");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("audio-only renderMedia cuts the source timeline without a video stream", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-audio-"));
+  const input = fileURLToPath(new URL("./fixtures/remotion-scope/render-media-cuts.jsx", import.meta.url));
+  const run = (command: string, ...args: string[]) => {
+    const result = Bun.spawnSync([command, "-v", "error", ...args]);
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    return result.stdout;
+  };
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
+  try {
+    const tones = [440, 1300, 880].flatMap(frequency => [
+      "-f", "lavfi", "-i", `sine=frequency=${frequency}:sample_rate=48000:duration=0.6`,
+    ]);
+    run(ffmpeg, ...tones, "-filter_complex", "[0:a][1:a][2:a]concat=n=3:v=0:a=1[a]",
+      "-map", "[a]", "-ac", "2", join(dir, "tones.wav"));
+    for (const [ext, codec, probeCodec] of [
+      ["wav", "wav", "pcm_s16le"], ["mp3", "mp3", "mp3"], ["aac", "aac", "aac"], ["m4a", "aac", "aac"],
+    ] as const) {
+      const outputLocation = join(dir, `cut.${ext}`);
+      const result = await renderMedia({ input, composition: { id: "Cuts" }, codec, outputLocation,
+        imageFormat: "none", publicDir: dir, frameRange: [[2, 5], [12, null]], renderer: "cpu" });
+      expect(result).toMatchObject({ backend: "audio", samples: 48000 });
+      const probe = JSON.parse(run(ffprobe, "-show_streams", "-show_format", "-of", "json", outputLocation).toString());
+      expect(probe.streams).toHaveLength(1);
+      expect(probe.streams[0]).toMatchObject({ codec_type: "audio", codec_name: probeCodec, sample_rate: "48000", channels: 2 });
+      expect(probe.format.format_name.split(",")).toContain(ext);
+      const pcm = run(ffmpeg, "-i", outputLocation, "-map", "0:a:0", "-f", "s16le", "pipe:1");
+      const samples = pcm.length / 4;
+      if (ext === "wav") expect(samples).toBe(48000);
+      else {
+        expect(samples).toBeGreaterThanOrEqual(47936);
+        expect(samples).toBeLessThan(52096);
+      }
+      for (const [offset, expected] of [[4800, 44], [28800, 88]] as const) {
+        let crossings = 0;
+        for (let i = offset + 1; i < offset + 4800; i++) {
+          if (pcm.readInt16LE((i - 1) * 4) <= 0 && pcm.readInt16LE(i * 4) > 0) crossings++;
+        }
+        expect(Math.abs(crossings - expected)).toBeLessThanOrEqual(1);
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
 test("native renderMedia checks WebM options before loading the entry", async () => {
   const input = "not-an-entry.jsx";
   await expect(renderMedia({ ...options, input, codec: "vp8" })).rejects.toThrow("local .webm");

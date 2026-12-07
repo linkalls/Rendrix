@@ -330,6 +330,9 @@ export type RenderMediaOptions = Pick<RenderOptions,
   onNativeProgress?: (progress: RenderProgress) => void;
   frameRange?: number | InclusiveFrameRange | readonly InclusiveFrameRange[] | null;
 } & (
+  | { codec: "wav" | "mp3" | "aac"; imageFormat?: "none"; scale?: never;
+      pixelFormat?: never; x264Preset?: never; crf?: never; enforceAudioTrack?: never;
+      proResProfile?: never; numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never }
   | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: never } & VideoRenderMediaOptions)
   | ({ codec: "h265"; x264Preset?: never; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions)
   | ({ codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" } & VideoRenderMediaOptions)
@@ -382,7 +385,7 @@ function nativeRenderMediaRanges(frameRange: RenderMediaOptions["frameRange"]): 
   return ranges.length === 1 ? ranges[0]! : { frameRanges: ranges };
 }
 
-/** Migrate a local MP4, WebM, ProRes MOV or GIF server export without a browser bundle. */
+/** Migrate a local video or audio server export without a browser bundle. */
 export async function renderMedia(options: RenderMediaOptions) {
   for (const key of Object.keys(options)) {
     if (!renderMediaKeys.has(key)) throw new Error(`Unsupported native renderMedia option: ${key}`);
@@ -392,21 +395,26 @@ export async function renderMedia(options: RenderMediaOptions) {
   if (onNativeProgress !== undefined && typeof onNativeProgress !== "function") {
     throw new Error("onNativeProgress must be a function");
   }
-  if (codec !== "h264" && codec !== "h265" && codec !== "vp8" && codec !== "vp9" && codec !== "prores" && codec !== "gif") {
-    throw new Error("Native renderMedia supports codecs h264, h265, vp8, vp9, prores and gif");
+  const audioOnly = codec === "wav" || codec === "mp3" || codec === "aac";
+  if (!audioOnly && codec !== "h264" && codec !== "h265" && codec !== "vp8" && codec !== "vp9" && codec !== "prores" && codec !== "gif") {
+    throw new Error("Native renderMedia supports codecs h264, h265, vp8, vp9, prores, gif, wav, mp3 and aac");
   }
   const gif = codec === "gif";
   const webm = codec === "vp8" || codec === "vp9";
   const mov = codec === "prores";
   const hevc = codec === "h265";
-  const extension = gif ? ".gif" : webm ? ".webm" : mov ? ".mov" : ".mp4";
+  const extension = audioOnly ? `.${codec}` : gif ? ".gif" : webm ? ".webm" : mov ? ".mov" : ".mp4";
   if (typeof outputLocation !== "string" || outputLocation.includes("://") ||
-      extname(outputLocation).toLowerCase() !== extension) {
-    throw new Error(`Native renderMedia requires a local ${extension} outputLocation`);
+      (extname(outputLocation).toLowerCase() !== extension && !(codec === "aac" && audioFormatForOutput(outputLocation) === "m4a"))) {
+    throw new Error(`Native renderMedia requires a local ${codec === "aac" ? ".aac or .m4a" : extension} outputLocation`);
+  }
+  if (audioOnly && [native.scale, native.crf, native.x264Preset, native.enforceAudioTrack,
+    pixelFormat, proResProfile, numberOfGifLoops, everyNthFrame, transparent].some(value => value !== undefined)) {
+    throw new Error("Native renderMedia audio-only output does not accept video options");
   }
   if (proResProfile !== undefined && !mov) throw new Error("Native renderMedia proResProfile is ProRes-only");
-  if (imageFormat !== undefined && (!mov || imageFormat !== "png")) {
-    throw new Error("Native renderMedia imageFormat accepts png for ProRes only");
+  if (imageFormat !== undefined && !(mov && imageFormat === "png") && !(audioOnly && imageFormat === "none")) {
+    throw new Error("Native renderMedia imageFormat accepts png for ProRes only or none for audio-only output");
   }
   if (hevc && pixelFormat !== undefined && pixelFormat !== "yuv420p" && pixelFormat !== "yuv420p10le") {
     throw new Error("Native renderMedia H.265 supports opaque pixelFormat yuv420p or yuv420p10le");
@@ -429,6 +437,7 @@ export async function renderMedia(options: RenderMediaOptions) {
   }
   const common = { ...native, remotionEntry: true, composition: composition.id, out: outputLocation,
     ...nativeRenderMediaRanges(frameRange), onProgress: onNativeProgress };
+  if (audioOnly) return render(common);
   if (gif) return render({ ...common, numberOfGifLoops: numberOfGifLoops ?? undefined, everyNthFrame, transparent });
   if (mov) {
     const alpha = pixelFormat === "yuva444p10le";
