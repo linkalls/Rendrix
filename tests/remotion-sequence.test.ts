@@ -100,3 +100,37 @@ test("Sequence loop requires a finite range and rejects unsupported speed", () =
   expect(() => frameHtml(() => createElement(Sequence, { loop: true, durationInFrames: 3, playbackRate: 2 }), config, 1))
     .toThrow("playbackRate other than 1");
 });
+
+test("Sequence crop accepts unit ratios on an existing box and rejects ambiguous clipping", () => {
+  const config = { width: 48, height: 32, fps: 10, durationInFrames: 1 };
+  const html = (props: Parameters<typeof Sequence>[0]) => frameHtml(() => createElement(Sequence, props, "content"), config, 0);
+  expect(html({ cropLeft: 0.25, cropRight: 0.5, cropTop: 0.125, cropBottom: 0.25 }))
+    .toContain("clip-path:polygon(25% 12.5%, 50% 12.5%, 50% 75%, 25% 75%)");
+  expect(html({ layout: "none", cropLeft: 0 })).toContain("content");
+  expect(() => html({ layout: "none", cropLeft: 0.1 })).toThrow("crop requires");
+  expect(() => html({ cropLeft: -0.01 })).toThrow("crop ratios");
+  expect(() => html({ cropTop: Infinity })).toThrow("crop ratios");
+  expect(() => html({ cropBottom: 1.01 })).toThrow("crop ratios");
+  expect(() => html({ cropRight: 0.1, style: { clipPath: "circle(50%)" } })).toThrow("inline clipPath");
+});
+
+if (process.env.RENDRIX_ENGINE) test("animated Sequence crop clips pixels without relayout or clipping siblings", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-sequence-crop-"));
+  try {
+    const rawFrames = join(dir, "crop.rgba"), out = join(dir, "crop.mp4");
+    const input = fileURLToPath(new URL("./fixtures/remotion-scope/sequence-crop.jsx", import.meta.url));
+    const result = await render({ input, remotionEntry, renderer: "cpu", out, rawFrames });
+    expect(result.probe.streams[0].nb_read_frames).toBe("4");
+    const bytes = await readFile(rawFrames);
+    expect(bytes.length).toBe(4 * 64 * 48 * 4);
+    const black = [0, 0, 0, 255], red = [255, 0, 0, 255], white = [255, 255, 255, 255], green = [0, 255, 0, 255];
+    const visible = [[8, 8, 48, 32], [18, 14, 43, 26], [38, 8, 38, 32], [8, 8, 48, 20]];
+    const inside = (x: number, y: number, [l, t, r, b]: number[]) => x >= l && y >= t && x < r && y < b;
+    for (let f = 0; f < 4; f++) for (let y = 0; y < 48; y++) for (let x = 0; x < 64; x++) {
+      const color = inside(x, y, [54, 10, 62, 18]) ? green
+        : inside(x, y, visible[f]) ? inside(x, y, [26, 18, 30, 22]) ? white : red : black;
+      const pos = ((f * 48 + y) * 64 + x) * 4;
+      expect([...bytes.subarray(pos, pos + 4)]).toEqual(color);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 25000);

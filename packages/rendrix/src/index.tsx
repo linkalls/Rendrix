@@ -25,9 +25,24 @@ const fillStyle: CSSProperties = { position: "absolute", left: 0, top: 0, width:
 export function AbsoluteFill({ style, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div {...props} style={style ? { ...fillStyle, ...style } : fillStyle} />;
 }
-export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = "absolute-fill", width, height, className, style, freeze, loop = false, playbackRate = 1, children }: {
+function sequenceCrop(layout: "absolute-fill" | "none", style: CSSProperties | undefined,
+  left: number, right: number, top: number, bottom: number): string | undefined {
+  if (left === 0 && right === 0 && top === 0 && bottom === 0) return undefined;
+  if ([left, right, top, bottom].some(value => !Number.isFinite(value) || value < 0 || value > 1))
+    throw new Error("Sequence crop ratios must be finite numbers between 0 and 1");
+  if (layout === "none") throw new Error('Sequence crop requires layout="absolute-fill"');
+  if (style?.clipPath && style.clipPath !== "none") throw new Error("Sequence crop cannot be combined with an inline clipPath");
+  // A percentage polygon clips the existing layout box without repositioning
+  // descendants. Opposing overlaps have zero area, not a mirrored rectangle.
+  const l = left * 100, t = top * 100;
+  const r = Math.max(l, (1 - right) * 100), b = Math.max(t, (1 - bottom) * 100);
+  return `polygon(${l}% ${t}%, ${r}% ${t}%, ${r}% ${b}%, ${l}% ${b}%)`;
+}
+export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = "absolute-fill", width, height, className, style,
+  cropLeft = 0, cropRight = 0, cropTop = 0, cropBottom = 0, freeze, loop = false, playbackRate = 1, children }: {
   from?: number; durationInFrames?: number; trimBefore?: number; layout?: "absolute-fill" | "none";
-  width?: number; height?: number; className?: string; style?: CSSProperties; freeze?: number | null; loop?: boolean; playbackRate?: number; children?: ReactNode;
+  width?: number; height?: number; className?: string; style?: CSSProperties;
+  cropLeft?: number; cropRight?: number; cropTop?: number; cropBottom?: number; freeze?: number | null; loop?: boolean; playbackRate?: number; children?: ReactNode;
 }) {
   const context = useFrameContext();
   const duration = durationInFrames ?? Infinity;
@@ -35,6 +50,7 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
   if (!Number.isSafeInteger(trimBefore) || trimBefore < 0) throw new Error("Sequence trimBefore requires a nonnegative integer");
   if ((width !== undefined && (!Number.isFinite(width) || width <= 0)) ||
       (height !== undefined && (!Number.isFinite(height) || height <= 0))) throw new Error("Sequence width and height must be positive finite numbers");
+  const clipPath = sequenceCrop(layout, style, cropLeft, cropRight, cropTop, cropBottom);
   if (playbackRate !== 1) throw new Error("Sequence playbackRate other than 1 is not supported");
   if (loop && durationInFrames === undefined) throw new Error("Sequence loop requires a finite durationInFrames");
   const relativeFrame = context.frame - from;
@@ -54,7 +70,8 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
     ...(width === undefined ? {} : { width }),
     ...(height === undefined ? {} : { height }),
   };
-  return <AbsoluteFill className={className} style={dimensions ? { ...dimensions, ...style } : style}>{content}</AbsoluteFill>;
+  const wrapperStyle = dimensions || clipPath ? { ...dimensions, ...style, ...(clipPath ? { clipPath } : {}) } : style;
+  return <AbsoluteFill className={className} style={wrapperStyle}>{content}</AbsoluteFill>;
 }
 
 /** Hold a subtree on a local frame and mute its native audio without inserting a layout box. */
