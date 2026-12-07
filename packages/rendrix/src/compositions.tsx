@@ -1,5 +1,6 @@
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { waitForRenderOperation } from "./render-wait.ts";
 import { validateConfig, type VideoConfig } from "./index";
 
 export type InputProps = Record<string, unknown>;
@@ -63,12 +64,16 @@ export function discoverRoot(Root: ComponentType) {
   if (!entries.size) throw new Error("Rendrix root did not declare any compositions");
   return entries;
 }
-async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: InputProps) {
+async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: InputProps, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   let props = { ...entry.defaults, ...propsObject(inputProps, "inputProps") };
   let { id, folder, width, height, fps, durationInFrames } = entry.info;
-  if (entry.calculateMetadata) {
-    const result = await entry.calculateMetadata({ defaultProps: { ...entry.defaults },
-      props: { ...props }, compositionId: id, abortSignal: new AbortController().signal, isRendering });
+  const calculate = entry.calculateMetadata;
+  if (calculate) {
+    const abortSignal = signal ?? new AbortController().signal;
+    const result = await waitForRenderOperation(async () => calculate({ defaultProps: { ...entry.defaults },
+      props: { ...props }, compositionId: id, abortSignal, isRendering }), undefined, "calculateMetadata", signal);
+    signal?.throwIfAborted();
     if (result === undefined) throw new Error("calculateMetadata result must be a plain object");
     const raw = propsObject(result, "calculateMetadata result");
     const { width: w, height: h, fps: f, durationInFrames: d, props: newProps, ...unsupported } = raw;
@@ -86,15 +91,17 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
   return { info, component: entry.component, props };
 }
 
-export async function listRoot(Root: ComponentType, inputProps?: InputProps) {
+export async function listRoot(Root: ComponentType, inputProps?: InputProps, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const result: CompositionInfo[] = [];
-  for (const entry of discoverRoot(Root).values()) result.push((await resolveEntry(entry, false, inputProps)).info);
+  for (const entry of discoverRoot(Root).values()) result.push((await resolveEntry(entry, false, inputProps, signal)).info);
   return result;
 }
 
-export async function selectRoot(Root: ComponentType, id: string | undefined, inputProps: InputProps | undefined) {
+export async function selectRoot(Root: ComponentType, id: string | undefined, inputProps: InputProps | undefined, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const entries = discoverRoot(Root);
   const entry = id === undefined && entries.size === 1 ? entries.values().next().value : id === undefined ? undefined : entries.get(id);
   if (!entry) throw new Error(id === undefined ? "Choose a composition: " + [...entries.keys()].join(", ") : "Unknown composition: " + id);
-  return resolveEntry(entry, true, inputProps);
+  return resolveEntry(entry, true, inputProps, signal);
 }

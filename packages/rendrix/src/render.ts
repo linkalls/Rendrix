@@ -1,4 +1,5 @@
-import { stopRenderWorker, waitForRenderOperation } from "./render-process.ts";
+import { stopRenderWorker } from "./render-process.ts";
+import { waitForRenderOperation } from "./render-wait.ts";
 import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
 import { withPreviewProtocol, type PreviewSeek } from "./preview-session-core.ts";
 import { launchPreviewTransport } from "./preview-transport.ts";
@@ -65,7 +66,7 @@ export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target
 }
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
-type CompositionEntryOptions = { remotionEntry?: boolean; publicDir?: string; inputProps?: InputProps };
+type CompositionEntryOptions = { remotionEntry?: boolean; publicDir?: string; inputProps?: InputProps; signal?: AbortSignal };
 async function loadNamedRoot(input: string, publicDir?: string): Promise<ComponentType> {
   if (publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   const module = await import(pathToFileURL(input).href);
@@ -74,8 +75,9 @@ async function loadNamedRoot(input: string, publicDir?: string): Promise<Compone
 }
 
 export async function listCompositions(file: string, options: CompositionEntryOptions = {}) {
+  options.signal?.throwIfAborted();
   const input = inputPath(file);
-  const list = (root: ComponentType) => listRoot(root, options.inputProps);
+  const list = (root: ComponentType) => listRoot(root, options.inputProps, options.signal);
   if (options.remotionEntry) return withRemotionRoot(input, list, options);
   return list(await loadNamedRoot(input, options.publicDir));
 }
@@ -84,8 +86,9 @@ export async function listCompositions(file: string, options: CompositionEntryOp
 export async function selectComposition(options: CompositionEntryOptions & {
   input: string; id: string;
 }) {
+  options.signal?.throwIfAborted();
   const input = inputPath(options.input);
-  const select = async (root: ComponentType) => (await selectRoot(root, options.id, options.inputProps)).info;
+  const select = async (root: ComponentType) => (await selectRoot(root, options.id, options.inputProps, options.signal)).info;
   if (options.remotionEntry) return withRemotionRoot(input, select, { ...options, isRendering: true });
   return select(await loadNamedRoot(input, options.publicDir));
 }
@@ -365,12 +368,13 @@ export async function renderLoadedComponent(
   return renderInput(options, inputPath(options.input), { default: component, config }, performance.now(), resolveAudioBitrate(options), resolveVideoRateControl(options));
 }
 
-type SceneOptions = Pick<RenderOptions, "composition" | "inputProps">;
+type SceneOptions = Pick<RenderOptions, "composition" | "inputProps" | "signal">;
 async function selectRenderScene(options: SceneOptions, module: InputModule) {
+  options.signal?.throwIfAborted();
   let Component: ComponentType<InputProps>, config: VideoConfig, props: InputProps = {};
   if (module.root !== undefined) {
     if (typeof module.root !== "function") throw new Error("Input root export must be a React component");
-    const entry = await selectRoot(module.root as ComponentType, options.composition, options.inputProps);
+    const entry = await selectRoot(module.root as ComponentType, options.composition, options.inputProps, options.signal);
     const { width, height, fps, durationInFrames } = entry.info;
     config = { width, height, fps, durationInFrames };
     Component = entry.component;
