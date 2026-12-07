@@ -42,6 +42,43 @@ async function runCli(args: string[]) {
   return { code, stdout, stderr };
 }
 
+test("scoped Still is a one-frame composition with input props and async metadata", async () => {
+  const input = fixture("still-registration");
+  const { checkCompatibility } = await import("../packages/rendrix/src/check-compatibility");
+  expect((await checkCompatibility(input)).issues).toEqual([]);
+  expect(await listCompositions(input, { remotionEntry })).toEqual([
+    { id: "Card", folder: ["Cards"], width: 32, height: 24, fps: 1, durationInFrames: 1 },
+  ]);
+  const inputProps = { size: 40, color: "#00ff00" };
+  const { getCompositions } = await import("../packages/rendrix/src/render");
+  const [selected] = await getCompositions({ input, remotionEntry, inputProps });
+  expect(selected).toMatchObject({ width: 40, height: 24, fps: 1, durationInFrames: 1, props: inputProps });
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("a scoped Still exports a transparent native PNG", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-still-registration-"));
+  try {
+    const out = join(dir, "card.png");
+    const params = ["still", fixture("still-registration"), "Card", out, "--frame", "0",
+      "--remotion-entry", "--renderer", "cpu", "--transparent", "--props", '{"size":40,"color":"#00ff00"}'];
+    const result = await runCli(params);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ width: 40, height: 24, frame: 0 });
+    const decoded = Bun.spawnSync(["ffmpeg", "-v", "error", "-i", out,
+      "-frames:v", "1", "-pix_fmt", "rgba", "-f", "rawvideo", "-threads", "1", "pipe:1"]);
+    expect(decoded.exitCode).toBe(0);
+    expect(decoded.stdout.byteLength).toBe(40 * 24 * 4);
+    const sample = (x: number, y: number) => [...decoded.stdout.subarray((y * 40 + x) * 4, (y * 40 + x + 1) * 4)];
+    expect(sample(0, 0)).toEqual([0, 0, 0, 0]);
+    expect(sample(5, 4)).toEqual([0, 255, 0, 255]);
+    const outside = await runCli(params.map((value, index) => index === 5 ? "1" : value));
+    expect(outside.code).not.toBe(0);
+    expect(outside.stderr).toMatch(/frame.*range|frame.*duration/i);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 25_000);
+
 test("CLI rejects duplicate destinations and composition IDs before loading input", async () => {
   const input = "does-not-exist.tsx";
   for (const [cmd, flags, expected] of [

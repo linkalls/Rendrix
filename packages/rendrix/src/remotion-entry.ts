@@ -204,6 +204,12 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
                 }
                 return createElement(NativeComposition, { ...props, component: StyledScene });
               }
+              export function Still({ fps, durationInFrames, ...props }) {
+                if (fps !== undefined || durationInFrames !== undefined) {
+                  throw new Error("Still does not accept fps or durationInFrames; use Composition for explicit timing");
+                }
+                return createElement(Composition, { ...props, fps: 1, durationInFrames: 1 });
+              }
               export { remotionInterpolate as interpolate, interpolateColors } from "rendrix-shared-remotion-interpolation";
               export { AbsoluteFill, Folder, Freeze, Sequence, Series, Loop, useCurrentFrame,
                 useVideoConfig, Easing } from ${JSON.stringify(runtime)};
