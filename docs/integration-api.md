@@ -128,6 +128,16 @@ supports `signal` and the same per-frame `onProgress` shape as `render`. The nat
 to 60 seconds per operation; set `timeoutMs` to change that. It does not provide audio,
 video-export plugin hooks or parallel workers.
 
+For the server-side `renderFrames` migration shape, use
+`renderFrames({input, composition: {id}, outputDir, frames: [0, 30, 65], imageFormat: "png"})`.
+It uses a trusted local Remotion entry and a new output directory. Sparse frames
+retain source numbers and render in ascending order. An inclusive `frameRange`
+accepts a single frame, a tuple, or ordered disjoint tuples; a list of ranges
+number output files contiguously. `onFrameUpdate(count, sourceFrame, renderMs)`
+reports each completed image. The default is JPEG with `element-[frame].[ext]`
+names. The native adapter returns `frameCount` plus its native report,
+not Remotion's audio assets or browser renderer handles.
+
 For a server-side thumbnail migration, pass an object composition selected from a
 trusted local Remotion entry rather than supplying a browser bundle URL:
 

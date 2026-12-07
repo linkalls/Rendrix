@@ -349,7 +349,7 @@ function nativeRenderMediaRange(tuple: unknown): FrameRange {
   if (!Array.isArray(tuple) || tuple.length !== 2 ||
     !Number.isSafeInteger(tuple[0]) || tuple[0] < 0 ||
     (tuple[1] !== null && (!Number.isSafeInteger(tuple[1]) || tuple[1] < tuple[0] || tuple[1] >= 0xffffffff))) {
-    throw new Error("Native renderMedia frameRange must use nonnegative integer frames and inclusive range endpoints");
+    throw new Error("frameRange must use nonnegative integer frames and inclusive range endpoints");
   }
   return { startFrame: tuple[0], endFrame: tuple[1] === null ? undefined : tuple[1] + 1 };
 }
@@ -358,7 +358,7 @@ function nativeRenderMediaRanges(frameRange: RenderMediaOptions["frameRange"]): 
   "startFrame" | "endFrame" | "frameRanges"> {
   if (frameRange == null) return {};
   if (typeof frameRange === "number") return nativeRenderMediaRange([frameRange, frameRange]);
-  if (!Array.isArray(frameRange) || frameRange.length === 0) throw new Error("Native renderMedia frameRange requires a nonempty range");
+  if (!Array.isArray(frameRange) || frameRange.length === 0) throw new Error("frameRange requires a nonempty range");
   if (!Array.isArray(frameRange[0])) return nativeRenderMediaRange(frameRange);
   const ranges: FrameRange[] = [];
   // Preserve the caller's source order rather than rely on native render sorting.
@@ -521,21 +521,23 @@ async function withImageSession<T, Format extends StillFormat>(
   format: Format,
   jpegQuality: number | undefined,
   use: (session: ImageSession<Format>) => Promise<T>,
+  opaqueBlack = false,
 ): Promise<T> {
   validateImageOptions(format, jpegQuality, options.transparent);
   options.signal?.throwIfAborted();
   const input = inputPath(options.input);
   if (options.remotionEntry) {
-    return withRemotionRoot(input, root => imageSessionInput(options, input, { root }, format, jpegQuality, use), { ...options, isRendering: true });
+    return withRemotionRoot(input, root => imageSessionInput(options, input, { root }, format, jpegQuality, use, opaqueBlack), { ...options, isRendering: true });
   }
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
-  return imageSessionInput(options, input, await import(pathToFileURL(input).href), format, jpegQuality, use);
+  return imageSessionInput(options, input, await import(pathToFileURL(input).href), format, jpegQuality, use, opaqueBlack);
 }
 
 async function imageSessionInput<T, Format extends StillFormat>(
   options: ImageSessionOptions, input: string, module: InputModule,
   format: Format, jpegQuality: number | undefined,
   use: (session: ImageSession<Format>) => Promise<T>,
+  opaqueBlack: boolean,
 ): Promise<T> {
   const { Component, config: authored, props } = await selectRenderScene(options, module);
   const config = exportConfig(authored, options.configOverrides);
@@ -560,7 +562,7 @@ async function imageSessionInput<T, Format extends StillFormat>(
   options.signal?.throwIfAborted();
   return withPreviewProtocol(launchPreviewTransport(engine, ["preview"], options.timeoutMs), request, format, async ({frame, out}) => ({
     out: await resolveStillDestination(out, [input, ...fonts], format),
-    html: frameHtml(Component, config, frame, props, { transparent: options.transparent }),
+    html: frameHtml(Component, config, frame, props, { transparent: options.transparent, opaqueBlack }),
   }), use, options.signal);
 }
 
@@ -784,8 +786,72 @@ function imageSequenceFilename(pattern: string | undefined, format: StillFormat,
   return name;
 }
 
+type FrameUpdate = (completed: number, compositionFrame: number, renderMs: number) => void | Promise<void>;
+
+export type RenderFramesCompositionOptions = Omit<RenderFramesOptions,
+  "composition" | "out" | "remotionEntry" | "startFrame" | "endFrame" | "frames" | "frameRanges"> & {
+  composition: { id: string };
+  outputDir: string;
+  concurrency?: 1;
+  onFrameUpdate?: FrameUpdate;
+} & (
+  | { frames: readonly number[]; frameRange?: never }
+  | { frames?: never; frameRange?: RenderMediaOptions["frameRange"] }
+);
+
+const frameCompositionKeys = new Set([
+  "input", "composition", "outputDir", "frames", "frameRange", "concurrency", "onFrameUpdate",
+  "renderer", "engine", "fonts", "inputProps", "publicDir", "timeoutMs", "signal", "configOverrides",
+  "imageFormat", "jpegQuality", "imageSequencePattern", "scale", "transparent", "onProgress",
+]);
+
+function sparseFrameRanges(frames: readonly number[]): FrameRange[] {
+  if (!Array.isArray(frames) || frames.length === 0) throw new Error("frames must be a nonempty array");
+  const ordered = Array.from(frames);
+  if (ordered.some(frame => !Number.isSafeInteger(frame) || frame < 0 || frame >= 0xffffffff)) {
+    throw new Error("frames must contain only nonnegative integer frame numbers");
+  }
+  ordered.sort((a, b) => a - b);
+  if (ordered.some((frame, i) => i > 0 && frame === ordered[i - 1])) throw new Error("frames must not contain duplicates");
+  return ordered.map(startFrame => ({ startFrame, endFrame: startFrame + 1 }));
+}
+
+type FrameSequenceAdapter = { packed: boolean; onFrameUpdate?: FrameUpdate };
+
+export function renderFrames(options: RenderFramesCompositionOptions):
+  Promise<Awaited<ReturnType<typeof renderNativeFrames>> & { frameCount: number }>;
+export function renderFrames(options: RenderFramesOptions): ReturnType<typeof renderNativeFrames>;
 /** Write selected images into a new directory, without a video encoder. */
-export async function renderFrames(options: RenderFramesOptions) {
+export async function renderFrames(options: RenderFramesOptions | RenderFramesCompositionOptions) {
+  if (!Object.hasOwn(options, "outputDir") && !Object.hasOwn(options, "serveUrl") &&
+      (options.composition === undefined || typeof options.composition === "string")) {
+    return renderNativeFrames(options as RenderFramesOptions);
+  }
+  const shaped = options as RenderFramesCompositionOptions;
+  for (const key of Object.keys(shaped)) {
+    if (!frameCompositionKeys.has(key)) throw new Error(`Unsupported native renderFrames option: ${key}`);
+  }
+  const { composition, outputDir, frames, frameRange, concurrency, onFrameUpdate,
+    imageFormat = "jpeg", transparent = imageFormat !== "jpeg", imageSequencePattern = "element-[frame].[ext]", ...native } = shaped;
+  if (typeof composition?.id !== "string" || !composition.id) throw new Error("Native renderFrames requires a composition id");
+  if (typeof native.input !== "string" || !/\.[cm]?[jt]sx?$/iu.test(native.input) ||
+      (!native.input.startsWith("file:") && native.input.includes("://"))) {
+    throw new Error("Native renderFrames requires a trusted local JS/TS input entry, not a browser bundle URL");
+  }
+  if (typeof outputDir !== "string" || !outputDir || outputDir.includes("://")) {
+    throw new Error("Native renderFrames requires a new local outputDir");
+  }
+  if (concurrency !== undefined && concurrency !== 1) throw new Error("Native renderFrames is serial; concurrency must be 1");
+  if (onFrameUpdate !== undefined && typeof onFrameUpdate !== "function") throw new Error("onFrameUpdate must be a function");
+  if (frames !== undefined && frameRange !== undefined) throw new Error("Choose frames or frameRange, not both");
+  const selection = frames !== undefined ? { frameRanges: sparseFrameRanges(frames) } : nativeRenderMediaRanges(frameRange);
+  const packed = Array.isArray(frameRange) && Array.isArray(frameRange[0]);
+  const report = await renderNativeFrames({ ...native, ...selection, remotionEntry: true, composition: composition.id,
+    out: outputDir, imageFormat, transparent, imageSequencePattern }, { packed, onFrameUpdate });
+  return { ...report, frameCount: report.frames };
+}
+
+async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameSequenceAdapter) {
   const out = resolve(options.out);
   const started = performance.now();
   const format = options.imageFormat ?? "png";
@@ -793,8 +859,8 @@ export async function renderFrames(options: RenderFramesOptions) {
     const ranges = normalizeFrameRanges(options, session.durationInFrames);
     const { startFrame } = ranges[0]!;
     const { endFrame } = ranges.at(-1)!;
-    const filename = imageSequenceFilename(options.imageSequencePattern, format, endFrame - 1);
     const totalFrames = ranges.reduce((total, range) => total + range.endFrame - range.startFrame, 0);
+    const filename = imageSequenceFilename(options.imageSequencePattern, format, adapter?.packed ? totalFrames - 1 : endFrame - 1);
     // Reserve the directory with a nonrecursive mkdir. Never overwrite an existing
     // frame set, and leave completed images available if a later frame fails.
     options.signal?.throwIfAborted();
@@ -809,15 +875,17 @@ export async function renderFrames(options: RenderFramesOptions) {
     let completedFrames = 0;
     for (const range of ranges) {
       for (let frame = range.startFrame; frame < range.endFrame; frame++) {
-        await session.seek({ frame, out: join(out, filename(frame)) });
+        const frameStarted = adapter?.onFrameUpdate ? performance.now() : 0;
+        await session.seek({ frame, out: join(out, filename(adapter?.packed ? completedFrames : frame)) });
         completedFrames++;
+        if (adapter?.onFrameUpdate) await adapter.onFrameUpdate(completedFrames, frame, performance.now() - frameStarted);
         const elapsedMs = performance.now() - started;
         options.onProgress?.({ completedFrames, totalFrames, compositionFrame: frame, elapsedMs,
           fps: elapsedMs > 0 ? completedFrames * 1000 / elapsedMs : 0 });
       }
     }
     return { out, format, frames: totalFrames, startFrame, endFrame, fps: session.fps };
-  });
+  }, adapter !== undefined);
 }
 
 async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number, audioBitrate: number | undefined, { videoBitrate, maxRate, bufferSize }: ReturnType<typeof resolveVideoRateControl>) {
