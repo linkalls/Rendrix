@@ -127,6 +127,24 @@ void (async () => {
   good(ref.current.isMuted() && ref.current.getVolume()===0.25,"React preview audio controls");
   ref.current.unmute();
   good(!ref.current.isMuted(),"React preview unmute");
+  const rates = [];
+  const rateListener = event => rates.push([event.detail.playbackRate, event.detail.frame]);
+  ref.current.addEventListener("ratechange", rateListener);
+  good(video.playbackRate===1 && video.defaultPlaybackRate===1,"React preview starts at normal speed");
+  flushSync(() => root.render(createElement(Player, {src:"data:video/mp4,",fps:30,durationInFrames:4,ref,playbackRate:0.5})));
+  good(host.querySelector("video")===video && video.playbackRate===0.5 &&
+    video.defaultPlaybackRate===0.5 && ref.current.getCurrentFrame()===2,
+    "React rate change keeps the existing timeline position");
+  video.dispatchEvent(new Event("ratechange"));
+  video.dispatchEvent(new Event("ratechange"));
+  good(JSON.stringify(rates)==="[[0.5,2]]","React rate notification includes actual rate and frame");
+  ref.current.removeEventListener("ratechange", rateListener);
+  flushSync(() => root.render(createElement(Player, {src:"data:video/mp4,other",fps:30,durationInFrames:4,ref,playbackRate:2})));
+  good(video.playbackRate===2 && video.defaultPlaybackRate===2,"React rate is applied across source changes");
+  video.dispatchEvent(new Event("ratechange"));
+  good(rates.length===1,"React rate listener removal");
+  flushSync(() => root.render(createElement(Player, {src:"data:video/mp4,other",fps:30,durationInFrames:4,ref})));
+  good(video.playbackRate===1,"Removing the rate prop restores normal speed");
   flushSync(() => root.unmount());
   host.remove();
   document.body.dataset.result="PASS";

@@ -1,7 +1,7 @@
-import { useImperativeHandle, useRef, useState, type CSSProperties, type Ref } from "react";
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 
-export type PlayerEvent = "play" | "pause" | "ended" | "frameupdate" | "seeked" | "mutechange" | "volumechange";
-type PlayerDetail = { frame: number; muted: boolean; volume: number };
+export type PlayerEvent = "play" | "pause" | "ended" | "frameupdate" | "seeked" | "mutechange" | "volumechange" | "ratechange";
+type PlayerDetail = { frame: number; muted: boolean; volume: number; playbackRate: number };
 type PlayerListener = (event: CustomEvent<PlayerDetail>) => void;
 
 export interface PlayerRef {
@@ -30,6 +30,7 @@ export type PlayerProps = {
   autoPlay?: boolean;
   loop?: boolean;
   muted?: boolean;
+  playbackRate?: number;
   style?: CSSProperties;
   ref?: Ref<PlayerRef>;
 };
@@ -37,20 +38,30 @@ export type PlayerProps = {
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight,
-  controls = true, autoPlay, loop, muted, style, ref,
+  controls = true, autoPlay, loop, muted, playbackRate = 1, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
     throw new Error("Preview Player requires a positive FPS and frame count");
+  if (!Number.isFinite(playbackRate) || playbackRate < 0.25 || playbackRate > 2)
+    throw new RangeError("Preview Player playbackRate must be between 0.25 and 2");
 
   const video = useRef<HTMLVideoElement>(null);
+  useLayoutEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    // Both values are needed: loading a new source restores the default rate.
+    element.defaultPlaybackRate = playbackRate;
+    element.playbackRate = playbackRate;
+  }, [playbackRate, src]);
   const lastFrame = useRef<number>(-1);
+  const lastRate = useRef(1);
   const lastMuted = useRef<boolean>(muted ?? false);
   const [events] = useState(() => new EventTarget());
   const frameAt = (element: HTMLVideoElement | null) =>
     Math.max(0, Math.min(durationInFrames - 1, Math.floor((element?.currentTime ?? 0) * fps + 1e-7)));
   const notify = (name: PlayerEvent, element: HTMLVideoElement) => {
     events.dispatchEvent(new CustomEvent<PlayerDetail>(name, {
-      detail: { frame: frameAt(element), muted: element.muted, volume: element.volume },
+      detail: { frame: frameAt(element), muted: element.muted, volume: element.volume, playbackRate: element.playbackRate },
     }));
   };
   const updateFrame = (element: HTMLVideoElement) => {
@@ -91,6 +102,12 @@ export function Player({
     autoPlay={autoPlay} loop={loop} muted={muted} style={style} playsInline preload="metadata"
     onLoadStart={() => { lastFrame.current = -1; }}
     onPlay={event => notify("play", event.currentTarget)}
+    onRateChange={event => {
+      const element = event.currentTarget;
+      if (element.playbackRate === lastRate.current) return;
+      lastRate.current = element.playbackRate;
+      notify("ratechange", element);
+    }}
     onPause={event => notify("pause", event.currentTarget)}
     onEnded={event => notify("ended", event.currentTarget)}
     onTimeUpdate={event => updateFrame(event.currentTarget)}
