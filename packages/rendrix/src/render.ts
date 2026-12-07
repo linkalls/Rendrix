@@ -326,6 +326,8 @@ export type RenderMediaOptions = Pick<RenderOptions,
   "overwrite" | "signal" | "timeoutMs"> & {
   composition: { id: string };
   outputLocation: string;
+  /** Reports native frame acknowledgements. The render promise signals file completion. */
+  onNativeProgress?: (progress: RenderProgress) => void;
   frameRange?: number | InclusiveFrameRange | readonly InclusiveFrameRange[] | null;
 } & (
   | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: never } & VideoRenderMediaOptions)
@@ -346,7 +348,7 @@ type VideoRenderMediaOptions = Pick<RenderOptions, "crf" | "enforceAudioTrack"> 
 const renderMediaKeys = new Set<string>([
   "input", "inputProps", "publicDir", "renderer", "engine", "scale", "muted",
   "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal", "timeoutMs",
-  "composition", "codec", "outputLocation", "frameRange", "pixelFormat",
+  "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onNativeProgress",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "imageFormat",
 ]);
 
@@ -386,7 +388,10 @@ export async function renderMedia(options: RenderMediaOptions) {
     if (!renderMediaKeys.has(key)) throw new Error(`Unsupported native renderMedia option: ${key}`);
   }
   const { codec, composition, outputLocation, frameRange, pixelFormat, numberOfGifLoops,
-    everyNthFrame, transparent, proResProfile, imageFormat, ...native } = options;
+    everyNthFrame, transparent, proResProfile, imageFormat, onNativeProgress, ...native } = options;
+  if (onNativeProgress !== undefined && typeof onNativeProgress !== "function") {
+    throw new Error("onNativeProgress must be a function");
+  }
   if (codec !== "h264" && codec !== "h265" && codec !== "vp8" && codec !== "vp9" && codec !== "prores" && codec !== "gif") {
     throw new Error("Native renderMedia supports codecs h264, h265, vp8, vp9, prores and gif");
   }
@@ -423,7 +428,7 @@ export async function renderMedia(options: RenderMediaOptions) {
     throw new Error("Native renderMedia requires a composition id");
   }
   const common = { ...native, remotionEntry: true, composition: composition.id, out: outputLocation,
-    ...nativeRenderMediaRanges(frameRange) };
+    ...nativeRenderMediaRanges(frameRange), onProgress: onNativeProgress };
   if (gif) return render({ ...common, numberOfGifLoops: numberOfGifLoops ?? undefined, everyNthFrame, transparent });
   if (mov) {
     const alpha = pixelFormat === "yuva444p10le";

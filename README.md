@@ -143,6 +143,8 @@ A `.mov` filename selects ProRes for editing; `--codec prores` makes the choice 
 
 `renderMedia` also accepts Rendrix's optional `timeoutMs` to limit each native worker wait, including encoder finalization. This is not a whole-render or metadata deadline.
 
+Pass `onNativeProgress: ({ completedFrames, totalFrames, compositionFrame }) => { … }` to observe native frame acknowledgements. `compositionFrame` is the original source frame, including with disjoint ranges. The last acknowledgement can arrive before MP4 finalization; use the resolved render promise to announce a ready file. This is not Remotion's `onProgress` payload and does not report encoded frame counts or muxing progress.
+
 The scoped `renderMedia` adapter accepts `codec: "prores"` with a local `.mov` output. For transparent editing clips, use `proResProfile: "4444"` and `pixelFormat: "yuva444p10le"`; `imageFormat: "png"` is also accepted when migrating an existing call. Opaque programmatic exports default to HQ.
 
 ```sh

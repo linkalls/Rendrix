@@ -12,6 +12,8 @@ const options = { input, inputProps, composition: { id: "Native" }, codec: "h264
 
 test("native renderMedia rejects unsupported migration options before evaluating input", async () => {
   await expect(renderMedia({ ...options, ...{ concurrency: 2 } })).rejects.toThrow("Unsupported native renderMedia option");
+  await expect(renderMedia({ ...options, ...{ onProgress: () => {} } })).rejects.toThrow("Unsupported native renderMedia option: onProgress");
+  await expect(renderMedia({ ...options, ...({ onNativeProgress: 42 } as object) })).rejects.toThrow("onNativeProgress must be a function");
   await expect(renderMedia({ ...options, input: "https://example.com/bundle.js" })).rejects.toThrow("trusted local");
   await expect(renderMedia({ ...options, outputLocation: "unused.webm" })).rejects.toThrow("local .mp4");
   await expect(renderMedia({ ...options, frameRange: [3, 1] })).rejects.toThrow("inclusive range");
@@ -42,8 +44,11 @@ exec sleep 90
 `);
     await chmod(engine, 0o755);
     await Bun.write(outputLocation, "previous video");
-    await expect(renderMedia({ ...options, outputLocation, engine, frameRange: 0, timeoutMs: 500 }))
+    const acknowledgements: number[] = [];
+    await expect(renderMedia({ ...options, outputLocation, engine, frameRange: 0, timeoutMs: 500,
+      onNativeProgress: ({ completedFrames }) => { acknowledgements.push(completedFrames); } }))
       .rejects.toThrow("timed out waiting for MP4 finalization after 500 ms");
+    expect(acknowledgements).toEqual([1]);
     const pid = Number((await Bun.file(pidFile).text()).trim());
     expect(pid).toBeGreaterThan(0);
     expect(() => process.kill(pid, 0)).toThrow();
@@ -103,8 +108,13 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia keeps only the ma
       ["-f", "lavfi", "-i", `sine=frequency=${frequency}:sample_rate=48000:duration=0.6`]);
     run(...tones, "-filter_complex", "[0:a][1:a][2:a]concat=n=3:v=0:a=1[a]",
       "-map", "[a]", "-ac", "2", join(dir, "tones.wav"));
+    const acknowledgements: number[][] = [];
     const result = await renderMedia({ input: cutEntry, composition: { id: "Cuts" }, codec: "h264",
-      outputLocation, publicDir: dir, frameRange: [[2, 5], [12, null]], renderer: "cpu" });
+      outputLocation, publicDir: dir, frameRange: [[2, 5], [12, null]], renderer: "cpu",
+      onNativeProgress: ({ completedFrames, totalFrames, compositionFrame }) => {
+        acknowledgements.push([completedFrames, totalFrames, compositionFrame]);
+      } });
+    expect(acknowledgements).toEqual([2, 3, 4, 5, 12, 13, 14, 15, 16, 17].map((frame, index) => [index + 1, 10, frame]));
     expect(result.probe.streams[0]).toMatchObject({ codec_name: "h264", nb_read_frames: "10",
       duration: "1.000000", start_time: "0.000000" });
     expect(result.probe.streams[1]).toMatchObject({ codec_name: "aac", sample_rate: "48000", duration: "1.000000" });
