@@ -28,6 +28,8 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
 
   const root = doc.createElement("section");
   root.setAttribute("aria-label", options.label);
+  root.tabIndex = 0;
+  root.setAttribute("aria-keyshortcuts", "Space ArrowLeft ArrowRight Home End");
   const surface = doc.createElement("div");
   const toggle = doc.createElement("button");
   toggle.type = "button";
@@ -98,6 +100,24 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
     const target = scrub.valueAsNumber;
     if (Number.isSafeInteger(target) && target >= 0 && target < options.durationInFrames) void playback.seek(target);
   };
+  const onKeyDown = (event: KeyboardEvent) => {
+    // Leave the button and slider's native keyboard behavior alone.
+    if (event.target !== root || event.defaultPrevented || event.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const current = playback.getSnapshot().frame;
+    const last = options.durationInFrames - 1;
+    switch (event.key) {
+      case " ":
+        event.preventDefault();
+        if (!event.repeat) onToggle();
+        return;
+      case "ArrowLeft": case "ArrowRight": case "Home": case "End":
+        event.preventDefault();
+        void playback.seek(event.key === "Home" ? 0 : event.key === "End" ? last :
+          event.key === "ArrowLeft" ? Math.max(0, current - 1) : Math.min(last, current + 1));
+    }
+  };
+  root.addEventListener("keydown", onKeyDown);
   toggle.addEventListener("click", onToggle);
   scrub.addEventListener("input", onScrub);
   update();
@@ -115,6 +135,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
     dispose(): Promise<void> {
       if (teardown) return teardown;
       disposed = true;
+      root.removeEventListener("keydown", onKeyDown);
       toggle.removeEventListener("click", onToggle);
       scrub.removeEventListener("input", onScrub);
       offFrame();

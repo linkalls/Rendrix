@@ -48,6 +48,23 @@ void (async () => {
   good(q.getCurrentFrame()===1,"API seek");
   q.play(); good(q.isPlaying(),"API play");
   q.pause(); good(!q.isPlaying() && events.join(",")==="1,play,pause","API events");
+  const key = (target, key, options = {}) => target.dispatchEvent(new KeyboardEvent("keydown",
+    {key, cancelable:true, bubbles:true, ...options}));
+  q.root.focus();
+  good(document.activeElement === q.root,"player has keyboard focus");
+  good(!key(q.root,"End"),"handled End does not scroll"); await settle();
+  good(q.getCurrentFrame()===3,"End seeks to last frame");
+  key(q.root,"ArrowRight"); await settle(); good(q.getCurrentFrame()===3,"right clamps at end");
+  key(q.root,"ArrowLeft"); await settle(); good(q.getCurrentFrame()===2,"left steps one frame");
+  key(q.root,"Home"); await settle(); good(q.getCurrentFrame()===0,"Home seeks to first frame");
+  key(q.root,"ArrowLeft"); await settle(); good(q.getCurrentFrame()===0,"left clamps at start");
+  key(q.root,"ArrowRight"); await settle(); good(q.getCurrentFrame()===1,"right steps one frame");
+  good(key(q.root,"ArrowRight",{ctrlKey:true}) && q.getCurrentFrame()===1,"ignores modifiers");
+  good(key(q.root.querySelector("input"),"ArrowRight"),"slider keeps native keys");
+  key(q.root," "); good(q.isPlaying(),"Space plays");
+  key(q.root," ",{repeat:true}); good(q.isPlaying(),"held Space does not toggle");
+  key(q.root," "); good(!q.isPlaying(),"Space pauses");
+  good(p.getCurrentFrame()===3,"keyboard affects only focused player");
   await p.dispose();good(a.innerHTML==="<i>host</i>" && q.root.isConnected,"independent teardown");await q.dispose();
   const bitmapHost = document.createElement("div");
   document.body.append(bitmapHost);
