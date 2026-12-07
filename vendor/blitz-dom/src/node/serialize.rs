@@ -19,6 +19,8 @@ struct SerializeOpts {
     resolve_current_color: bool,
     /// Declare the `xlink` prefix on the root element so that the output is well-formed XML
     declare_xlink_ns: bool,
+    /// The HTML box painter composites opacity on the outer inline SVG.
+    omit_svg_root_opacity: bool,
 }
 
 impl SerializeOpts {
@@ -27,6 +29,7 @@ impl SerializeOpts {
             style,
             resolve_current_color: false,
             declare_xlink_ns: false,
+            omit_svg_root_opacity: false,
         }
     }
 }
@@ -99,6 +102,22 @@ impl Node {
         self.write_outer_html_in_style(writer, SerializeOpts::html(OutputStyle::Pretty), 0);
     }
 
+    /// Keep usvg's original opacity handling when a subtree carries its own
+    /// stylesheet: it has a separate SVG cascade which we do not flatten here.
+    pub(crate) fn has_svg_stylesheet(&self) -> bool {
+        let mut pending = self.children.iter().copied().collect::<Vec<_>>();
+        while let Some(id) = pending.pop() {
+            let node = &self.tree()[id];
+            if node.data.downcast_element().is_some_and(|element| {
+                element.name.ns == ns!(svg) && element.name.local.as_str() == "style"
+            }) {
+                return true;
+            }
+            pending.extend(node.children.iter().copied());
+        }
+        false
+    }
+
     /// Serializes this `<svg>` subtree as a standalone SVG document for usvg, with
     /// `currentColor` resolved against each element's computed `color`.
     #[cfg(feature = "svg")]
@@ -108,6 +127,7 @@ impl Node {
             style: OutputStyle::Normal,
             resolve_current_color: true,
             declare_xlink_ns: true,
+            omit_svg_root_opacity: !self.has_svg_stylesheet(),
         };
         self.write_outer_html_in_style(&mut output, opts, 0);
         output
@@ -180,17 +200,27 @@ impl Node {
                 }
 
                 for attr in data.attrs() {
+                    let mut value: std::borrow::Cow<'_, str> = attr.value.as_str().into();
+                    if opts.omit_svg_root_opacity && nesting == 0 && attr.name.ns == ns!() {
+                        match attr.name.local.as_str() {
+                            "opacity" => continue,
+                            "style" => {
+                                if let Some(filtered) = without_inline_opacity(&value) {
+                                    value = filtered.into();
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
                     writer.push(' ');
                     write_attr_name(&attr.name, writer);
                     writer.push_str("=\"");
                     #[allow(clippy::unnecessary_unwrap)] // Convert to if-let chain once stabilised
-                    if current_color.is_some() && attr.value.contains("currentColor") {
-                        let value = attr
-                            .value
-                            .replace("currentColor", current_color.as_ref().unwrap());
+                    if current_color.is_some() && value.contains("currentColor") {
+                        let value = value.replace("currentColor", current_color.as_ref().unwrap());
                         encode_quoted_attribute_to_string(&value, writer);
                     } else {
-                        encode_quoted_attribute_to_string(&attr.value, writer);
+                        encode_quoted_attribute_to_string(&value, writer);
                     }
                     writer.push('"');
                 }
@@ -221,5 +251,55 @@ impl Node {
                 }
             }
         }
+    }
+}
+
+/// Preserve the spelling and values of unrelated declarations, including semicolons
+/// in strings, functions, comments and custom-property blocks.
+fn without_inline_opacity(style: &str) -> Option<String> {
+    use cssparser::{Delimiter, Parser};
+
+    let mut parser = Parser::new(style);
+    let mut kept = String::new();
+    let mut copied_through = 0;
+    while !parser.is_exhausted() {
+        let start = parser.position();
+        let is_opacity = parser
+            .parse_until_after(Delimiter::Semicolon, |declaration| {
+                let matches = declaration
+                    .expect_ident_matching("opacity")
+                    .and_then(|()| declaration.expect_colon())
+                    .is_ok();
+                while declaration.next_including_whitespace_and_comments().is_ok() {}
+                Ok::<_, cssparser::ParseError<()>>(matches)
+            })
+            .unwrap_or(false);
+        if is_opacity {
+            kept.push_str(&style[copied_through..start.byte_index()]);
+            copied_through = parser.position().byte_index();
+        }
+    }
+    if copied_through == 0 {
+        None
+    } else {
+        kept.push_str(&style[copied_through..]);
+        Some(kept)
+    }
+}
+
+#[cfg(test)]
+mod opacity_tests {
+    use super::without_inline_opacity;
+
+    #[test]
+    fn removes_only_top_level_opacity_declarations() {
+        let style = r#"fill:blue;--nested:{opacity:.1;foo:bar};font-family:"a;b";/* note */ OPACITY:.5!important;stroke:url("data:x;y");op\61 city:.7;fill-opacity:.8"#;
+        assert_eq!(
+            without_inline_opacity(style).as_deref(),
+            Some(
+                r#"fill:blue;--nested:{opacity:.1;foo:bar};font-family:"a;b";stroke:url("data:x;y");fill-opacity:.8"#
+            )
+        );
+        assert_eq!(without_inline_opacity("fill-opacity:.5"), None);
     }
 }

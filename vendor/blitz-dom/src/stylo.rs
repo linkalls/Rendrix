@@ -1124,6 +1124,31 @@ impl<'a> TElement for BlitzNode<'a> {
                 }
             }
 
+            // The outer CSS box owns compositing for an inline SVG, including the
+            // root opacity presentation attribute (below authored CSS in the cascade).
+            if elem.name.ns == ns!(svg)
+                && *tag == local_name!("svg")
+                && attr.name.ns == ns!()
+                && name.as_str() == "opacity"
+                && !self.has_svg_stylesheet()
+            {
+                use cssparser::Parser;
+                use style::values::{computed::ToComputedValue, specified::Opacity};
+                let mut parser = Parser::new(value);
+                let opacity = parser.parse_entirely(|parser| {
+                    Ok::<_, cssparser::ParseError<()>>(
+                        parser
+                            .try_parse(Parser::expect_percentage)
+                            .or_else(|_| parser.expect_number())?,
+                    )
+                });
+                if let Ok(value) = opacity {
+                    push_style(PropertyDeclaration::Opacity(Opacity::from_computed_value(
+                        &value,
+                    )));
+                }
+            }
+
             // The `border` attribute maps to the four border widths as a
             // pixel length, plus the four border styles as `solid` -- width
             // alone would compute back to zero against the default

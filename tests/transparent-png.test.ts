@@ -59,3 +59,22 @@ test.skipIf(!engine)("still and PNG sequence preserve straight alpha and reset t
     await rm(dir, { recursive: true, force: true });
   }
 }, 30000);
+
+test.skipIf(!engine)("inline SVG root opacity is composited once, independently of descendant opacity", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-svg-opacity-"));
+  try {
+    const out = join(dir, "opacity.png");
+    const entry = fileURLToPath(new URL("./fixtures/remotion-scope/svg-opacity.jsx", import.meta.url));
+    await renderStill({ input: entry, remotionEntry: true, composition: "SvgOpacity", renderer: "cpu", out, transparent: true });
+    const rgba = await rawRgba(out);
+    expect(rgba).toHaveLength(80 * 16 * 4);
+    for (const [i, expected] of [128, 128, 128, 128, 255, 64, 128, 0].entries()) {
+      const offset = (5 * 80 + i * 10 + 5) * 4;
+      const pixel = [...rgba.slice(offset, offset + 4)];
+      expect(pixel.slice(0, 3)).toEqual(expected ? [0, 0, 255] : [0, 0, 0]);
+      expect(Math.abs(pixel[3]! - expected)).toBeLessThanOrEqual(1);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);
