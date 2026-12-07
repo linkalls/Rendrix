@@ -1126,7 +1126,6 @@ fn run() -> Result<()> {
     if disjoint {
         ensure!(
             !is_gif
-                && !audio_only
                 && !ranges.is_empty()
                 && ranges[0].start == config.start_frame
                 && ranges.iter().all(|range| !range.is_empty())
@@ -1136,7 +1135,7 @@ fn run() -> Result<()> {
                     .map(|range| u64::from(range.end - range.start))
                     .sum::<u64>()
                     == u64::from(config.frames),
-            "Invalid video source ranges"
+            "Invalid source ranges"
         );
     }
     let timeline = audio_mux::AudioTimeline {

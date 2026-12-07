@@ -170,8 +170,8 @@ function resolveVideoRateControl(options: RenderOptions) {
 
 function validateEncoderOptions(options: RenderOptions) {
   if (options.frameRanges !== undefined &&
-      !(isMp4Output(options.out) || isMovOutput(options.out) || isWebmOutput(options.out))) {
-    throw new Error("Multiple video frame ranges require MP4, MOV or WebM output");
+      !(isMp4Output(options.out) || isMovOutput(options.out) || isWebmOutput(options.out) || audioFormatForOutput(options.out))) {
+    throw new Error("Multiple video frame ranges require MP4, MOV or WebM output, or audio-only export");
   }
   if (options.gopSize !== undefined) {
     if (!Number.isInteger(options.gopSize) || options.gopSize < 1 || options.gopSize > 0x7fffffff) {
