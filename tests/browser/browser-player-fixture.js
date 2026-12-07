@@ -65,6 +65,18 @@ void (async () => {
   key(q.root," ",{repeat:true}); good(q.isPlaying(),"held Space does not toggle");
   key(q.root," "); good(!q.isPlaying(),"Space pauses");
   good(p.getCurrentFrame()===3,"keyboard affects only focused player");
+  await q.seekTo(0);
+  const rate = q.root.querySelector("select[aria-label='Playback speed']");
+  good(rate.value==="1" && key(rate,"ArrowRight"),"speed is labeled and keeps native keys");
+  const setSpeed = value => {rate.value=value;rate.dispatchEvent(new Event("change"));};
+  setSpeed("2"); q.play(); step(260); await settle();
+  good(q.getCurrentFrame()===1,"2× advances one frame in 50 ms at 10 fps");
+  step(285); setSpeed("0.5"); step(384); await settle();
+  good(q.getCurrentFrame()===1,"half speed preserves partial frame at switch");
+  step(386); await settle();
+  const redB=b.querySelector("canvas").getContext("2d").getImageData(0,0,1,1).data[0];
+  good(q.getCurrentFrame()===2 && redB===150 && p.getCurrentFrame()===3,"new rate paints the right frame without affecting the other player");
+  q.pause();
   await p.dispose();good(a.innerHTML==="<i>host</i>" && q.root.isConnected,"independent teardown");await q.dispose();
   const bitmapHost = document.createElement("div");
   document.body.append(bitmapHost);

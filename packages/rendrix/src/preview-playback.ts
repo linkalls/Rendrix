@@ -33,6 +33,7 @@ export function createPreviewPlayback<T>(
   let state: PlaybackSnapshot = Object.freeze({ mode: "paused", frame: 0 });
   let originTime = 0;
   let originFrame = 0;
+  let playbackRate = 1;
   let ticket: number | undefined;
   let pending: { frame: number } | undefined;
   let delivered: number | undefined;
@@ -52,7 +53,8 @@ export function createPreviewPlayback<T>(
     if (ticket !== undefined) clock.cancel(ticket);
     ticket = undefined;
   };
-  const rawFrameAt = (time: number) => originFrame + Math.floor(Math.max(0, time - originTime) * fps / 1000);
+  const positionAt = (time: number) => originFrame + Math.max(0, time - originTime) * fps * playbackRate / 1000;
+  const rawFrameAt = (time: number) => Math.floor(positionAt(time));
   const frameAt = (time: number) => Math.min(last, rawFrameAt(time));
   const beyondLast = (time: number) => rawFrameAt(time) > last;
 
@@ -102,6 +104,21 @@ export function createPreviewPlayback<T>(
 
   return Object.freeze({
     getSnapshot: () => state,
+    getPlaybackRate: () => playbackRate,
+    setPlaybackRate(rate: number) {
+      if (!Number.isFinite(rate) || rate < 0.25 || rate > 2) {
+        throw new RangeError("Preview playback rate must be between 0.25 and 2");
+      }
+      if (state.mode === "disposed" || rate === playbackRate) return;
+      if (isPlaying()) {
+        const now = clock.now();
+        // Keep the fractional frame progress at this instant. Only future
+        // wall-clock intervals use the new rate; do not supersede a load.
+        originFrame = positionAt(now);
+        originTime = now;
+      }
+      playbackRate = rate;
+    },
     subscribe(listener: () => void) {
       if (state.mode === "disposed") return () => {};
       listeners.add(listener);

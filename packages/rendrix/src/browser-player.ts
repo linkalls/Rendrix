@@ -39,11 +39,20 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   scrub.max = String(options.durationInFrames - 1);
   scrub.step = "1";
   scrub.setAttribute("aria-label", "Frame");
+  const speed = doc.createElement("select");
+  speed.setAttribute("aria-label", "Playback speed");
+  for (const rate of [0.25, 0.5, 1, 1.5, 2]) {
+    const option = doc.createElement("option");
+    option.value = String(rate);
+    option.textContent = `${rate}×`;
+    speed.append(option);
+  }
+  speed.value = String(playback.getPlaybackRate());
   const frameReadout = doc.createElement("span");
   frameReadout.dataset.role = "frame";
   const errorReadout = doc.createElement("p");
   errorReadout.setAttribute("role", "status");
-  root.append(surface, toggle, scrub, frameReadout, errorReadout);
+  root.append(surface, toggle, scrub, speed, frameReadout, errorReadout);
   host.append(root);
 
   let disposed = false;
@@ -100,6 +109,9 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
     const target = scrub.valueAsNumber;
     if (Number.isSafeInteger(target) && target >= 0 && target < options.durationInFrames) void playback.seek(target);
   };
+  const onSpeed = () => {
+    if (speed.selectedIndex !== -1) playback.setPlaybackRate(Number(speed.value));
+  };
   const onKeyDown = (event: KeyboardEvent) => {
     // Leave the button and slider's native keyboard behavior alone.
     if (event.target !== root || event.defaultPrevented || event.isComposing ||
@@ -120,6 +132,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   root.addEventListener("keydown", onKeyDown);
   toggle.addEventListener("click", onToggle);
   scrub.addEventListener("input", onScrub);
+  speed.addEventListener("change", onSpeed);
   update();
   void playback.seek(0);
 
@@ -138,6 +151,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
       root.removeEventListener("keydown", onKeyDown);
       toggle.removeEventListener("click", onToggle);
       scrub.removeEventListener("input", onScrub);
+      speed.removeEventListener("change", onSpeed);
       offFrame();
       offPlayback();
       playback.dispose();

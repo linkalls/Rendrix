@@ -126,3 +126,47 @@ test("the controller discards settled stale frames and late values on teardown e
   await controller.dispose();
   expect(discarded).toEqual(["stale", "late"]);
 });
+
+test("rate changes preserve subframe progress without cancelling a pending load", async () => {
+  const { p, sent, advance, complete } = fixture();
+  expect(p.getPlaybackRate()).toBe(1);
+  for (const invalid of [0, -1, Infinity, NaN, 2.1]) {
+    expect(() => p.setPlaybackRate(invalid)).toThrow(RangeError);
+  }
+  p.setPlaybackRate(2);
+  p.play();
+  advance(25); // 1.5 frames at 2×.
+  expect(p.getSnapshot().frame).toBe(1);
+  p.setPlaybackRate(0.5);
+  expect(sent.map(x => x.frame)).toEqual([0]);
+  await complete(0);
+  advance(58); // 1.995 frames, before the second frame.
+  expect(p.getSnapshot().frame).toBe(1);
+  await complete(1);
+  advance(59);
+  expect(sent.map(x => x.frame)).toEqual([0, 1, 2]);
+  await complete(2);
+  p.pause();
+  p.setPlaybackRate(1);
+  advance(200);
+  expect(p.getSnapshot()).toEqual({ mode: "paused", frame: 2 });
+  p.play();
+  advance(234);
+  expect(p.getSnapshot().frame).toBe(3);
+  p.dispose();
+});
+
+test("changed speed holds the last image until its new clock interval expires", async () => {
+  const { p, advance, complete } = fixture(2);
+  p.setPlaybackRate(0.5);
+  p.play();
+  await complete(0);
+  advance(67); // The second frame just started at half speed.
+  await complete(1);
+  expect(p.getSnapshot().frame).toBe(1);
+  p.setPlaybackRate(2);
+  advance(83);
+  expect(p.getSnapshot().mode).toBe("playing");
+  advance(84);
+  expect(p.getSnapshot()).toEqual({ mode: "ended", frame: 1 });
+});
