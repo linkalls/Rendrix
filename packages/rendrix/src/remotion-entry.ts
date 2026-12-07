@@ -84,6 +84,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^rendrix-shared-remotion-video$/ }, () => ({
             path: import.meta.resolve("./remotion-video.tsx"), external: true,
           }));
+          build.onResolve({ filter: /^rendrix-shared-remotion-solid$/ }, () => ({
+            path: import.meta.resolve("./remotion-solid.tsx"), external: true,
+          }));
           build.onResolve({ filter: /^@remotion\/animation-utils$/ }, () => ({
             path: import.meta.resolve("./remotion-transform.ts"), external: true,
           }));
@@ -210,6 +213,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
                 }
                 return createElement(Composition, { ...props, fps: 1, durationInFrames: 1 });
               }
+              export { Solid } from "rendrix-shared-remotion-solid";
               export { remotionInterpolate as interpolate, interpolateColors } from "rendrix-shared-remotion-interpolation";
               export { AbsoluteFill, Folder, Freeze, Sequence, Series, Loop, useCurrentFrame,
                 useVideoConfig, Easing } from ${JSON.stringify(runtime)};

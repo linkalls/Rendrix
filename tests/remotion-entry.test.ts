@@ -79,6 +79,52 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("a scoped Still exports a transparent n
   }
 }, 25_000);
 
+test("scoped Solid registers without requiring a canvas backend", async () => {
+  const input = fixture("solid-layers");
+  const { checkCompatibility } = await import("../packages/rendrix/src/check-compatibility");
+  expect((await checkCompatibility(input)).issues).toEqual([]);
+  expect((await listCompositions(input, { remotionEntry }))[0]).toMatchObject({ id: "Layers", durationInFrames: 4 });
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Solid draws timed native layers and rejects canvas effects", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-solid-"));
+  try {
+    const input = fixture("solid-layers");
+    const out = join(dir, "frames");
+    const result = await runCli(["render-frames", input, out, "--composition", "Layers",
+      "--remotion-entry", "--renderer", "cpu", "--transparent"]);
+    expect(result.code).toBe(0);
+    for (let frame = 0; frame < 4; frame++) {
+      const decoded = Bun.spawnSync(["ffmpeg", "-v", "error", "-i", join(out, `frame-00000${frame}.png`),
+        "-frames:v", "1", "-pix_fmt", "rgba", "-f", "rawvideo", "-threads", "1", "pipe:1"]);
+      expect(decoded.exitCode).toBe(0);
+      expect(decoded.stdout.byteLength).toBe(32 * 24 * 4);
+      const pixel = (x: number, y: number) => {
+        const offset = (y * 32 + x) * 4;
+        return [...decoded.stdout.subarray(offset, offset + 4)];
+      };
+      expect(pixel(3, 4)).toEqual([255, 0, 0, 255]);
+      expect(pixel(26, 17)).toEqual([0, 0, 0, 0]);
+      if (frame === 1 || frame === 2) {
+        const [red, green, blue, alpha] = pixel(15, 10);
+        expect([green, alpha]).toEqual([0, 255]);
+        expect(Math.abs(red - 127)).toBeLessThanOrEqual(1);
+        expect(Math.abs(blue - 127)).toBeLessThanOrEqual(1);
+      } else {
+        expect(pixel(15, 10)).toEqual([255, 0, 0, 255]);
+      }
+    }
+    const rejected = join(dir, "effects.png");
+    const effects = await runCli(["still", input, "Layers", rejected, "--frame", "1",
+      "--remotion-entry", "--renderer", "cpu", "--props", '{"effects":true}']);
+    expect(effects.code).not.toBe(0);
+    expect(effects.stderr).toContain("Solid canvas effects");
+    expect(await Bun.file(rejected).exists()).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 25_000);
+
 test("CLI rejects duplicate destinations and composition IDs before loading input", async () => {
   const input = "does-not-exist.tsx";
   for (const [cmd, flags, expected] of [
