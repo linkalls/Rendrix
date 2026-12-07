@@ -347,3 +347,51 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("still scale rasterizes at a new pixel 
     expect(await readFile(out)).toEqual(preserved);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 45000);
+
+if (process.env.RENDRIX_ENGINE) test("still config overrides change logical layout and frame after metadata", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-still-config-"));
+  try {
+    const input = join(dir, "scene.jsx"), out = join(dir, "still.png"), api = join(dir, "api.png");
+    await writeFile(input, `
+      import React from "react";
+      import {AbsoluteFill, Composition, registerRoot, useCurrentFrame, useVideoConfig} from "remotion";
+      function Scene() {
+        const {width, height, fps, durationInFrames} = useVideoConfig();
+        const frame = useCurrentFrame();
+        const valid = width === 41 && height === 25 && fps === 24 &&
+          durationInFrames === 5 && frame === 4;
+        return <AbsoluteFill style={{backgroundColor: valid ? "#00ff00" : "#ff00ff"}} />;
+      }
+      registerRoot(() => <Composition id="Layout" component={Scene} width={80} height={48} fps={12}
+        durationInFrames={8} calculateMetadata={() => ({width: 60, durationInFrames: 3})} />);
+    `);
+    const run = async (flags: string[]) => {
+      const proc = Bun.spawn([process.execPath, cli, "still", input, "Layout", out, "--remotion-entry",
+        "--renderer", "cpu", "--frame", "-1", ...flags], { stdout: "pipe", stderr: "pipe" });
+      const [stdout, stderr, status] = await Promise.all([
+        new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
+      ]);
+      return { stdout, stderr, status };
+    };
+    const result = await run(["--width", "41", "--height", "25", "--fps", "24", "--duration", "5", "--scale", "2"]);
+    if (result.status !== 0) throw new Error(result.stderr);
+    expect(JSON.parse(result.stdout)).toMatchObject({ frame: 4, width: 82, height: 50 });
+    const png = await readFile(out);
+    expect(await renderStill({input, out: api, remotionEntry: true, composition: "Layout",
+      renderer: "cpu", frame: -1, scale: 2, configOverrides: {width: 41, height: 25, fps: 24, durationInFrames: 5}
+    })).toMatchObject({ frame: 4, width: 82, height: 50 });
+    expect(await readFile(api)).toEqual(png);
+    const decode = Bun.spawn([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-hide_banner", "-loglevel", "error",
+      "-i", out, "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"], { stdout: "pipe", stderr: "inherit" });
+    const [rgba, status] = await Promise.all([new Response(decode.stdout).arrayBuffer(), decode.exited]);
+    expect(status).toBe(0);
+    expect(rgba.byteLength).toBe(82 * 50 * 4);
+    expect([...new Uint8Array(rgba).slice((82 * 25 + 41) * 4, (82 * 25 + 41) * 4 + 4)]).toEqual([0,255,0,255]);
+    for (const flags of [["--width", "0"], ["--fps", "23.5"], ["--duration", "0"]]) {
+      const rejected = await run(flags);
+      expect(rejected.status).not.toBe(0);
+      expect(rejected.stderr).toContain("requires a positive integer");
+      expect(await readFile(out)).toEqual(png);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 45000);

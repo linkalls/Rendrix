@@ -116,7 +116,7 @@ function cliConfigOverrides(values: Partial<Record<keyof typeof configFlags, str
   for (const flag of Object.keys(configFlags) as (keyof typeof configFlags)[]) {
     const value = values[flag];
     if (value === undefined) continue;
-    if (command !== "render") throw new Error("--" + flag + " is only supported by rendrix render");
+    if (command !== "render" && command !== "still") throw new Error("--" + flag + " is only supported by rendrix render and still");
     const number = Number(value);
     if (!/^\d+$/.test(value) || !Number.isSafeInteger(number) || number < 1) {
       throw new Error("--" + flag + " requires a positive integer");
@@ -341,9 +341,9 @@ try {
   } else if (positionals[0] === "still") {
     const { frame } = values;
     const { out, composition } = cliDestination(positionals, values);
-    const allowed = ["image-format", "jpeg-quality", "scale", "transparent", "frame", "timeout-ms", "overwrite", "no-overwrite", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props"];
+    const allowed = ["image-format", "jpeg-quality", "scale", "transparent", "frame", "width", "height", "fps", "duration", "timeout-ms", "overwrite", "no-overwrite", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props"];
     if (positionals.length < 2 || positionals.length > 4 || !out || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--width N] [--height N] [--fps N] [--duration N] [--timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
     }
     if (frame !== undefined && !/^-?\d+$/.test(frame)) throw new Error("--frame requires a signed integer");
     const controller = new AbortController();
@@ -354,7 +354,7 @@ try {
       console.log(JSON.stringify(await renderStill({ input: positionals[1]!, out, frame: frame === undefined ? undefined : Number(frame),
         imageFormat,
         jpegQuality: jpegQuality === undefined ? undefined : Number(jpegQuality),
-        scale, transparent: values.transparent, overwrite, signal: controller.signal,
+        scale, configOverrides, transparent: values.transparent, overwrite, signal: controller.signal,
         timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]),
         renderer: values.renderer as Renderer, remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
         composition, inputProps: await readInputProps(values.props),

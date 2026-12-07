@@ -342,6 +342,17 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
   }
   return { Component, config, props };
 }
+// Apply per-export overrides after calculateMetadata, without altering the catalog.
+function exportConfig(authored: VideoConfig, overrides?: Partial<VideoConfig>): VideoConfig {
+  const config = { ...authored };
+  for (const key of ["width", "height", "fps", "durationInFrames"] as const) {
+    const value = overrides?.[key];
+    if (value !== undefined) config[key] = value;
+  }
+  validateConfig(config, false);
+  return config;
+}
+
 function renderFonts(options: Pick<RenderOptions, "fonts">, input: string, module: InputModule) {
   const authoredFonts: unknown = module.fonts ?? [];
   if (!Array.isArray(authoredFonts) || authoredFonts.some(font => typeof font !== "string")) throw new Error("Input fonts export must be an array of local paths");
@@ -470,7 +481,7 @@ function validateImageOptions(format: StillFormat, jpegQuality: number | undefin
 }
 
 type ImageOptions = { imageFormat?: StillFormat; jpegQuality?: number };
-export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir" | "overwrite" | "timeoutMs" | "signal"> & ImageOptions & { frame?: number; scale?: number; transparent?: boolean };
+export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir" | "overwrite" | "timeoutMs" | "signal" | "configOverrides"> & ImageOptions & { frame?: number; scale?: number; transparent?: boolean };
 export async function renderStill(options: RenderStillOptions) {
   const timeout = options.timeoutMs;
   if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2_147_483_647)) {
@@ -487,7 +498,8 @@ export async function renderStill(options: RenderStillOptions) {
   return renderStillInput(options, input, await import(pathToFileURL(input).href));
 }
 async function renderStillInput(options: RenderStillOptions, input: string, module: InputModule) {
-  const { Component, config, props } = await selectRenderScene(options, module);
+  const { Component, config: authored, props } = await selectRenderScene(options, module);
+  const config = exportConfig(authored, options.configOverrides);
   const scale = options.scale ?? 1;
   const { width, height } = scaledDimensions(config, scale);
   const requested = options.frame ?? 0;
@@ -656,13 +668,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
     options.encoder !== undefined || options.crf !== undefined || options.x264Preset !== undefined)) {
     throw new Error("Audio-only output does not accept video encoder or frame output options");
   }
-  const overrides = options.configOverrides;
-  const config = { ...authored };
-  for (const key of ["width", "height", "fps", "durationInFrames"] as const) {
-    const value = overrides?.[key];
-    if (value !== undefined) config[key] = value;
-  }
-  validateConfig(config, false);
+  const config = exportConfig(authored, options.configOverrides);
   const step = options.everyNthFrame ?? 1;
   if (gif && config.fps > 50 * step) throw new Error("GIF output requires fps 1..50 before sampling, or at most 50 fps after sampling");
   const scale = options.scale ?? 1;
