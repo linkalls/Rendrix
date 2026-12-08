@@ -1,8 +1,9 @@
+import { realpathSync, statSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export async function localProbePath(source: string, directory: string, operation: string, kind: string) {
+function localPath(source: string, directory: string, operation: string, kind: string) {
   if (typeof source !== "string" || !source.trim() || /[\x00-\x1f]/u.test(source)) {
     throw new Error(`${operation} requires a local ${kind} file`);
   }
@@ -18,7 +19,17 @@ export async function localProbePath(source: string, directory: string, operatio
     path = resolve(directory, source);
   }
 
-  const local = await realpath(path);
+  return path;
+}
+
+export async function localProbePath(source: string, directory: string, operation: string, kind: string) {
+  const local = await realpath(localPath(source, directory, operation, kind));
   if (!(await stat(local)).isFile()) throw new Error(`${operation} requires an ordinary ${kind} file`);
+  return local;
+}
+
+export function localProbePathSync(source: string, directory: string, operation: string, kind: string) {
+  const local = realpathSync(localPath(source, directory, operation, kind));
+  if (!statSync(local).isFile()) throw new Error(`${operation} requires an ordinary ${kind} file`);
   return local;
 }

@@ -34,12 +34,13 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
     plugins.push(tailwind);
   }
   const dir = await mkdtemp(join(tmpdir(), "rendrix-remotion-entry-"));
+  let releaseAudioData: (() => void) | undefined;
   try {
     const wrapper = join(dir, "entry.ts");
     // Bun's disk resolver handles absolute local paths natively, including
     // Windows drive letters. The generated import is escaped as a JS string.
     await Bun.write(wrapper, `
-      export { requireRoot, configure } from ${JSON.stringify(facade)};
+      export { requireRoot, configure, clearAudioData } from ${JSON.stringify(facade)};
       export async function loadEntry() { await import(${JSON.stringify(entry)}); }
     `);
     const bundle = await Bun.build({
@@ -90,6 +91,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^@remotion\/animation-utils$/ }, () => ({
             path: import.meta.resolve("./remotion-transform.ts"), external: true,
           }));
+          build.onResolve({ filter: /^rendrix-shared-audio-data$/ }, () => ({
+            path: import.meta.resolve("./remotion-audio-data.ts"), external: true,
+          }));
           build.onResolve({ filter: /^rendrix-shared-audio-metadata$/ }, () => ({
             path: import.meta.resolve("./remotion-audio-metadata.ts"), external: true,
           }));
@@ -104,7 +108,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           }));
           build.onLoad({ filter: /.*/, namespace: "rendrix-remotion-media-utils" }, () => ({
             loader: "ts",
-            contents: `export { getAudioDurationInSeconds, getImageDimensions, getVideoMetadata } from ${JSON.stringify(facade)};`,
+            contents: `export { getAudioDurationInSeconds, getImageDimensions, getVideoMetadata, getAudioData, useAudioData, getWaveformPortion, visualizeAudioWaveform } from ${JSON.stringify(facade)};`,
           }));
           build.onResolve({ filter: /^@remotion\/paths$/ }, () => ({
             path: import.meta.resolve("./remotion-paths.ts"), external: true,
@@ -171,6 +175,16 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
                 const file = assetMap.get(src);
                 if (!file) throw new Error("Remote media URL requires a local mapping in RENDRIX_ASSET_MAP: " + src);
                 return file;
+              }
+              import { createLocalAudioDataReader } from "rendrix-shared-audio-data";
+              const audioData = createLocalAudioDataReader(${JSON.stringify(dirname(entry))});
+              export const clearAudioData = audioData.clear;
+              export { getWaveformPortion, visualizeAudioWaveform } from "rendrix-shared-audio-data";
+              export function useAudioData(src, options) {
+                return audioData.read(resolveSource(src), options, typeof src === "string" && /^https?:/i.test(src));
+              }
+              export async function getAudioData(src, options) {
+                return useAudioData(src, options);
               }
               import { probeLocalAudioDuration } from "rendrix-shared-audio-metadata";
               export function getAudioDurationInSeconds(src) {
@@ -264,14 +278,17 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
     }
     const scoped = await import(pathToFileURL(script.path).href) as {
       requireRoot(): ComponentType;
+      clearAudioData(): void;
       configure(css: string, sources: Record<string, string>, inputProps: InputProps, isRendering: boolean): void;
       loadEntry(): Promise<void>;
     };
     // Configure the isolated facade before authored top-level code runs.
+    releaseAudioData = scoped.clearAudioData;
     scoped.configure(stylesheets, assetMap, initialProps, options.isRendering === true);
     await scoped.loadEntry();
     return await use(scoped.requireRoot());
   } finally {
+    releaseAudioData?.();
     await rm(dir, { recursive: true, force: true });
   }
 }

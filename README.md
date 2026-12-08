@@ -357,6 +357,12 @@ Override the selected video at export with `--width N --height N --fps N --durat
 
 CLI options: `--renderer`, `--encoder`, repeatable `--font PATH`, `--engine PATH`, `--frames N` (count), `--frames START-END` (inclusive range) or `--frames START-` (to the end), `--stills DIR` (PNG for each frame), `--raw-frames FILE` (raw RGBA diagnostic stream), `--audio-wav PATH` (optional soundtrack), `--muted` (no audio stream). `RENDRIX_ENGINE` selects the Rust executable. `bunx rendrix` is not a published package command; use the local commands above.
 
+### Audio waveforms in Remotion entries
+
+In Remotion entry mode, `getAudioData()` and `useAudioData()` from `@remotion/media-utils` read the first audio stream with local FFmpeg. `getWaveformPortion()` and `visualizeAudioWaveform()` let a composition draw audio waveforms without a browser. A scene's first `useAudioData()` call decodes synchronously; playback frames reuse entry-local data by source and sample rate. Use local files, `staticFile()`, bundled audio, or an explicit `RENDRIX_ASSET_MAP` entry. No HTTP fetch or `requestInit`, FFT-based `visualizeAudio()`, or windowed hook yet. Default 48 kHz; 8–96 kHz, up to 8 channels and at most 30 minutes or 128 MiB of decoded PCM per source, whichever comes first.
+
+See [a native scene that draws waveforms and includes the original audio](tests/fixtures/remotion-scope/audio-waveform.jsx).
+
 ## Verify
 
 ```bash
