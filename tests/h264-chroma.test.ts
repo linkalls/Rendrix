@@ -120,3 +120,43 @@ test.skipIf(!engine)("renderMedia routes each H.264 chroma format through native
     await expect(renderMedia({ ...adapter, composition: { id: "OddHeight" }, pixelFormat: "yuv420p" })).rejects.toThrow("requires even width and height");
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30000);
+
+test("MKV rejects an incompatible container, format or encoder", async () => {
+  const wrongSuffix = await run(invoke("bad.mp4", "--codec", "h264-mkv"));
+  expect(wrongSuffix.code).toBe(1);
+  expect(wrongSuffix.error).toContain("requires a .mkv output filename");
+  const hardware = await run(invoke("bad.mkv", "--encoder", "h264_nvenc"));
+  expect(hardware.code).toBe(1);
+  expect(hardware.error).toContain("requires the libx264 encoder");
+  const mkv = { input: remotionInput, composition: { id: "Even" }, codec: "h264-mkv" } as const;
+  await expect(renderMedia({ ...mkv, outputLocation: "bad.mp4" })).rejects.toThrow("requires a local .mkv");
+  await expect(renderMedia({ ...mkv, ...({ pixelFormat: "yuv444p" } as object) })).rejects.toThrow("opaque yuv420p");
+  await expect(renderMedia({ ...mkv, ...({ audioCodec: "aac" } as object) })).rejects.toThrow("must be pcm-16");
+});
+
+test.skipIf(!engine)("H.264 MKV exports and decodes native frames, stereo PCM and metadata", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-h264-mkv-"));
+  try {
+    const wav = join(root, "sound.wav");
+    const file = join(root, "movie.mkv");
+    await output([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=420:sample_rate=48000", "-t", "0.2", "-ac", "2", wav]);
+    const actual = await output(invoke(file, "--codec", "h264-mkv", "--audio-wav", wav, "--fps", "29", "--metadata", "title=字幕つき"));
+    const report = JSON.parse(new TextDecoder().decode(actual));
+    expect(report.encoder).toBe("libx264");
+    expect(report.probe.format.format_name).toContain("matroska");
+    const tags = Object.fromEntries(Object.entries(report.probe.format.tags).map(([k, v]) => [k.toLowerCase(), v]));
+    expect(tags.title).toBe("字幕つき");
+    expect(report.probe.streams[0]).toMatchObject({ codec_name: "h264", pix_fmt: "yuv420p", nb_read_frames: "2" });
+    expect(report.probe.streams[1]).toMatchObject({ codec_name: "pcm_s16le", sample_rate: "48000", channels: 2, start_time: "0.000000" });
+    const pcm = new Int16Array(await output([ffmpeg, "-v", "error", "-i", file, "-map", "0:a:0", "-f", "s16le", "pipe:1"]));
+    expect(pcm.length).toBe(2 * Math.floor(2 * 48000 / 29));
+    expect(pcm.some(x => Math.abs(x) > 500)).toBe(true);
+
+    const silent = await renderMedia({ ...adapter, codec: "h264-mkv", composition: { id: "Even" }, frameRange: 1 });
+    expect(silent.buffer.subarray(0, 4).toString("hex")).toBe("1a45dfa3");
+    const bytes = join(root, "buffer.mkv");
+    await Bun.write(bytes, silent.buffer);
+    const decoded = await output([ffmpeg, "-v", "error", "-i", bytes, "-map", "0:v:0", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"]);
+    expect(decoded.byteLength).toBe(64 * 32 * 4);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30000);

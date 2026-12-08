@@ -269,7 +269,7 @@ test("video metadata rejects malformed, ambiguous and unsupported options before
       [["render", "tests/fixture.tsx", mp4, "--metadata", "Title=one", "--metadata", "title=two"], "Duplicate --metadata key"],
       [["render", "tests/fixture.tsx", mp4, "--metadata", "major_brand=invalid"], "reserved or duplicate"],
       [["render", "tests/fixture.tsx", mp4, "--metadata", "title="], "must be nonempty"],
-      [["render", "tests/fixture.tsx", join(dir, "out.wav"), "--metadata", "title=bad"], "requires MP4, MOV or WebM"],
+      [["render", "tests/fixture.tsx", join(dir, "out.wav"), "--metadata", "title=bad"], "requires MP4, MKV, MOV or WebM"],
       [["render", "tests/fixture.tsx", join(dir, "frames"), "--sequence", "--metadata", "title=bad"], "only applies to"],
     ] as const) {
       const result = await cli([...args]);

@@ -184,6 +184,8 @@ bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/in
 
 `yuv444p` keeps chroma at full resolution and accepts odd dimensions; `yuv422p` keeps full vertical chroma resolution and requires an even width. Both are opaque 8-bit formats. Decoder and browser support is less universal than 4:2:0. The native `render` API accepts `avcChromaFormat: "yuv444p"` or `"yuv422p"`. For Remotion-style calls, use `renderMedia({ …, codec: "h264", pixelFormat: "yuv444p" })`; `yuv422p` and the default `yuv420p` are also accepted.
 
+For a Matroska container, render to `.mkv` (or explicitly pass `--codec h264-mkv`). The local `renderMedia` adapter uses `codec: "h264-mkv"` and accepts a local `.mkv` path or returns finalized bytes. This native route writes opaque 8-bit 4:2:0 H.264 with software libx264, and stereo 48 kHz PCM if audio is present. The MKV variant does not currently support AAC/MP3 audio, hardware encoding or non-4:2:0 chroma. MP4 defaults are unchanged.
+
 ## Export H.265 MP4
 
 MP4 still defaults to H.264. Opt in with `--codec h265` (or `--encoder libx265`):

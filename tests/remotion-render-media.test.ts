@@ -445,7 +445,7 @@ test("native renderMedia rejects GIF options on video and incompatible GIF desti
   await expect(renderMedia({ ...options, ...({ everyNthFrame: 2 } as object) })).rejects.toThrow("GIF-only");
   await expect(renderMedia({ ...options, codec: "gif" })).rejects.toThrow("local .gif");
   await expect(renderMedia({ ...options, codec: "gif", outputLocation: "x.gif",
-    frameRange: [[0, 0], [2, 2]] })).rejects.toThrow("Multiple video frame ranges require MP4, MOV or WebM");
+    frameRange: [[0, 0], [2, 2]] })).rejects.toThrow("Multiple video frame ranges require MP4, MKV, MOV or WebM");
   await expect(renderMedia({ ...options, codec: "gif", outputLocation: "x.gif",
     numberOfGifLoops: -1 })).rejects.toThrow("0 to 65535");
 });

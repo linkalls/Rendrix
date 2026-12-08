@@ -447,6 +447,7 @@ pub(crate) struct SoundTrack {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VideoFormat {
     Mp4,
+    MatroskaAvc,
     Hevc,
     ProRes,
     WebmVp8,
@@ -458,9 +459,14 @@ impl VideoFormat {
         matches!(self, Self::WebmVp8 | Self::WebmVp9)
     }
 
+    pub fn is_matroska(self) -> bool {
+        self.is_webm() || self == Self::MatroskaAvc
+    }
+
     pub fn extension(self) -> &'static str {
         match self {
             Self::Mp4 | Self::Hevc => "mp4",
+            Self::MatroskaAvc => "mkv",
             Self::ProRes => "mov",
             Self::WebmVp8 | Self::WebmVp9 => "webm",
         }
@@ -468,7 +474,7 @@ impl VideoFormat {
 
     pub fn video_codec(self) -> &'static str {
         match self {
-            Self::Mp4 => "h264",
+            Self::Mp4 | Self::MatroskaAvc => "h264",
             Self::Hevc => "hevc",
             Self::ProRes => "prores",
             Self::WebmVp8 => "vp8",
@@ -479,7 +485,7 @@ impl VideoFormat {
     pub(crate) fn default_audio_codec(self) -> VideoAudioCodec {
         match self {
             Self::Mp4 | Self::Hevc => VideoAudioCodec::Aac,
-            Self::ProRes => VideoAudioCodec::Pcm16,
+            Self::ProRes | Self::MatroskaAvc => VideoAudioCodec::Pcm16,
             Self::WebmVp8 | Self::WebmVp9 => VideoAudioCodec::Opus,
         }
     }
@@ -824,7 +830,7 @@ pub(crate) fn mux_pcm(
     if preserve_metadata {
         command.args(["-map_metadata", "0:g"]);
     }
-    if !format.is_webm() {
+    if !format.is_matroska() {
         command.args([
             "-movflags",
             if preserve_metadata {
@@ -861,27 +867,27 @@ pub(crate) fn mux_pcm(
     Ok(())
 }
 
-/// FFmpeg writes a per-stream DURATION tag for WebM instead of stream.duration.
-pub(crate) fn webm_duration(stream: &serde_json::Value) -> Result<f64> {
+/// FFmpeg writes a per-stream DURATION tag for Matroska/WebM instead of stream.duration.
+pub(crate) fn matroska_duration(stream: &serde_json::Value) -> Result<f64> {
     let value = stream["tags"]["DURATION"]
         .as_str()
-        .context("Missing WebM stream duration")?;
+        .context("Missing Matroska stream duration")?;
     let mut parts = value.split(':');
     let hours = parts
         .next()
-        .context("Missing WebM duration hours")?
+        .context("Missing Matroska duration hours")?
         .parse::<u32>()?;
     let minutes = parts
         .next()
-        .context("Missing WebM duration minutes")?
+        .context("Missing Matroska duration minutes")?
         .parse::<u32>()?;
     let seconds = parts
         .next()
-        .context("Missing WebM duration seconds")?
+        .context("Missing Matroska duration seconds")?
         .parse::<f64>()?;
     ensure!(
         parts.next().is_none() && minutes < 60 && (0.0..60.0).contains(&seconds),
-        "Invalid WebM duration: {value}"
+        "Invalid Matroska duration: {value}"
     );
     Ok(f64::from(hours) * 3600.0 + f64::from(minutes) * 60.0 + seconds)
 }
@@ -908,8 +914,8 @@ pub(crate) fn verify(
         "Expected stereo {sample_rate} Hz {}: {stream}",
         codec.name()
     );
-    let duration = if format.is_webm() {
-        webm_duration(stream)?
+    let duration = if format.is_matroska() {
+        matroska_duration(stream)?
     } else {
         stream["duration"]
             .as_str()
@@ -924,6 +930,9 @@ pub(crate) fn verify(
     let (duration_margin, start_margin) = match codec {
         VideoAudioCodec::Aac => (1024.0 / f64::from(sample_rate), 0.001),
         VideoAudioCodec::Mp3 => (1152.0 / f64::from(sample_rate), 0.001),
+        VideoAudioCodec::Pcm16 if format.is_matroska() => {
+            (0.001 + 2.0 / f64::from(sample_rate), 0.001)
+        }
         VideoAudioCodec::Pcm16 => (2.0 / f64::from(sample_rate), 0.001),
         VideoAudioCodec::Opus => (0.025, 0.008),
     };

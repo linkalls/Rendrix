@@ -819,6 +819,7 @@ fn run() -> Result<()> {
     let webm = suffix.eq_ignore_ascii_case("webm");
     let is_gif = suffix.eq_ignore_ascii_case("gif");
     let mov = suffix.eq_ignore_ascii_case("mov");
+    let mkv = suffix.eq_ignore_ascii_case("mkv");
     ensure!(
         mov || config.prores_profile.is_none(),
         "ProRes profile requires a .mov output filename"
@@ -897,6 +898,12 @@ fn run() -> Result<()> {
             "MOV output requires the prores_ks encoder"
         );
         VideoFormat::ProRes
+    } else if mkv {
+        ensure!(
+            requested_encoder == "libx264" && config.audio_format.is_none(),
+            "MKV output requires libx264 video"
+        );
+        VideoFormat::MatroskaAvc
     } else {
         ensure!(
             requested_encoder != "prores_ks",
@@ -1007,9 +1014,9 @@ fn run() -> Result<()> {
         )
     };
     let (min_crf, max_crf) = match video_format {
-        VideoFormat::Mp4 | VideoFormat::Hevc | VideoFormat::ProRes => (0, 51),
         VideoFormat::WebmVp8 => (4, 63),
         VideoFormat::WebmVp9 => (0, 63),
+        _ => (0, 51),
     };
     ensure!(
         config
@@ -1747,8 +1754,8 @@ fn run() -> Result<()> {
                     "error",
                     "-count_frames",
                     "-show_entries",
-                    if video_format.is_webm() {
-                        "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:stream_tags=DURATION,alpha_mode:format=format_name"
+                    if video_format.is_matroska() {
+                        "stream=codec_name,codec_type,pix_fmt,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:stream_tags=DURATION,alpha_mode:format=format_name"
                     } else if mov || hevc || avc_chroma.is_some() {
                         "stream=codec_name,codec_type,codec_tag_string,pix_fmt,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:format_tags=major_brand"
                     } else {
@@ -1855,14 +1862,21 @@ fn run() -> Result<()> {
                     "Incorrect H.264 MP4 video tag or pixel format: {metadata}"
                 );
             }
-            let (duration, duration_margin) = if video_format.is_webm() {
+            let (duration, duration_margin) = if video_format.is_matroska() {
+                let container = if mkv { "matroska" } else { "webm" };
                 ensure!(
                     metadata["format"]["format_name"]
                         .as_str()
-                        .is_some_and(|names| names.split(',').any(|name| name == "webm")),
-                    "Unexpected WebM container: {metadata}"
+                        .is_some_and(|names| names.split(',').any(|name| name == container)),
+                    "Unexpected {container} container: {metadata}"
                 );
-                (audio_mux::webm_duration(stream)?, 0.002)
+                if mkv {
+                    ensure!(
+                        stream["pix_fmt"] == "yuv420p",
+                        "Unexpected H.264 MKV pixel format: {metadata}"
+                    );
+                }
+                (audio_mux::matroska_duration(stream)?, 0.002)
             } else {
                 (
                     stream["duration"]
@@ -2057,7 +2071,7 @@ fn spawn_video_encoder(
         } else {
             command.args(["-row-mt", "1"]);
         }
-    } else {
+    } else if !format.is_matroska() {
         command.args([
             "-movflags",
             if config.metadata.is_empty() {
