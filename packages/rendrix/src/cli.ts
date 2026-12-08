@@ -221,8 +221,12 @@ try {
     throw new Error("--number-of-gif-loops requires rendrix render and an integer from 0 to 65535");
   }
   const nth = values["every-nth-frame"];
-  if (nth !== undefined && (positionals[0] !== "render" || !/^\d+$/.test(nth))) {
-    throw new Error("--every-nth-frame requires rendrix render and a positive integer");
+  if (nth !== undefined && (!["render", "render-frames"].includes(positionals[0] ?? "") ||
+      !/^\d+$/.test(nth) || Number(nth) < 1 || Number(nth) > 0xffffffff)) {
+    throw new Error("--every-nth-frame requires rendrix render or render-frames and a positive integer up to 4294967295");
+  }
+  if (nth !== undefined && implicitSequence) {
+    throw new Error("Do not combine --every-nth-frame with a list of individual frames");
   }
   if (values.codec !== undefined && positionals[0] !== "render") {
     throw new Error("--codec is only supported by rendrix render");
@@ -312,7 +316,7 @@ try {
   } else if (positionals[0] === "render-frames" || sequence) {
     const { out, composition } = cliDestination(positionals, values, sequence);
     const allowed = ["out", "renderer", "engine", "font", "remotion-entry", "public-dir", "env-file",
-      "composition", "props", "timeout-ms", "start", "end", "frames", "scale", "progress", "transparent", "image-format", "jpeg-quality", ...Object.keys(configFlags)];
+      "composition", "props", "timeout-ms", "start", "end", "frames", "every-nth-frame", "scale", "progress", "transparent", "image-format", "jpeg-quality", ...Object.keys(configFlags)];
     if (sequence) allowed.push("sequence", "output", "image-sequence-pattern");
     if (implicitSequence && !values.sequence && out &&
         (isMp4Output(out) || isMovOutput(out) || isWebmOutput(out) || isGifOutput(out) ||
@@ -321,8 +325,8 @@ try {
     }
     if (positionals.length < 2 || positionals.length > (sequence ? 4 : 3) ||
         !out || Object.keys(values).some(key => !allowed.includes(key))) {
-      if (sequence) throw new Error("Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--frames 0,30,90] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME] [--width N] [--height N] [--fps N] [--duration N]. Use --sequence for ranges like 0,30-59,90-. Video-only flags are not supported in image sequence mode.");
-      throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--frames N|START-END|START-] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
+      if (sequence) throw new Error("Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--frames 0,30,90] [--every-nth-frame N] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME] [--width N] [--height N] [--fps N] [--duration N]. Use --sequence for ranges like 0,30-59,90-. Video-only flags are not supported in image sequence mode.");
+      throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--frames N|START-END|START-] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
     }
     const controller = new AbortController();
     const cancel = () => controller.abort(new Error("Image sequence cancelled"));
@@ -330,6 +334,7 @@ try {
     process.on("SIGTERM", cancel);
     try {
       const result = await renderFrames({ input: positionals[1]!, out, scale, configOverrides, transparent: values.transparent,
+        everyNthFrame: nth === undefined ? undefined : Number(nth),
         imageFormat: imageFormat ?? (sequence ? (implicitSequence && !values.sequence ? "png" : "jpeg") : undefined),
         imageSequencePattern: sequence ? (values["image-sequence-pattern"] ?? "element-[frame].[ext]") : undefined,
         jpegQuality: jpegQuality === undefined ? undefined : Number(jpegQuality),

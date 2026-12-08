@@ -333,3 +333,72 @@ test.skipIf(!engine)("composition frame export reports readiness before the firs
     expect((await readdir(outputDir)).sort()).toEqual(["element-0.png", "element-1.png", "element-2.png"]);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30000);
+
+test("image sequence sampling validates the step and conflicts before scene loading", async () => {
+  const options = { input: "not-loaded.tsx", out: "unused" };
+  for (const everyNthFrame of [0, -1, 2.5, NaN, Infinity, 2 ** 32]) {
+    await expect(renderFrames({ ...options, everyNthFrame })).rejects.toThrow("positive integer");
+  }
+  const shaped = { input: options.input, composition: { id: "Samples" }, outputDir: options.out };
+  const mixed = { ...shaped, frames: [0, 2], everyNthFrame: 2 };
+  await expect(renderFrames(mixed as never)).rejects.toThrow("Do not combine frames with everyNthFrame");
+  for (const [args, message] of [
+    [["render-frames", options.input, options.out, "--every-nth-frame", "0"], "positive integer"],
+    [["render", options.input, options.out, "--frames", "0,2", "--every-nth-frame", "2"], "list of individual frames"],
+  ] as const) {
+    const proc = Bun.spawnSync([process.execPath, cli, ...args], { stdout: "pipe", stderr: "pipe" });
+    expect(proc.exitCode).not.toBe(0);
+    expect(proc.stderr.toString()).toContain(message);
+  }
+});
+
+test.skipIf(!engine)("CLI and composition adapter sample actual frames without changing the source clock", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-sampled-images-"));
+  const input = fileURLToPath(new URL("./fixtures/remotion-frames-adapter/index.jsx", import.meta.url));
+  const native = join(dir, "native");
+  const shaped = join(dir, "shaped");
+  const expected = [3, 6, 109];
+  try {
+    const child = Bun.spawn([process.execPath, cli, "render", input, "Samples", native,
+      "--remotion-entry", "--sequence", "--frames", "3-7,109-", "--every-nth-frame", "3",
+      "--image-format", "png", "--renderer", "cpu", "--progress"], { stdout: "pipe", stderr: "pipe" });
+    const [out, err, status] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    if (status) throw new Error(err);
+    expect(JSON.parse(out)).toMatchObject({ frames: 3, startFrame: 3, endFrame: 112, fps: 12 });
+    expect([...err.matchAll(/"compositionFrame":(\d+)/g)].map(m => +m[1]!)).toEqual(expected);
+
+    let total = 0;
+    const frames: number[] = [];
+    const selection = { input, composition: { id: "Samples" }, renderer: "cpu", imageFormat: "png",
+      frameRange: [[3, 7], [109, null]], everyNthFrame: 3 } as const;
+    const report = await renderFrames({ ...selection, outputDir: shaped,
+      onStart(data) { total = data.frameCount; },
+      onFrameUpdate(count, frame) {
+        expect(total).toBe(expected.length);
+        expect(count).toBe(frames.length + 1);
+        frames.push(frame);
+      },
+    });
+    expect(report.frameCount).toBe(3);
+    expect(frames).toEqual(expected);
+    expect((await readdir(native)).sort()).toEqual(["element-003.png", "element-006.png", "element-109.png"]);
+    expect((await readdir(shaped)).sort()).toEqual(["element-0.png", "element-1.png", "element-2.png"]);
+    for (const [i, frame] of expected.entries()) {
+      const actual = await readFile(join(shaped, `element-${i}.png`));
+      expect(actual.equals(await readFile(join(native, `element-${String(frame).padStart(3, "0")}.png`)))).toBe(true);
+      const full = await renderFrames({ input, composition: { id: "Samples" }, renderer: "cpu", imageFormat: "png",
+        outputDir: join(dir, `only-${frame}`), frames: [frame] });
+      expect(actual.equals(await readFile(join(full.out, `element-${frame}.png`)))).toBe(true);
+    }
+    const direct = join(dir, "direct");
+    const standalone = Bun.spawnSync([process.execPath, cli, "render-frames", input, direct, "--composition", "Samples",
+      "--remotion-entry", "--frames", "3-7", "--every-nth-frame", "3", "--renderer", "cpu"],
+    { stdout: "pipe", stderr: "pipe" });
+    if (standalone.exitCode) throw new Error(standalone.stderr.toString());
+    expect(JSON.parse(standalone.stdout.toString())).toMatchObject({ frames: 2, startFrame: 3, endFrame: 8 });
+    expect((await readdir(direct)).sort()).toEqual(["frame-000003.png", "frame-000006.png"]);
+    const count = await renderFrames({ ...selection, outputDir: join(dir, "one"), frameRange: [10, 30], everyNthFrame: 100 });
+    expect(count.frameCount).toBe(1);
+    expect(await readdir(count.out)).toEqual(["element-0.png"]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30000);

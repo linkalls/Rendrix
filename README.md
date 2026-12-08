@@ -140,7 +140,7 @@ A `.gif` filename (or `--codec gif`) writes a silent animation directly from nat
 bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/intro.gif --fps 15 --number-of-gif-loops 2
 ```
 
-Use `--every-nth-frame N` (API: `everyNthFrame`) to render every Nth source frame without changing the composition's frame numbers or clock. The first frame is the start of the selected range, and a shorter final hold preserves the range duration to GIF centisecond precision (each hold is at least 20 ms). For example, a 30 fps composition with `--every-nth-frame 2` renders at about 15 fps. This option is GIF-only.
+Use `--every-nth-frame N` (API: `everyNthFrame`) to render every Nth source frame without changing the composition's frame numbers or clock. The first frame is the start of the selected range, and a shorter final hold preserves the range duration to GIF centisecond precision (each hold is at least 20 ms). For example, a 30 fps composition with `--every-nth-frame 2` renders at about 15 fps. For video-file exports this option is GIF-only. Image sequences also support sampling as described below.
 
 ## Export ProRes MOV
 
@@ -250,6 +250,8 @@ bun run rendrix render src/index.tsx MyComposition artifacts/frames --remotion-e
 A list of individual frames, such as `--frames=0,30,90`, also selects image-sequence mode without `--sequence` and defaults to PNG. Pass a new output directory, not a media filename. A list containing ranges still requires explicit `--sequence` for image output.
 
 The explicit `--sequence` form keeps its JPEG default (`element-[frame].jpeg`); use PNG or WebP with `--transparent` for alpha. The source frame number is padded to the width of the last selected frame. With `--sequence`, a bare `--frames N` means a single source frame; outside image-sequence mode, Rendrix's existing single-number count syntax is unchanged. Ranges are inclusive, nonoverlapping, and written in source order. Patterns must be portable basenames with a frame token and a matching extension. The image destination must be new.
+
+Use `--every-nth-frame 3` with a frame range to write every third image, starting at each range’s first frame. For example, `--frames 10-19 --every-nth-frame 3` writes source frames 10, 13, 16 and 19. CLI image names preserve source numbers. The composition adapter `renderFrames({ composition, outputDir, everyNthFrame: 3, … })` uses consecutive filenames when sampling, while callbacks still report the actual source frame. Do not combine sampling with an explicit list of individual frames.
 
 For video, omit `--sequence` and pass a list of inclusive ranges, for example `render INPUT cut.mp4 --frames=0-29,90-119`. The output joins the selected frames in source order with continuous timestamps starting at zero. The API accepts `frameRanges: [{startFrame: 0, endFrame: 30}, {startFrame: 90, endFrame: 120}]` (exclusive end). Supports MP4, MOV and WebM. Audio follows the same cuts. At frame rates that do not divide 48 kHz exactly (such as 29 or 59 fps), the final sample of each segment may be dropped or repeated once to keep the output on its audio clock. There is no automatic crossfade. Render plugins are not supported for range lists.
 

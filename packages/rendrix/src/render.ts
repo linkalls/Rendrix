@@ -906,6 +906,8 @@ function renderFrameRange(options: RangeOptions, durationInFrames: number) {
 }
 
 export type RenderFramesOptions = ImageSessionOptions & RangeOptions & ImageOptions & Pick<RenderOptions, "out" | "onProgress"> & {
+  /** Render every Nth source frame, anchored at each range start. */
+  everyNthFrame?: number;
   /** Disjoint ranges with an exclusive end. Omit the last end to use the composition duration. */
   frameRanges?: readonly FrameRange[];
   /** Portable basename pattern using [frame] and optionally [ext]. */
@@ -953,7 +955,7 @@ function imageSequenceFilename(pattern: string | undefined, format: StillFormat,
 type FrameUpdate = (completed: number, compositionFrame: number, renderMs: number) => void | Promise<void>;
 
 export type RenderFramesCompositionOptions = Omit<RenderFramesOptions,
-  "composition" | "out" | "remotionEntry" | "startFrame" | "endFrame" | "frames" | "frameRanges"> & {
+  "composition" | "out" | "remotionEntry" | "startFrame" | "endFrame" | "frames" | "frameRanges" | "everyNthFrame"> & {
   composition: { id: string };
   outputDir: string;
   concurrency?: 1;
@@ -961,12 +963,12 @@ export type RenderFramesCompositionOptions = Omit<RenderFramesOptions,
   /** Called once just before the first image is rendered. */
   onStart?: (data: OnStartData) => void;
 } & (
-  | { frames: readonly number[]; frameRange?: never }
-  | { frames?: never; frameRange?: RenderMediaOptions["frameRange"] }
+  | { frames: readonly number[]; frameRange?: never; everyNthFrame?: never }
+  | { frames?: never; frameRange?: RenderMediaOptions["frameRange"]; everyNthFrame?: number }
 );
 
 const frameCompositionKeys = new Set([
-  "input", "composition", "outputDir", "frames", "frameRange", "concurrency", "onFrameUpdate", "onStart",
+  "input", "composition", "outputDir", "frames", "frameRange", "everyNthFrame", "concurrency", "onFrameUpdate", "onStart",
   "renderer", "engine", "fonts", "inputProps", "publicDir", "timeoutMs", "signal", "configOverrides",
   "imageFormat", "jpegQuality", "imageSequencePattern", "scale", "transparent", "onProgress",
 ]);
@@ -997,7 +999,7 @@ export async function renderFrames(options: RenderFramesOptions | RenderFramesCo
   for (const key of Object.keys(shaped)) {
     if (!frameCompositionKeys.has(key)) throw new Error(`Unsupported native renderFrames option: ${key}`);
   }
-  const { composition, outputDir, frames, frameRange, concurrency, onFrameUpdate, onStart,
+  const { composition, outputDir, frames, frameRange, everyNthFrame, concurrency, onFrameUpdate, onStart,
     imageFormat = "jpeg", transparent = imageFormat !== "jpeg", imageSequencePattern = "element-[frame].[ext]", ...native } = shaped;
   if (typeof composition?.id !== "string" || !composition.id) throw new Error("Native renderFrames requires a composition id");
   if (typeof native.input !== "string" || !/\.[cm]?[jt]sx?$/iu.test(native.input) ||
@@ -1011,14 +1013,19 @@ export async function renderFrames(options: RenderFramesOptions | RenderFramesCo
   if (onStart !== undefined && typeof onStart !== "function") throw new Error("onStart must be a function");
   if (onFrameUpdate !== undefined && typeof onFrameUpdate !== "function") throw new Error("onFrameUpdate must be a function");
   if (frames !== undefined && frameRange !== undefined) throw new Error("Choose frames or frameRange, not both");
+  if (frames !== undefined && everyNthFrame !== undefined) throw new Error("Do not combine frames with everyNthFrame");
   const selection = frames !== undefined ? { frameRanges: sparseFrameRanges(frames) } : nativeRenderMediaRanges(frameRange);
-  const packed = Array.isArray(frameRange) && Array.isArray(frameRange[0]);
-  const report = await renderNativeFrames({ ...native, ...selection, remotionEntry: true, composition: composition.id,
+  const packed = (everyNthFrame ?? 1) > 1 || (Array.isArray(frameRange) && Array.isArray(frameRange[0]));
+  const report = await renderNativeFrames({ ...native, ...selection, everyNthFrame, remotionEntry: true, composition: composition.id,
     out: outputDir, imageFormat, transparent, imageSequencePattern }, { packed, onFrameUpdate, onStart });
   return { ...report, frameCount: report.frames };
 }
 
 async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameSequenceAdapter) {
+  const step = options.everyNthFrame === undefined ? 1 : options.everyNthFrame;
+  if (!Number.isSafeInteger(step) || step < 1 || step > 0xffffffff) {
+    throw new Error("everyNthFrame must be a positive integer up to 4294967295");
+  }
   const out = resolve(options.out);
   const started = performance.now();
   const format = options.imageFormat ?? "png";
@@ -1026,8 +1033,10 @@ async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameS
     const ranges = normalizeFrameRanges(options, session.durationInFrames);
     const { startFrame } = ranges[0]!;
     const { endFrame } = ranges.at(-1)!;
-    const totalFrames = ranges.reduce((total, range) => total + range.endFrame - range.startFrame, 0);
-    const filename = imageSequenceFilename(options.imageSequencePattern, format, adapter?.packed ? totalFrames - 1 : endFrame - 1);
+    const totalFrames = ranges.reduce((total, range) => total + Math.ceil((range.endFrame - range.startFrame) / step), 0);
+    const lastRange = ranges.at(-1)!;
+    const lastSource = lastRange.startFrame + step * Math.floor((endFrame - 1 - lastRange.startFrame) / step);
+    const filename = imageSequenceFilename(options.imageSequencePattern, format, adapter?.packed ? totalFrames - 1 : lastSource);
     // Reserve the directory with a nonrecursive mkdir. Never overwrite an existing
     // frame set, and leave completed images available if a later frame fails.
     options.signal?.throwIfAborted();
@@ -1050,7 +1059,7 @@ async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameS
     }
     let completedFrames = 0;
     for (const range of ranges) {
-      for (let frame = range.startFrame; frame < range.endFrame; frame++) {
+      for (let frame = range.startFrame; frame < range.endFrame; frame += step) {
         const frameStarted = adapter?.onFrameUpdate ? performance.now() : 0;
         await session.seek({ frame, out: join(out, filename(adapter?.packed ? completedFrames : frame)) });
         completedFrames++;
