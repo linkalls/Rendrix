@@ -1,0 +1,112 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { render, renderMedia } from "../packages/rendrix/src/render";
+
+const engine = process.env.RENDRIX_ENGINE;
+const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+const input = fileURLToPath(new URL("./fixtures/remotion-scope/hevc-mkv.jsx", import.meta.url));
+const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
+
+async function run(args: string[]) {
+  const child = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).arrayBuffer(), new Response(child.stderr).text(), child.exited]);
+  return { stdout: Buffer.from(stdout), stderr, code };
+}
+async function checked(args: string[]) {
+  const r = await run(args);
+  if (r.code) throw new Error(r.stderr);
+  return r.stdout;
+}
+
+test("AV1 refuses unsupported containers, pixel formats, audio and inconsistent rate controls", async () => {
+  const common = { input, out: "unused.mp4", encoder: "libaom-av1" } as const;
+  await expect(render({...common, out: "unused.webm"})).rejects.toThrow("AV1 requires a .mp4");
+  await expect(render({...common, transparent: true})).rejects.toThrow("does not support transparency");
+  await expect(render({...common, x264Preset: "slow"})).rejects.toThrow("does not accept an x264 preset");
+  await expect(render({...common, crf: 64})).rejects.toThrow("0 to 63");
+  await expect(render({...common, audioCodec: "pcm-16"})).rejects.toThrow("must be aac");
+  await expect(render({...common, videoBitrate: "1M", crf: 30})).rejects.toThrow("cannot be combined");
+  await expect(render({...common, encodingMaxRate: "1M", encodingBufferSize: "2M"})).rejects.toThrow("require --video-bitrate");
+  await expect(renderMedia({input, codec: "av1", composition: {id: "HevcMkv"},
+    outputLocation: "unused.mkv"})).rejects.toThrow("local .mp4");
+  for (const [args, message] of [
+    [["--pixel-format", "yuva420p"], "must be yuv420p"],
+    [["--encoder", "libx264"], "conflicts"],
+  ] as const) {
+    const result = await run([process.execPath, cli, "render", input, "unused.mp4", "--codec", "av1", ...args]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(message);
+  }
+});
+
+test.skipIf(!engine)("AV1 CLI and Remotion-style API produce decodable av01 MP4 and timed AAC", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-av1-mp4-"));
+  try {
+    await checked([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=970:sample_rate=48000",
+      "-af", "atrim=end_sample=12800", "-ac", "2", "-c:a", "pcm_s16le", join(dir, "tones.wav")]);
+    const cliOut = join(dir, "cli.MP4");
+    const result = JSON.parse((await checked([process.execPath, cli, "render", input, cliOut,
+      "--remotion-entry", "--composition", "HevcMkv", "--renderer", "cpu", "--public-dir", dir,
+      "--codec", "av1", "--frames", "1-2,5-6", "--pixel-format", "yuv420p", "--video-bitrate", "350k",
+      "--max-rate", "400k", "--buffer-size", "700k", "--gop", "1", "--audio-codec", "aac"])).toString());
+    expect(result.encoder).toBe("libaom-av1");
+    expect(result.probe.streams[0]).toMatchObject({codec_name: "av1", codec_tag_string: "av01", pix_fmt: "yuv420p",
+      width: 64, height: 64, nb_read_frames: "4", start_time: "0.000000"});
+    expect(result.probe.streams[1]).toMatchObject({codec_name: "aac", sample_rate: "48000", channels: 2, start_time: "0.000000"});
+    const apiOut = join(dir, "api.mp4");
+    const api = await renderMedia({input, composition: {id: "HevcMkv"}, renderer: "cpu", publicDir: dir, codec: "av1",
+      audioCodec: "aac", pixelFormat: "yuv420p", frameRange: [1, 6], crf: 30, gopSize: 1});
+    expect(api.buffer.subarray(4, 8).toString()).toBe("ftyp");
+    await writeFile(apiOut, api.buffer);
+    const inspect = async (path: string, white: boolean[], sampleCount: number) => {
+      const data = JSON.parse((await checked([ffprobe, "-v", "error", "-count_frames", "-show_entries",
+        "stream=codec_name,codec_tag_string,pix_fmt,nb_read_frames,width,height,channels,sample_rate,start_time,duration",
+        "-of", "json", path])).toString());
+      expect(data.streams[0]).toMatchObject({codec_name: "av1", codec_tag_string: "av01", pix_fmt: "yuv420p",
+        width: 64, height: 64, nb_read_frames: String(white.length), start_time: "0.000000"});
+      expect(data.streams[1]).toMatchObject({codec_name: "aac", sample_rate: "48000", channels: 2, start_time: "0.000000"});
+      expect(Math.abs(Number(data.streams[1].duration) - sampleCount / 48000)).toBeLessThan(0.0011);
+      const probe = JSON.parse((await checked([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_frames",
+        "-show_entries", "frame=key_frame,best_effort_timestamp_time", "-of", "json", path])).toString());
+      expect(probe.frames.map((f: {key_frame: number}) => f.key_frame)).toEqual(white.map(() => 1));
+      for (const [i, f] of probe.frames.entries()) {
+        expect(Math.abs(Number(f.best_effort_timestamp_time) - i / 30)).toBeLessThan(0.00001);
+      }
+      const rgb = await checked([ffmpeg, "-v", "error", "-i", path, "-an", "-threads", "1",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
+      expect(rgb.length).toBe(white.length * 64 * 64 * 3);
+      expect(white.map((_, i) => rgb[i * 64 * 64 * 3]! > 127)).toEqual(white);
+      const audio = await checked([ffmpeg, "-v", "error", "-i", path, "-vn", "-f", "s16le", "pipe:1"]);
+      expect(audio.length / 4).toBeGreaterThanOrEqual(sampleCount);
+      expect(audio.length / 4).toBeLessThan(sampleCount + 1024);
+      let crossings = 0, squares = 0;
+      for (let i = 1201; i < 5201; i++) {
+        const value = audio.readInt16LE(i * 4);
+        squares += value * value;
+        if (value >= 0 && audio.readInt16LE((i - 1) * 4) < 0) crossings++;
+      }
+      expect(crossings).toBeGreaterThan(75);
+      expect(crossings).toBeLessThan(85);
+      expect(Math.sqrt(squares / 4000)).toBeGreaterThan(500);
+    };
+    await inspect(cliOut, [true, true, false, false], 6400);
+    await inspect(apiOut, [true, true, true, false, false, false], 9600);
+    const muted = join(dir, "muted.mp4");
+    await writeFile(muted, "existing");
+    await expect(renderMedia({input, composition: {id: "HevcMkv"}, publicDir: dir, codec: "av1",
+      renderer: "cpu", outputLocation: muted, frameRange: 5, muted: true, overwrite: false}))
+      .rejects.toThrow("Engine exited before completing render");
+    expect(await readFile(muted, "utf8")).toBe("existing");
+    const noAudio = await renderMedia({input, composition: {id: "HevcMkv"}, publicDir: dir, codec: "av1",
+      renderer: "cpu", outputLocation: muted, frameRange: 5, muted: true});
+    expect(noAudio.probe.streams).toHaveLength(1);
+    expect(noAudio.probe.streams[0]).toMatchObject({codec_name: "av1", nb_read_frames: "1"});
+    expect((await readdir(dir)).sort()).toEqual(["api.mp4", "cli.MP4", "muted.mp4", "tones.wav"]);
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
+}, 45000);
