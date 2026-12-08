@@ -50,6 +50,17 @@ test("native renderMedia validates codec and sample-rate combinations", async ()
   await expect(renderMedia({ ...base, ...({ sampleRate: 96000 } as object) })).rejects.toThrow("requires 44100 or 48000");
 });
 
+test("native renderMedia rejects unsupported separate audio destinations", async () => {
+  const base = { ...options, input: "missing.tsx" };
+  await expect(renderMedia({ ...base, separateAudioTo: "https://example.com/audio.wav" })).rejects.toThrow("local file path");
+  await expect(renderMedia({ ...base, separateAudioTo: "track.flac" })).rejects.toThrow("requires a .wav");
+  await expect(renderMedia({ ...base, separateAudioTo: "track.wav", muted: true })).rejects.toThrow("requires an unmuted");
+  await expect(renderMedia({ ...base, separateAudioTo: "track.wav",
+    ...({ audioCodec: "aac" } as object) })).rejects.toThrow("cannot be combined");
+  await expect(renderMedia({ ...base, codec: "wav", outputLocation: "unused.wav",
+    ...({ separateAudioTo: "track.wav" } as object) })).rejects.toThrow("requires an unmuted");
+});
+
 test.skipIf(process.platform !== "linux")("native renderMedia times out a stalled encoder without replacing output", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-timeout-"));
   const engine = join(dir, "worker");
@@ -167,6 +178,23 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia keeps only the ma
     for (const [offset, expected] of [[4800, 44], [24000, 88]] as const) {
       expect(Math.abs(crossings(pcm, offset, 4800) - expected)).toBeLessThanOrEqual(1);
     }
+
+    const silentVideo = join(dir, "picture.mp4"), separateAudioTo = join(dir, "sound.wav");
+    const split = { input: cutEntry, composition: { id: "Cuts" }, codec: "h264", publicDir: dir,
+      frameRange: [[2, 5], [12, null]], renderer: "cpu", separateAudioTo } as const;
+    const separated = await renderMedia({ ...split, outputLocation: silentVideo });
+    expect(separated.probe.streams.map((stream: { codec_type: string }) => stream.codec_type)).toEqual(["video"]);
+    expect(run("-i", silentVideo, "-an", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1")).toEqual(pixels);
+
+    const source = run("-i", join(dir, "tones.wav"), "-f", "s16le", "pipe:1");
+    const audio = run("-i", separateAudioTo, "-f", "s16le", "pipe:1");
+    const stride = 4800 * 4; // Stereo PCM16 bytes per frame at 10 fps.
+    expect(audio).toEqual(Buffer.concat([source.subarray(2 * stride, 6 * stride), source.subarray(12 * stride, 18 * stride)]));
+    const neverWritten = join(dir, "collision.mp4");
+    const before = await readFile(separateAudioTo);
+    await expect(renderMedia({ ...split, outputLocation: neverWritten, overwrite: true })).rejects.toThrow();
+    expect(await Bun.file(neverWritten).exists()).toBe(false);
+    expect(await readFile(separateAudioTo)).toEqual(before);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
