@@ -782,10 +782,13 @@ test.skipIf(!engine)("native H.264 and H.265 MP4 preserve exact PCM16 samples af
         "--renderer", "cpu", "--frames", "2-6", "--codec", codec, "--audio-wav", audioWav,
         "--audio-codec", "pcm-16", "--sample-rate", "48000"]);
       const streams = JSON.parse(cli.toString()).probe.streams;
-      expect(streams[0]).toMatchObject({ codec_name: videoCodec, codec_tag_string: tag,
-        nb_read_frames: "5", start_time: "0.000000" });
-      expect(streams[1]).toMatchObject({ codec_name: "pcm_s16le", codec_tag_string: "ipcm",
-        sample_rate: "48000", channels: 2, start_time: "0.000000" });
+      expect(streams[0]).toMatchObject({ codec_name: videoCodec, nb_read_frames: "5", start_time: "0.000000" });
+      expect(streams[1]).toMatchObject({ codec_name: "pcm_s16le", sample_rate: "48000", channels: 2, start_time: "0.000000" });
+      // The public report is a subset of FFprobe. Inspect sample entry tags on disk.
+      const raw = run([process.env.RENDRIX_FFPROBE || "ffprobe", "-v", "error",
+        "-show_entries", "stream=codec_tag_string", "-of", "json", out]);
+      expect(JSON.parse(raw.toString()).streams.map((stream: { codec_tag_string: string }) => stream.codec_tag_string))
+        .toEqual([tag, "ipcm"]);
       expect(run([ffmpeg, "-v", "error", "-i", out, "-map", "0:a:0", "-f", "s16le", "pipe:1"]))
         .toEqual(source.subarray(44 + 4 * start, 44 + 4 * end));
       const aac = await render({ input, out: plain, engine, renderer: "cpu", encoder,

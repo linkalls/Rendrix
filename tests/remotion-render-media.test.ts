@@ -333,8 +333,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia keeps matching so
     const pcmVideo = join(dir, "embedded-pcm.mp4");
     const embedded = await renderMedia({ input: cutEntry, composition: { id: "Cuts" }, codec: "h264",
       outputLocation: pcmVideo, publicDir: dir, frameRange: [[2, 5], [12, null]], renderer: "cpu", audioCodec: "pcm-16" });
-    expect(embedded.probe.streams[1]).toMatchObject({ codec_name: "pcm_s16le", codec_tag_string: "ipcm",
-      sample_rate: "48000", channels: 2, start_time: "0.000000" });
+    expect(embedded.probe.streams[1]).toMatchObject({ codec_name: "pcm_s16le", sample_rate: "48000", channels: 2, start_time: "0.000000" });
     expect(run("-i", pcmVideo, "-map", "0:a:0", "-f", "s16le", "pipe:1")).toEqual(audio);
     expect(run("-i", pcmVideo, "-an", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1")).toEqual(pixels);
 
