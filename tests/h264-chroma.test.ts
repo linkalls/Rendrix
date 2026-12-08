@@ -131,7 +131,13 @@ test("MKV rejects an incompatible container, format or encoder", async () => {
   const mkv = { input: remotionInput, composition: { id: "Even" }, codec: "h264-mkv" } as const;
   await expect(renderMedia({ ...mkv, outputLocation: "bad.mp4" })).rejects.toThrow("requires a local .mkv");
   await expect(renderMedia({ ...mkv, ...({ pixelFormat: "yuv444p" } as object) })).rejects.toThrow("opaque yuv420p");
-  await expect(renderMedia({ ...mkv, ...({ audioCodec: "aac" } as object) })).rejects.toThrow("must be pcm-16");
+  await expect(renderMedia({ ...mkv, ...({ audioCodec: "aac" } as object) })).rejects.toThrow("must be pcm-16 or opus");
+  await expect(renderMedia({ ...mkv, ...({ audioCodec: "mp3" } as object) })).rejects.toThrow("must be pcm-16 or opus");
+  await expect(renderMedia({ ...mkv, ...({ audioBitrate: "96k" } as object) })).rejects.toThrow("requires compressed audio");
+  await expect(renderMedia({ ...mkv, ...({ audioCodec: "opus", sampleRate: 44100 } as object) })).rejects.toThrow("44100 Hz requires AAC or MP3");
+  const wrongRate = await run(invoke("bad.mkv", "--audio-codec", "opus", "--audio-bitrate", "513k"));
+  expect(wrongRate.code).toBe(1);
+  expect(wrongRate.error).toContain("requires 8k to 512k");
 });
 
 test.skipIf(!engine)("H.264 MKV exports and decodes native frames, stereo PCM and metadata", async () => {
@@ -158,6 +164,49 @@ test.skipIf(!engine)("H.264 MKV exports and decodes native frames, stereo PCM an
     await Bun.write(bytes, silent.buffer);
     const decoded = await output([ffmpeg, "-v", "error", "-i", bytes, "-map", "0:v:0", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"]);
     expect(decoded.byteLength).toBe(64 * 32 * 4);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30000);
+
+test.skipIf(!engine)("H.264 MKV with Opus preserves cut video timestamps and decoded audio sample count", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-mkv-opus-"));
+  try {
+    const wav = join(root, "tone.wav");
+    const file = join(root, "cut.mkv");
+    const lossless = join(root, "cut-pcm.mkv");
+    const setup = ["--audio-wav", wav, "--fps", "29", "--duration", "8", "--frames", "0-2,4-7"];
+    await output([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=420:sample_rate=48000", "-t", "0.4", "-ac", "2", wav]);
+    const actual = await output(invoke(file, ...setup, "--audio-codec", "opus", "--audio-bitrate", "96k"));
+    await output(invoke(lossless, ...setup));
+    const report = JSON.parse(new TextDecoder().decode(actual));
+    expect(report.probe.streams[0]).toMatchObject({ codec_name: "h264", pix_fmt: "yuv420p", nb_read_frames: "7" });
+    expect(report.probe.streams[1]).toMatchObject({ codec_name: "opus", sample_rate: "48000", channels: 2 });
+    // Opus pre-skip can give the stream a negative start_time in ffprobe.
+    // Compare the actual H.264 presentation timestamps, not that container-level estimate.
+    const videoPts = async (path: string) => {
+      const probe = await output([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "packet=pts_time", "-of", "json", path]);
+      const packets = JSON.parse(new TextDecoder().decode(probe)).packets as Array<{ pts_time: string }>;
+      return packets.map(({ pts_time }) => Number(pts_time)).sort((a, b) => a - b);
+    };
+    const pts = await videoPts(file);
+    expect(pts).toHaveLength(7);
+    expect(pts[0]).toBe(0);
+    expect(pts).toEqual(await videoPts(lossless));
+
+    const pcm = new Int16Array(await output([ffmpeg, "-v", "error", "-i", file, "-map", "0:a:0", "-f", "s16le", "pipe:1"]));
+    expect(pcm.length).toBe(2 * Math.floor(7 * 48000 / 29));
+    expect(pcm.subarray(0, 512).some(v => Math.abs(v) > 500)).toBe(true);
+    expect(pcm.subarray(-512).some(v => Math.abs(v) > 500)).toBe(true);
+
+    const mkv = await renderMedia({ input: remotionInput, composition: { id: "Even" }, renderer: "cpu",
+      codec: "h264-mkv", audioCodec: "opus", sampleRate: 48000, enforceAudioTrack: true, frameRange: 0 });
+    expect(mkv.buffer.subarray(0, 4).toString("hex")).toBe("1a45dfa3");
+    const adapterFile = join(root, "adapter.mkv");
+    await Bun.write(adapterFile, mkv.buffer);
+    const audio = await output([ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries",
+      "stream=codec_name,sample_rate,channels", "-of", "json", adapterFile]);
+    expect(JSON.parse(new TextDecoder().decode(audio)).streams[0]).toMatchObject({ codec_name: "opus", sample_rate: "48000", channels: 2 });
+    expect(await videoPts(adapterFile)).toEqual([0]);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30000);
 
