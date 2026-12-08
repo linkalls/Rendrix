@@ -372,7 +372,7 @@ export type RenderMediaOptions = Pick<RenderOptions,
       & NoVideoRateOptions & { imageFormat?: "none"; scale?: never; metadata?: never; gopSize?: never; audioCodec?: never; separateAudioTo?: never;
         pixelFormat?: never; x264Preset?: never; crf?: never; enforceAudioTrack?: never;
         proResProfile?: never; proResBitsPerMacroblock?: never; numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never })
-  | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: never } & VideoRenderMediaOptions & Mp4RateOptions
+  | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: "yuv420p" | AvcChromaFormat } & VideoRenderMediaOptions & Mp4RateOptions
       & RenderMediaAudio<{ audioCodec?: "aac" | "mp3"; audioBitrate?: string; sampleRate?: AudioOutputRate }>)
   | ({ codec: "h265"; x264Preset?: never; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions & Mp4RateOptions
       & RenderMediaAudio<{ audioCodec?: "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate }>)
@@ -483,8 +483,14 @@ export async function renderMedia(options: RenderMediaOptions) {
   if (hevc && pixelFormat !== undefined && pixelFormat !== "yuv420p" && pixelFormat !== "yuv420p10le") {
     throw new Error("Native renderMedia H.265 supports opaque pixelFormat yuv420p or yuv420p10le");
   }
-  if (!mov && !hevc && pixelFormat !== undefined && (!webm || (pixelFormat !== "yuv420p" && pixelFormat !== "yuva420p"))) {
-    throw new Error("Native renderMedia pixelFormat accepts yuv420p or yuva420p for WebM only");
+  if (pixelFormat !== undefined) {
+    if (codec === "h264" && pixelFormat !== "yuv420p" && pixelFormat !== "yuv422p" && pixelFormat !== "yuv444p") {
+      throw new Error("Native renderMedia H.264 supports opaque pixelFormat yuv420p, yuv422p or yuv444p");
+    }
+    if (webm && pixelFormat !== "yuv420p" && pixelFormat !== "yuva420p") {
+      throw new Error("Native renderMedia WebM pixelFormat accepts yuv420p or yuva420p");
+    }
+    if (gif) throw new Error("Native renderMedia GIF does not accept pixelFormat; use transparent for binary alpha");
   }
   if (!gif && (numberOfGifLoops !== undefined || everyNthFrame !== undefined || transparent !== undefined)) {
     throw new Error("Native renderMedia numberOfGifLoops, everyNthFrame and transparent are GIF-only options");
@@ -523,8 +529,11 @@ export async function renderMedia(options: RenderMediaOptions) {
   } else if (hevc) {
     args = { ...common, encoder: "libx265",
       hevcPixelFormat: pixelFormat === "yuv420p10le" ? pixelFormat : undefined };
-  } else if (!audioOnly && !gif) {
-    args = { ...common, encoder: codec === "vp8" ? "libvpx" : codec === "vp9" ? "libvpx-vp9" : "libx264",
+  } else if (codec === "h264") {
+    args = { ...common, encoder: "libx264",
+      avcChromaFormat: pixelFormat === "yuv422p" || pixelFormat === "yuv444p" ? pixelFormat : undefined };
+  } else if (webm) {
+    args = { ...common, encoder: codec === "vp8" ? "libvpx" : "libvpx-vp9",
       ...(pixelFormat === "yuva420p" ? { transparent: true } : {}) };
   }
   if (outputLocation != null) {

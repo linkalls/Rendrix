@@ -407,7 +407,7 @@ test("native renderMedia checks WebM options before loading the entry", async ()
   const input = "not-an-entry.jsx";
   await expect(renderMedia({ ...options, input, codec: "vp8" })).rejects.toThrow("local .webm");
   await expect(renderMedia({ ...options, input, codec: "vp9", outputLocation: "https://example.com/out.webm" })).rejects.toThrow("local .webm");
-  await expect(renderMedia({ ...options, input, ...({ pixelFormat: "yuva420p" } as object) })).rejects.toThrow("WebM only");
+  await expect(renderMedia({ ...options, input, ...({ pixelFormat: "yuva420p" } as object) })).rejects.toThrow("H.264 supports opaque pixelFormat");
   await expect(renderMedia({ ...options, input, codec: "vp9", outputLocation: "out.webm",
     ...({ pixelFormat: "rgba" } as object) })).rejects.toThrow("yuv420p or yuva420p");
   await expect(renderMedia({ ...options, input, codec: "vp9", outputLocation: "out.webm",

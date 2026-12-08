@@ -182,7 +182,7 @@ bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/in
   --codec h264 --pixel-format yuv444p
 ```
 
-`yuv444p` keeps chroma at full resolution and accepts odd dimensions; `yuv422p` keeps full vertical chroma resolution and requires an even width. Both are opaque 8-bit formats. Decoder and browser support is less universal than 4:2:0. The typed API accepts `avcChromaFormat: "yuv444p"` or `"yuv422p"`.
+`yuv444p` keeps chroma at full resolution and accepts odd dimensions; `yuv422p` keeps full vertical chroma resolution and requires an even width. Both are opaque 8-bit formats. Decoder and browser support is less universal than 4:2:0. The native `render` API accepts `avcChromaFormat: "yuv444p"` or `"yuv422p"`. For Remotion-style calls, use `renderMedia({ …, codec: "h264", pixelFormat: "yuv444p" })`; `yuv422p` and the default `yuv420p` are also accepted.
 
 ## Export H.265 MP4
 

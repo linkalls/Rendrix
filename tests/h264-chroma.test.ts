@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { render } from "../packages/rendrix/src/render";
+import { render, renderMedia } from "../packages/rendrix/src/render";
 
 const engine = process.env.RENDRIX_ENGINE;
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
@@ -84,3 +84,39 @@ test("H.264 rejects ambiguous container, encoder and invalid 4:2:2 dimensions", 
     expect(r.error).toContain(message);
   }
 });
+
+const remotionInput = fileURLToPath(new URL("./fixtures/remotion-scope/h264-chroma.tsx", import.meta.url));
+const adapter = { input: remotionInput, codec: "h264", renderer: "cpu", crf: 0 } as const;
+
+test("renderMedia rejects H.264 alpha and unsupported H.264 pixel formats", async () => {
+  for (const pixelFormat of ["yuva420p", "yuv420p10le", "rgb24"]) {
+    await expect(renderMedia({ ...adapter, composition: { id: "Even" }, ...({ pixelFormat } as object) }))
+      .rejects.toThrow("H.264 supports opaque pixelFormat yuv420p, yuv422p or yuv444p");
+  }
+});
+
+test.skipIf(!engine)("renderMedia routes each H.264 chroma format through native MP4 encoding", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-media-h264-chroma-"));
+  try {
+    const full = join(root, "full.mp4");
+    const report = await renderMedia({ ...adapter, composition: { id: "OddBoth" }, outputLocation: full, pixelFormat: "yuv444p" });
+    expect(report.probe.streams[0]).toMatchObject({ codec_name: "h264", pix_fmt: "yuv444p", width: 65, height: 33, nb_read_frames: "2" });
+    const decoded = new Uint8Array(await output([ffmpeg, "-v", "error", "-i", full, "-an", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]));
+    expect(decoded.length).toBe(2 * 65 * 33 * 3);
+    const red = (65 * 10 + 16) * 3;
+    expect(decoded[red]).toBeGreaterThan(235);
+    expect(decoded[red + 5]).toBeGreaterThan(235);
+
+    const result = await renderMedia({ ...adapter, composition: { id: "OddHeight" }, pixelFormat: "yuv422p" });
+    const fromBuffer = join(root, "half.mp4");
+    await Bun.write(fromBuffer, result.buffer);
+    const probe = await output([ffprobe, "-v", "error", "-show_entries", "stream=codec_name,pix_fmt,width,height", "-of", "json", fromBuffer]);
+    expect(JSON.parse(new TextDecoder().decode(probe)).streams[0]).toMatchObject({ codec_name: "h264", pix_fmt: "yuv422p", width: 64, height: 33 });
+    const defaultSettings = { ...adapter, composition: { id: "Even" } };
+    const explicit = await renderMedia({ ...defaultSettings, pixelFormat: "yuv420p" });
+    const implicit = await renderMedia(defaultSettings);
+    expect(explicit.buffer.equals(implicit.buffer)).toBe(true);
+    await expect(renderMedia({ ...adapter, composition: { id: "OddBoth" }, pixelFormat: "yuv422p" })).rejects.toThrow("requires even width");
+    await expect(renderMedia({ ...adapter, composition: { id: "OddHeight" }, pixelFormat: "yuv420p" })).rejects.toThrow("requires even width and height");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30000);
