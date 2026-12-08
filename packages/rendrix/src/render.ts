@@ -347,11 +347,15 @@ type RenderMediaAudio<Embedded> = (Embedded & { separateAudioTo?: never })
   | { separateAudioTo: string; audioCodec?: never; audioBitrate?: string; sampleRate?: AudioOutputRate };
 type ProResAudioOptions = { audioCodec?: "pcm-16"; audioBitrate?: never; sampleRate?: 48000 }
   | { audioCodec: "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate };
+/** The subset of Remotion progress that the native worker can measure. */
+export type RenderMediaProgress = Readonly<{ progress: number; renderedFrames: number }>;
 export type RenderMediaOptions = Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
   "overwrite" | "signal" | "timeoutMs"> & CancelOptions & {
   composition: { id: string };
   outputLocation?: string | null;
+  /** Reports native frame progress; 1 means the requested artifact is ready. */
+  onProgress?: (progress: RenderMediaProgress) => void;
   /** Reports native frame acknowledgements. The render promise signals file completion. */
   onNativeProgress?: (progress: RenderProgress) => void;
   frameRange?: number | InclusiveFrameRange | readonly InclusiveFrameRange[] | null;
@@ -383,7 +387,7 @@ type VideoRenderMediaOptions = Pick<RenderOptions, "crf" | "enforceAudioTrack" |
 const renderMediaKeys = new Set<string>([
   "input", "inputProps", "publicDir", "renderer", "engine", "scale", "muted",
   "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal", "cancelSignal", "timeoutMs",
-  "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onNativeProgress",
+  "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onProgress", "onNativeProgress",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "imageFormat",
   "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize",
   "metadata", "gopSize",
@@ -432,8 +436,11 @@ export async function renderMedia(options: RenderMediaOptions) {
     if (!renderMediaKeys.has(key)) throw new Error(`Unsupported native renderMedia option: ${key}`);
   }
   const { codec, composition, outputLocation, frameRange, pixelFormat, numberOfGifLoops,
-    everyNthFrame, transparent, proResProfile, imageFormat, onNativeProgress, cancelSignal, ...native } = options;
+    everyNthFrame, transparent, proResProfile, imageFormat, onProgress, onNativeProgress, cancelSignal, ...native } = options;
   const signal = adapterSignal(native.signal, cancelSignal);
+  if (onProgress !== undefined && typeof onProgress !== "function") {
+    throw new Error("onProgress must be a function");
+  }
   if (onNativeProgress !== undefined && typeof onNativeProgress !== "function") {
     throw new Error("onNativeProgress must be a function");
   }
@@ -485,8 +492,17 @@ export async function renderMedia(options: RenderMediaOptions) {
     throw new Error("Native renderMedia requires a composition id");
   }
   // Route both destinations through exactly the same codec and range pipeline.
+  let renderedFrames = 0;
+  const acknowledge = onProgress && !audioOnly
+    ? (event: RenderProgress) => {
+      onNativeProgress?.(event);
+      renderedFrames = event.completedFrames;
+      // Encoding and final file validation are not measured by frame acknowledgements.
+      onProgress({ renderedFrames, progress: 0.95 * renderedFrames / event.totalFrames });
+    }
+    : onNativeProgress;
   const common = { ...native, signal, remotionEntry: true, composition: composition.id,
-    ...nativeRenderMediaRanges(frameRange), onProgress: onNativeProgress };
+    ...nativeRenderMediaRanges(frameRange), onProgress: acknowledge };
   let args: Omit<RenderOptions, "out"> = common;
   if (gif) args = { ...common, numberOfGifLoops: numberOfGifLoops ?? undefined, everyNthFrame, transparent };
   if (mov) {
@@ -503,7 +519,11 @@ export async function renderMedia(options: RenderMediaOptions) {
     args = { ...common, encoder: codec === "vp8" ? "libvpx" : codec === "vp9" ? "libvpx-vp9" : "libx264",
       ...(pixelFormat === "yuva420p" ? { transparent: true } : {}) };
   }
-  if (outputLocation != null) return render({ ...args, out: outputLocation });
+  if (outputLocation != null) {
+    const result = await render({ ...args, out: outputLocation });
+    onProgress?.({ renderedFrames, progress: 1 });
+    return result;
+  }
 
   // Separate audio is a paired file export, not an in-memory artifact.
   if (native.separateAudioTo !== undefined) {
@@ -519,7 +539,9 @@ export async function renderMedia(options: RenderMediaOptions) {
     if ((await stat(out)).size > maxMediaBufferBytes) {
       throw new Error("Native renderMedia buffer exceeds 256 MiB; specify a file outputLocation");
     }
-    return { buffer: await readFile(out, { signal }) };
+    const buffer = await readFile(out, { signal });
+    onProgress?.({ renderedFrames, progress: 1 });
+    return { buffer };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

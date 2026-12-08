@@ -3,7 +3,7 @@ import { chmod, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { renderMedia, selectComposition } from "rendrix/render";
+import { renderMedia, selectComposition, type RenderMediaProgress } from "rendrix/render";
 
 const input = fileURLToPath(new URL("./fixtures/remotion-scope/render-media.jsx", import.meta.url));
 const inputProps = { colors: ["#000000", "#ffffff", "#000000", "#ffffff", "#000000"] };
@@ -12,7 +12,7 @@ const options = { input, inputProps, composition: { id: "Native" }, codec: "h264
 
 test("native renderMedia rejects unsupported migration options before evaluating input", async () => {
   await expect(renderMedia({ ...options, ...{ concurrency: 2 } })).rejects.toThrow("Unsupported native renderMedia option");
-  await expect(renderMedia({ ...options, ...{ onProgress: () => {} } })).rejects.toThrow("Unsupported native renderMedia option: onProgress");
+  await expect(renderMedia({ ...options, ...({ onProgress: 42 } as object) })).rejects.toThrow("onProgress must be a function");
   await expect(renderMedia({ ...options, ...({ onNativeProgress: 42 } as object) })).rejects.toThrow("onNativeProgress must be a function");
   await expect(renderMedia({ ...options, input: "https://example.com/bundle.js" })).rejects.toThrow("trusted local");
   await expect(renderMedia({ ...options, outputLocation: "unused.webm" })).rejects.toThrow("local .mp4");
@@ -38,13 +38,20 @@ test("native renderMedia validates in-memory output without creating a paired fi
 test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia returns finalized MP4 and WAV buffers", async () => {
   const { outputLocation: _file, ...memory } = options;
   const frames: number[] = [];
+  const progress: RenderMediaProgress[] = [];
   const dir = await mkdtemp(join(tmpdir(), "rendrix-buffer-probe-"));
   try {
     const { buffer } = await renderMedia({ ...memory, frameRange: [[0, 0], [3, 3]],
-      onNativeProgress: progress => frames.push(progress.compositionFrame) });
+      onNativeProgress: progress => frames.push(progress.compositionFrame),
+      onProgress: event => progress.push(event) });
     expect(Buffer.isBuffer(buffer)).toBe(true);
     expect(buffer.toString("ascii", 4, 8)).toBe("ftyp");
     expect(frames).toEqual([0, 3]);
+    expect(progress).toEqual([
+      { progress: 0.475, renderedFrames: 1 },
+      { progress: 0.95, renderedFrames: 2 },
+      { progress: 1, renderedFrames: 2 },
+    ]);
     const probe = async (name: string, bytes: Buffer) => {
       const path = join(dir, name);
       await Bun.write(path, bytes);
@@ -56,12 +63,41 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia returns finalized M
     expect(await probe("buffer.mp4", buffer)).toMatchObject([
       { codec_name: "h264", width: 64, height: 48, nb_frames: "2" },
     ]);
+    progress.length = 0;
     const { buffer: wav } = await renderMedia({ ...memory, codec: "wav",
-      outputLocation: null, frameRange: [0, 1] });
+      outputLocation: null, frameRange: [0, 1], onProgress: event => progress.push(event) });
+    expect(progress).toEqual([{ progress: 1, renderedFrames: 0 }]);
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     expect(await probe("buffer.wav", wav)).toMatchObject([
       { codec_name: "pcm_s16le", channels: 2, sample_rate: "48000" },
     ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia progress only completes after successful file output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-media-progress-"));
+  const outputLocation = join(dir, "result.mp4");
+  const controller = new AbortController();
+  const events: RenderMediaProgress[] = [];
+  try {
+    await expect(renderMedia({ ...options, outputLocation, signal: controller.signal,
+      onProgress(event) {
+        events.push(event);
+        controller.abort(new Error("stopped after first acknowledgement"));
+      },
+    })).rejects.toThrow("stopped after first acknowledgement");
+    expect(events.length).toBe(1);
+    expect(events[0]!.progress).toBeLessThan(1);
+    expect(await Bun.file(outputLocation).exists()).toBe(false);
+
+    events.length = 0;
+    await renderMedia({ ...options, outputLocation, frameRange: 0,
+      onProgress: event => events.push(event),
+    });
+    expect(await Bun.file(outputLocation).exists()).toBe(true);
+    expect(events).toEqual([{ progress: 0.95, renderedFrames: 1 }, { progress: 1, renderedFrames: 1 }]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
