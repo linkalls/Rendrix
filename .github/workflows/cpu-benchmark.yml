@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   paired-export:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 18
     env:
       INTERPOLATION_BASE: 2a8acde552df8f7b45e17d876288dbfa705e7636
@@ -35,24 +35,29 @@ jobs:
           lscpu | grep 'Model name'
           bun install --frozen-lockfile
           (cd "$RUNNER_TEMP/rendrix-baseline" && bun install --frozen-lockfile)
-          ffmpeg_path="$(find node_modules/.bun -path '*/@remotion/compositor-linux-x64-gnu/ffmpeg' -type f -print -quit)"
-          test -n "$ffmpeg_path"
-          ffmpeg_dir="$(realpath "$(dirname "$ffmpeg_path")")"
-          test -x "$ffmpeg_dir/ffmpeg" && test -x "$ffmpeg_dir/ffprobe"
-          "$ffmpeg_dir/ffmpeg" -version | head -1
-          echo "$ffmpeg_dir" >> "$GITHUB_PATH"
+          if ! command -v ffmpeg >/dev/null; then
+            timeout 120s sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 update -qq
+            timeout 150s sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 install -y -qq --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version | sed -n '1p'
+          ffmpeg -v error -f lavfi -i 'color=c=black:s=32x32:r=30' -frames:v 2 -c:v libx264 -f null -
+          ffmpeg -v error -f lavfi -i 'color=c=black:s=32x32:r=30' -frames:v 2 -f hash -hash sha256 pipe:1
           cargo build --release --locked
       - name: Compare interpolation and rendered HTML with pinned Remotion
+        shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/numeric-benchmark"
           bun benchmarks/numeric-interpolation.tsx "$RUNNER_TEMP/rendrix-baseline/packages/rendrix/src/interpolation.ts" \
             | tee "$RUNNER_TEMP/numeric-benchmark/numeric-interpolation.json"
       - name: Measure paired CPU exports with per-segment easing
+        shell: bash
         run: |
           python3 benchmarks/paired-numeric-export.py "$RUNNER_TEMP/rendrix-baseline" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/numeric-benchmark" \
             | tee -a "$GITHUB_STEP_SUMMARY"
+          test -s "$RUNNER_TEMP/numeric-benchmark/paired-numeric-export.json"
       - uses: actions/upload-artifact@v4
         with:
           name: numeric-interpolation-paired-results
           path: ${{ runner.temp }}/numeric-benchmark/*.json
           retention-days: 3
+          if-no-files-found: error
