@@ -12,6 +12,7 @@ def summarize(root: Path) -> str:
     data = json.loads((root / "results.json").read_text())
     config = data["config"]
     fps, frames = config["fps"], config["frames"]
+    codec = config.get("codec", "h264")
     runs: dict[str, list[float]] = {"rendrix": [], "remotion": []}
     if any(entry["name"] == "rendrix-rgba" for entry in data["results"]):
         runs["rendrix-rgba"] = []
@@ -27,7 +28,7 @@ def summarize(root: Path) -> str:
         if len(streams) != 1:
             raise ValueError(f"{path}: expected one probed video stream")
         video = streams[0]
-        expected = dict(codec_name="h264", width=config["width"], height=config["height"],
+        expected = dict(codec_name=codec, width=config["width"], height=config["height"],
                         nb_read_frames=str(frames), r_frame_rate=f"{fps}/1")
         if any(video.get(key) != value for key, value in expected.items()):
             raise ValueError(f"{path}: unexpected probe output: {video}")
@@ -41,7 +42,7 @@ def summarize(root: Path) -> str:
     png_comparison = "rendrix-rgba" in runs
     rendrix_label = "Rendrix CPU (legacy PNG)" if png_comparison else "Rendrix CPU"
     summary = [
-        f"### {config['width']}×{config['height']} @ {fps} fps, {frames} frames",
+        f"### {codec.upper()} · {config['width']}×{config['height']} @ {fps} fps, {frames} frames",
         f"- Commit: `{os.environ.get('GITHUB_SHA', 'local')}`",
         f"- CPU: {data['hardware']['cpu']}; Bun {data['bun']}; Remotion {data['remotion']}",
         "- Median of three exports per renderer; one warmup each, rotating order.",
@@ -57,6 +58,19 @@ def summarize(root: Path) -> str:
             rss = [entry["process_tree_memory"]["peak_rss_bytes"] for entry in data["results"] if entry["name"] == variant]
             if all(value is not None for value in rss):
                 summary.append(f"- {variant} sampled process-tree peak RSS: {statistics.median(rss) / (2 ** 20):.0f} MiB (median).")
+    if config.get("common_ffmpeg"):
+        for variant, label in (("rendrix", "Rendrix"), ("remotion", "Remotion")):
+            group = [entry for entry in data["results"] if entry["name"] == variant]
+            size = statistics.median(entry["output_bytes"] for entry in group)
+            rss = [entry["process_tree_memory"]["peak_rss_bytes"] for entry in group]
+            wall = ", ".join(f"{entry['wall_ms'] / 1000:.3f}" for entry in group)
+            summary.append(f"- {label} elapsed samples (s): {wall}; median file {size / 1024:.1f} KiB.")
+            if all(value is not None for value in rss):
+                summary.append(f"- {label} sampled process-tree RSS: {statistics.median(rss) / (2 ** 20):.0f} MiB median.")
+        phases = ("js_ms", "layout_ms", "raster_ms", "encode_write_ms", "encode_drain_ms")
+        native = [entry["metrics"] for entry in data["results"] if entry["name"] == "rendrix"]
+        summary.append("- Native phase medians (ms, can overlap): " + "; ".join(
+            f"{phase}: {statistics.median(entry[phase] for entry in native):.1f}" for phase in phases) + ".")
     if config.get("workload") == "media":
         for variant in (name for name in runs if name.startswith("rendrix")):
             names = ("source_index", "decoder_start", "frame_read", "png_encode")

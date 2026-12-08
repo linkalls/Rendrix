@@ -1,5 +1,8 @@
 name: CPU-first CI
-on: [push, pull_request]
+on:
+  push:
+    branches-ignore: ['bench/cpu-codecs-*']
+  pull_request:
 jobs:
   cpu:
     runs-on: ubuntu-latest

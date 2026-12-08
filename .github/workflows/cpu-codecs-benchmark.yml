@@ -1,0 +1,86 @@
+name: Matched CPU codec benchmark (Rendrix / Remotion)
+on:
+  workflow_dispatch:
+  push:
+    branches: ['bench/cpu-codecs-*']
+    paths:
+      - '.github/workflows/cpu-codecs-benchmark.yml'
+      - 'benchmarks/**'
+permissions:
+  contents: read
+concurrency:
+  group: cpu-codecs-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RENDRIX_ENGINE: ${{ github.workspace }}/target/release/rendrix-engine
+      VK_DRIVER_FILES: /nonexistent/no-gpu.json
+      RENDRIX_WORKLOAD: media
+      RENDRIX_BENCH_SIZE: 1280x720@30
+      RENDRIX_BENCH_RUNS: '3'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Install bounded system FFmpeg and build exact revision
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sudo timeout --kill-after=10s 120s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          sudo timeout --kill-after=10s 165s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends ffmpeg
+          ffmpeg -version
+          bun install --frozen-lockfile
+          bun run typecheck
+          cargo build --release --locked
+      - name: Use the same FFmpeg binaries, retaining Remotion's pinned compositor
+        run: |
+          set -euo pipefail
+          shared="$RUNNER_TEMP/remotion-shared"
+          compositor="$(find node_modules/.bun -path '*/@remotion/compositor-linux-x64-gnu/remotion' -type f -print -quit)"
+          test -x "$compositor"
+          mkdir -p "$shared"
+          cp "$compositor" "$(dirname "$compositor")"/lib*.so "$shared/"
+          ln -s "$(command -v ffmpeg)" "$shared/ffmpeg"
+          ln -s "$(command -v ffprobe)" "$shared/ffprobe"
+          printf 'REMOTION_BINARIES_DIRECTORY=%s\n' "$shared" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/bench-chrome"
+          version=158.0.8127.107
+          curl -fsSL --retry 2 --max-time 90 "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/chrome-headless-shell-linux64.zip" -o "$RUNNER_TEMP/bench-chrome/chrome.zip"
+          unzip -q "$RUNNER_TEMP/bench-chrome/chrome.zip" -d "$RUNNER_TEMP/bench-chrome"
+          chrome="$RUNNER_TEMP/bench-chrome/chrome-headless-shell-linux64/chrome-headless-shell"
+          "$chrome" --version
+          printf 'REMOTION_BROWSER=%s\n' "$chrome" >> "$GITHUB_ENV"
+      - name: Alternate renderer exports and decode every timed video
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/codec-bench
+          for codec in h264 av1; do
+            export RENDRIX_BENCH_CODEC="$codec"
+            export RENDRIX_BENCH_DIR="artifacts/codec-bench/$codec"
+            mkdir -p "$RENDRIX_BENCH_DIR"
+            bun benchmarks/run.ts > "$RENDRIX_BENCH_DIR/run.log"
+            python3 benchmarks/verify-media-workload.py "$RENDRIX_BENCH_DIR" | tee "$RENDRIX_BENCH_DIR/verification.json"
+            python3 benchmarks/report-cpu-ci.py "$RENDRIX_BENCH_DIR" | tee -a "$GITHUB_STEP_SUMMARY"
+            (cd "$RENDRIX_BENCH_DIR/public" && sha256sum clip-a.mp4 clip-b.mp4) > "$RENDRIX_BENCH_DIR/source-hashes.txt"
+          done
+          diff artifacts/codec-bench/{h264,av1}/source-hashes.txt
+          echo "- Identical input clips; every timed file contains both expected clip markers and matching 440/660 Hz tones." >> "$GITHUB_STEP_SUMMARY"
+          echo "- System FFmpeg shared for encoding, AVC CRF18/veryfast, AV1 CRF30/cpu-used6/row-mt, 2 encoder threads, stereo AAC192k." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matched-cpu-codecs
+          path: |
+            artifacts/codec-bench/*/results.json
+            artifacts/codec-bench/*/verification.json
+            artifacts/codec-bench/*/source-hashes.txt
+          retention-days: 7
+          if-no-files-found: ignore
