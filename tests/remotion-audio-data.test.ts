@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkCompatibility } from "../packages/rendrix/src/check-compatibility";
-import { createLocalAudioDataReader, getWaveformPortion, visualizeAudioWaveform } from "../packages/rendrix/src/remotion-audio-data";
+import { createLocalAudioDataReader, createSmoothSvgPath, getWaveformPortion, visualizeAudioWaveform } from "../packages/rendrix/src/remotion-audio-data";
 
 const ffmpeg = process.env.RENDRIX_FFMPEG || Bun.which("ffmpeg");
 const ffprobe = process.env.RENDRIX_FFPROBE || Bun.which("ffprobe");
@@ -156,5 +156,39 @@ test.skipIf(!process.env.RENDRIX_ENGINE || !ffmpeg || !ffprobe)("scoped audio-da
     expect(levels.map((_, frame) =>
       Array.from({ length: 40 }, (_, row) => decoded[(frame * 40 + row) * 64 + 6]! > 200).filter(Boolean).length))
       .toEqual([5, 20, 10, 30]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test("smooth SVG paths pass through every authored point with a continuous tangent", () => {
+  expect(createSmoothSvgPath({ points: [] })).toBe("");
+  expect(createSmoothSvgPath({ points: [{ x: -2, y: .5 }] })).toBe("M -2,0.5");
+  const points = Object.freeze([{ x: 0, y: 0 }, { x: 10, y: 20 }, { x: 30, y: 5 }]);
+  expect(createSmoothSvgPath({ points })).toBe("M 0,0 C 2,4 4,19 10,20 C 16,21 26,8 30,5");
+  expect(createSmoothSvgPath({ points: [points[0]!, points[0]!] })).toBe("M 0,0 C 0,0 0,0 0,0");
+  expect(() => createSmoothSvgPath({ points: [{ x: 0, y: NaN }] })).toThrow("finite point coordinates");
+  expect(() => createSmoothSvgPath({ points: [{ x: -1e308, y: 0 }, { x: 1e308, y: 0 }] }))
+    .toThrow("finite coordinate range");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE || !ffmpeg || !ffprobe)("scoped smooth SVG waveform follows native audio samples frame by frame", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-waveform-curve-"));
+  try {
+    const file = fileURLToPath(new URL("./fixtures/remotion-scope/audio-waveform-curve.jsx", import.meta.url));
+    const samples = levels.flatMap(level => Array<number>(2000).fill(level));
+    await writeFile(join(dir, "wave.wav"), samplesWav([samples]));
+    expect((await checkCompatibility(file)).issues).toEqual([]);
+    const out = join(dir, "curve.mp4");
+    run([process.execPath, cli, "render", file, "WaveformCurve", out, "--remotion-entry", "--renderer", "cpu",
+      "--public-dir", dir, "--crf", "0", "--muted"]);
+    const decoded = run([ffmpeg!, "-v", "error", "-i", out, "-map", "0:v:0", "-pix_fmt", "gray",
+      "-threads", "1", "-f", "rawvideo", "pipe:1"]);
+    expect(decoded.length).toBe(4 * 96 * 48);
+    const pixel = (frame: number, x: number, y: number) => decoded[(frame * 48 + y) * 96 + x]!;
+    for (const [frame, level] of levels.entries()) {
+      expect(pixel(frame, 36, 24 + level * 24)).toBeGreaterThan(200);
+      expect(pixel(frame, 60, 24 - level * 24)).toBeGreaterThan(200);
+      expect(pixel(frame, 48, 24)).toBeGreaterThan(200);
+      expect(pixel(frame, 48, 2)).toBeLessThan(10);
+    }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);

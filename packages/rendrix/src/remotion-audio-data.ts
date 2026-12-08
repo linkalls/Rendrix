@@ -165,3 +165,32 @@ export function visualizeAudioWaveform({ audioData, frame, fps, windowInSeconds,
     numberOfSamples, channel, dataOffsetInSeconds, normalize, outputRange: "minus-one-to-one",
   }).map(bar => bar.amplitude);
 }
+
+type SvgPoint = { readonly x: number; readonly y: number };
+
+/** Interpolate the supplied vertices with cubic segments tangent to their neighbors. */
+export function createSmoothSvgPath({ points }: { readonly points: readonly SvgPoint[] }): string {
+  if (points.length === 0) return "";
+  for (const point of points) {
+    if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) {
+      throw new RangeError("createSmoothSvgPath requires finite point coordinates");
+    }
+  }
+  const first = points[0]!;
+  const segments = [`M ${first.x},${first.y}`];
+  for (let i = 1; i < points.length; i++) {
+    const from = points[i - 1]!, to = points[i]!;
+    const before = points[i - 2] ?? from;
+    const after = points[i + 1] ?? to;
+    // The same tangent on either side of each vertex makes joins continuous.
+    const x1 = from.x + (to.x - before.x) / 5;
+    const y1 = from.y + (to.y - before.y) / 5;
+    const x2 = to.x - (after.x - from.x) / 5;
+    const y2 = to.y - (after.y - from.y) / 5;
+    if (![x1, y1, x2, y2].every(Number.isFinite)) {
+      throw new RangeError("createSmoothSvgPath control points exceed the finite coordinate range");
+    }
+    segments.push(`C ${x1},${y1} ${x2},${y2} ${to.x},${to.y}`);
+  }
+  return segments.join(" ");
+}
