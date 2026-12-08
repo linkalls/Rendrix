@@ -130,7 +130,7 @@ video-export plugin hooks or parallel workers.
 
 For the server-side `renderFrames` migration shape, use
 `renderFrames({input, composition: {id}, outputDir, frames: [0, 30, 65], imageFormat: "png"})`.
-It uses a trusted local Remotion entry and a new output directory. Sparse frames
+It uses a trusted local Remotion entry and a new or caller-created empty output directory. Sparse frames
 retain source numbers and render in ascending order. An inclusive `frameRange`
 accepts a single frame, a tuple, or ordered disjoint tuples; a list of ranges
 number output files contiguously. `onFrameUpdate(count, sourceFrame, renderMs)`
@@ -139,6 +139,26 @@ set `timeoutMs` during that wait stops the sequence without attempting to cancel
 Pass either `signal` or `cancelSignal` from Rendrix’s `makeCancelSignal()`. The default is JPEG with `element-[frame].[ext]`
 names. The native adapter returns `frameCount` plus its native report,
 not Remotion's audio assets or browser renderer handles.
+
+For a callback instead of an output directory:
+
+```ts
+const {frameCount} = await renderFrames({
+  input, composition: {id: "Intro"},
+  outputDir: null, frames: [0, 30, 65], imageFormat: "png",
+  onFrameBuffer: async (image, sourceFrame) => {
+    await consumeImage(image, sourceFrame);
+  },
+});
+```
+
+Choose either a directory or `outputDir: null` with `onFrameBuffer`, not both.
+The callback receives one encoded JPEG, PNG, or WebP `Buffer` at a time and its source
+frame number; it is awaited before `onFrameUpdate` and the next image. No images are
+kept by the renderer: it stages at most one temporary image, removes it before
+the callback, then removes the private staging directory when the call ends.
+The report's `out` is `null`. A callback error, abort, or configured timeout
+stops delivery; abort does not cancel the consumer's own work.
 
 For a server-side thumbnail migration, pass an object composition selected from a
 trusted local Remotion entry rather than supplying a browser bundle URL:

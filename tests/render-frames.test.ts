@@ -373,6 +373,84 @@ test.skipIf(!engine)("composition frame export reuses a caller-owned empty direc
   }
 }, 30_000);
 
+test("composition frame buffers require exactly one output destination", async () => {
+  const base = {input: "not-loaded.tsx", composition: {id: "Samples"}};
+  await expect(renderFrames({ ...base, outputDir: null } as never)).rejects.toThrow("requires an onFrameBuffer function");
+  await expect(renderFrames({ ...base, outputDir: null, onFrameBuffer: true } as never))
+    .rejects.toThrow("requires an onFrameBuffer function");
+  await expect(renderFrames({ ...base, outputDir: "unused", onFrameBuffer() {} } as never))
+    .rejects.toThrow("not both");
+  const control = makeCancelSignal();
+  control.cancel();
+  await expect(renderFrames({ ...base, outputDir: null, onFrameBuffer() {}, cancelSignal: control.cancelSignal }))
+    .rejects.toThrow("Rendrix render cancelled");
+});
+
+test.skipIf(!engine)("native frame buffers match file output and await each callback in source order", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compare-frame-buffer-"));
+  const input = fileURLToPath(new URL("./fixtures/remotion-frames-adapter/index.jsx", import.meta.url));
+  const base = {input, composition: {id: "Samples"}, renderer: "cpu", frameRange: [3, 8], everyNthFrame: 3} as const;
+  try {
+    for (const [imageFormat, signature] of [["png", "89504e47"], ["jpeg", "ffd8ff"], ["webp", "52494646"]] as const) {
+      const disk = await renderFrames({ ...base, imageFormat, outputDir: join(root, imageFormat) });
+      const events: string[] = [];
+      const held: Buffer[] = [];
+      const report = await renderFrames({ ...base, imageFormat, outputDir: null,
+        onStart({frameCount}) { events.push(`start ${frameCount}`); },
+        async onFrameBuffer(buffer, source) {
+          expect(Buffer.isBuffer(buffer)).toBe(true);
+          expect(buffer.subarray(0, signature.length / 2).toString("hex")).toBe(signature);
+          if (imageFormat === "webp") expect(buffer.subarray(8, 12).toString()).toBe("WEBP");
+          expect(buffer).toEqual(await readFile(join(disk.out, `element-${held.length}.${imageFormat}`)));
+          held.push(buffer);
+          events.push(`buffer ${source}`);
+          await Bun.sleep(5);
+          events.push(`done ${source}`);
+        },
+        onFrameUpdate(count, source) { events.push(`update ${count} ${source}`); },
+      });
+      expect(report).toEqual({...disk, out: null});
+      expect(events).toEqual(["start 2", "buffer 3", "done 3", "update 1 3", "buffer 6", "done 6", "update 2 6"]);
+      expect(held[0]).toEqual(await readFile(join(disk.out, `element-0.${imageFormat}`)));
+      expect(held[0]!.equals(held[1]!)).toBe(false);
+    }
+    expect((await readdir(root)).sort()).toEqual(["jpeg", "png", "webp"]);
+  } finally {
+    await rm(root, {recursive: true, force: true});
+  }
+}, 30000);
+
+test.skipIf(!engine)("native frame buffers stop on callback rejection, timeout, or cancellation", async () => {
+  const input = fileURLToPath(new URL("./fixtures/remotion-frames-adapter/index.jsx", import.meta.url));
+  const base = {input, composition: {id: "Samples"}, renderer: "cpu", outputDir: null, imageFormat: "png", frames: [3, 6]} as const;
+  const stall = () => new Promise<void>(() => {});
+  const control = makeCancelSignal();
+  const seen: number[] = [];
+  const progress: number[] = [];
+  const track = (_count: number, frame: number) => { progress.push(frame); };
+  await expect(renderFrames({ ...base, onFrameUpdate: track, onFrameBuffer(_buffer, frame) {
+    seen.push(frame);
+    throw new Error("consumer rejected image");
+  } })).rejects.toThrow("consumer rejected image");
+  await expect(renderFrames({ ...base, onFrameUpdate: track, timeoutMs: 1500, onFrameBuffer(_buffer, frame) {
+    seen.push(frame);
+    return stall();
+  } })).rejects.toThrow("onFrameBuffer for frame 3");
+  await expect(renderFrames({ ...base, onFrameUpdate: track, cancelSignal: control.cancelSignal, onFrameBuffer(_buffer, frame) {
+    seen.push(frame);
+    setTimeout(control.cancel, 20);
+    return stall();
+  } })).rejects.toThrow("Rendrix render cancelled");
+  expect(seen).toEqual([3, 3, 3]);
+  expect(progress).toEqual([]);
+  const report = await renderFrames({ ...base, onFrameUpdate: track, onFrameBuffer(_buffer, frame) {
+    seen.push(frame);
+  } });
+  expect(report).toMatchObject({out: null, frameCount: 2});
+  expect(seen).toEqual([3, 3, 3, 3, 6]);
+  expect(progress).toEqual([3, 6]);
+}, 30000);
+
 test("image sequence sampling validates the step and conflicts before scene loading", async () => {
   const options = { input: "not-loaded.tsx", out: "unused" };
   for (const everyNthFrame of [0, -1, 2.5, NaN, Infinity, 2 ** 32]) {

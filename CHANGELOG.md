@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Deliver encoded composition frames through an awaited `onFrameBuffer` callback without retaining image files.
+
 - Render frames into a caller-created empty directory in the Remotion-style adapter without overwriting files.
 
 - Export H.265 MKV with 48 kHz stereo PCM from the CLI or the Remotion-style file adapter.

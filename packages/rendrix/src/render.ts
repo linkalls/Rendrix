@@ -3,7 +3,7 @@ import { waitForRenderOperation } from "./render-wait.ts";
 import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
 import { withPreviewProtocol, type PreviewSeek } from "./preview-session-core.ts";
 import { launchPreviewTransport } from "./preview-transport.ts";
-import { lstat, mkdir, mkdtemp, opendir, readFile, rm, rmdir, stat } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, opendir, readFile, rm, rmdir, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve, dirname, extname, isAbsolute, join, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -982,23 +982,26 @@ function imageSequenceFilename(pattern: string | undefined, format: StillFormat,
   return name;
 }
 
+type FrameBuffer = (buffer: Buffer, compositionFrame: number) => void | Promise<void>;
 type FrameUpdate = (completed: number, compositionFrame: number, renderMs: number) => void | Promise<void>;
 
 export type RenderFramesCompositionOptions = Omit<RenderFramesOptions,
   "composition" | "out" | "remotionEntry" | "startFrame" | "endFrame" | "frames" | "frameRanges" | "everyNthFrame"> & CancelOptions & {
   composition: { id: string };
-  outputDir: string;
   concurrency?: 1;
   onFrameUpdate?: FrameUpdate;
   /** Called once just before the first image is rendered. */
   onStart?: (data: OnStartData) => void;
 } & (
+  | { outputDir: string; onFrameBuffer?: never }
+  | { outputDir: null; onFrameBuffer: FrameBuffer }
+) & (
   | { frames: readonly number[]; frameRange?: never; everyNthFrame?: never }
   | { frames?: never; frameRange?: RenderMediaOptions["frameRange"]; everyNthFrame?: number }
 );
 
 const frameCompositionKeys = new Set([
-  "input", "composition", "outputDir", "frames", "frameRange", "everyNthFrame", "concurrency", "onFrameUpdate", "onStart",
+  "input", "composition", "outputDir", "frames", "frameRange", "everyNthFrame", "concurrency", "onFrameUpdate", "onStart", "onFrameBuffer",
   "renderer", "engine", "fonts", "inputProps", "publicDir", "timeoutMs", "signal", "cancelSignal", "configOverrides",
   "imageFormat", "jpegQuality", "imageSequencePattern", "scale", "transparent", "onProgress",
 ]);
@@ -1014,12 +1017,22 @@ function sparseFrameRanges(frames: readonly number[]): FrameRange[] {
   return ordered.map(startFrame => ({ startFrame, endFrame: startFrame + 1 }));
 }
 
-type FrameSequenceAdapter = { packed: boolean; onFrameUpdate?: FrameUpdate; onStart?: (data: OnStartData) => void };
+type FrameSequenceAdapter = {
+  packed: boolean;
+  onFrameUpdate?: FrameUpdate;
+  onStart?: (data: OnStartData) => void;
+  onFrameBuffer?: FrameBuffer;
+};
+type DiskFrameReport = Awaited<ReturnType<typeof renderNativeFrames>> & { frameCount: number };
+
+export function renderFrames(options: RenderFramesCompositionOptions & { outputDir: string }): Promise<DiskFrameReport>;
+export function renderFrames(options: RenderFramesCompositionOptions & { outputDir: null }):
+  Promise<Omit<DiskFrameReport, "out"> & { out: null }>;
 
 export function renderFrames(options: RenderFramesCompositionOptions):
-  Promise<Awaited<ReturnType<typeof renderNativeFrames>> & { frameCount: number }>;
+  Promise<Omit<DiskFrameReport, "out"> & { out: string | null }>;
 export function renderFrames(options: RenderFramesOptions): ReturnType<typeof renderNativeFrames>;
-/** Write selected images into a local directory, without a video encoder. */
+/** Deliver selected image frames to a directory or serial buffer callback, without a video encoder. */
 export async function renderFrames(options: RenderFramesOptions | RenderFramesCompositionOptions) {
   if (!Object.hasOwn(options, "outputDir") && !Object.hasOwn(options, "serveUrl") &&
       (options.composition === undefined || typeof options.composition === "string")) {
@@ -1029,15 +1042,20 @@ export async function renderFrames(options: RenderFramesOptions | RenderFramesCo
   for (const key of Object.keys(shaped)) {
     if (!frameCompositionKeys.has(key)) throw new Error(`Unsupported native renderFrames option: ${key}`);
   }
-  const { composition, outputDir, frames, frameRange, everyNthFrame, concurrency, onFrameUpdate, onStart, cancelSignal,
+  const { composition, outputDir, frames, frameRange, everyNthFrame, concurrency, onFrameUpdate, onStart, onFrameBuffer, cancelSignal,
     imageFormat = "jpeg", transparent = imageFormat !== "jpeg", imageSequencePattern = "element-[frame].[ext]", ...native } = shaped;
   if (typeof composition?.id !== "string" || !composition.id) throw new Error("Native renderFrames requires a composition id");
   if (typeof native.input !== "string" || !/\.[cm]?[jt]sx?$/iu.test(native.input) ||
       (!native.input.startsWith("file:") && native.input.includes("://"))) {
     throw new Error("Native renderFrames requires a trusted local JS/TS input entry, not a browser bundle URL");
   }
-  if (typeof outputDir !== "string" || !outputDir || outputDir.includes("://")) {
-    throw new Error("Native renderFrames requires a local outputDir");
+  if (outputDir === null) {
+    if (typeof onFrameBuffer !== "function") throw new Error("outputDir: null requires an onFrameBuffer function");
+  } else {
+    if (typeof outputDir !== "string" || !outputDir || outputDir.includes("://")) {
+      throw new Error("Native renderFrames requires a local outputDir path or null");
+    }
+    if (onFrameBuffer !== undefined) throw new Error("Pass either a directory or onFrameBuffer, not both");
   }
   if (concurrency !== undefined && concurrency !== 1) throw new Error("Native renderFrames is serial; concurrency must be 1");
   if (onStart !== undefined && typeof onStart !== "function") throw new Error("onStart must be a function");
@@ -1047,9 +1065,23 @@ export async function renderFrames(options: RenderFramesOptions | RenderFramesCo
   const selection = frames !== undefined ? { frameRanges: sparseFrameRanges(frames) } : nativeRenderMediaRanges(frameRange);
   const packed = (everyNthFrame ?? 1) > 1 || (Array.isArray(frameRange) && Array.isArray(frameRange[0]));
   const signal = adapterSignal(native.signal, cancelSignal);
-  const report = await renderNativeFrames({ ...native, ...selection, signal, everyNthFrame, remotionEntry: true, composition: composition.id,
-    out: outputDir, imageFormat, transparent, imageSequencePattern }, { packed, onFrameUpdate, onStart });
-  return { ...report, frameCount: report.frames };
+  const run = (out: string) => renderNativeFrames({
+    ...native, ...selection, signal, everyNthFrame, remotionEntry: true, composition: composition.id,
+    out, imageFormat, transparent, imageSequencePattern,
+  }, { packed, onFrameUpdate, onStart, onFrameBuffer });
+  if (outputDir !== null) {
+    const report = await run(outputDir);
+    return { ...report, frameCount: report.frames };
+  }
+
+  signal?.throwIfAborted();
+  const temp = await mkdtemp(join(tmpdir(), "rendrix-frame-buffer-"));
+  try {
+    const report = await run(temp);
+    return { ...report, out: null, frameCount: report.frames };
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
 }
 
 async function isEmptyFrameDirectory(path: string) {
@@ -1101,11 +1133,22 @@ async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameS
     adapter?.onStart?.({ frameCount: totalFrames, parallelEncoding: false, resolvedConcurrency: 1 });
     options.signal?.throwIfAborted();
     const onFrameUpdate = adapter?.onFrameUpdate;
+    const onFrameBuffer = adapter?.onFrameBuffer;
     for (const range of ranges) {
       for (let frame = range.startFrame; frame < range.endFrame; frame += step) {
         const frameStarted = onFrameUpdate ? performance.now() : 0;
-        await session.seek({ frame, out: join(out, filename(adapter?.packed ? completedFrames : frame)) });
+        const image = join(out, filename(adapter?.packed ? completedFrames : frame));
+        await session.seek({ frame, out: image });
         completedFrames++;
+        if (onFrameBuffer) {
+          // The native worker currently publishes files: stage only this image,
+          // then release it before waiting on the consumer.
+          const buffer = await readFile(image, { signal: options.signal });
+          await unlink(image);
+          await waitForRenderOperation(async () => {
+            await onFrameBuffer(buffer, frame);
+          }, options.timeoutMs, `onFrameBuffer for frame ${frame}`, options.signal);
+        }
         if (onFrameUpdate) await waitForRenderOperation(async () => {
           await onFrameUpdate(completedFrames, frame, performance.now() - frameStarted);
         }, options.timeoutMs, `onFrameUpdate for frame ${frame}`, options.signal);
