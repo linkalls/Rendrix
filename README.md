@@ -152,7 +152,7 @@ The local `renderMedia` and composition-based `renderFrames` adapters accept a s
 
 Pass `onNativeProgress: ({ completedFrames, totalFrames, compositionFrame }) => { … }` to observe native frame acknowledgements. `compositionFrame` is the original source frame, including with disjoint ranges. The last acknowledgement can arrive before MP4 finalization; use the resolved render promise to announce a ready file. This is not Remotion's `onProgress` payload and does not report encoded frame counts or muxing progress.
 
-For H.264/H.265 MP4, pass `videoBitrate: "2M"` instead of `crf`, and optionally pair `encodingMaxRate: "3M"` with `encodingBufferSize: "6M"`. Use `audioBitrate: "128k"` for compressed audio in MP4/WebM, Opus in MKV, AAC in ProRes MOV, or MP3/AAC-only output. WAV, PCM in MOV or MKV, GIF, and muted exports do not accept an audio bitrate. These are encoder targets, not guaranteed measured bitrates.
+For H.264/H.265 MP4 or VP8/VP9 WebM, pass `videoBitrate: "2M"` instead of `crf`, and optionally pair `encodingMaxRate: "3M"` with `encodingBufferSize: "6M"`. Use `audioBitrate: "128k"` for compressed audio in MP4/WebM, Opus in MKV, AAC in ProRes MOV, or MP3/AAC-only output. WAV, PCM in MOV or MKV, GIF, and muted exports do not accept an audio bitrate. These are encoder targets, not guaranteed measured bitrates.
 
 Select embedded sound with `audioCodec`: H.264 MP4 accepts AAC or MP3, H.265 MP4 accepts AAC, WebM accepts Opus, H.264 MKV accepts PCM16 (default) or Opus, and ProRes MOV accepts PCM16 (`"pcm-16"`, default) or AAC. Use `sampleRate: 44100` with AAC or MP3, including audio-only exports; omission keeps 48 kHz. PCM and Opus stay at 48 kHz. For audio-only export, `codec` selects the format instead of `audioCodec`.
 
@@ -276,9 +276,9 @@ scrubber. Call `await player.dispose()` before releasing the host's frame resour
 The browser module does not start a renderer or server, fetch frames itself,
 or synchronize audio. In particular it is not the Remotion Player API.
 
-For a target video bitrate instead of CRF, use `--video-bitrate 2.5M` (API: `videoBitrate: "2.5M"`) with software H.264 or H.265 MP4. Accepted targets are 64k–200M in bits per second, with optional decimal K/M suffixes. This is average bitrate control, not an exact filesize or a CBR guarantee. Do not combine it with `--crf`. Audio bitrate, the renderer and default encoder settings are unchanged.
+For a target video bitrate instead of CRF, use `--video-bitrate 2.5M` (API: `videoBitrate: "2.5M"`) with software H.264/H.265 MP4 or VP8/VP9 WebM. Accepted targets are 64k–200M in bits per second, with optional decimal K/M suffixes. This is average bitrate control, not an exact filesize or a CBR guarantee. Do not combine it with `--crf`. Audio bitrate, the renderer and default encoder settings are unchanged.
 
-For bandwidth-constrained MP4, pair `--max-rate 4M --buffer-size 8M` (API: `encodingMaxRate: "4M", encodingBufferSize: "8M"`). The first value is bits per second and the second is buffer size in bits. Works with software H.264/H.265 and either CRF or a target video bitrate no higher than the cap. This configures the encoder buffer model, not a fixed output bitrate or a cap on every packet. Omitting both retains the original behavior.
+For an encoder rate limit, pair `--max-rate 4M --buffer-size 8M` (API: `encodingMaxRate: "4M", encodingBufferSize: "8M"`). The first value is bits per second and the second is buffer size in bits. For software H.264/H.265 MP4 this works with CRF or a target not above the limit. For VP8/VP9 WebM, a target video bitrate is required. This configures the encoder buffer model, not a fixed output bitrate or a cap on every packet. Omitting both retains the original behavior.
 
 Use `--gop 60` (API: `gopSize: 60`) to cap the interval between video keyframes, in frames. Supported encoders are software H.264 and H.265 in MP4 and VP8 and VP9 in WebM. Scene changes can still insert earlier keyframes; `--gop 1` makes every frame independently seekable. Omitting the flag leaves the encoder's defaults unchanged. Short intervals can increase file size.
 

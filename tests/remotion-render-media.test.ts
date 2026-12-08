@@ -111,7 +111,9 @@ test("native renderMedia rejects incompatible bitrate constraints before evaluat
   await expect(renderMedia({ ...base, videoBitrate: "3M", encodingMaxRate: "2M",
     encodingBufferSize: "4M" })).rejects.toThrow("must not exceed");
   await expect(renderMedia({ ...base, codec: "vp9", outputLocation: "unused.webm",
-    ...({ videoBitrate: "2M" } as object) })).rejects.toThrow("requires MP4");
+    encodingMaxRate: "2M", encodingBufferSize: "4M" })).rejects.toThrow("require --video-bitrate");
+  await expect(renderMedia({ ...base, codec: "vp8", outputLocation: "unused.webm",
+    videoBitrate: "500k", crf: 20 })).rejects.toThrow("cannot be combined with --crf");
   await expect(renderMedia({ ...base, codec: "wav", outputLocation: "unused.wav",
     ...({ audioBitrate: "128k" } as object) })).rejects.toThrow("requires compressed audio");
   await expect(renderMedia({ ...base, muted: true, audioBitrate: "128k" })).rejects.toThrow("requires compressed audio");

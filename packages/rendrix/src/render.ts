@@ -150,11 +150,17 @@ function bitrateInBits(value: unknown) {
   return match && fraction.length <= precision ? Number(match[1] + fraction.padEnd(precision, "0")) : NaN;
 }
 
+function supportsVideoRateControl(options: RenderOptions) {
+  const webm = isWebmOutput(options.out);
+  const encoder = options.encoder ?? (webm ? "libvpx-vp9" : "libx264");
+  return (isMp4Output(options.out) && (encoder === "libx264" || encoder === "libx265"))
+    || (webm && (encoder === "libvpx" || encoder === "libvpx-vp9"));
+}
+
 function resolveVideoBitrate(options: RenderOptions) {
   if (options.videoBitrate === undefined) return undefined;
-  const encoder = options.encoder ?? "libx264";
-  if (!isMp4Output(options.out) || (encoder !== "libx264" && encoder !== "libx265")) {
-    throw new Error("--video-bitrate requires MP4 output with libx264 or libx265");
+  if (!supportsVideoRateControl(options)) {
+    throw new Error("--video-bitrate requires MP4 output with libx264 or libx265, or WebM with libvpx or libvpx-vp9");
   }
   if (options.crf !== undefined) throw new Error("--video-bitrate cannot be combined with --crf");
   const bps = bitrateInBits(options.videoBitrate);
@@ -172,9 +178,11 @@ function resolveVideoRateControl(options: RenderOptions) {
   if (options.encodingMaxRate === undefined || options.encodingBufferSize === undefined) {
     throw new Error("Use --max-rate and --buffer-size together");
   }
-  const encoder = options.encoder ?? "libx264";
-  if (!isMp4Output(options.out) || (encoder !== "libx264" && encoder !== "libx265")) {
-    throw new Error("--max-rate and --buffer-size require MP4 output with libx264 or libx265");
+  if (!supportsVideoRateControl(options)) {
+    throw new Error("--max-rate and --buffer-size require MP4 output with libx264 or libx265, or WebM with libvpx or libvpx-vp9");
+  }
+  if (isWebmOutput(options.out) && videoBitrate === undefined) {
+    throw new Error("WebM --max-rate and --buffer-size require --video-bitrate");
   }
   const maxRate = bitrateInBits(options.encodingMaxRate);
   if (!Number.isSafeInteger(maxRate) || maxRate < 64000 || maxRate > 200000000) {
@@ -354,8 +362,8 @@ export async function render(options: RenderOptions) {
   return renderInput(options, input, await import(pathToFileURL(input).href), started, audioBitrate, rateControl);
 }
 type InclusiveFrameRange = readonly [number, number | null];
-type Mp4RateOptions = Pick<RenderOptions, "videoBitrate" | "encodingMaxRate" | "encodingBufferSize">;
-type NoVideoRateOptions = { [K in keyof Mp4RateOptions]?: never };
+type VideoRateOptions = Pick<RenderOptions, "videoBitrate" | "encodingMaxRate" | "encodingBufferSize">;
+type NoVideoRateOptions = { [K in keyof VideoRateOptions]?: never };
 type AudioOutputRate = 44100 | 48000;
 type RenderMediaAudio<Embedded> = (Embedded & { separateAudioTo?: never })
   | { separateAudioTo: string; audioCodec?: never; audioBitrate?: string; sampleRate?: AudioOutputRate };
@@ -384,13 +392,13 @@ export type RenderMediaOptions = Pick<RenderOptions,
       & NoVideoRateOptions & { imageFormat?: "none"; scale?: never; metadata?: never; gopSize?: never; audioCodec?: never; separateAudioTo?: never;
         pixelFormat?: never; x264Preset?: never; crf?: never; enforceAudioTrack?: never;
         proResProfile?: never; proResBitsPerMacroblock?: never; numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never })
-  | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: "yuv420p" | AvcChromaFormat } & VideoRenderMediaOptions & Mp4RateOptions
+  | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: "yuv420p" | AvcChromaFormat } & VideoRenderMediaOptions & VideoRateOptions
       & RenderMediaAudio<{ audioCodec?: "aac" | "mp3"; audioBitrate?: string; sampleRate?: AudioOutputRate }>)
   | ({ codec: "h264-mkv"; x264Preset?: X264Preset; pixelFormat?: "yuv420p" | AvcChromaFormat; gopSize?: never }
       & RenderMediaAudio<MkvAudioOptions> & Omit<VideoRenderMediaOptions, "gopSize"> & NoVideoRateOptions)
-  | ({ codec: "h265"; x264Preset?: never; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions & Mp4RateOptions
+  | ({ codec: "h265"; x264Preset?: never; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions & VideoRateOptions
       & RenderMediaAudio<{ audioCodec?: "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate }>)
-  | ({ codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" } & VideoRenderMediaOptions & NoVideoRateOptions
+  | ({ codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" } & VideoRenderMediaOptions & VideoRateOptions
       & RenderMediaAudio<{ audioCodec?: "opus"; audioBitrate?: string; sampleRate?: 48000 }>)
   | (NoVideoRateOptions & RenderMediaAudio<ProResAudioOptions> & { codec: "prores"; metadata?: RenderOptions["metadata"]; gopSize?: never; proResProfile?: ProResProfile; proResBitsPerMacroblock?: number | null; imageFormat?: "png";
       pixelFormat?: "yuv422p10le" | "yuv444p10le" | "yuva444p10le"; enforceAudioTrack?: boolean;

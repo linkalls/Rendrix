@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { render } from "../packages/rendrix/src/render";
+import { render, renderMedia } from "../packages/rendrix/src/render";
 
 const engine = process.env.RENDRIX_ENGINE;
 async function cli(args: string[]) {
@@ -222,7 +222,7 @@ test("video bitrate rejects bad values, CRF conflicts and unsupported outputs", 
       await expect(render({ input, out: mp4, videoBitrate: value })).rejects.toThrow("64k to 200M");
     }
     await expect(render({ input, out: mp4, crf: 18, videoBitrate: "1M" })).rejects.toThrow("cannot be combined with --crf");
-    for (const ext of ["gif", "mov", "wav", "webm"]) {
+    for (const ext of ["gif", "mov", "wav", "mkv"]) {
       await expect(render({ input, out: join(dir, "bad." + ext), videoBitrate: "1M" })).rejects.toThrow("requires MP4");
     }
     for (const encoder of ["auto", "h264_nvenc"] as const) {
@@ -230,7 +230,7 @@ test("video bitrate rejects bad values, CRF conflicts and unsupported outputs", 
     }
     const seq = await cli(["render", input, "--sequence", "--out", join(dir, "frames"), "--video-bitrate", "1M"]);
     expect(seq.exit).not.toBe(0);
-    expect(seq.stderr).toContain("--video-bitrate only applies to MP4 video");
+    expect(seq.stderr).toContain("--video-bitrate only applies to MP4 or WebM video");
     expect(await readdir(dir)).toEqual([]);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -484,7 +484,9 @@ test("encoding rate controls require a valid pair and a software MP4 encoder", a
       ["render", "mp4", ["--max-rate", "0", "--buffer-size", "500k"], "--max-rate requires 64k"],
       ["render", "mp4", ["--max-rate", "200k", "--buffer-size", "2G"], "--buffer-size requires 64k"],
       ["render", "mp4", ["--max-rate", "500k", "--buffer-size", "500k", "--video-bitrate", "1M"], "must not exceed"],
-      ["render", "webm", ["--max-rate", "500k", "--buffer-size", "500k"], "require MP4 output"],
+      ["render", "webm", ["--max-rate", "500k", "--buffer-size", "500k"], "require --video-bitrate"],
+      ["render", "webm", ["--video-bitrate", "600k", "--max-rate", "500k", "--buffer-size", "500k"], "must not exceed"],
+      ["render", "webm", ["--video-bitrate", "600k", "--crf", "20"], "cannot be combined with --crf"],
       ["render", "mp4", ["--max-rate", "500k", "--buffer-size", "500k", "--encoder", "auto"], "require MP4 output"],
       ["render", "gif", ["--max-rate", "500k", "--buffer-size", "500k"], "require MP4 output"],
       ["render", "wav", ["--max-rate", "500k", "--buffer-size", "500k"], "require MP4 output"],
@@ -529,6 +531,39 @@ test.skipIf(!engine)("rate limits reduce actual H.264 and H.265 bitrate with the
     await render({ input, out: abr, engine, renderer: "cpu", frames: 60,
       videoBitrate: "150k", encodingMaxRate: "200k", encodingBufferSize: "200k" });
     expect(await bitrate(abr)).toBeLessThan(400_000);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 45_000);
+
+test.skipIf(!engine)("WebM bitrate targets change actual VP8 and VP9 packets through CLI and renderMedia", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-webm-rate-"));
+  const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
+  try {
+    for (const codec of ["vp8", "vp9"] as const) {
+      const low = join(dir, `low-${codec}.webm`);
+      const high = join(dir, `high-${codec}.webm`);
+      const cliResult = await cli(["render", "tests/vbv-fixture.tsx", low, "--renderer", "cpu",
+        "--frames", "30", "--codec", codec, "--video-bitrate", "90k", "--max-rate", "180k", "--buffer-size", "180k"]);
+      if (cliResult.exit !== 0) throw new Error(cliResult.stderr);
+      const { buffer } = await renderMedia({ input: "tests/fixtures/remotion-scope/vbv.tsx", composition: { id: "Texture" },
+        frameRange: [0, 29], codec, renderer: "cpu", videoBitrate: "600k", encodingMaxRate: "1.2M", encodingBufferSize: "1.2M" });
+      await Bun.write(high, buffer);
+      function sumPackets(path: string) {
+        const result = Bun.spawnSync([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_packets",
+          "-show_streams", "-show_entries", "stream=codec_name,width,height:packet=size", "-of", "json", path]);
+        if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+        const { streams, packets } = JSON.parse(result.stdout.toString()) as {
+          streams: { codec_name: string; width: number; height: number }[]; packets: { size: string }[];
+        };
+        expect(streams).toEqual([{ codec_name: codec, width: 192, height: 192 }]);
+        expect(packets).toHaveLength(30);
+        return packets.reduce((total, { size }) => total + Number(size), 0);
+      }
+      const lowBytes = sumPackets(low);
+      expect(lowBytes).toBeGreaterThan(0);
+      expect(sumPackets(high)).toBeGreaterThan(lowBytes * 1.25);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -934,24 +934,24 @@ fn run() -> Result<()> {
             (false, _) => VideoFormat::Mp4,
         }
     };
+    let software_mp4 = suffix.eq_ignore_ascii_case("mp4")
+        && matches!(requested_encoder, "libx264" | "libx265");
     if let Some(gop) = config.gop_size {
         ensure!(
             (1..=i32::MAX as u32).contains(&gop),
             "GOP size must be in 1..=2147483647 frames"
         );
-        let software_mp4 = suffix.eq_ignore_ascii_case("mp4")
-            && matches!(requested_encoder, "libx264" | "libx265");
         ensure!(
             config.audio_format.is_none() && (software_mp4 || video_format.is_webm()),
             "GOP size requires software H.264, H.265, VP8 or VP9 video"
         );
     }
+    let supports_rate_control =
+        config.audio_format.is_none() && (software_mp4 || video_format.is_webm());
     if let Some(bitrate) = config.video_bitrate {
         ensure!(
-            suffix.eq_ignore_ascii_case("mp4")
-                && config.audio_format.is_none()
-                && matches!(requested_encoder, "libx264" | "libx265"),
-            "Video bitrate requires MP4 output with libx264 or libx265"
+            supports_rate_control,
+            "Video bitrate requires MP4 with libx264 or libx265, or WebM with libvpx"
         );
         ensure!(
             config.crf.is_none(),
@@ -969,10 +969,12 @@ fn run() -> Result<()> {
     if let Some((max_rate, buffer_size)) = config.encoding_max_rate.zip(config.encoding_buffer_size)
     {
         ensure!(
-            suffix.eq_ignore_ascii_case("mp4")
-                && config.audio_format.is_none()
-                && matches!(requested_encoder, "libx264" | "libx265"),
-            "Encoding rate limits require MP4 with libx264 or libx265"
+            supports_rate_control,
+            "Encoding rate limits require MP4 with libx264 or libx265, or WebM with libvpx"
+        );
+        ensure!(
+            !video_format.is_webm() || config.video_bitrate.is_some(),
+            "WebM encoding rate limits require a target video bitrate"
         );
         ensure!(
             (64_000..=200_000_000).contains(&max_rate)
@@ -2048,23 +2050,22 @@ fn spawn_video_encoder(
         "2",
     ]);
     if format.is_webm() {
-        command.args([
-            "-b:v",
-            "0",
-            "-crf",
-            &config
-                .crf
-                .unwrap_or(if format == VideoFormat::WebmVp8 {
-                    9
-                } else {
-                    28
-                })
-                .to_string(),
-            "-deadline",
-            "good",
-            "-cpu-used",
-            "4",
-        ]);
+        if let Some(bitrate) = config.video_bitrate {
+            command.args(["-b:v", &bitrate.to_string()]);
+        } else {
+            let default_crf = if format == VideoFormat::WebmVp8 {
+                9
+            } else {
+                28
+            };
+            command.args([
+                "-b:v",
+                "0",
+                "-crf",
+                &config.crf.unwrap_or(default_crf).to_string(),
+            ]);
+        }
+        command.args(["-deadline", "good", "-cpu-used", "4"]);
         if format == VideoFormat::WebmVp8 {
             // libvpx rejects alpha combined with alternate reference frames in VP8.
             command.args(["-auto-alt-ref", "0"]);
