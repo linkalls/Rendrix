@@ -321,6 +321,8 @@ test("separate audio rejects unsupported combinations and formats", async () => 
     for (const [output, sidecar, flags, message] of [
       [mp4, join(dir, "track.flac"), [], "requires a .wav"],
       [mp4, wav, ["--muted"], "requires an unmuted"],
+      [join(dir, "out.mkv"), wav, ["--muted"], "requires an unmuted"],
+      [join(dir, "out.mkv"), wav, ["--audio-codec", "opus"], "cannot be combined"],
       [join(dir, "out.gif"), wav, [], "requires an unmuted"],
       [join(dir, "out.mp3"), wav, [], "requires an unmuted"],
       [mp4, wav, ["--audio-codec", "aac"], "cannot be combined"],
@@ -337,7 +339,7 @@ test("separate audio rejects unsupported combinations and formats", async () => 
   }
 }, 30_000);
 
-test.skipIf(!engine)("separate audio exports premux video and matching cropped WAV, or silent compressed audio", async () => {
+test.skipIf(!engine)("separate audio exports MP4 and MKV with matching cropped WAV or silent compressed audio", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-separate-"));
   try {
     const input = "tests/fixture.tsx";
@@ -381,6 +383,32 @@ test.skipIf(!engine)("separate audio exports premux video and matching cropped W
       expect(await probe.exited).toBe(0);
       expect(streams).toEqual([{ codec_name: suffix === "mp3" ? "mp3" : "aac", codec_type: "audio", sample_rate: "48000", channels: 2 }]);
     }
+    const mkv = join(dir, "track.mkv"), mkvWav = join(dir, "track.wav");
+    const mkvResult = await cli(["render", input, mkv, ...common, "--audio-wav", tone,
+      "--separate-audio-to", mkvWav, "--metadata", "title=Separate soundtrack"]);
+    if (mkvResult.exit !== 0) throw new Error(mkvResult.stderr);
+    const probe = JSON.parse(mkvResult.stdout).probe;
+    expect(probe.streams).toHaveLength(1);
+    expect(probe.streams[0]).toMatchObject({ codec_name: "h264", codec_type: "video", nb_read_frames: "4" });
+    expect(probe.format.format_name).toContain("matroska");
+    expect(probe.format.tags.title).toBe("Separate soundtrack");
+    expect(await readFile(mkvWav)).toEqual(wav);
+
+    const mkvCompressed = join(dir, "silent.mkv"), m4a = join(dir, "track.m4a");
+    const compressed = await cli(["render", input, mkvCompressed, ...common, "--sample-rate", "44100",
+      "--audio-bitrate", "128k", "--separate-audio-to", m4a]);
+    if (compressed.exit !== 0) throw new Error(compressed.stderr);
+    expect(JSON.parse(compressed.stdout).probe.streams).toHaveLength(1);
+    const audio = Bun.spawnSync([ffprobe, "-v", "error", "-show_entries", "stream=codec_name,sample_rate,channels", "-of", "json", m4a]);
+    expect(audio.exitCode).toBe(0);
+    expect(JSON.parse(audio.stdout.toString()).streams).toEqual([{ codec_name: "aac", sample_rate: "44100", channels: 2 }]);
+
+    const notCreated = join(dir, "not-created.mkv");
+    const mkvCollision = await cli(["render", input, notCreated, ...common, "--separate-audio-to", mkvWav, "--overwrite=true"]);
+    expect(mkvCollision.exit).not.toBe(0);
+    expect(mkvCollision.stderr).toContain("Output already exists");
+    expect(await Bun.file(notCreated).exists()).toBe(false);
+    expect(await readFile(mkvWav)).toEqual(wav);
     expect((await readdir(dir)).some(file => file.includes(".partial."))).toBe(false);
     expect(await readdir(join(dir, "wav"))).toEqual(["track.wav"]);
   } finally {

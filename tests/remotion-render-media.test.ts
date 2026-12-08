@@ -251,7 +251,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia applies bitrate and
   }
 }, 30_000);
 
-test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia keeps only the matching source video and audio spans", async () => {
+test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia keeps matching source spans in MP4 and MKV with sidecar audio", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-cuts-"));
   const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
   function run(...args: string[]) {
@@ -303,6 +303,13 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia keeps only the ma
     const audio = run("-i", separateAudioTo, "-f", "s16le", "pipe:1");
     const stride = 4800 * 4; // Stereo PCM16 bytes per frame at 10 fps.
     expect(audio).toEqual(Buffer.concat([source.subarray(2 * stride, 6 * stride), source.subarray(12 * stride, 18 * stride)]));
+    const mkvVideo = join(dir, "picture.mkv"), mkvAudio = join(dir, "mkv.wav");
+    const mkvResult = await renderMedia({ ...split, codec: "h264-mkv", outputLocation: mkvVideo, separateAudioTo: mkvAudio });
+    expect(mkvResult.probe.streams).toHaveLength(1);
+    expect(mkvResult.probe.streams[0]).toMatchObject({ codec_name: "h264", codec_type: "video", nb_read_frames: "10" });
+    expect(run("-i", mkvVideo, "-an", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1")).toEqual(pixels);
+    expect(run("-i", mkvAudio, "-f", "s16le", "pipe:1")).toEqual(audio);
+
     const neverWritten = join(dir, "collision.mp4");
     const before = await readFile(separateAudioTo);
     await expect(renderMedia({ ...split, outputLocation: neverWritten, overwrite: true })).rejects.toThrow();

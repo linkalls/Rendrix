@@ -233,8 +233,8 @@ function validateEncoderOptions(options: RenderOptions) {
     if (typeof options.separateAudioTo !== "string" || !audioFormatForOutput(options.separateAudioTo)) {
       throw new Error("--separate-audio-to requires a .wav, .mp3, .aac or .m4a destination");
     }
-    if (!(isMp4Output(options.out) || webm || isMovOutput(options.out)) || options.muted) {
-      throw new Error("--separate-audio-to requires an unmuted MP4, MOV or WebM render");
+    if (!(isMp4Output(options.out) || isMkvOutput(options.out) || webm || isMovOutput(options.out)) || options.muted) {
+      throw new Error("--separate-audio-to requires an unmuted MP4, MKV, MOV or WebM render");
     }
     if (options.audioCodec !== undefined || options.stills !== undefined || options.rawFrames !== undefined) {
       throw new Error("--separate-audio-to uses the audio filename for codec selection and cannot be combined with audio-codec, stills or raw-frames");
@@ -386,8 +386,8 @@ export type RenderMediaOptions = Pick<RenderOptions,
         proResProfile?: never; proResBitsPerMacroblock?: never; numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never })
   | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: "yuv420p" | AvcChromaFormat } & VideoRenderMediaOptions & Mp4RateOptions
       & RenderMediaAudio<{ audioCodec?: "aac" | "mp3"; audioBitrate?: string; sampleRate?: AudioOutputRate }>)
-  | ({ codec: "h264-mkv"; x264Preset?: X264Preset; pixelFormat?: "yuv420p"; separateAudioTo?: never; gopSize?: never }
-      & MkvAudioOptions & Omit<VideoRenderMediaOptions, "gopSize"> & NoVideoRateOptions)
+  | ({ codec: "h264-mkv"; x264Preset?: X264Preset; pixelFormat?: "yuv420p"; gopSize?: never }
+      & RenderMediaAudio<MkvAudioOptions> & Omit<VideoRenderMediaOptions, "gopSize"> & NoVideoRateOptions)
   | ({ codec: "h265"; x264Preset?: never; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions & Mp4RateOptions
       & RenderMediaAudio<{ audioCodec?: "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate }>)
   | ({ codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" } & VideoRenderMediaOptions & NoVideoRateOptions
