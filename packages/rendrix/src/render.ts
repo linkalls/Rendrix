@@ -955,7 +955,7 @@ function imageSequenceFilename(pattern: string | undefined, format: StillFormat,
 type FrameUpdate = (completed: number, compositionFrame: number, renderMs: number) => void | Promise<void>;
 
 export type RenderFramesCompositionOptions = Omit<RenderFramesOptions,
-  "composition" | "out" | "remotionEntry" | "startFrame" | "endFrame" | "frames" | "frameRanges" | "everyNthFrame"> & {
+  "composition" | "out" | "remotionEntry" | "startFrame" | "endFrame" | "frames" | "frameRanges" | "everyNthFrame"> & CancelOptions & {
   composition: { id: string };
   outputDir: string;
   concurrency?: 1;
@@ -969,7 +969,7 @@ export type RenderFramesCompositionOptions = Omit<RenderFramesOptions,
 
 const frameCompositionKeys = new Set([
   "input", "composition", "outputDir", "frames", "frameRange", "everyNthFrame", "concurrency", "onFrameUpdate", "onStart",
-  "renderer", "engine", "fonts", "inputProps", "publicDir", "timeoutMs", "signal", "configOverrides",
+  "renderer", "engine", "fonts", "inputProps", "publicDir", "timeoutMs", "signal", "cancelSignal", "configOverrides",
   "imageFormat", "jpegQuality", "imageSequencePattern", "scale", "transparent", "onProgress",
 ]);
 
@@ -999,7 +999,7 @@ export async function renderFrames(options: RenderFramesOptions | RenderFramesCo
   for (const key of Object.keys(shaped)) {
     if (!frameCompositionKeys.has(key)) throw new Error(`Unsupported native renderFrames option: ${key}`);
   }
-  const { composition, outputDir, frames, frameRange, everyNthFrame, concurrency, onFrameUpdate, onStart,
+  const { composition, outputDir, frames, frameRange, everyNthFrame, concurrency, onFrameUpdate, onStart, cancelSignal,
     imageFormat = "jpeg", transparent = imageFormat !== "jpeg", imageSequencePattern = "element-[frame].[ext]", ...native } = shaped;
   if (typeof composition?.id !== "string" || !composition.id) throw new Error("Native renderFrames requires a composition id");
   if (typeof native.input !== "string" || !/\.[cm]?[jt]sx?$/iu.test(native.input) ||
@@ -1016,7 +1016,8 @@ export async function renderFrames(options: RenderFramesOptions | RenderFramesCo
   if (frames !== undefined && everyNthFrame !== undefined) throw new Error("Do not combine frames with everyNthFrame");
   const selection = frames !== undefined ? { frameRanges: sparseFrameRanges(frames) } : nativeRenderMediaRanges(frameRange);
   const packed = (everyNthFrame ?? 1) > 1 || (Array.isArray(frameRange) && Array.isArray(frameRange[0]));
-  const report = await renderNativeFrames({ ...native, ...selection, everyNthFrame, remotionEntry: true, composition: composition.id,
+  const signal = adapterSignal(native.signal, cancelSignal);
+  const report = await renderNativeFrames({ ...native, ...selection, signal, everyNthFrame, remotionEntry: true, composition: composition.id,
     out: outputDir, imageFormat, transparent, imageSequencePattern }, { packed, onFrameUpdate, onStart });
   return { ...report, frameCount: report.frames };
 }
@@ -1029,6 +1030,8 @@ async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameS
   const out = resolve(options.out);
   const started = performance.now();
   const format = options.imageFormat ?? "png";
+  let reserved = false;
+  let completedFrames = 0;
   return withImageSession(options, format, options.jpegQuality, async session => {
     const ranges = normalizeFrameRanges(options, session.durationInFrames);
     const { startFrame } = ranges[0]!;
@@ -1044,33 +1047,35 @@ async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameS
     options.signal?.throwIfAborted();
     try {
       await mkdir(out);
+      reserved = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       throw new Error("Image sequence output directory must not already exist", { cause: error });
     }
-    try {
-      options.signal?.throwIfAborted();
-      adapter?.onStart?.({ frameCount: totalFrames, parallelEncoding: false, resolvedConcurrency: 1 });
-      options.signal?.throwIfAborted();
-    } catch (error) {
-      // Only remove the empty reservation, never a directory containing user files.
-      await rmdir(out).catch(() => undefined);
-      throw error;
-    }
-    let completedFrames = 0;
+    options.signal?.throwIfAborted();
+    adapter?.onStart?.({ frameCount: totalFrames, parallelEncoding: false, resolvedConcurrency: 1 });
+    options.signal?.throwIfAborted();
+    const onFrameUpdate = adapter?.onFrameUpdate;
     for (const range of ranges) {
       for (let frame = range.startFrame; frame < range.endFrame; frame += step) {
-        const frameStarted = adapter?.onFrameUpdate ? performance.now() : 0;
+        const frameStarted = onFrameUpdate ? performance.now() : 0;
         await session.seek({ frame, out: join(out, filename(adapter?.packed ? completedFrames : frame)) });
         completedFrames++;
-        if (adapter?.onFrameUpdate) await adapter.onFrameUpdate(completedFrames, frame, performance.now() - frameStarted);
+        if (onFrameUpdate) await waitForRenderOperation(async () => {
+          await onFrameUpdate(completedFrames, frame, performance.now() - frameStarted);
+        }, options.timeoutMs, `onFrameUpdate for frame ${frame}`, options.signal);
         const elapsedMs = performance.now() - started;
         options.onProgress?.({ completedFrames, totalFrames, compositionFrame: frame, elapsedMs,
           fps: elapsedMs > 0 ? completedFrames * 1000 / elapsedMs : 0 });
       }
     }
     return { out, format, frames: totalFrames, startFrame, endFrame, fps: session.fps };
-  }, adapter !== undefined);
+  }, adapter !== undefined).catch(async error => {
+    // The worker has closed. Drop only our own empty reservation, so a
+    // failed first frame can be retried without removing any published files.
+    if (reserved && completedFrames === 0) await rmdir(out).catch(() => undefined);
+    throw error;
+  });
 }
 
 async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number, audioBitrate: number | undefined, { videoBitrate, maxRate, bufferSize }: ReturnType<typeof resolveVideoRateControl>) {

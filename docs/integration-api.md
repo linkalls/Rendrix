@@ -122,8 +122,8 @@ Scoped `iris({ width, height })` expands a centered circle. `clockWipe({ width, 
 writes an image sequence only. `endFrame` is exclusive; omit both bounds for the whole composition.
 Each file is named for its zero-based composition frame (`frame-000010.png` for frame 10).
 Use `imageFormat: "jpeg"` for `.jpg` files, with optional `jpegQuality` (0–100, default 80).
-PNG is the default and is the only format that supports `transparent: true`.
-Use a new output directory. The API preserves completed files on cancellation or a later error and
+PNG is the default; PNG and lossless WebP support `transparent: true`.
+Use a new output directory. If the export fails before its first image, an empty reservation is removed so the same path can be retried. The API preserves completed files on cancellation or a later error and
 supports `signal` and the same per-frame `onProgress` shape as `render`. The native worker defaults
 to 60 seconds per operation; set `timeoutMs` to change that. It does not provide audio,
 video-export plugin hooks or parallel workers.
@@ -134,7 +134,9 @@ It uses a trusted local Remotion entry and a new output directory. Sparse frames
 retain source numbers and render in ascending order. An inclusive `frameRange`
 accepts a single frame, a tuple, or ordered disjoint tuples; a list of ranges
 number output files contiguously. `onFrameUpdate(count, sourceFrame, renderMs)`
-reports each completed image. The default is JPEG with `element-[frame].[ext]`
+reports each completed image. Its asynchronous return is awaited; aborting or exceeding an explicitly
+set `timeoutMs` during that wait stops the sequence without attempting to cancel user code.
+Pass either `signal` or `cancelSignal` from Rendrix’s `makeCancelSignal()`. The default is JPEG with `element-[frame].[ext]`
 names. The native adapter returns `frameCount` plus its native report,
 not Remotion's audio assets or browser renderer handles.
 

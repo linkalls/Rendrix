@@ -319,7 +319,7 @@ try {
       "composition", "props", "timeout-ms", "start", "end", "frames", "every-nth-frame", "scale", "progress", "transparent", "image-format", "jpeg-quality", ...Object.keys(configFlags)];
     if (sequence) allowed.push("sequence", "output", "image-sequence-pattern");
     if (implicitSequence && !values.sequence && out &&
-        (isMp4Output(out) || isMovOutput(out) || isWebmOutput(out) || isGifOutput(out) ||
+        (isMp4Output(out) || isMkvOutput(out) || isMovOutput(out) || isWebmOutput(out) || isGifOutput(out) ||
           audioFormatForOutput(out) || /\.(?:png|jpe?g|webp)$/i.test(out))) {
       throw new Error("A comma-separated list of individual frames writes images. Pass a new directory instead of a media filename.");
     }

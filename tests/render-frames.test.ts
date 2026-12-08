@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { renderFrames } from "../packages/rendrix/src/render";
+import { makeCancelSignal, renderFrames } from "../packages/rendrix/src/render";
 
 const engine = process.env.RENDRIX_ENGINE;
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
@@ -401,4 +401,78 @@ test.skipIf(!engine)("CLI and composition adapter sample actual frames without c
     expect(count.frameCount).toBe(1);
     expect(await readdir(count.out)).toEqual(["element-0.png"]);
   } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30000);
+
+test("image-sequence cancellation and Matroska filename are checked before loading the scene", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-sequence-preflight-"));
+  try {
+    const entry = join(dir, "never-load.tsx");
+    const outputDir = join(dir, "frames");
+    const token = makeCancelSignal();
+    const options = { input: entry, composition: {id: "NotLoaded"}, outputDir, frames: [0] };
+    token.cancel();
+    await expect(renderFrames({ ...options, cancelSignal: token.cancelSignal })).rejects.toThrow("Rendrix render cancelled");
+    await expect(renderFrames({ ...options, cancelSignal: token.cancelSignal, signal: new AbortController().signal }))
+      .rejects.toThrow("Pass either signal or cancelSignal");
+    const forbidden = join(dir, "cut.MKV");
+    const proc = Bun.spawnSync([process.execPath, cli, "render", entry, "--output", forbidden, "--frames=0,2"],
+      { stdout: "pipe", stderr: "pipe" });
+    expect(proc.exitCode).toBe(1);
+    expect(proc.stderr.toString()).toContain("new directory instead of a media filename");
+    expect(await readdir(dir)).toEqual([]);
+  } finally { await rm(dir, {recursive: true, force: true}); }
+});
+
+test.skipIf(!engine)("image sequences stop while a frame callback is pending and retain the published image", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-sequence-callback-"));
+  const entry = fileURLToPath(new URL("./fixtures/remotion-frames-adapter/index.jsx", import.meta.url));
+  try {
+    const options = { input: entry, composition: {id: "Samples"}, renderer: "cpu", imageFormat: "png", frames: [3, 6] } as const;
+    const stall = () => new Promise<void>(() => {});
+    const control = makeCancelSignal();
+    const cancelled = join(dir, "cancelled");
+    await expect(renderFrames({ ...options, outputDir: cancelled, cancelSignal: control.cancelSignal,
+      onFrameUpdate(count, frame) {
+        expect([count, frame]).toEqual([1, 3]);
+        setTimeout(control.cancel, 20);
+        return stall();
+      },
+    })).rejects.toThrow("Rendrix render cancelled");
+    const timed = join(dir, "timed");
+    await expect(renderFrames({ ...options, outputDir: timed, timeoutMs: 1500, onFrameUpdate: stall }))
+      .rejects.toThrow("onFrameUpdate for frame 3");
+    for (const path of [cancelled, timed]) {
+      expect(await readdir(path)).toEqual(["element-3.png"]);
+      expect((await readFile(join(path, "element-3.png"))).subarray(1, 4).toString()).toBe("PNG");
+    }
+    expect(await readFile(join(timed, "element-3.png"))).toEqual(await readFile(join(cancelled, "element-3.png")));
+  } finally { await rm(dir, {recursive: true, force: true}); }
+}, 30000);
+
+test.skipIf(!engine)("failed first image removes only the empty reservation and the real CLI can retry", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-sequence-retry-"));
+  try {
+    const entry = join(dir, "entry.jsx");
+    const out = join(dir, "frames");
+    await writeFile(entry, `
+      import React from "react";
+      import {Composition, registerRoot} from "remotion";
+      const Scene = ({fail}) => {
+        if (fail) throw new Error("first image failure");
+        return <div style={{backgroundColor: "blue", width: 64, height: 64}} />;
+      };
+      registerRoot(() => <Composition id="Retry" component={Scene} durationInFrames={2} width={64} height={64} fps={30} />);
+    `);
+    const invoke = (fail: boolean) => Bun.spawnSync([process.execPath, cli, "render-frames", entry,
+      "--out", out, "--composition", "Retry", "--remotion-entry", "--renderer", "cpu", "--frames", "0-0",
+      "--props", JSON.stringify({fail})], { stdout: "pipe", stderr: "pipe" });
+    const failure = invoke(true);
+    expect(failure.exitCode).toBe(1);
+    expect(failure.stderr.toString()).toContain("first image failure");
+    expect(await readdir(dir)).toEqual(["entry.jsx"]);
+    const retry = invoke(false);
+    if (retry.exitCode !== 0) throw new Error(retry.stderr.toString());
+    expect(await readdir(out)).toEqual(["frame-000000.png"]);
+    expect((await readFile(join(out, "frame-000000.png"))).subarray(1, 4).toString()).toBe("PNG");
+  } finally { await rm(dir, {recursive: true, force: true}); }
 }, 30000);
