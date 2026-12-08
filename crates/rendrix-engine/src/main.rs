@@ -992,12 +992,12 @@ fn run() -> Result<()> {
     let avc_chroma = config.avc_chroma_format;
     if avc_chroma.is_some() {
         ensure!(
-            video_format == VideoFormat::Mp4
-                && suffix.eq_ignore_ascii_case("mp4")
+            (video_format == VideoFormat::MatroskaAvc
+                || (video_format == VideoFormat::Mp4 && suffix.eq_ignore_ascii_case("mp4")))
                 && requested_encoder == "libx264"
                 && !config.transparent
                 && config.audio_format.is_none(),
-            "H.264 4:2:2/4:4:4 requires opaque .mp4 output and libx264"
+            "H.264 4:2:2/4:4:4 requires opaque .mp4 or .mkv output and libx264"
         );
     }
     let pixel_format = if let Some(chroma) = avc_chroma {
@@ -1856,7 +1856,7 @@ fn run() -> Result<()> {
                     "Incorrect H.265 MP4 video tag or pixel format: {metadata}"
                 );
             }
-            if avc_chroma.is_some() {
+            if avc_chroma.is_some() && !mkv {
                 ensure!(
                     stream["codec_tag_string"] == "avc1" && stream["pix_fmt"] == pixel_format,
                     "Incorrect H.264 MP4 video tag or pixel format: {metadata}"
@@ -1872,8 +1872,8 @@ fn run() -> Result<()> {
                 );
                 if mkv {
                     ensure!(
-                        stream["pix_fmt"] == "yuv420p",
-                        "Unexpected H.264 MKV pixel format: {metadata}"
+                        stream["pix_fmt"] == pixel_format,
+                        "Unexpected H.264 MKV pixel format; expected {pixel_format}: {metadata}"
                     );
                 }
                 (audio_mux::matroska_duration(stream)?, 0.002)

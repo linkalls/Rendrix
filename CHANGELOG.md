@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Expose 8-bit H.264 4:2:2 and 4:4:4 for Matroska in the CLI and local renderMedia adapter.
+
 - Recover valid captions from mixed-quality SRT imports in scoped Remotion entries.
 
 - Repeat a finite trimmed visual range with the Remotion Sequence loop prop.

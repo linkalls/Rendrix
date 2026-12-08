@@ -393,7 +393,7 @@ try {
       const selected = proResSettings(profile, transparent);
       if (pixelFormat !== selected.pixelFormat) throw new Error(`ProRes ${selected.profile} requires --pixel-format ${selected.pixelFormat}`);
     } else if (pixelFormat === "yuv422p" || pixelFormat === "yuv444p") {
-      if (values.codec !== undefined && values.codec !== "h264") throw new Error("yuv422p or yuv444p requires H.264 MP4");
+      if (values.codec !== undefined && values.codec !== "h264" && values.codec !== "h264-mkv") throw new Error("yuv422p or yuv444p requires H.264 MP4 or MKV");
       avcChromaFormat = pixelFormat;
     } else if (pixelFormat === "yuv420p10le") {
       throw new Error("--pixel-format yuv420p10le requires --codec h265 or --encoder libx265");

@@ -282,7 +282,7 @@ function validateEncoderOptions(options: RenderOptions) {
     throw new Error("MKV output requires the libx264 encoder");
   }
   if (options.avcChromaFormat !== undefined) {
-    if (!isMp4Output(options.out) || options.transparent) throw new Error("H.264 4:2:2/4:4:4 requires opaque .mp4 output");
+    if ((!isMp4Output(options.out) && !isMkvOutput(options.out)) || options.transparent) throw new Error("H.264 4:2:2/4:4:4 requires opaque .mp4 or .mkv output");
     if (options.encoder !== undefined && options.encoder !== "libx264") throw new Error("H.264 4:2:2/4:4:4 requires the libx264 encoder");
     if (options.avcChromaFormat !== "yuv422p" && options.avcChromaFormat !== "yuv444p") throw new Error("H.264 chroma format must be yuv422p or yuv444p");
   }
@@ -386,7 +386,7 @@ export type RenderMediaOptions = Pick<RenderOptions,
         proResProfile?: never; proResBitsPerMacroblock?: never; numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never })
   | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: "yuv420p" | AvcChromaFormat } & VideoRenderMediaOptions & Mp4RateOptions
       & RenderMediaAudio<{ audioCodec?: "aac" | "mp3"; audioBitrate?: string; sampleRate?: AudioOutputRate }>)
-  | ({ codec: "h264-mkv"; x264Preset?: X264Preset; pixelFormat?: "yuv420p"; gopSize?: never }
+  | ({ codec: "h264-mkv"; x264Preset?: X264Preset; pixelFormat?: "yuv420p" | AvcChromaFormat; gopSize?: never }
       & RenderMediaAudio<MkvAudioOptions> & Omit<VideoRenderMediaOptions, "gopSize"> & NoVideoRateOptions)
   | ({ codec: "h265"; x264Preset?: never; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions & Mp4RateOptions
       & RenderMediaAudio<{ audioCodec?: "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate }>)
@@ -498,11 +498,8 @@ export async function renderMedia(options: RenderMediaOptions) {
   if (hevc && pixelFormat !== undefined && pixelFormat !== "yuv420p" && pixelFormat !== "yuv420p10le") {
     throw new Error("Native renderMedia H.265 supports opaque pixelFormat yuv420p or yuv420p10le");
   }
-  if (mkv && pixelFormat !== undefined && pixelFormat !== "yuv420p") {
-    throw new Error("Native renderMedia H.264 MKV supports only opaque yuv420p");
-  }
   if (pixelFormat !== undefined) {
-    if (codec === "h264" && pixelFormat !== "yuv420p" && pixelFormat !== "yuv422p" && pixelFormat !== "yuv444p") {
+    if ((codec === "h264" || mkv) && pixelFormat !== "yuv420p" && pixelFormat !== "yuv422p" && pixelFormat !== "yuv444p") {
       throw new Error("Native renderMedia H.264 supports opaque pixelFormat yuv420p, yuv422p or yuv444p");
     }
     if (webm && pixelFormat !== "yuv420p" && pixelFormat !== "yuva420p") {

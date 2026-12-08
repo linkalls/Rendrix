@@ -130,7 +130,15 @@ test("MKV rejects an incompatible container, format or encoder", async () => {
   expect(hardware.error).toContain("requires the libx264 encoder");
   const mkv = { input: remotionInput, composition: { id: "Even" }, codec: "h264-mkv" } as const;
   await expect(renderMedia({ ...mkv, outputLocation: "bad.mp4" })).rejects.toThrow("requires a local .mkv");
-  await expect(renderMedia({ ...mkv, ...({ pixelFormat: "yuv444p" } as object) })).rejects.toThrow("opaque yuv420p");
+  for (const pixelFormat of ["yuva420p", "yuv420p10le"]) {
+    await expect(renderMedia({ ...mkv, ...({ pixelFormat } as object) })).rejects.toThrow("H.264 supports opaque");
+  }
+  const alpha = await run(invoke("bad.mkv", "--pixel-format", "yuv444p", "--transparent"));
+  expect(alpha.code).toBe(1);
+  expect(alpha.error).toContain("--transparent conflicts");
+  const oddWidth = await run(invoke("bad.mkv", "--pixel-format", "yuv422p", "--width", "65"));
+  expect(oddWidth.code).toBe(1);
+  expect(oddWidth.error).toContain("requires even width");
   await expect(renderMedia({ ...mkv, ...({ audioCodec: "aac" } as object) })).rejects.toThrow("must be pcm-16 or opus");
   await expect(renderMedia({ ...mkv, ...({ audioCodec: "mp3" } as object) })).rejects.toThrow("must be pcm-16 or opus");
   await expect(renderMedia({ ...mkv, ...({ audioBitrate: "96k" } as object) })).rejects.toThrow("requires compressed audio");
@@ -139,6 +147,42 @@ test("MKV rejects an incompatible container, format or encoder", async () => {
   expect(wrongRate.code).toBe(1);
   expect(wrongRate.error).toContain("requires 8k to 512k");
 });
+
+test.skipIf(!engine)("MKV 4:4:4 preserves thin color details with PCM; 4:2:2 supports buffer output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-mkv-chroma-"));
+  try {
+    const full = join(dir, "full.mkv");
+    const sound = join(dir, "tone.wav");
+    await output([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=900:sample_rate=48000", "-t", "0.1", "-ac", "2", sound]);
+    const result = await output(invoke(full, "--codec", "h264-mkv", "--pixel-format", "yuv444p",
+      "--width", "65", "--height", "33", "--crf", "0", "--audio-wav", sound));
+    const { probe } = JSON.parse(new TextDecoder().decode(result));
+    expect(probe.format.format_name).toContain("matroska");
+    expect(probe.streams[0]).toMatchObject({ codec_name: "h264", pix_fmt: "yuv444p", width: 65, height: 33, nb_read_frames: "2" });
+    expect(probe.streams[1]).toMatchObject({ codec_name: "pcm_s16le", sample_rate: "48000", channels: 2 });
+    const pcm = new Int16Array(await output([ffmpeg, "-v", "error", "-i", full, "-map", "0:a:0", "-f", "s16le", "pipe:1"]));
+    expect(pcm.length).toBe(2 * Math.floor(2 * 48000 / 30));
+    expect(pcm.some(value => Math.abs(value) > 500)).toBe(true);
+    const rgb = new Uint8Array(await output([ffmpeg, "-v", "error", "-i", full, "-an", "-threads", "1",
+      "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]));
+    expect(rgb.length).toBe(2 * 65 * 33 * 3);
+    const pixel = (65 * 10 + 16) * 3;
+    expect(rgb[pixel]).toBeGreaterThan(235);
+    expect(rgb[pixel + 2]).toBeLessThan(15);
+    expect(rgb[pixel + 3]).toBeLessThan(15);
+    expect(rgb[pixel + 5]).toBeGreaterThan(235);
+
+    const { buffer } = await renderMedia({ ...adapter, codec: "h264-mkv",
+      composition: { id: "OddHeight" }, pixelFormat: "yuv422p", frameRange: 0 });
+    const half = join(dir, "half.mkv");
+    await Bun.write(half, buffer);
+    const halfProbe = await output([ffprobe, "-v", "error", "-count_frames",
+      "-show_entries", "stream=codec_name,pix_fmt,width,height,nb_read_frames", "-of", "json", half]);
+    expect(JSON.parse(new TextDecoder().decode(halfProbe)).streams).toEqual([
+      { codec_name: "h264", pix_fmt: "yuv422p", width: 64, height: 33, nb_read_frames: "1" },
+    ]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30000);
 
 test.skipIf(!engine)("H.264 MKV exports and decodes native frames, stereo PCM and metadata", async () => {
   const root = await mkdtemp(join(tmpdir(), "rendrix-h264-mkv-"));
