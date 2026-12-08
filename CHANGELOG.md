@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Embed 48 kHz stereo PCM16 in H.264 and H.265 MP4 without changing the default AAC.
+
 - Accept explicit null encoding defaults in the Remotion-style renderMedia adapter.
 
 - Avoid temporary objects in scoped numeric interpolation and copies of standard easing arrays.

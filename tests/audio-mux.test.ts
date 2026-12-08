@@ -757,6 +757,47 @@ test.skipIf(!engine)("explicit AAC in ProRes and MP3 in H.264 keep the video and
   }
 }, 60000);
 
+test.skipIf(!engine)("native H.264 and H.265 MP4 preserve exact PCM16 samples after a nonzero cut", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-mp4-pcm-"));
+  const input = "tests/audio-timeline-fixture.tsx";
+  const audioWav = join(dir, "source.wav");
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  const run = (args: string[]) => {
+    const result = Bun.spawnSync(args);
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    return result.stdout;
+  };
+  const hashVideo = (file: string) => run([ffmpeg, "-v", "error", "-i", file, "-map", "0:v:0",
+    "-c", "copy", "-f", "hash", "-hash", "sha256", "pipe:1"]).toString();
+  const start = Math.floor(2 * 48000 / 29), end = Math.floor(7 * 48000 / 29);
+  const source = toneInChannel(0, 970, 16000);
+  try {
+    await Bun.write(audioWav, source);
+    for (const [codec, videoCodec, encoder, tag] of [
+      ["h264", "h264", "libx264", "avc1"],
+      ["h265", "hevc", "libx265", "hvc1"],
+    ] as const) {
+      const out = join(dir, `${codec}-pcm.mp4`), plain = join(dir, `${codec}-aac.mp4`);
+      const cli = run([process.execPath, "packages/rendrix/src/cli.ts", "render", input, "--out", out,
+        "--renderer", "cpu", "--frames", "2-6", "--codec", codec, "--audio-wav", audioWav,
+        "--audio-codec", "pcm-16", "--sample-rate", "48000"]);
+      const streams = JSON.parse(cli.toString()).probe.streams;
+      expect(streams[0]).toMatchObject({ codec_name: videoCodec, codec_tag_string: tag,
+        nb_read_frames: "5", start_time: "0.000000" });
+      expect(streams[1]).toMatchObject({ codec_name: "pcm_s16le", codec_tag_string: "ipcm",
+        sample_rate: "48000", channels: 2, start_time: "0.000000" });
+      expect(run([ffmpeg, "-v", "error", "-i", out, "-map", "0:a:0", "-f", "s16le", "pipe:1"]))
+        .toEqual(source.subarray(44 + 4 * start, 44 + 4 * end));
+      const aac = await render({ input, out: plain, engine, renderer: "cpu", encoder,
+        audioWav, startFrame: 2, endFrame: 7 });
+      expect(aac.probe.streams[1]).toMatchObject({ codec_name: "aac" });
+      expect(hashVideo(out)).toBe(hashVideo(plain));
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test("embedded-audio codec rejects unsupported combinations and invalid bitrate before rendering", async () => {
   const input = "tests/fixture.tsx";
   await expect(render({ input, out: "no.webm", audioCodec: "aac" })).rejects.toThrow("must be opus");
@@ -765,6 +806,9 @@ test("embedded-audio codec rejects unsupported combinations and invalid bitrate 
   await expect(render({ input, out: "no.wav", audioCodec: "pcm-16" })).rejects.toThrow("use --codec for audio-only");
   await expect(render({ input, out: "no.mp4", audioCodec: "mp3", audioBitrate: "99k" })).rejects.toThrow("MP3 requires a standard");
   await expect(render({ input, out: "no.mov", audioCodec: "pcm-16", audioBitrate: "128k" })).rejects.toThrow("requires compressed audio");
+  await expect(render({ input, out: "no.mp4", audioCodec: "pcm-16", audioBitrate: "128k" })).rejects.toThrow("requires compressed audio");
+  await expect(render({ input, out: "no.mp4", encoder: "libx265", audioCodec: "pcm-16", sampleRate: 44100 }))
+    .rejects.toThrow("44100 Hz requires AAC or MP3");
 });
 
 test.skipIf(!engine)("disjoint range audio follows the source cuts with exact samples, including late scene audio", async () => {

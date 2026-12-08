@@ -128,7 +128,8 @@ function resolveAudioBitrate(options: RenderOptions) {
   if (value === undefined) return undefined;
   const format = audioFormatForOutput(options.separateAudioTo ?? options.out);
   const embeddedPcm = options.separateAudioTo === undefined &&
-    (isMkvOutput(options.out) && options.audioCodec !== "opus" || isMovOutput(options.out) && options.audioCodec !== "aac");
+    (isMp4Output(options.out) && options.audioCodec === "pcm-16" ||
+      isMkvOutput(options.out) && options.audioCodec !== "opus" || isMovOutput(options.out) && options.audioCodec !== "aac");
   if (options.muted || isGifOutput(options.out) || embeddedPcm || format === "wav") {
     throw new Error("--audio-bitrate requires compressed audio; it cannot be used with --muted, GIF or PCM");
   }
@@ -248,7 +249,8 @@ function validateEncoderOptions(options: RenderOptions) {
   }
   if (options.audioCodec !== undefined) {
     const choices: readonly VideoAudioCodec[] = webm ? ["opus"] : isMovOutput(options.out) ? ["pcm-16", "aac"]
-      : isMkvOutput(options.out) ? ["pcm-16", "opus"] : isMp4Output(options.out) ? (options.encoder === "libx265" ? ["aac"] : ["aac", "mp3"]) : [];
+      : isMkvOutput(options.out) ? ["pcm-16", "opus"] : isMp4Output(options.out)
+        ? (options.encoder === "libx265" ? ["aac", "pcm-16"] : ["aac", "mp3", "pcm-16"]) : [];
     if (!choices.includes(options.audioCodec)) {
       throw new Error(choices.length ? `--audio-codec for this video output must be ${choices.join(" or ")}`
         : "--audio-codec only selects audio embedded in MP4, MKV, WebM or ProRes MOV; use --codec for audio-only output");
@@ -261,7 +263,7 @@ function validateEncoderOptions(options: RenderOptions) {
     if (options.muted || gif) throw new Error("--sample-rate cannot be used with --muted or GIF");
     const separateOrAudioOnly = audioFormatForOutput(options.separateAudioTo ?? options.out);
     if (options.sampleRate === 44100 && !(separateOrAudioOnly === "aac" || separateOrAudioOnly === "m4a"
-        || separateOrAudioOnly === "mp3" || isMp4Output(options.out) && separateOrAudioOnly === undefined
+        || separateOrAudioOnly === "mp3" || isMp4Output(options.out) && options.audioCodec !== "pcm-16" && separateOrAudioOnly === undefined
         || isMovOutput(options.out) && options.audioCodec === "aac" && separateOrAudioOnly === undefined)) {
       throw new Error("44100 Hz requires AAC or MP3 output; native WAV, embedded PCM and Opus stay at 48000 Hz");
     }
@@ -365,6 +367,9 @@ type NoVideoRateOptions = { [K in keyof VideoRateOptions]?: never };
 type AudioOutputRate = 44100 | 48000;
 type RenderMediaAudio<Embedded> = (Embedded & { separateAudioTo?: never })
   | { separateAudioTo: string; audioCodec?: never; audioBitrate?: string; sampleRate?: AudioOutputRate };
+type Mp4AudioOptions<Compressed extends "aac" | "mp3"> =
+  | { audioCodec?: Compressed; audioBitrate?: string; sampleRate?: AudioOutputRate }
+  | { audioCodec: "pcm-16"; audioBitrate?: never; sampleRate?: 48000 };
 type MkvAudioOptions = { audioCodec?: "pcm-16"; audioBitrate?: never; sampleRate?: 48000 }
   | { audioCodec: "opus"; audioBitrate?: string; sampleRate?: 48000 };
 type ProResAudioOptions = { audioCodec?: "pcm-16"; audioBitrate?: never; sampleRate?: 48000 }
@@ -399,11 +404,11 @@ export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOp
         pixelFormat?: never; x264Preset?: never; crf?: never; enforceAudioTrack?: never;
         proResProfile?: never; proResBitsPerMacroblock?: never; numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never })
   | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: "yuv420p" | AvcChromaFormat } & VideoRenderMediaOptions & VideoRateOptions
-      & RenderMediaAudio<{ audioCodec?: "aac" | "mp3"; audioBitrate?: string; sampleRate?: AudioOutputRate }>)
+      & RenderMediaAudio<Mp4AudioOptions<"aac" | "mp3">>)
   | ({ codec: "h264-mkv"; x264Preset?: X264Preset; pixelFormat?: "yuv420p" | AvcChromaFormat }
       & RenderMediaAudio<MkvAudioOptions> & VideoRenderMediaOptions & VideoRateOptions)
   | ({ codec: "h265"; x264Preset?: never; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions & VideoRateOptions
-      & RenderMediaAudio<{ audioCodec?: "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate }>)
+      & RenderMediaAudio<Mp4AudioOptions<"aac">>)
   | ({ codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" } & VideoRenderMediaOptions & VideoRateOptions
       & RenderMediaAudio<{ audioCodec?: "opus"; audioBitrate?: string; sampleRate?: 48000 }>)
   | (NoVideoRateOptions & RenderMediaAudio<ProResAudioOptions> & { codec: "prores"; metadata?: RenderOptions["metadata"]; gopSize?: never; proResProfile?: ProResProfile; proResBitsPerMacroblock?: number | null; imageFormat?: "png";

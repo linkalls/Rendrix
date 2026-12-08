@@ -330,6 +330,14 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia keeps matching so
     const audio = run("-i", separateAudioTo, "-f", "s16le", "pipe:1");
     const stride = 4800 * 4; // Stereo PCM16 bytes per frame at 10 fps.
     expect(audio).toEqual(Buffer.concat([source.subarray(2 * stride, 6 * stride), source.subarray(12 * stride, 18 * stride)]));
+    const pcmVideo = join(dir, "embedded-pcm.mp4");
+    const embedded = await renderMedia({ input: cutEntry, composition: { id: "Cuts" }, codec: "h264",
+      outputLocation: pcmVideo, publicDir: dir, frameRange: [[2, 5], [12, null]], renderer: "cpu", audioCodec: "pcm-16" });
+    expect(embedded.probe.streams[1]).toMatchObject({ codec_name: "pcm_s16le", codec_tag_string: "ipcm",
+      sample_rate: "48000", channels: 2, start_time: "0.000000" });
+    expect(run("-i", pcmVideo, "-map", "0:a:0", "-f", "s16le", "pipe:1")).toEqual(audio);
+    expect(run("-i", pcmVideo, "-an", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1")).toEqual(pixels);
+
     const mkvVideo = join(dir, "picture.mkv"), mkvAudio = join(dir, "mkv.wav");
     const mkvResult = await renderMedia({ ...split, codec: "h264-mkv", outputLocation: mkvVideo, separateAudioTo: mkvAudio });
     expect(mkvResult.probe.streams).toHaveLength(1);

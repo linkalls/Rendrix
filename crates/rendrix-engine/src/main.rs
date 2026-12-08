@@ -1096,7 +1096,8 @@ fn run() -> Result<()> {
         let supported = if let Some(format) = separate_format.or(config.audio_format) {
             format.compressed()
         } else {
-            matches!(video_format, VideoFormat::Mp4 | VideoFormat::Hevc)
+            (matches!(video_format, VideoFormat::Mp4 | VideoFormat::Hevc)
+                && config.audio_codec != Some(audio_mux::VideoAudioCodec::Pcm16))
                 || (mov && config.audio_codec == Some(audio_mux::VideoAudioCodec::Aac))
         };
         ensure!(supported, "44100 Hz requires AAC or MP3 output");

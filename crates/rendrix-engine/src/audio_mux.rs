@@ -585,7 +585,9 @@ impl MuxAudio {
                     && (codec == default
                         || (format == VideoFormat::MatroskaAvc && codec == VideoAudioCodec::Opus)
                         || (format == VideoFormat::ProRes && codec == VideoAudioCodec::Aac)
-                        || (format == VideoFormat::Mp4 && codec == VideoAudioCodec::Mp3))),
+                        || (format == VideoFormat::Mp4 && codec == VideoAudioCodec::Mp3)
+                        || (matches!(format, VideoFormat::Mp4 | VideoFormat::Hevc)
+                            && codec == VideoAudioCodec::Pcm16))),
             "audio_codec is not supported for this output"
         );
         if let Some(bps) = bitrate {
