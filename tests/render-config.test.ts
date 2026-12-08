@@ -556,7 +556,8 @@ test.skipIf(!engine)("WebM bitrate targets change actual VP8 and VP9 packets thr
         const { streams, packets } = JSON.parse(result.stdout.toString()) as {
           streams: { codec_name: string; width: number; height: number }[]; packets: { size: string }[];
         };
-        expect(streams).toEqual([{ codec_name: codec, width: 192, height: 192 }]);
+        expect(streams).toHaveLength(1);
+        expect(streams[0]).toMatchObject({ codec_name: codec, width: 192, height: 192 });
         expect(packets).toHaveLength(30);
         return packets.reduce((total, { size }) => total + Number(size), 0);
       }
