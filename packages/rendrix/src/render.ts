@@ -323,6 +323,9 @@ export async function render(options: RenderOptions) {
 type InclusiveFrameRange = readonly [number, number | null];
 type Mp4RateOptions = Pick<RenderOptions, "videoBitrate" | "encodingMaxRate" | "encodingBufferSize">;
 type NoVideoRateOptions = { [K in keyof Mp4RateOptions]?: never };
+type AudioOutputRate = 44100 | 48000;
+type ProResAudioOptions = { audioCodec?: "pcm-16"; audioBitrate?: never; sampleRate?: 48000 }
+  | { audioCodec: "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate };
 export type RenderMediaOptions = Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
   "overwrite" | "signal" | "timeoutMs"> & {
@@ -332,19 +335,22 @@ export type RenderMediaOptions = Pick<RenderOptions,
   onNativeProgress?: (progress: RenderProgress) => void;
   frameRange?: number | InclusiveFrameRange | readonly InclusiveFrameRange[] | null;
 } & (
-  | (({ codec: "wav"; audioBitrate?: never } | { codec: "mp3" | "aac"; audioBitrate?: string })
-      & NoVideoRateOptions & { imageFormat?: "none"; scale?: never;
+  | (({ codec: "wav"; audioBitrate?: never; sampleRate?: 48000 }
+      | { codec: "mp3" | "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate })
+      & NoVideoRateOptions & { imageFormat?: "none"; scale?: never; audioCodec?: never;
         pixelFormat?: never; x264Preset?: never; crf?: never; enforceAudioTrack?: never;
         proResProfile?: never; numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never })
-  | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: never } & VideoRenderMediaOptions & Mp4RateOptions)
-  | ({ codec: "h265"; x264Preset?: never; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions & Mp4RateOptions)
-  | ({ codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" }
+  | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: never; audioCodec?: "aac" | "mp3"; sampleRate?: AudioOutputRate }
+      & VideoRenderMediaOptions & Mp4RateOptions)
+  | ({ codec: "h265"; x264Preset?: never; pixelFormat?: HevcPixelFormat; audioCodec?: "aac"; sampleRate?: AudioOutputRate }
+      & VideoRenderMediaOptions & Mp4RateOptions)
+  | ({ codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p"; audioCodec?: "opus"; sampleRate?: 48000 }
       & VideoRenderMediaOptions & NoVideoRateOptions)
-  | (NoVideoRateOptions & { codec: "prores"; proResProfile?: ProResProfile; imageFormat?: "png";
-      pixelFormat?: "yuv422p10le" | "yuv444p10le" | "yuva444p10le"; enforceAudioTrack?: boolean; audioBitrate?: never;
+  | (NoVideoRateOptions & ProResAudioOptions & { codec: "prores"; proResProfile?: ProResProfile; imageFormat?: "png";
+      pixelFormat?: "yuv422p10le" | "yuv444p10le" | "yuva444p10le"; enforceAudioTrack?: boolean;
       x264Preset?: never; crf?: never; numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never })
   | (NoVideoRateOptions & { codec: "gif"; x264Preset?: never; pixelFormat?: never; crf?: never; enforceAudioTrack?: never;
-      audioBitrate?: never; proResProfile?: never; imageFormat?: never; numberOfGifLoops?: number | null;
+      audioBitrate?: never; audioCodec?: never; sampleRate?: never; proResProfile?: never; imageFormat?: never; numberOfGifLoops?: number | null;
       everyNthFrame?: number; transparent?: boolean })
 );
 
@@ -358,7 +364,7 @@ const renderMediaKeys = new Set<string>([
   "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal", "timeoutMs",
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onNativeProgress",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "imageFormat",
-  "audioBitrate", "videoBitrate", "encodingMaxRate", "encodingBufferSize",
+  "audioBitrate", "audioCodec", "sampleRate", "videoBitrate", "encodingMaxRate", "encodingBufferSize",
 ]);
 
 function nativeRenderMediaRange(tuple: unknown): FrameRange {

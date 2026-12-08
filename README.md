@@ -145,7 +145,9 @@ A `.mov` filename selects ProRes for editing; `--codec prores` makes the choice 
 
 Pass `onNativeProgress: ({ completedFrames, totalFrames, compositionFrame }) => { … }` to observe native frame acknowledgements. `compositionFrame` is the original source frame, including with disjoint ranges. The last acknowledgement can arrive before MP4 finalization; use the resolved render promise to announce a ready file. This is not Remotion's `onProgress` payload and does not report encoded frame counts or muxing progress.
 
-For H.264/H.265 MP4, pass `videoBitrate: "2M"` instead of `crf`, and optionally pair `encodingMaxRate: "3M"` with `encodingBufferSize: "6M"`. Use `audioBitrate: "128k"` for compressed audio in MP4/WebM or MP3/AAC-only output. WAV, PCM ProRes, GIF, and muted exports do not accept an audio bitrate. These are encoder targets, not guaranteed measured bitrates.
+For H.264/H.265 MP4, pass `videoBitrate: "2M"` instead of `crf`, and optionally pair `encodingMaxRate: "3M"` with `encodingBufferSize: "6M"`. Use `audioBitrate: "128k"` for compressed audio in MP4/WebM, AAC in ProRes MOV, or MP3/AAC-only output. WAV, PCM ProRes, GIF, and muted exports do not accept an audio bitrate. These are encoder targets, not guaranteed measured bitrates.
+
+Select embedded sound with `audioCodec`: H.264 MP4 accepts AAC or MP3, H.265 MP4 accepts AAC, WebM accepts Opus, and ProRes MOV accepts PCM16 (`"pcm-16"`, default) or AAC. Use `sampleRate: 44100` with AAC or MP3, including audio-only exports; omission keeps 48 kHz. PCM and Opus stay at 48 kHz. For audio-only export, `codec` selects the format instead of `audioCodec`.
 
 For audio only, pass `codec: "wav"`, `"mp3"`, or `"aac"` and a matching local filename. AAC accepts raw ADTS `.aac` or MPEG-4 `.m4a`. `imageFormat: "none"` is optional. The same frame ranges trim or concatenate the source audio, without rasterizing frames. WAV output is 48 kHz stereo PCM. Browser bundles and video-only settings are not supported by this path.
 

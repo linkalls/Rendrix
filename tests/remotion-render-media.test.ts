@@ -39,6 +39,17 @@ test("native renderMedia rejects incompatible bitrate constraints before evaluat
   await expect(renderMedia({ ...base, muted: true, audioBitrate: "128k" })).rejects.toThrow("requires compressed audio");
 });
 
+test("native renderMedia validates codec and sample-rate combinations", async () => {
+  const base = { ...options, input: "missing.tsx" };
+  await expect(renderMedia({ ...base, codec: "h265", ...({ audioCodec: "mp3" } as object) })).rejects.toThrow("must be aac");
+  await expect(renderMedia({ ...base, codec: "vp9", outputLocation: "unused.webm",
+    ...({ sampleRate: 44100 } as object) })).rejects.toThrow("44100 Hz requires AAC or MP3");
+  await expect(renderMedia({ ...base, codec: "wav", outputLocation: "unused.wav",
+    ...({ audioCodec: "aac" } as object) })).rejects.toThrow("use --codec for audio-only");
+  await expect(renderMedia({ ...base, sampleRate: 44100, muted: true })).rejects.toThrow("cannot be used with --muted");
+  await expect(renderMedia({ ...base, ...({ sampleRate: 96000 } as object) })).rejects.toThrow("requires 44100 or 48000");
+});
+
 test.skipIf(process.platform !== "linux")("native renderMedia times out a stalled encoder without replacing output", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-timeout-"));
   const engine = join(dir, "worker");
@@ -217,6 +228,39 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("audio-only renderMedia cuts the source
         expect(Math.abs(crossings - expected)).toBeLessThanOrEqual(1);
       }
     }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia muxes selected 44.1 kHz audio codecs", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-sample-rate-"));
+  const input = fileURLToPath(new URL("./fixtures/remotion-scope/render-media-cuts.jsx", import.meta.url));
+  try {
+    const generate = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1.8", "-ac", "2", join(dir, "tones.wav")]);
+    if (generate.exitCode !== 0) throw new Error(generate.stderr.toString());
+    const base = { input, composition: { id: "Cuts" }, renderer: "cpu", publicDir: dir,
+      frameRange: [[2, 5], [12, null]], sampleRate: 44100 } as const;
+    for (const spec of [
+      { codec: "h264", audioCodec: "mp3", audioBitrate: "128k", outputLocation: join(dir, "music.mp4") },
+      { codec: "prores", audioCodec: "aac", audioBitrate: "128k", outputLocation: join(dir, "music.mov") },
+    ] as const) {
+      const result = await renderMedia({ ...base, ...spec });
+      expect(result.probe.streams).toHaveLength(2);
+      expect(result.probe.streams[0]).toMatchObject({ codec_name: spec.codec, nb_read_frames: "10" });
+      expect(result.probe.streams[1]).toMatchObject({ codec_name: spec.audioCodec, sample_rate: "44100", channels: 2 });
+      expect(Number(result.probe.streams[1].duration)).toBeCloseTo(1, 1);
+    }
+    const outputLocation = join(dir, "only.mp3");
+    const mix = await renderMedia({ ...base, codec: "mp3", outputLocation, imageFormat: "none" });
+    expect(mix).toMatchObject({ backend: "audio", sample_rate: 44100, samples: 44100, channels: 2 });
+    const probe = Bun.spawnSync([process.env.RENDRIX_FFPROBE || "ffprobe", "-v", "error",
+      "-show_streams", "-of", "json", outputLocation]);
+    if (probe.exitCode !== 0) throw new Error(probe.stderr.toString());
+    const streams = JSON.parse(probe.stdout.toString()).streams;
+    expect(streams).toHaveLength(1);
+    expect(streams[0]).toMatchObject({ codec_type: "audio", codec_name: "mp3", sample_rate: "44100", channels: 2 });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
