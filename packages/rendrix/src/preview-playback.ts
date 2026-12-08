@@ -30,6 +30,8 @@ export function createPreviewPlayback<T>(
     throw new RangeError("Playback requires a positive frame rate and frame count");
   }
 
+  let start = 0;
+  let end = last;
   let state: PlaybackSnapshot = Object.freeze({ mode: "paused", frame: 0 });
   let originTime = 0;
   let originFrame = 0;
@@ -56,9 +58,9 @@ export function createPreviewPlayback<T>(
   };
   const positionAt = (time: number) => originFrame + Math.max(0, time - originTime) * fps * playbackRate / 1000;
   const rawFrameAt = (time: number) => Math.floor(positionAt(time));
-  const length = last + 1;
-  const frameAt = (time: number) => loop ? rawFrameAt(time) % length : Math.min(last, rawFrameAt(time));
-  const beyondLast = (time: number) => !loop && rawFrameAt(time) > last;
+  const length = () => end - start + 1;
+  const frameAt = (time: number) => loop ? start + (rawFrameAt(time) - start) % length() : Math.min(end, rawFrameAt(time));
+  const beyondLast = (time: number) => !loop && rawFrameAt(time) > end;
 
   const load = (frame: number) => {
     const task = { frame };
@@ -68,7 +70,7 @@ export function createPreviewPlayback<T>(
       pending = undefined;
       if (outcome.status === "ready") {
         delivered = frame;
-        if (state.mode === "playing" && frame === last && state.frame === last && beyondLast(clock.now())) {
+        if (state.mode === "playing" && frame === end && state.frame === end && beyondLast(clock.now())) {
           stopTick();
           publish({ mode: "ended", frame });
         }
@@ -98,16 +100,47 @@ export function createPreviewPlayback<T>(
       const frame = frameAt(time);
       publish({ mode: "playing", frame });
       if (state.mode !== "playing" || state.frame !== frame) return;
-      if (frame === last && !pending && delivered === last && beyondLast(time)) publish({ mode: "ended", frame });
+      if (frame === end && !pending && delivered === end && beyondLast(time)) publish({ mode: "ended", frame });
       else if (!pending && delivered !== frame) void load(frame);
       schedule();
     });
+  };
+
+  const seek = (frame: number): Promise<PreviewOutcome<T>> => {
+    if (state.mode === "disposed") return Promise.resolve({ status: "closed" });
+    if (!Number.isSafeInteger(frame) || frame < start || frame > end) {
+      return Promise.reject(new RangeError("Playback frame is outside the preview range"));
+    }
+    originTime = clock.now();
+    originFrame = frame;
+    const result = load(frame);
+    publish({ mode: state.mode === "playing" ? "playing" : "paused", frame });
+    schedule();
+    return result;
   };
 
   return Object.freeze({
     getSnapshot: () => state,
     getPlaybackRate: () => playbackRate,
     getLoop: () => loop,
+    getRange: () => ({ start, end }),
+    setRange(first: number, final: number) {
+      if (!Number.isSafeInteger(first) || !Number.isSafeInteger(final) || first < 0 || final > last || first > final) {
+        throw new RangeError("Invalid inclusive preview range");
+      }
+      if (state.mode === "disposed" || (start === first && end === final)) return;
+      start = first;
+      end = final;
+      const frame = Math.max(start, Math.min(end, state.frame));
+      if (frame !== state.frame || (pending && (pending.frame < start || pending.frame > end))) {
+        void seek(frame);
+      } else if (isPlaying()) {
+        originTime = clock.now();
+        originFrame = frame;
+      } else if (state.mode === "ended") {
+        publish({ mode: "paused", frame });
+      }
+    },
     setLoop(enabled: boolean) {
       if (state.mode === "disposed" || enabled === loop) return;
       if (isPlaying()) {
@@ -115,7 +148,7 @@ export function createPreviewPlayback<T>(
         const position = positionAt(now);
         // Rebase to the current pass when switching off. Switching on near
         // the end of a slow non-looping pass must not jump several loops.
-        originFrame = loop ? position % length : Math.min(length, position);
+        originFrame = loop ? start + (position - start) % length() : Math.min(end + 1, position);
         originTime = now;
       }
       loop = enabled;
@@ -142,7 +175,7 @@ export function createPreviewPlayback<T>(
     play() {
       if (state.mode === "disposed" || state.mode === "playing") return;
       originTime = clock.now();
-      originFrame = state.mode === "ended" ? 0 : state.frame;
+      originFrame = state.mode === "ended" ? start : state.frame;
       publish({ mode: "playing", frame: originFrame });
       if (isPlaying() && !pending && delivered !== originFrame) void load(originFrame);
       schedule();
@@ -152,18 +185,7 @@ export function createPreviewPlayback<T>(
       stopTick();
       publish({ mode: "paused", frame: state.frame });
     },
-    seek(frame: number): Promise<PreviewOutcome<T>> {
-      if (state.mode === "disposed") return Promise.resolve({ status: "closed" });
-      if (!Number.isSafeInteger(frame) || frame < 0 || frame > last) {
-        return Promise.reject(new RangeError("Playback frame is outside its composition"));
-      }
-      originTime = clock.now();
-      originFrame = frame;
-      const result = load(frame);
-      publish({ mode: state.mode === "playing" ? "playing" : "paused", frame });
-      schedule();
-      return result;
-    },
+    seek,
     dispose() {
       if (state.mode === "disposed") return;
       stopTick();

@@ -53,11 +53,24 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   loop.type = "checkbox";
   loop.checked = playback.getLoop();
   loopLabel.append(loop, " Loop");
+  const marks = doc.createElement("div");
+  marks.setAttribute("role", "group");
+  marks.setAttribute("aria-label", "Preview range");
+  const markIn = doc.createElement("button");
+  const markOut = doc.createElement("button");
+  const resetRange = doc.createElement("button");
+  for (const [button, label] of [[markIn, "Set In"], [markOut, "Set Out"], [resetRange, "Clear Range"]] as const) {
+    button.type = "button";
+    button.textContent = label;
+    marks.append(button);
+  }
+  const rangeReadout = doc.createElement("span");
+  marks.append(rangeReadout);
   const frameReadout = doc.createElement("span");
   frameReadout.dataset.role = "frame";
   const errorReadout = doc.createElement("p");
   errorReadout.setAttribute("role", "status");
-  root.append(surface, toggle, scrub, speed, loopLabel, frameReadout, errorReadout);
+  root.append(surface, toggle, scrub, speed, loopLabel, marks, frameReadout, errorReadout);
   host.append(root);
 
   let disposed = false;
@@ -69,7 +82,15 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
     if (disposed) return;
     const snapshot = playback.getSnapshot();
     toggle.textContent = snapshot.mode === "playing" ? "Pause" : displayFailed || loadFailed() ? "Retry" : snapshot.mode === "ended" ? "Replay" : "Play";
+    const { start, end } = playback.getRange();
+    scrub.min = String(start);
+    scrub.max = String(end);
     scrub.value = String(snapshot.frame);
+    const rangeText = `Frames ${start + 1}–${end + 1}`;
+    if (rangeReadout.textContent !== rangeText) rangeReadout.textContent = rangeText;
+    markIn.disabled = snapshot.mode === "playing" || snapshot.frame === start;
+    markOut.disabled = snapshot.mode === "playing" || snapshot.frame === end;
+    resetRange.disabled = start === 0 && end === options.durationInFrames - 1;
     scrub.setAttribute("aria-valuetext", `Frame ${snapshot.frame + 1} of ${options.durationInFrames}`);
     if (drawn === undefined) frameReadout.textContent = "No frame displayed";
     else frameReadout.textContent = `Displayed frame: ${drawn + 1} of ${options.durationInFrames}`;
@@ -112,18 +133,26 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   };
   const onScrub = () => {
     const target = scrub.valueAsNumber;
-    if (Number.isSafeInteger(target) && target >= 0 && target < options.durationInFrames) void playback.seek(target);
+    const { start, end } = playback.getRange();
+    if (Number.isSafeInteger(target) && target >= start && target <= end) void playback.seek(target);
   };
   const onSpeed = () => {
     if (speed.selectedIndex !== -1) playback.setPlaybackRate(Number(speed.value));
   };
   const onLoop = () => playback.setLoop(loop.checked);
+  const setRange = (start: number, end: number) => {
+    playback.setRange(start, end);
+    update();
+  };
+  const onMarkIn = () => setRange(playback.getSnapshot().frame, playback.getRange().end);
+  const onMarkOut = () => setRange(playback.getRange().start, playback.getSnapshot().frame);
+  const onResetRange = () => setRange(0, options.durationInFrames - 1);
   const onKeyDown = (event: KeyboardEvent) => {
     // Leave the button and slider's native keyboard behavior alone.
     if (event.target !== root || event.defaultPrevented || event.isComposing ||
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const current = playback.getSnapshot().frame;
-    const last = options.durationInFrames - 1;
+    const { start, end } = playback.getRange();
     switch (event.key) {
       case " ":
         event.preventDefault();
@@ -131,8 +160,8 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
         return;
       case "ArrowLeft": case "ArrowRight": case "Home": case "End":
         event.preventDefault();
-        void playback.seek(event.key === "Home" ? 0 : event.key === "End" ? last :
-          event.key === "ArrowLeft" ? Math.max(0, current - 1) : Math.min(last, current + 1));
+        void playback.seek(event.key === "Home" ? start : event.key === "End" ? end :
+          event.key === "ArrowLeft" ? Math.max(start, current - 1) : Math.min(end, current + 1));
     }
   };
   root.addEventListener("keydown", onKeyDown);
@@ -140,6 +169,9 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   scrub.addEventListener("input", onScrub);
   speed.addEventListener("change", onSpeed);
   loop.addEventListener("change", onLoop);
+  markIn.addEventListener("click", onMarkIn);
+  markOut.addEventListener("click", onMarkOut);
+  resetRange.addEventListener("click", onResetRange);
   update();
   void playback.seek(0);
 
@@ -160,6 +192,9 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
       scrub.removeEventListener("input", onScrub);
       speed.removeEventListener("change", onSpeed);
       loop.removeEventListener("change", onLoop);
+      markIn.removeEventListener("click", onMarkIn);
+      markOut.removeEventListener("click", onMarkOut);
+      resetRange.removeEventListener("click", onResetRange);
       offFrame();
       offPlayback();
       playback.dispose();

@@ -210,3 +210,32 @@ test("changed speed holds the last image until its new clock interval expires", 
   advance(84);
   expect(p.getSnapshot()).toEqual({ mode: "ended", frame: 1 });
 });
+
+test("inclusive preview range replaces stale loads, wraps, and replays from In", async () => {
+  const { p, sent, advance, complete } = fixture();
+  const first = p.seek(0);
+  for (const [start, end] of [[-1, 5], [4, 3], [2, 12], [2.5, 8]] as const) {
+    expect(() => p.setRange(start, end)).toThrow(RangeError);
+  }
+  p.setRange(3, 4);
+  expect(p.getRange()).toEqual({ start: 3, end: 4 });
+  expect(p.getSnapshot().frame).toBe(3);
+  await expect(p.seek(2)).rejects.toThrow(RangeError);
+  await complete(0);
+  await first;
+  await complete(1);
+  p.setLoop(true);
+  p.play();
+  advance(35);
+  await complete(2);
+  advance(67);
+  await complete(3);
+  expect(p.getSnapshot()).toEqual({ mode: "playing", frame: 3 });
+  p.setLoop(false);
+  advance(102);
+  await complete(4);
+  advance(135);
+  expect(p.getSnapshot()).toEqual({ mode: "ended", frame: 4 });
+  p.play();
+  expect(sent.map(x => x.frame)).toEqual([0, 3, 4, 3, 4, 3]);
+});
