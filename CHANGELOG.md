@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Accept explicit null encoding defaults in the Remotion-style renderMedia adapter.
+
 - Avoid temporary objects in scoped numeric interpolation and copies of standard easing arrays.
 
 - Set video bitrate, encoder buffer limits and maximum keyframe interval for H.264 MKV exports.

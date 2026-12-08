@@ -374,7 +374,15 @@ export type OnStartData = Readonly<{ frameCount: number; parallelEncoding: boole
 
 /** The subset of Remotion progress that the native worker can measure. */
 export type RenderMediaProgress = Readonly<{ progress: number; renderedFrames: number }>;
-export type RenderMediaOptions = Pick<RenderOptions,
+type NullableMediaEncodingKey = "crf" | "videoBitrate" | "encodingMaxRate" | "encodingBufferSize"
+  | "audioBitrate" | "metadata" | "gopSize" | "x264Preset";
+// Preserve the codec discriminants: null can mean unset, but non-null values
+// still have to be legal for the selected codec and audio destination.
+type WithNullableMediaEncodingDefaults<T> = {
+  [K in keyof T]: K extends NullableMediaEncodingKey ? T[K] | null : T[K];
+};
+
+export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
   "overwrite" | "signal" | "timeoutMs" | "onStart"> & CancelOptions & {
   composition: { id: string };
@@ -404,7 +412,7 @@ export type RenderMediaOptions = Pick<RenderOptions,
   | (NoVideoRateOptions & { codec: "gif"; metadata?: never; gopSize?: never; x264Preset?: never; pixelFormat?: never; crf?: never; enforceAudioTrack?: never;
       audioBitrate?: never; audioCodec?: never; sampleRate?: never; separateAudioTo?: never; proResProfile?: never; proResBitsPerMacroblock?: never; imageFormat?: never; numberOfGifLoops?: number | null;
       everyNthFrame?: number; transparent?: boolean })
-);
+)>;
 
 type VideoRenderMediaOptions = Pick<RenderOptions, "crf" | "enforceAudioTrack" | "metadata" | "gopSize"> & {
   numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never;
@@ -463,7 +471,14 @@ export async function renderMedia(options: RenderMediaOptions) {
     if (!renderMediaKeys.has(key)) throw new Error(`Unsupported native renderMedia option: ${key}`);
   }
   const { codec, composition, outputLocation, frameRange, pixelFormat, numberOfGifLoops,
-    everyNthFrame, transparent, proResProfile, proResBitsPerMacroblock, imageFormat, onProgress, onNativeProgress, cancelSignal, ...native } = options;
+    everyNthFrame, transparent, proResProfile, proResBitsPerMacroblock, imageFormat, onProgress, onNativeProgress, cancelSignal,
+    crf, videoBitrate, encodingMaxRate, encodingBufferSize, audioBitrate, metadata, gopSize, x264Preset, ...rest } = options;
+  // The Remotion-style adapter accepts explicit unset encoding defaults.
+  // Normalize before any validation, without changing the stricter render API.
+  const native = { ...rest, crf: crf ?? undefined, videoBitrate: videoBitrate ?? undefined,
+    encodingMaxRate: encodingMaxRate ?? undefined, encodingBufferSize: encodingBufferSize ?? undefined,
+    audioBitrate: audioBitrate ?? undefined, metadata: metadata ?? undefined, gopSize: gopSize ?? undefined,
+    x264Preset: x264Preset ?? undefined };
   const signal = adapterSignal(native.signal, cancelSignal);
   if (onProgress !== undefined && typeof onProgress !== "function") {
     throw new Error("onProgress must be a function");

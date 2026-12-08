@@ -119,6 +119,31 @@ test("native renderMedia rejects incompatible bitrate constraints before evaluat
   await expect(renderMedia({ ...base, muted: true, audioBitrate: "128k" })).rejects.toThrow("requires compressed audio");
 });
 
+const unsetEncoding = {
+  crf: null, videoBitrate: null, encodingMaxRate: null, encodingBufferSize: null,
+  audioBitrate: null, metadata: null, gopSize: null, x264Preset: null,
+} as const;
+
+test("native renderMedia validates non-null options alongside nullable encoding defaults", async () => {
+  const base = { ...options, input: "missing.tsx", ...unsetEncoding };
+  await expect(renderMedia({ ...base, crf: 0, videoBitrate: "2M" })).rejects.toThrow("cannot be combined with --crf");
+  await expect(renderMedia({ ...base, encodingBufferSize: "4M" })).rejects.toThrow("together");
+  await expect(renderMedia({ ...base, audioBitrate: "" })).rejects.toThrow("requires 8k to 512k");
+  await expect(renderMedia({ ...base, gopSize: 0 })).rejects.toThrow("requires an integer");
+  await expect(renderMedia({ ...base, metadata: { Encoder: "override" } })).rejects.toThrow("reserved");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia writes the same MP4 and WAV with nullable encoding defaults", async () => {
+  const { outputLocation: _file, ...memory } = options;
+  for (const format of [{ codec: "h264" }, { codec: "wav" }] as const) {
+    const original = await renderMedia({ ...memory, ...format });
+    const explicit = await renderMedia({ ...memory, ...format, ...unsetEncoding });
+    expect(explicit.buffer.equals(original.buffer)).toBe(true);
+    expect(explicit.buffer.toString("ascii", format.codec === "h264" ? 4 : 0, format.codec === "h264" ? 8 : 4))
+      .toBe(format.codec === "h264" ? "ftyp" : "RIFF");
+  }
+}, 30_000);
+
 test("native renderMedia rejects invalid or unsupported encoding metadata and GOP", async () => {
   const base = { ...options, input: "missing.tsx" };
   await expect(renderMedia({ ...base, metadata: { Encoder: "override" } })).rejects.toThrow("reserved");
@@ -240,7 +265,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia applies bitrate and
   const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-rate-"));
   try {
     const outputLocation = join(dir, "rate.mp4");
-    const result = await renderMedia({ ...options, outputLocation, videoBitrate: "1.5M",
+    const result = await renderMedia({ ...options, ...unsetEncoding, outputLocation, videoBitrate: "1.5M",
       encodingMaxRate: "2M", encodingBufferSize: "4M" });
     expect(result.probe.streams[0]).toMatchObject({ codec_name: "h264", nb_read_frames: "5" });
     const h264 = (await readFile(outputLocation)).toString("latin1");
