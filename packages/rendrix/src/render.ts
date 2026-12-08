@@ -14,6 +14,7 @@ import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig }
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx" | "libvpx-vp9" | "prores_ks" | "libx265" | "libaom-av1";
 export type AvcChromaFormat = "yuv422p" | "yuv444p";
+export type ColorSpace = "default" | "bt601" | "bt709";
 const av1Presets = ["quality", "balanced", "draft"] as const;
 export type Av1Preset = typeof av1Presets[number];
 export const isMp4Output = (out: string) => extname(out).toLowerCase() === ".mp4";
@@ -60,7 +61,7 @@ export type X264Preset = typeof x264Presets[number];
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -204,6 +205,14 @@ function resolveVideoRateControl(options: RenderOptions) {
 }
 
 function validateEncoderOptions(options: RenderOptions) {
+  if (options.colorSpace !== undefined && !["default", "bt601", "bt709"].includes(options.colorSpace)) {
+    throw new Error("--color-space expects default, bt601 or bt709 (SDR)");
+  }
+  if (options.colorSpace === "bt709" && (options.transparent ||
+      !(isMp4Output(options.out) || isMkvOutput(options.out)) ||
+      !["libx264", "libx265"].includes(options.encoder ?? "libx264"))) {
+    throw new Error("--color-space bt709 requires opaque software H.264 or H.265 MP4/MKV");
+  }
   if (options.av1Preset !== undefined) {
     if (options.encoder !== "libaom-av1" || !isMp4Output(options.out)) {
       throw new Error("--av1-preset requires AV1 MP4 output");
@@ -396,7 +405,7 @@ export type OnStartData = Readonly<{ frameCount: number; parallelEncoding: boole
 /** The subset of Remotion progress that the native worker can measure. */
 export type RenderMediaProgress = Readonly<{ progress: number; renderedFrames: number }>;
 type NullableMediaEncodingKey = "crf" | "videoBitrate" | "encodingMaxRate" | "encodingBufferSize"
-  | "audioBitrate" | "metadata" | "gopSize" | "x264Preset";
+  | "audioBitrate" | "metadata" | "gopSize" | "x264Preset" | "colorSpace";
 // Preserve the codec discriminants: null can mean unset, but non-null values
 // still have to be legal for the selected codec and audio destination.
 type WithNullableMediaEncodingDefaults<T> = {
@@ -405,7 +414,7 @@ type WithNullableMediaEncodingDefaults<T> = {
 
 export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
-  "overwrite" | "signal" | "timeoutMs" | "onStart"> & CancelOptions & {
+  "overwrite" | "signal" | "timeoutMs" | "onStart" | "colorSpace"> & CancelOptions & {
   composition: { id: string };
   outputLocation?: string | null;
   /** Reports native frame progress; 1 means the requested artifact is ready. */
@@ -456,7 +465,7 @@ const renderMediaKeys = new Set<string>([
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onStart", "onProgress", "onNativeProgress",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "proResBitsPerMacroblock", "imageFormat",
   "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize",
-  "metadata", "gopSize", "av1Preset",
+  "metadata", "gopSize", "av1Preset", "colorSpace",
 ]);
 
 function nativeRenderMediaRange(tuple: unknown): FrameRange {
@@ -503,14 +512,14 @@ export async function renderMedia(options: RenderMediaOptions) {
   }
   const { codec, composition, outputLocation, frameRange, pixelFormat, av1Preset, numberOfGifLoops,
     everyNthFrame, transparent, proResProfile, proResBitsPerMacroblock, imageFormat, onProgress, onNativeProgress, cancelSignal,
-    crf, videoBitrate, encodingMaxRate, encodingBufferSize, audioBitrate, metadata, gopSize, x264Preset, ...rest
+    crf, videoBitrate, encodingMaxRate, encodingBufferSize, audioBitrate, metadata, gopSize, x264Preset, colorSpace, ...rest
   } = options as RenderMediaOptions & { av1Preset?: Av1Preset };
   // The Remotion-style adapter accepts explicit unset encoding defaults.
   // Normalize before any validation, without changing the stricter render API.
   const native = { ...rest, crf: crf ?? undefined, videoBitrate: videoBitrate ?? undefined,
     encodingMaxRate: encodingMaxRate ?? undefined, encodingBufferSize: encodingBufferSize ?? undefined,
     audioBitrate: audioBitrate ?? undefined, metadata: metadata ?? undefined, gopSize: gopSize ?? undefined,
-    x264Preset: x264Preset ?? undefined };
+    x264Preset: x264Preset ?? undefined, colorSpace: colorSpace ?? undefined };
   const signal = adapterSignal(native.signal, cancelSignal);
   if (onProgress !== undefined && typeof onProgress !== "function") {
     throw new Error("onProgress must be a function");
@@ -1339,6 +1348,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         ...(options.hevcPixelFormat ? { hevc_pixel_format: options.hevcPixelFormat } : {}),
         ...(options.av1Preset === undefined ? {} : { av1_preset: options.av1Preset }),
         ...(options.avcChromaFormat ? { avc_chroma_format: options.avcChromaFormat } : {}),
+        ...(options.colorSpace === "bt709" ? { color_space: "bt709" } : {}),
         ...(options.numberOfGifLoops === undefined ? {} : { gif_loops: options.numberOfGifLoops }),
         ...(step === 1 ? {} : { gif_sampling: { step, source_frames: sourceFrames } }),
         ...(audioFormat ? { audio_format: audioFormat } : {}),

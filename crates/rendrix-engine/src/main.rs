@@ -48,6 +48,7 @@ struct Config {
     hevc_pixel_format: Option<HevcPixelFormat>,
     avc_chroma_format: Option<AvcChromaFormat>,
     av1_preset: Option<Av1Preset>,
+    color_space: Option<VideoColorSpace>,
     renderer: Mode,
     out: PathBuf,
     base_url: String,
@@ -73,6 +74,11 @@ struct Config {
     x264_preset: Option<X264Preset>,
     #[serde(default)]
     fonts: Vec<PathBuf>,
+}
+#[derive(Clone, Copy, Deserialize)]
+enum VideoColorSpace {
+    #[serde(rename = "bt709")]
+    Rec709,
 }
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -948,6 +954,15 @@ fn run() -> Result<()> {
         }
     };
     let av1 = video_format == VideoFormat::Av1Mp4;
+    let rec709 = matches!(config.color_space, Some(VideoColorSpace::Rec709));
+    ensure!(
+        !rec709
+            || (config.audio_format.is_none()
+                && !config.transparent
+                && (suffix.eq_ignore_ascii_case("mp4") || mkv)
+                && matches!(requested_encoder, "libx264" | "libx265")),
+        "BT.709 requires opaque software H.264 or H.265 MP4/MKV"
+    );
     ensure!(
         av1 || config.av1_preset.is_none(),
         "AV1 preset requires AV1 MP4 output"
@@ -1820,6 +1835,11 @@ fn run() -> Result<()> {
                 } else {
                     &["-show_entries", "format_tags"][..]
                 })
+                .args(if rec709 {
+                    &["-show_entries", "stream=color_range,color_space,color_transfer,color_primaries"][..]
+                } else {
+                    &[][..]
+                })
                 .arg(final_stage)
                 .output()?;
             ensure!(
@@ -1849,6 +1869,15 @@ fn run() -> Result<()> {
                 "Unexpected stream count: {metadata}"
             );
             let stream = &streams[0];
+            if rec709 {
+                ensure!(
+                    stream["color_range"] == "tv"
+                        && stream["color_space"] == "bt709"
+                        && stream["color_transfer"] == "bt709"
+                        && stream["color_primaries"] == "bt709",
+                    "Output did not preserve limited-range BT.709 video: {metadata}"
+                );
+            }
             if has_audio {
                 audio_mux::verify(
                     &streams[1],
@@ -2141,6 +2170,23 @@ fn spawn_video_encoder(
         "-threads",
         "2",
     ]);
+    if let Some(VideoColorSpace::Rec709) = config.color_space {
+        // Convert the RGB code values to limited-range Rec.709 Y'CbCr;
+        // setting stream metadata alone would leave BT.601 coefficients.
+        // Set frame metadata too, because the scale filter can reset it.
+        command.args([
+            "-vf",
+            "scale=in_range=full:out_range=limited:out_color_matrix=bt709,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            "-color_range",
+            "tv",
+        ]);
+    }
     if format.is_webm() {
         if let Some(bitrate) = config.video_bitrate {
             command.args(["-b:v", &bitrate.to_string()]);
