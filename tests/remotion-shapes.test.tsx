@@ -24,11 +24,24 @@ test("scoped shape imports draw geometric SVG with nominal bounds and finite vis
     expect(frame(1)).toContain('<rect width="32" height="24" rx="6" fill="#0f0"');
     expect(frame(1)).not.toContain('width="12" height="12"');
     expect(frame(2)).not.toContain("<circle");
+    const h = 20 * Math.sqrt(3) / 2;
+    expect(frame(0)).toContain(`points="10,0 20,${h} 0,${h}"`);
+    for (const [direction, points] of [
+      ["down", `10,${h} 0,0 20,0`],
+      ["left", `0,10 ${h},0 ${h},20`],
+      ["right", `${h},10 0,20 0,0`],
+    ]) {
+      const html = frameHtml(component, info, 1, { ...props, direction });
+      expect(html).toContain(`points="${points}"`);
+      if (direction !== "down") expect(html).toContain(`viewBox="0 0 ${h} 20"`);
+    }
+    expect(() => frameHtml(component, info, 1, { ...props, direction: "constructor" })).toThrow("Triangle direction");
+    expect(() => frameHtml(component, info, 1, { ...props, cornerRadius: 2 })).toThrow("sharp corners only");
     expect(() => frameHtml(component, info, 1, { ...props, effect: true })).toThrow("do not support canvas effects");
   }, { isRendering: true });
 });
 
-test.skipIf(!process.env.RENDRIX_ENGINE)("native CPU still renders three imported shapes with stroke, transparency and timed clipping", async () => {
+test.skipIf(!process.env.RENDRIX_ENGINE)("native CPU still renders four imported shapes with stroke, transparency and timed clipping", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-shapes-"));
   try {
     for (const frame of [0, 1, 2]) {
@@ -42,7 +55,8 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native CPU still renders three importe
       expect(pixel(64, 20)).toEqual([0,255,0,255]);
       expect(pixel(48, 8)[3]).toBe(0);
       expect(pixel(26, 48)).toEqual([0,0,255,255]);
-      expect(pixel(63, 43)[3]).toBe(0);
+      expect(pixel(58, 43)[3]).toBe(0);
+      expect(pixel(66, 52)).toEqual([255,255,0,255]);
       expect(pixel(20, 20)[3]).toBe(frame === 1 ? 255 : 0);
       if (frame === 1) {
         expect(pixel(20, 20)).toEqual([255,0,0,255]);

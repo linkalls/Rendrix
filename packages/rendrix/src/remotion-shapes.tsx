@@ -73,3 +73,27 @@ export function Rect({ width, height, cornerRadius = 0, edgeRoundness, ...props 
   return <SvgShape {...props} width={w} height={h}
     draw={paint => <rect width={w} height={h} rx={rx} {...paint} />} />;
 }
+
+type TriangleDirection = "up" | "down" | "left" | "right";
+
+export function Triangle({ length, direction = "up", cornerRadius = 0, edgeRoundness, ...props }:
+  ShapeProps & { length: number; direction?: TriangleDirection; cornerRadius?: number; edgeRoundness?: number | null }) {
+  const side = dimension(length, "Triangle length");
+  const altitude = side * Math.sqrt(3) / 2;
+  if (cornerRadius !== 0 || edgeRoundness != null) {
+    throw new Error("Native Triangle supports sharp corners only");
+  }
+  const vertices = {
+    up: [[side / 2, 0], [side, altitude], [0, altitude]],
+    down: [[side / 2, altitude], [0, 0], [side, 0]],
+    left: [[0, side / 2], [altitude, 0], [altitude, side]],
+    right: [[altitude, side / 2], [0, side], [0, 0]],
+  };
+  if (!Object.hasOwn(vertices, direction)) {
+    throw new Error("Triangle direction must be up, down, left, or right");
+  }
+  const points = vertices[direction].map(vertex => vertex.join(",")).join(" ");
+  const horizontal = direction === "left" || direction === "right";
+  return <SvgShape {...props} width={horizontal ? altitude : side} height={horizontal ? side : altitude}
+    draw={paint => <polygon points={points} {...paint} />} />;
+}
