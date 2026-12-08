@@ -608,11 +608,10 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("media capture format preserves native 
   const dir = await mkdtemp(join(tmpdir(), "rendrix-media-capture-"));
   async function invoke(...argv: string[]) {
     const child = Bun.spawn([process.execPath, cli, "render", ...argv, "--renderer", "cpu", "--remotion-entry"], {
-      stdout: "pipe", stderr: "pipe",
+      stdout: "ignore", stderr: "pipe",
     });
-    const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    const [err, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
     if (code !== 0) throw new Error(err);
-    return JSON.parse(out).probe.streams;
   }
   function decode(path: string, format: string, ...decoder: string[]) {
     const result = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error",
@@ -642,8 +641,12 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("media capture format preserves native 
     expect(decode(opaque, "rawvideo")[3]).toBe(255);
 
     const wav = join(dir, "sound.wav");
-    const wavStreams = await invoke(input, wav, "--composition", "Native", "--codec", "wav", "--image-format", "none");
-    expect(wavStreams).toMatchObject([{ codec_type: "audio", codec_name: "pcm_s16le" }]);
+    await invoke(input, wav, "--composition", "Native", "--codec", "wav", "--image-format", "none");
+    const probe = Bun.spawnSync([process.env.RENDRIX_FFPROBE || "ffprobe",
+      "-v", "error", "-show_streams", "-of", "json", wav]);
+    if (probe.exitCode !== 0) throw new Error(probe.stderr.toString());
+    expect(JSON.parse(probe.stdout.toString()).streams)
+      .toMatchObject([{ codec_type: "audio", codec_name: "pcm_s16le" }]);
     const baseWav = join(dir, "base.wav");
     await invoke(input, baseWav, "--composition", "Native", "--codec", "wav");
     const baselineAudio = decode(baseWav, "s16le");
