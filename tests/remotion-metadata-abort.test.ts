@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { listCompositions, renderFrames, renderMedia, renderStill, selectComposition, withPreviewSession } from "rendrix/render";
+import { getCompositions, listCompositions, makeCancelSignal, renderFrames, renderMedia, renderStill, selectComposition, withPreviewSession } from "rendrix/render";
 
 const input = fileURLToPath(new URL("./fixtures/remotion-scope/metadata-abort.jsx", import.meta.url));
 const entry = { input, remotionEntry: true };
@@ -17,6 +17,24 @@ test("pre-aborted selection preserves the caller's error without loading an entr
     selectComposition({ ...entry, input: missing, id, signal })]) {
     expect(await result.catch(error => error)).toBe(reason);
   }
+});
+
+test("migration cancellation rejects before loading missing entries and validates competing tokens", async () => {
+  const { cancel, cancelSignal } = makeCancelSignal();
+  const input = "missing-entry.jsx", composition = { id };
+  const media = { input, composition, codec: "h264", outputLocation: "unused.mp4" } as const;
+  cancel();
+  const reason = cancelSignal.reason;
+  cancel();
+  expect(reason).toMatchObject({ name: "AbortError", message: "Rendrix render cancelled" });
+  for (const operation of [
+    getCompositions({ input, cancelSignal }), selectComposition({ input, id, cancelSignal }),
+    renderMedia({ ...media, cancelSignal }), renderStill({ input, composition, cancelSignal }),
+  ]) expect(await operation.catch(error => error)).toBe(reason);
+  await expect(renderMedia({ ...media, signal: new AbortController().signal, cancelSignal }))
+    .rejects.toThrow("not both");
+  await expect(renderMedia({ ...media, ...({ cancelSignal: {} } as object) }))
+    .rejects.toThrow("must be an AbortSignal");
 });
 
 const cases = ["list", "select", "video", "still", "sequence", "preview"] as const;
@@ -77,3 +95,30 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("an aborted metadata update preserves a
     await rm(dir, { recursive: true, force: true });
   }
 }, 20000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("migration cancel after the final frame protects the committed MP4 and allows retry", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-migration-cancel-"));
+  const outputLocation = join(dir, "video.mp4");
+  const options = { input, composition: { id }, codec: "h264", renderer: "cpu", outputLocation } as const;
+  const { cancel, cancelSignal } = makeCancelSignal();
+  try {
+    await renderMedia(options);
+    const original = await readFile(outputLocation);
+    const frames: number[] = [];
+    const pending = renderMedia({ ...options, overwrite: true, cancelSignal, frameRange: 0,
+      onNativeProgress: ({ completedFrames, totalFrames }) => {
+        frames.push(completedFrames);
+        if (completedFrames === totalFrames) cancel();
+      } });
+    await expect(pending).rejects.toThrow("Rendrix render cancelled");
+    expect(frames).toEqual([1]);
+    expect(await readFile(outputLocation)).toEqual(original);
+    expect(await readdir(dir)).toEqual(["video.mp4"]);
+    const fresh = makeCancelSignal();
+    const result = await renderMedia({ ...options, overwrite: true, frameRange: 1, cancelSignal: fresh.cancelSignal });
+    expect(result.probe.streams[0].nb_read_frames).toBe("1");
+  } finally {
+    cancel();
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 20_000);

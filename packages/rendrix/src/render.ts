@@ -67,6 +67,23 @@ export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target
 }
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
+type CancelOptions = { cancelSignal?: AbortSignal };
+/** Create a single-use cancellation token for Rendrix's local renderer adapters. */
+export function makeCancelSignal() {
+  const controller = new AbortController();
+  return { cancelSignal: controller.signal,
+    cancel: () => controller.abort(new DOMException("Rendrix render cancelled", "AbortError")) };
+}
+
+function adapterSignal(signal: AbortSignal | undefined, cancelSignal: AbortSignal | undefined) {
+  if (cancelSignal === undefined) return signal;
+  if (signal !== undefined) throw new Error("Pass either signal or cancelSignal, not both");
+  if (!(cancelSignal instanceof AbortSignal)) {
+    throw new Error("cancelSignal must be an AbortSignal from Rendrix makeCancelSignal() or AbortController");
+  }
+  return cancelSignal;
+}
+
 type CompositionEntryOptions = { remotionEntry?: boolean; publicDir?: string; inputProps?: InputProps; signal?: AbortSignal };
 async function loadNamedRoot(input: string, publicDir?: string): Promise<ComponentType> {
   if (publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
@@ -84,21 +101,23 @@ export async function listCompositions(file: string, options: CompositionEntryOp
 }
 
 /** Resolve all compositions with export-mode metadata and the supplied raw input props. */
-export async function getCompositions(options: CompositionEntryOptions & { input: string }) {
-  options.signal?.throwIfAborted();
+export async function getCompositions(options: CompositionEntryOptions & CancelOptions & { input: string }) {
+  const signal = adapterSignal(options.signal, options.cancelSignal);
+  signal?.throwIfAborted();
   const input = inputPath(options.input);
-  const list = (root: ComponentType) => listResolvedRoot(root, options.inputProps, options.signal);
+  const list = (root: ComponentType) => listResolvedRoot(root, options.inputProps, signal);
   if (options.remotionEntry) return withRemotionRoot(input, list, { ...options, isRendering: true });
   return list(await loadNamedRoot(input, options.publicDir));
 }
 
 /** Resolve one named composition's metadata for the supplied props before rendering. */
-export async function selectComposition(options: CompositionEntryOptions & {
+export async function selectComposition(options: CompositionEntryOptions & CancelOptions & {
   input: string; id: string;
 }) {
-  options.signal?.throwIfAborted();
+  const signal = adapterSignal(options.signal, options.cancelSignal);
+  signal?.throwIfAborted();
   const input = inputPath(options.input);
-  const select = async (root: ComponentType) => (await selectRoot(root, options.id, options.inputProps, options.signal)).info;
+  const select = async (root: ComponentType) => (await selectRoot(root, options.id, options.inputProps, signal)).info;
   if (options.remotionEntry) return withRemotionRoot(input, select, { ...options, isRendering: true });
   return select(await loadNamedRoot(input, options.publicDir));
 }
@@ -330,7 +349,7 @@ type ProResAudioOptions = { audioCodec?: "pcm-16"; audioBitrate?: never; sampleR
   | { audioCodec: "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate };
 export type RenderMediaOptions = Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
-  "overwrite" | "signal" | "timeoutMs"> & {
+  "overwrite" | "signal" | "timeoutMs"> & CancelOptions & {
   composition: { id: string };
   outputLocation: string;
   /** Reports native frame acknowledgements. The render promise signals file completion. */
@@ -363,7 +382,7 @@ type VideoRenderMediaOptions = Pick<RenderOptions, "crf" | "enforceAudioTrack" |
 
 const renderMediaKeys = new Set<string>([
   "input", "inputProps", "publicDir", "renderer", "engine", "scale", "muted",
-  "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal", "timeoutMs",
+  "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal", "cancelSignal", "timeoutMs",
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onNativeProgress",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "imageFormat",
   "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize",
@@ -406,7 +425,8 @@ export async function renderMedia(options: RenderMediaOptions) {
     if (!renderMediaKeys.has(key)) throw new Error(`Unsupported native renderMedia option: ${key}`);
   }
   const { codec, composition, outputLocation, frameRange, pixelFormat, numberOfGifLoops,
-    everyNthFrame, transparent, proResProfile, imageFormat, onNativeProgress, ...native } = options;
+    everyNthFrame, transparent, proResProfile, imageFormat, onNativeProgress, cancelSignal, ...native } = options;
+  const signal = adapterSignal(native.signal, cancelSignal);
   if (onNativeProgress !== undefined && typeof onNativeProgress !== "function") {
     throw new Error("onNativeProgress must be a function");
   }
@@ -457,7 +477,7 @@ export async function renderMedia(options: RenderMediaOptions) {
   if (typeof composition?.id !== "string" || !composition.id) {
     throw new Error("Native renderMedia requires a composition id");
   }
-  const common = { ...native, remotionEntry: true, composition: composition.id, out: outputLocation,
+  const common = { ...native, signal, remotionEntry: true, composition: composition.id, out: outputLocation,
     ...nativeRenderMediaRanges(frameRange), onProgress: onNativeProgress };
   if (audioOnly) return render(common);
   if (gif) return render({ ...common, numberOfGifLoops: numberOfGifLoops ?? undefined, everyNthFrame, transparent });
@@ -658,14 +678,14 @@ function validateImageOptions(format: StillFormat, jpegQuality: number | undefin
 type ImageOptions = { imageFormat?: StillFormat; jpegQuality?: number };
 export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir" | "overwrite" | "timeoutMs" | "signal" | "configOverrides"> & ImageOptions & { frame?: number; scale?: number; transparent?: boolean };
 /** Local-entry counterpart of the Remotion server-side still API. */
-export type RenderStillCompositionOptions = Omit<RenderStillOptions, "composition" | "out" | "remotionEntry"> & {
+export type RenderStillCompositionOptions = Omit<RenderStillOptions, "composition" | "out" | "remotionEntry"> & CancelOptions & {
   composition: { id: string };
   output?: string | null;
 };
 
 const stillCompositionKeys = new Set([
   "input", "composition", "output", "renderer", "engine", "fonts", "inputProps", "publicDir",
-  "overwrite", "timeoutMs", "signal", "configOverrides", "imageFormat", "jpegQuality", "frame", "scale", "transparent",
+  "overwrite", "timeoutMs", "signal", "cancelSignal", "configOverrides", "imageFormat", "jpegQuality", "frame", "scale", "transparent",
 ]);
 const stillContentType = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp" } as const;
 type StillBufferResult = { buffer: Buffer | null; contentType: typeof stillContentType[StillFormat] };
@@ -682,7 +702,8 @@ export async function renderStill(options: RenderStillOptions | RenderStillCompo
   for (const key of Object.keys(shaped)) {
     if (!stillCompositionKeys.has(key)) throw new Error(`Unsupported native renderStill option: ${key}`);
   }
-  const { composition, output, imageFormat = "png", transparent = imageFormat !== "jpeg", ...native } = shaped;
+  const { composition, output, imageFormat = "png", transparent = imageFormat !== "jpeg", cancelSignal, ...native } = shaped;
+  const signal = adapterSignal(native.signal, cancelSignal);
   if (typeof composition?.id !== "string" || !composition.id) {
     throw new Error("Native renderStill requires a composition id");
   }
@@ -693,9 +714,9 @@ export async function renderStill(options: RenderStillOptions | RenderStillCompo
   if (output != null && (typeof output !== "string" || !output || output.includes("://"))) {
     throw new Error("Native renderStill output must be a local path or null");
   }
-  native.signal?.throwIfAborted();
+  signal?.throwIfAborted();
   validateImageOptions(imageFormat, native.jpegQuality, transparent);
-  const args = { ...native, composition: composition.id, remotionEntry: true, imageFormat, transparent };
+  const args = { ...native, signal, composition: composition.id, remotionEntry: true, imageFormat, transparent };
   const contentType = stillContentType[imageFormat];
   if (output != null) {
     await renderNativeStill({ ...args, out: output }, true);
@@ -705,7 +726,7 @@ export async function renderStill(options: RenderStillOptions | RenderStillCompo
   try {
     const out = join(dir, `still.${imageFormat}`);
     await renderNativeStill({ ...args, out }, true);
-    return { buffer: await readFile(out, { signal: native.signal }), contentType };
+    return { buffer: await readFile(out, { signal }), contentType };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
