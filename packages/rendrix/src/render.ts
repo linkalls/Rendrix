@@ -3,7 +3,7 @@ import { waitForRenderOperation } from "./render-wait.ts";
 import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
 import { withPreviewProtocol, type PreviewSeek } from "./preview-session-core.ts";
 import { launchPreviewTransport } from "./preview-transport.ts";
-import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, rmdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve, dirname, extname, isAbsolute, join, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -58,7 +58,7 @@ export type X264Preset = typeof x264Presets[number];
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -339,6 +339,7 @@ function validateEncoderOptions(options: RenderOptions) {
 }
 export async function render(options: RenderOptions) {
   validateEncoderOptions(options);
+  if (options.onStart !== undefined && typeof options.onStart !== "function") throw new Error("onStart must be a function");
   options.signal?.throwIfAborted();
   const input = inputPath(options.input);
   const started = performance.now();
@@ -358,11 +359,14 @@ type RenderMediaAudio<Embedded> = (Embedded & { separateAudioTo?: never })
   | { separateAudioTo: string; audioCodec?: never; audioBitrate?: string; sampleRate?: AudioOutputRate };
 type ProResAudioOptions = { audioCodec?: "pcm-16"; audioBitrate?: never; sampleRate?: 48000 }
   | { audioCodec: "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate };
+/** The actual frame count and scheduling of the prepared native export. */
+export type OnStartData = Readonly<{ frameCount: number; parallelEncoding: boolean; resolvedConcurrency: 1 }>;
+
 /** The subset of Remotion progress that the native worker can measure. */
 export type RenderMediaProgress = Readonly<{ progress: number; renderedFrames: number }>;
 export type RenderMediaOptions = Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
-  "overwrite" | "signal" | "timeoutMs"> & CancelOptions & {
+  "overwrite" | "signal" | "timeoutMs" | "onStart"> & CancelOptions & {
   composition: { id: string };
   outputLocation?: string | null;
   /** Reports native frame progress; 1 means the requested artifact is ready. */
@@ -400,7 +404,7 @@ type VideoRenderMediaOptions = Pick<RenderOptions, "crf" | "enforceAudioTrack" |
 const renderMediaKeys = new Set<string>([
   "input", "inputProps", "publicDir", "renderer", "engine", "scale", "muted",
   "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal", "cancelSignal", "timeoutMs",
-  "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onProgress", "onNativeProgress",
+  "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onStart", "onProgress", "onNativeProgress",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "proResBitsPerMacroblock", "imageFormat",
   "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize",
   "metadata", "gopSize",
@@ -954,13 +958,15 @@ export type RenderFramesCompositionOptions = Omit<RenderFramesOptions,
   outputDir: string;
   concurrency?: 1;
   onFrameUpdate?: FrameUpdate;
+  /** Called once just before the first image is rendered. */
+  onStart?: (data: OnStartData) => void;
 } & (
   | { frames: readonly number[]; frameRange?: never }
   | { frames?: never; frameRange?: RenderMediaOptions["frameRange"] }
 );
 
 const frameCompositionKeys = new Set([
-  "input", "composition", "outputDir", "frames", "frameRange", "concurrency", "onFrameUpdate",
+  "input", "composition", "outputDir", "frames", "frameRange", "concurrency", "onFrameUpdate", "onStart",
   "renderer", "engine", "fonts", "inputProps", "publicDir", "timeoutMs", "signal", "configOverrides",
   "imageFormat", "jpegQuality", "imageSequencePattern", "scale", "transparent", "onProgress",
 ]);
@@ -976,7 +982,7 @@ function sparseFrameRanges(frames: readonly number[]): FrameRange[] {
   return ordered.map(startFrame => ({ startFrame, endFrame: startFrame + 1 }));
 }
 
-type FrameSequenceAdapter = { packed: boolean; onFrameUpdate?: FrameUpdate };
+type FrameSequenceAdapter = { packed: boolean; onFrameUpdate?: FrameUpdate; onStart?: (data: OnStartData) => void };
 
 export function renderFrames(options: RenderFramesCompositionOptions):
   Promise<Awaited<ReturnType<typeof renderNativeFrames>> & { frameCount: number }>;
@@ -991,7 +997,7 @@ export async function renderFrames(options: RenderFramesOptions | RenderFramesCo
   for (const key of Object.keys(shaped)) {
     if (!frameCompositionKeys.has(key)) throw new Error(`Unsupported native renderFrames option: ${key}`);
   }
-  const { composition, outputDir, frames, frameRange, concurrency, onFrameUpdate,
+  const { composition, outputDir, frames, frameRange, concurrency, onFrameUpdate, onStart,
     imageFormat = "jpeg", transparent = imageFormat !== "jpeg", imageSequencePattern = "element-[frame].[ext]", ...native } = shaped;
   if (typeof composition?.id !== "string" || !composition.id) throw new Error("Native renderFrames requires a composition id");
   if (typeof native.input !== "string" || !/\.[cm]?[jt]sx?$/iu.test(native.input) ||
@@ -1002,12 +1008,13 @@ export async function renderFrames(options: RenderFramesOptions | RenderFramesCo
     throw new Error("Native renderFrames requires a new local outputDir");
   }
   if (concurrency !== undefined && concurrency !== 1) throw new Error("Native renderFrames is serial; concurrency must be 1");
+  if (onStart !== undefined && typeof onStart !== "function") throw new Error("onStart must be a function");
   if (onFrameUpdate !== undefined && typeof onFrameUpdate !== "function") throw new Error("onFrameUpdate must be a function");
   if (frames !== undefined && frameRange !== undefined) throw new Error("Choose frames or frameRange, not both");
   const selection = frames !== undefined ? { frameRanges: sparseFrameRanges(frames) } : nativeRenderMediaRanges(frameRange);
   const packed = Array.isArray(frameRange) && Array.isArray(frameRange[0]);
   const report = await renderNativeFrames({ ...native, ...selection, remotionEntry: true, composition: composition.id,
-    out: outputDir, imageFormat, transparent, imageSequencePattern }, { packed, onFrameUpdate });
+    out: outputDir, imageFormat, transparent, imageSequencePattern }, { packed, onFrameUpdate, onStart });
   return { ...report, frameCount: report.frames };
 }
 
@@ -1031,6 +1038,15 @@ async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameS
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       throw new Error("Image sequence output directory must not already exist", { cause: error });
+    }
+    try {
+      options.signal?.throwIfAborted();
+      adapter?.onStart?.({ frameCount: totalFrames, parallelEncoding: false, resolvedConcurrency: 1 });
+      options.signal?.throwIfAborted();
+    } catch (error) {
+      // Only remove the empty reservation, never a directory containing user files.
+      await rmdir(out).catch(() => undefined);
+      throw error;
     }
     let completedFrames = 0;
     for (const range of ranges) {
@@ -1213,6 +1229,10 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         stills: options.stills ? resolve(options.stills) : null });
       const ready = await next("engine configuration");
       if (!ready.ready) throw new Error("Engine did not acknowledge configuration");
+      options.signal?.throwIfAborted();
+      // Video frames stream to a separate FFmpeg process. GIF encodes inline and audio
+      // finalization does not use the streaming video encoder.
+      options.onStart?.({ frameCount: frames, parallelEncoding: !audioOnly && !gif, resolvedConcurrency: 1 });
       let js_ms = 0;
       const markupOptions = { transparent: options.transparent };
       let rangeIndex = 0;

@@ -49,7 +49,7 @@ export async function stopRenderWorker(child: Worker, out: string, rawFrames?: s
     return;
   }
   await Promise.all([
-    ...["mp4", "mux.mp4", "webm", "mux.webm", "mov", "mux.mov", "gif", "pcm", "wav", "audio"].map(suffix => removeStage(out, suffix)),
+    ...["mp4", "mux.mp4", "mkv", "mux.mkv", "webm", "mux.webm", "mov", "mux.mov", "gif", "pcm", "wav", "audio"].map(suffix => removeStage(out, suffix)),
     ...(rawFrames ? [removeStage(rawFrames, "rgba")] : []),
     ...(separateAudioTo ? ["sidecar.wav", "sidecar.audio"].map(suffix => removeStage(separateAudioTo, suffix)) : []),
   ]);

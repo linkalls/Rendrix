@@ -148,6 +148,8 @@ A `.mov` filename selects ProRes for editing; `--codec prores` makes the choice 
 
 `renderMedia` also accepts Rendrix's optional `timeoutMs` to limit each native worker wait, including encoder finalization. This is not a whole-render or metadata deadline.
 
+The local `renderMedia` and composition-based `renderFrames` adapters accept a synchronous `onStart({ frameCount, resolvedConcurrency, parallelEncoding })` callback. It runs once before the first frame, after resolving composition metadata and frame selection. Concurrency is 1. `parallelEncoding` describes Rendrix's native pipeline: true for video streamed to FFmpeg, false for image sequences, GIF and audio-only exports.
+
 Pass `onNativeProgress: ({ completedFrames, totalFrames, compositionFrame }) => { … }` to observe native frame acknowledgements. `compositionFrame` is the original source frame, including with disjoint ranges. The last acknowledgement can arrive before MP4 finalization; use the resolved render promise to announce a ready file. This is not Remotion's `onProgress` payload and does not report encoded frame counts or muxing progress.
 
 For H.264/H.265 MP4, pass `videoBitrate: "2M"` instead of `crf`, and optionally pair `encodingMaxRate: "3M"` with `encodingBufferSize: "6M"`. Use `audioBitrate: "128k"` for compressed audio in MP4/WebM, AAC in ProRes MOV, or MP3/AAC-only output. WAV, PCM ProRes, GIF, and muted exports do not accept an audio bitrate. These are encoder targets, not guaranteed measured bitrates.

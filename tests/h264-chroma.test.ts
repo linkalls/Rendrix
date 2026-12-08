@@ -160,3 +160,46 @@ test.skipIf(!engine)("H.264 MKV exports and decodes native frames, stereo PCM an
     expect(decoded.byteLength).toBe(64 * 32 * 4);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30000);
+
+test.skipIf(!engine)("renderMedia starts once before progress using the final frame selection", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-start-"));
+  const input = fileURLToPath(new URL("./fixtures/remotion-scope/render-media.jsx", import.meta.url));
+  const options = { input, composition: { id: "Native" }, renderer: "cpu" } as const;
+  const path = join(dir, "result.mp4");
+  try {
+    const events: string[] = [];
+    const binary = await renderMedia({ ...options, codec: "h264", frameRange: [[0, 0], [3, null]],
+      onStart(data) {
+        expect(data).toEqual({ frameCount: 3, parallelEncoding: true, resolvedConcurrency: 1 });
+        events.push("start");
+      },
+      onProgress() { events.push("progress"); },
+    });
+    expect(binary.buffer.toString("ascii", 4, 8)).toBe("ftyp");
+    expect(events).toEqual(["start", "progress", "progress", "progress", "progress"]);
+
+    const observed: number[] = [];
+    for (const format of [{ codec: "wav", frameRange: [0, 1] }, { codec: "gif", frameRange: [0, 4], everyNthFrame: 2 }] as const) {
+      const { buffer } = await renderMedia({ ...options, ...format, onStart(data) {
+        expect(data).toMatchObject({ parallelEncoding: false, resolvedConcurrency: 1 });
+        observed.push(data.frameCount);
+      } });
+      expect(buffer.subarray(0, 3).toString("ascii")).toBe(format.codec === "gif" ? "GIF" : "RIF");
+    }
+    expect(observed).toEqual([2, 3]);
+
+    const controller = new AbortController();
+    let started = 0;
+    const stop = new Error("stopped before first frame");
+    await expect(renderMedia({ ...options, codec: "h264", outputLocation: path, signal: controller.signal,
+      onStart() { started++; controller.abort(stop); },
+      onProgress() { throw new Error("unexpected progress"); },
+    })).rejects.toThrow("stopped before first frame");
+    expect(started).toBe(1);
+    expect(await readdir(dir)).toEqual([]);
+    await expect(renderMedia({ ...options, codec: "h264", outputLocation: path, frameRange: 99,
+      onStart() { started++; },
+    })).rejects.toThrow("inside the composition");
+    expect(started).toBe(1);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30000);

@@ -309,3 +309,27 @@ test.skipIf(!engine)("image sequences select and render frames with per-export c
     expect(await readdir(dir)).not.toContain("bad");
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30000);
+
+test.skipIf(!engine)("composition frame export reports readiness before the first selected image", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-sequence-start-"));
+  const input = fileURLToPath(new URL("./fixtures/remotion-frames-adapter/index.jsx", import.meta.url));
+  const outputDir = join(root, "frames");
+  const options = { input, composition: { id: "Samples" }, renderer: "cpu", imageFormat: "png", outputDir,
+    frameRange: [[3, 3], [110, null]] } as const;
+  try {
+    const events: (number | string)[] = [];
+    await expect(renderFrames({ ...options, onStart() { throw new Error("declined before images"); } }))
+      .rejects.toThrow("declined before images");
+    expect(await readdir(root)).toEqual([]);
+    const result = await renderFrames({ ...options,
+      onStart(data) {
+        expect(data).toEqual({ frameCount: 3, parallelEncoding: false, resolvedConcurrency: 1 });
+        events.push("start");
+      },
+      onFrameUpdate(_count, source) { events.push(source); },
+    });
+    expect(result.frameCount).toBe(3);
+    expect(events).toEqual(["start", 3, 110, 111]);
+    expect((await readdir(outputDir)).sort()).toEqual(["element-0.png", "element-1.png", "element-2.png"]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30000);

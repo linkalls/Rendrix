@@ -13,6 +13,7 @@ const options = { input, inputProps, composition: { id: "Native" }, codec: "h264
 test("native renderMedia rejects unsupported migration options before evaluating input", async () => {
   await expect(renderMedia({ ...options, ...{ concurrency: 2 } })).rejects.toThrow("Unsupported native renderMedia option");
   await expect(renderMedia({ ...options, ...({ onProgress: 42 } as object) })).rejects.toThrow("onProgress must be a function");
+  await expect(renderMedia({ ...options, ...({ onStart: 42 } as object) })).rejects.toThrow("onStart must be a function");
   await expect(renderMedia({ ...options, ...({ onNativeProgress: 42 } as object) })).rejects.toThrow("onNativeProgress must be a function");
   await expect(renderMedia({ ...options, input: "https://example.com/bundle.js" })).rejects.toThrow("trusted local");
   await expect(renderMedia({ ...options, outputLocation: "unused.webm" })).rejects.toThrow("local .mp4");
@@ -170,34 +171,37 @@ test("native renderMedia rejects unsupported separate audio destinations", async
     ...({ separateAudioTo: "track.wav" } as object) })).rejects.toThrow("requires an unmuted");
 });
 
-test.skipIf(process.platform !== "linux")("native renderMedia times out a stalled encoder without replacing output", async () => {
+test.skipIf(process.platform !== "linux")("native renderMedia times out stalled MP4/MKV encoders without replacing output", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-timeout-"));
   const engine = join(dir, "worker");
-  const outputLocation = join(dir, "previous.mp4");
   const pidFile = join(dir, "worker.pid");
   try {
-    await Bun.write(engine, `#!/bin/sh
-read -r configuration
-printf '%s' staged > "${dir}/previous.$$.partial.mp4"
-printf '%s' "$$" > "${pidFile}"
-printf '%s\n' '{"ready":true}'
-read -r frame
-printf '%s\n' '{"frame":0}'
-read -r eof
-exec sleep 90
-`);
-    await chmod(engine, 0o755);
-    await Bun.write(outputLocation, "previous video");
-    const acknowledgements: number[] = [];
-    await expect(renderMedia({ ...options, outputLocation, engine, frameRange: 0, timeoutMs: 500,
-      onNativeProgress: ({ completedFrames }) => { acknowledgements.push(completedFrames); } }))
-      .rejects.toThrow("timed out waiting for MP4 finalization after 500 ms");
-    expect(acknowledgements).toEqual([1]);
-    const pid = Number((await Bun.file(pidFile).text()).trim());
-    expect(pid).toBeGreaterThan(0);
-    expect(() => process.kill(pid, 0)).toThrow();
-    expect(await Bun.file(outputLocation).text()).toBe("previous video");
-    expect((await readdir(dir)).filter(name => name.includes(".partial."))).toEqual([]);
+    for (const [extension, codec, format] of [["mp4", "h264", "MP4"], ["mkv", "h264-mkv", "Matroska"]] as const) {
+      const outputLocation = join(dir, `previous.${extension}`);
+        await Bun.write(engine, `#!/bin/sh
+  read -r configuration
+  printf '%s' staged > "${dir}/previous.$$.partial.${extension}"
+  printf '%s' mux > "${dir}/previous.$$.partial.mux.${extension}"
+  printf '%s' "$$" > "${pidFile}"
+  printf '%s\n' '{"ready":true}'
+  read -r frame
+  printf '%s\n' '{"frame":0}'
+  read -r eof
+  exec sleep 90
+  `);
+      await chmod(engine, 0o755);
+      await Bun.write(outputLocation, "previous video");
+      const acknowledgements: number[] = [];
+      await expect(renderMedia({ ...options, ...(codec === "h264" ? { codec } : { codec }), outputLocation, engine, frameRange: 0, timeoutMs: 500,
+        onNativeProgress: ({ completedFrames }) => { acknowledgements.push(completedFrames); } }))
+        .rejects.toThrow(`timed out waiting for ${format} finalization after 500 ms`);
+      expect(acknowledgements).toEqual([1]);
+      const pid = Number((await Bun.file(pidFile).text()).trim());
+      expect(pid).toBeGreaterThan(0);
+      expect(() => process.kill(pid, 0)).toThrow();
+      expect(await Bun.file(outputLocation).text()).toBe("previous video");
+      expect((await readdir(dir)).filter(name => name.includes(".partial."))).toEqual([]);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
