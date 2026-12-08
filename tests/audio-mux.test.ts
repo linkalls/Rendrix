@@ -823,7 +823,10 @@ test.skipIf(!engine)("disjoint range audio follows the source cuts with exact sa
       "--out", audioOnly, "--renderer", "cpu", "--engine", engine!, "--audio-wav", wav,
       "--fps", "30", "--duration", "6", "--frames=1-2,4-"]);
     if (cli.exitCode !== 0) throw new Error(cli.stderr.toString());
-    const streams = JSON.parse(cli.stdout.toString()).probe.streams;
+    const probe = Bun.spawnSync([process.env.RENDRIX_FFPROBE || "ffprobe", "-v", "error",
+      "-show_streams", "-of", "json", audioOnly]);
+    if (probe.exitCode !== 0) throw new Error(probe.stderr.toString());
+    const streams = JSON.parse(probe.stdout.toString()).streams;
     expect(streams).toHaveLength(1);
     expect(streams[0]).toMatchObject({codec_type: "audio", codec_name: "pcm_s16le", sample_rate: "48000", channels: 2});
     const cliWav = Buffer.from(await Bun.file(audioOnly).arrayBuffer());
