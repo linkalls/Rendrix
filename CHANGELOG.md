@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Add `pauseAndReturnToPlayStart()` to the MP4-backed React preview.
+
 - Open the MP4-backed React preview at a chosen zero-based frame with `initialFrame`.
 
 - Support video bitrate, optional max rate and buffer size for VP8/VP9 WebM exports.

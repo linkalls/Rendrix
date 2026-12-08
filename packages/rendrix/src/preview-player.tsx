@@ -7,6 +7,7 @@ type PlayerListener = (event: CustomEvent<PlayerDetail>) => void;
 export interface PlayerRef {
   play(): Promise<void>;
   pause(): void;
+  pauseAndReturnToPlayStart(): void;
   toggle(): Promise<void>;
   seekTo(frame: number): void;
   getCurrentFrame(): number;
@@ -59,10 +60,12 @@ export function Player({
   });
   const video = useRef<HTMLVideoElement>(null);
   const initializedSource = useRef<string | undefined>(undefined);
+  const playStart = useRef<{ frame: number } | null>(null);
   useLayoutEffect(() => {
     const element = video.current;
     if (!element || initializedSource.current === src) return;
     initializedSource.current = src;
+    playStart.current = null;
     // Before metadata this sets the media element's default playback start position.
     // Do it before exposing the ref so an immediate seekTo() can override it.
     const frame = Math.min(startFrame, durationInFrames - 1);
@@ -116,12 +119,35 @@ export function Player({
     };
   }, [src, fps, durationInFrames, events]);
 
+  const requestPlay = async (element: HTMLVideoElement) => {
+    if (!element.paused && !element.ended) {
+      await element.play();
+      return;
+    }
+    // Capture before the asynchronous play event: the caller may seek immediately.
+    const start = { frame: element.ended ? 0 : frameAt(element) };
+    playStart.current = start;
+    try {
+      await element.play();
+    } catch (error) {
+      if (element.paused && playStart.current === start) playStart.current = null;
+      throw error;
+    }
+  };
+
   useImperativeHandle(ref, () => ({
-    play: async () => { await video.current?.play(); },
+    play: async () => { if (video.current) await requestPlay(video.current); },
     pause: () => video.current?.pause(),
+    pauseAndReturnToPlayStart() {
+      const element = video.current;
+      if (!element || element.paused || element.ended) return;
+      const start = playStart.current?.frame ?? frameAt(element);
+      element.pause();
+      element.currentTime = mediaTimeForFrame(clampFrame(start), fps);
+    },
     async toggle() {
       const element = video.current;
-      if (element?.paused) await element.play();
+      if (element && (element.paused || element.ended)) await requestPlay(element);
       else element?.pause();
     },
     seekTo(frame) {
@@ -146,15 +172,28 @@ export function Player({
   return <video ref={video} src={src} width={compositionWidth} height={compositionHeight} controls={controls}
     autoPlay={autoPlay} loop={loop} muted={muted} style={style} playsInline preload="metadata"
     onLoadStart={() => { lastFrame.current = -1; }}
-    onPlay={event => notify("play", event.currentTarget)}
+    onPlay={event => {
+      const element = event.currentTarget;
+      // Native controls and autoplay enter here without going through the ref.
+      if (!element.paused && !element.ended) playStart.current ??= { frame: frameAt(element) };
+      notify("play", element);
+    }}
     onRateChange={event => {
       const element = event.currentTarget;
       if (element.playbackRate === lastRate.current) return;
       lastRate.current = element.playbackRate;
       notify("ratechange", element);
     }}
-    onPause={event => notify("pause", event.currentTarget)}
-    onEnded={event => notify("ended", event.currentTarget)}
+    onPause={event => {
+      const element = event.currentTarget;
+      if (element.paused || element.ended) playStart.current = null;
+      notify("pause", element);
+    }}
+    onEnded={event => {
+      const element = event.currentTarget;
+      if (element.ended) playStart.current = null;
+      notify("ended", element);
+    }}
     onTimeUpdate={event => {
       const element = event.currentTarget;
       if (!hasPresentedFrameCallback(element)) updateFrame(element);

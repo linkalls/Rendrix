@@ -238,7 +238,7 @@ void (async () => {
   const mediaRoot = createRoot(mediaHost);
   const mediaRef = createRef();
   const mp4 = document.querySelector("#status").dataset.media;
-  const mediaProps = {src: "data:video/mp4;base64," + mp4, fps: 30, durationInFrames: 4, ref: mediaRef};
+  const mediaProps = {src: "data:video/mp4;base64," + mp4, fps: 30, durationInFrames: 90, ref: mediaRef};
   const renderMedia = (props, key = "start") =>
     flushSync(() => mediaRoot.render(createElement(Player, {...mediaProps, ...props, key})));
   const decoder = document.createElement("canvas").getContext("2d", {willReadFrequently: true});
@@ -277,6 +277,47 @@ void (async () => {
   await checkDecoded(0, 0, "default start still shows red");
   renderMedia({initialFrame: 1}, "remount");
   await checkDecoded(1, 1, "remount accepts a different start");
+  renderMedia({initialFrame: 1, muted: true, playbackRate: 0.25}, "stop-and-return");
+  await checkDecoded(1, 1, "ready for playback");
+  const live = mediaRef.current;
+  const element = mediaHost.querySelector("video");
+  await live.play();
+  const motionDeadline = performance.now() + 2500;
+  while (live.getCurrentFrame() < 2 && performance.now() < motionDeadline) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  good(live.isPlaying() && live.getCurrentFrame() >= 2, "real playback advances from green");
+  live.pauseAndReturnToPlayStart();
+  await checkDecoded(1, 1, "stopping natural playback restores green");
+
+  await live.play();
+  live.seekTo(20);
+  good(live.isPlaying() && live.getCurrentFrame() === 20, "seek during playback");
+  // A redundant play must not change the start point.
+  await live.play();
+  live.pauseAndReturnToPlayStart();
+  good(!live.isPlaying(), "pause-and-return stops playback");
+  await checkDecoded(1, 1, "pause-and-return restores original green frame");
+
+  live.seekTo(2);
+  await checkDecoded(2, 2, "seek from paused");
+  live.pauseAndReturnToPlayStart();
+  await checkDecoded(2, 2, "pause-and-return is a no-op while paused");
+
+  // Change position before the queued play event: preserve where the call began.
+  const starting = live.toggle();
+  live.seekTo(30);
+  await starting;
+  live.pauseAndReturnToPlayStart();
+  await checkDecoded(2, 2, "toggle restarts from blue and remembers that frame");
+
+  live.seekTo(1);
+  await checkDecoded(1, 1, "native controls start from green");
+  await element.play();
+  live.seekTo(45);
+  live.pauseAndReturnToPlayStart();
+  await checkDecoded(1, 1, "native playback uses its own starting frame");
+
   flushSync(() => mediaRoot.unmount());
   mediaHost.remove();
   document.body.dataset.result="PASS";

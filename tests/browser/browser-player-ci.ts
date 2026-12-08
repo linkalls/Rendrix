@@ -12,9 +12,10 @@ try {
   if (!built.success || built.outputs.length !== 1) throw new Error("Browser fixture did not bundle");
   const js = await built.outputs[0]!.text();
 
-  // Four colors (red, green, blue, yellow), each one frame long. Use real H.264
+  // Red, green and blue markers, then a yellow tail long enough to play and pause.
+  // Use real H.264
   // decode and seek in the React fixture; no network media or generated binary in git.
-  const colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]];
+  const colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255], ...Array.from({ length: 87 }, () => [255, 255, 0])];
   const rgb = Uint8Array.from(colors.flatMap(color => Array.from({ length: 32 * 32 }, () => color).flat()));
   const movie = join(out, "frames.mp4");
   const encoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg",
@@ -65,7 +66,7 @@ try {
     finished.resolve();
     await server.stop(true);
   }
-  console.log("PASS: Chromium timeline and real H.264 frame pixels, initialFrame, and subsequent seeks");
+  console.log("PASS: Chromium timeline and real H.264 frame pixels, initialFrame, seeks, and stop-and-return");
 } finally {
   await rm(out, { recursive: true, force: true });
 }
