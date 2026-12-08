@@ -232,7 +232,55 @@ void (async () => {
   videoPrototype.cancelVideoFrameCallback = originalCancel;
   flushSync(() => root.unmount());
   host.remove();
+
+  const mediaHost = document.createElement("div");
+  document.body.append(mediaHost);
+  const mediaRoot = createRoot(mediaHost);
+  const mediaRef = createRef();
+  const mp4 = document.querySelector("#status").dataset.media;
+  const mediaProps = {src: "data:video/mp4;base64," + mp4, fps: 30, durationInFrames: 4, ref: mediaRef};
+  const renderMedia = (props, key = "start") =>
+    flushSync(() => mediaRoot.render(createElement(Player, {...mediaProps, ...props, key})));
+  const decoder = document.createElement("canvas").getContext("2d", {willReadFrequently: true});
+  const checkDecoded = async (frame, channel, label) => {
+    const el = mediaHost.querySelector("video");
+    const until = performance.now() + 3000;
+    let lastPixel;
+    do {
+      if (el.error) throw new Error(label + ": " + el.error.message);
+      if (el.readyState >= 2 && !el.seeking && mediaRef.current.getCurrentFrame() === frame) {
+        decoder.drawImage(el, 0, 0);
+        const rgba = decoder.getImageData(16, 16, 1, 1).data;
+        lastPixel = [...rgba].join();
+        if ([...rgba].slice(0, 3).every((value, i) => i === channel ? value > 235 : value < 20)) return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    } while (performance.now() < until);
+    throw new Error(label + ": did not decode expected frame " + frame + " (actual "
+      + mediaRef.current.getCurrentFrame() + ", readyState " + el.readyState + ", pixel " + lastPixel + ")");
+  };
+  renderMedia({initialFrame: 2});
+  good(mediaRef.current.getCurrentFrame() === 2, "initial frame is visible to the ref before metadata");
+  await checkDecoded(2, 2, "first shown frame is blue");
+  renderMedia({initialFrame: 1});
+  await checkDecoded(2, 2, "prop changes do not seek after mount");
+  mediaRef.current.seekTo(1);
+  await checkDecoded(1, 1, "imperative seek still works");
+  renderMedia({src: mediaProps.src + "#replacement", initialFrame: 1});
+  await checkDecoded(2, 2, "replacement MP4 uses the mount-time start");
+  renderMedia({src: mediaProps.src + "#shorter", durationInFrames: 2, initialFrame: 2});
+  await checkDecoded(1, 1, "a shorter replacement clamps the mount-time start");
+  renderMedia({initialFrame: 2}, "early-seek");
+  mediaRef.current.seekTo(1);
+  await checkDecoded(1, 1, "before metadata an explicit seek wins");
+  renderMedia({}, "default");
+  await checkDecoded(0, 0, "default start still shows red");
+  renderMedia({initialFrame: 1}, "remount");
+  await checkDecoded(1, 1, "remount accepts a different start");
+  flushSync(() => mediaRoot.unmount());
+  mediaHost.remove();
   document.body.dataset.result="PASS";
   document.querySelector("#status").textContent="PASS";
   } catch(e) {document.body.dataset.result="FAIL";document.querySelector("#status").textContent=String(e)}
+  finally { await fetch("/finished", {method:"POST"}); }
 })();

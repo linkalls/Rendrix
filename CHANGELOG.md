@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Open the MP4-backed React preview at a chosen zero-based frame with `initialFrame`.
+
 - Support video bitrate, optional max rate and buffer size for VP8/VP9 WebM exports.
 
 - Expose 8-bit H.264 4:2:2 and 4:4:4 for Matroska in the CLI and local renderMedia adapter.

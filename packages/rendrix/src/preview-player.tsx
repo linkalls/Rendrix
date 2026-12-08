@@ -31,21 +31,43 @@ export type PlayerProps = {
   loop?: boolean;
   muted?: boolean;
   playbackRate?: number;
+  /** Zero-based starting frame, read on mount. Use seekTo() to move after mounting. */
+  initialFrame?: number;
   style?: CSSProperties;
   ref?: Ref<PlayerRef>;
 };
 
+// Chromium can truncate a CFR timestamp such as 2/30 to microseconds
+// *before* that picture starts. Seek just inside the requested frame.
+const mediaTimeForFrame = (frame: number, fps: number) =>
+  frame === 0 ? 0 : frame / fps + Math.min(1e-6, 0.25 / fps);
+
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight,
-  controls = true, autoPlay, loop, muted, playbackRate = 1, style, ref,
+  controls = true, autoPlay, loop, muted, playbackRate = 1, initialFrame = 0, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
     throw new Error("Preview Player requires a positive FPS and frame count");
   if (!Number.isFinite(playbackRate) || playbackRate < 0.25 || playbackRate > 2)
     throw new RangeError("Preview Player playbackRate must be between 0.25 and 2");
 
+  const [startFrame] = useState(() => {
+    if (!Number.isSafeInteger(initialFrame) || initialFrame < 0 || initialFrame >= durationInFrames)
+      throw new RangeError("Preview Player initialFrame is outside the composition");
+    return initialFrame;
+  });
   const video = useRef<HTMLVideoElement>(null);
+  const initializedSource = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const element = video.current;
+    if (!element || initializedSource.current === src) return;
+    initializedSource.current = src;
+    // Before metadata this sets the media element's default playback start position.
+    // Do it before exposing the ref so an immediate seekTo() can override it.
+    const frame = Math.min(startFrame, durationInFrames - 1);
+    if (frame !== 0) element.currentTime = mediaTimeForFrame(frame, fps);
+  }, [src, fps, durationInFrames, startFrame]);
   useLayoutEffect(() => {
     const element = video.current;
     if (!element) return;
@@ -105,7 +127,7 @@ export function Player({
     seekTo(frame) {
       if (!Number.isSafeInteger(frame) || frame < 0 || frame >= durationInFrames)
         throw new RangeError("Player frame is outside the composition");
-      if (video.current) video.current.currentTime = frame / fps;
+      if (video.current) video.current.currentTime = mediaTimeForFrame(frame, fps);
     },
     getCurrentFrame: () => frameAt(video.current),
     isPlaying: () => !!video.current && !video.current.paused && !video.current.ended,

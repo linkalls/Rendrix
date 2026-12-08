@@ -1,10 +1,8 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
-// Run the actual DOM/canvas fixture with bundled browser-targeted source. No HTTP server.
 const out = await mkdtemp(join(tmpdir(), "rendrix-browser-player-"));
 try {
   const built = await Bun.build({
@@ -13,21 +11,61 @@ try {
   });
   if (!built.success || built.outputs.length !== 1) throw new Error("Browser fixture did not bundle");
   const js = await built.outputs[0]!.text();
-  // Only trusted repository source is inlined here; no user-supplied media or markup.
+
+  // Four colors (red, green, blue, yellow), each one frame long. Use real H.264
+  // decode and seek in the React fixture; no network media or generated binary in git.
+  const colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]];
+  const rgb = Uint8Array.from(colors.flatMap(color => Array.from({ length: 32 * 32 }, () => color).flat()));
+  const movie = join(out, "frames.mp4");
+  const encoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg",
+    "-v", "error", "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", "32x32",
+    "-framerate", "30", "-i", "pipe:0", "-c:v", "libx264", "-threads", "1", "-g", "4",
+    "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", movie,
+  ], { stdin: rgb });
+  if (encoded.exitCode !== 0) throw new Error(encoded.stderr.toString());
+  const mp4 = (await readFile(movie)).toString("base64");
   const html = '<!doctype html><body><div id="a"><i>host</i></div><div id="b"></div>'
-    + '<output id="status">Fixture did not start.</output><script>'
-    + js.replaceAll(/<\/script/gi, "<\\/script") + '</script>';
-  const fixture = join(out, "fixture.html");
-  await writeFile(fixture, html);
-  const result = spawnSync(process.env.CHROME_BIN ?? "google-chrome", [
-    "--headless", "--disable-dev-shm-usage", "--no-first-run",
-    "--user-data-dir=" + join(out, "profile"), "--dump-dom", pathToFileURL(fixture).href,
-  ], { encoding: "utf8", timeout: 20_000 });
-  if (result.error) throw result.error;
-  if (result.status !== 0 || !result.stdout.includes('data-result="PASS"')) {
-    throw new Error("Chromium fixture did not pass: " + result.stderr.slice(-1024) + "\n" + result.stdout.slice(-2048));
+    + '<output id="status" data-media="' + mp4 + '">Fixture did not start.</output>'
+    + '<script defer src="/fixture.js"></script><img hidden src="/wait-for-tests">';
+  const finished = Promise.withResolvers<void>();
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(request) {
+      switch (new URL(request.url).pathname) {
+        case "/": return new Response(html, { headers: { "Content-Type": "text/html" } });
+        case "/fixture.js": return new Response(js, { headers: { "Content-Type": "text/javascript" } });
+        // Keep load (and --dump-dom) pending until asynchronous video assertions settle.
+        case "/wait-for-tests": await finished.promise; return new Response(null, { status: 204 });
+        case "/finished":
+          if (request.method !== "POST") return new Response(null, { status: 405 });
+          finished.resolve();
+          return new Response(null, { status: 204 });
+        default: return new Response(null, { status: 404 });
+      }
+    },
+  });
+  try {
+    const chrome = Bun.spawn([process.env.CHROME_BIN ?? "google-chrome",
+      "--headless", "--disable-dev-shm-usage", "--no-first-run",
+      "--user-data-dir=" + join(out, "profile"), "--dump-dom", server.url.href,
+    ], { stdout: "pipe", stderr: "pipe" });
+    const deadline = setTimeout(() => chrome.kill(), 20_000);
+    try {
+      const [status, stdout, stderr] = await Promise.all([
+        chrome.exited, new Response(chrome.stdout).text(), new Response(chrome.stderr).text(),
+      ]);
+      if (status !== 0 || !stdout.includes('data-result="PASS"')) {
+        const outcome = stdout.match(/<output[^>]*>(.*?)<\/output>/s)?.[1] ?? "no result";
+        throw new Error("Chromium fixture did not pass: " + outcome + "\n" + stderr.slice(-1024));
+      }
+    } finally {
+      clearTimeout(deadline);
+    }
+  } finally {
+    finished.resolve();
+    await server.stop(true);
   }
-  console.log("PASS: Chromium canvas pixels, stale scrub, rejection/retry, last frame, loop toggle, independent teardown and MP4 Player rate and frame callbacks");
+  console.log("PASS: Chromium timeline and real H.264 frame pixels, initialFrame, and subsequent seeks");
 } finally {
   await rm(out, { recursive: true, force: true });
 }

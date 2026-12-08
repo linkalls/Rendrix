@@ -82,6 +82,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Verify the browser player paints pixels and handles seek
         run: |
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
           google-chrome --version
           bun tests/browser/browser-player-ci.ts
   gpu-build:
