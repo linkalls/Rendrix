@@ -10,7 +10,7 @@ permissions:
 jobs:
   paired-export:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 18
     env:
       INTERPOLATION_BASE: 2a8acde552df8f7b45e17d876288dbfa705e7636
       INTERPOLATION_CANDIDATE: 378037643db9b7605d572778892ee0dd22d6c517
@@ -28,16 +28,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "$INTERPOLATION_CANDIDATE"
+          git merge-base --is-ancestor "$INTERPOLATION_CANDIDATE" HEAD
           test "$(git rev-parse "$INTERPOLATION_CANDIDATE"^)" = "$INTERPOLATION_BASE"
           git diff --exit-code "$INTERPOLATION_CANDIDATE" HEAD -- packages crates Cargo.toml Cargo.lock bun.lock
           git worktree add --detach "$RUNNER_TEMP/rendrix-baseline" "$INTERPOLATION_BASE"
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
-          ffmpeg -version | head -1
           lscpu | grep 'Model name'
           bun install --frozen-lockfile
           (cd "$RUNNER_TEMP/rendrix-baseline" && bun install --frozen-lockfile)
+          ffmpeg_path="$(find node_modules/.bun -path '*/@remotion/compositor-linux-x64-gnu/ffmpeg' -type f -print -quit)"
+          test -n "$ffmpeg_path"
+          ffmpeg_dir="$(realpath "$(dirname "$ffmpeg_path")")"
+          test -x "$ffmpeg_dir/ffmpeg" && test -x "$ffmpeg_dir/ffprobe"
+          "$ffmpeg_dir/ffmpeg" -version | head -1
+          echo "$ffmpeg_dir" >> "$GITHUB_PATH"
           cargo build --release --locked
       - name: Compare interpolation and rendered HTML with pinned Remotion
         run: |
