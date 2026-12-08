@@ -433,14 +433,22 @@ export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOp
       pixelFormat?: "yuv422p10le" | "yuv444p10le" | "yuva444p10le"; enforceAudioTrack?: boolean;
       x264Preset?: never; crf?: never; numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never })
   | (NoVideoRateOptions & { codec: "gif"; metadata?: never; gopSize?: never; x264Preset?: never; pixelFormat?: never; crf?: never; enforceAudioTrack?: never;
-      audioBitrate?: never; audioCodec?: never; sampleRate?: never; separateAudioTo?: never; proResProfile?: never; proResBitsPerMacroblock?: never; imageFormat?: never; numberOfGifLoops?: number | null;
+      audioBitrate?: never; audioCodec?: never; sampleRate?: never; separateAudioTo?: never; proResProfile?: never; proResBitsPerMacroblock?: never; imageFormat?: "png"; numberOfGifLoops?: number | null;
       everyNthFrame?: number; transparent?: boolean })
 )>;
 
 type VideoRenderMediaOptions = Pick<RenderOptions, "crf" | "enforceAudioTrack" | "metadata" | "gopSize"> & {
   numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never;
-  proResProfile?: never; proResBitsPerMacroblock?: never; imageFormat?: never;
+  proResProfile?: never; proResBitsPerMacroblock?: never; imageFormat?: "png";
 };
+
+// Native video feeds uncompressed RGBA to its encoder (and GIF palette builder).
+// The migration option describes lossless capture, not an extra PNG encode.
+// Audio-only export already omits visual rendering.
+export function validateMediaImageFormat(format: unknown, audioOnly: boolean, option: string) {
+  if (format === undefined || format === (audioOnly ? "none" : "png")) return;
+  throw new Error(`${option} accepts png for video or none for audio-only output`);
+}
 
 const renderMediaKeys = new Set<string>([
   "input", "inputProps", "publicDir", "renderer", "engine", "scale", "muted",
@@ -539,9 +547,7 @@ export async function renderMedia(options: RenderMediaOptions) {
   }
   if (proResBitsPerMacroblock != null && !mov) throw new Error("Native renderMedia proResBitsPerMacroblock is ProRes-only");
   if (proResProfile !== undefined && !mov) throw new Error("Native renderMedia proResProfile is ProRes-only");
-  if (imageFormat !== undefined && !(mov && imageFormat === "png") && !(audioOnly && imageFormat === "none")) {
-    throw new Error("Native renderMedia imageFormat accepts png for ProRes only or none for audio-only output");
-  }
+  validateMediaImageFormat(imageFormat, audioOnly, "Native renderMedia imageFormat");
   if (hevc && pixelFormat !== undefined && pixelFormat !== "yuv420p" && pixelFormat !== "yuv420p10le") {
     throw new Error("Native renderMedia H.265 supports opaque pixelFormat yuv420p or yuv420p10le");
   }

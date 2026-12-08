@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderMedia, selectComposition, type RenderMediaProgress } from "rendrix/render";
 
+const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const input = fileURLToPath(new URL("./fixtures/remotion-scope/render-media.jsx", import.meta.url));
 const inputProps = { colors: ["#000000", "#ffffff", "#000000", "#ffffff", "#000000"] };
 const options = { input, inputProps, composition: { id: "Native" }, codec: "h264",
@@ -527,7 +528,7 @@ test("native renderMedia rejects inconsistent ProRes profiles and pixel formats"
   await expect(renderMedia({ ...base, pixelFormat: "yuva444p10le" })).rejects.toThrow("4444 or 4444-xq");
   await expect(renderMedia({ ...base, proResProfile: "4444", pixelFormat: "yuv422p10le" }))
     .rejects.toThrow("requires pixelFormat yuv444p10le");
-  await expect(renderMedia({ ...base, ...({ imageFormat: "jpeg" } as object) })).rejects.toThrow("png for ProRes only");
+  await expect(renderMedia({ ...base, ...({ imageFormat: "jpeg" } as object) })).rejects.toThrow("png for video");
   await expect(renderMedia({ ...options, ...({ proResProfile: "hq" } as object) })).rejects.toThrow("ProRes-only");
   await expect(renderMedia({ ...base, ...({ crf: 18 } as object) })).rejects.toThrow("does not accept CRF");
 });
@@ -590,3 +591,66 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia writes decodable 8-
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
+
+test("media capture format rejects incompatible choices before opening the entry", async () => {
+  for (const format of ["jpeg", "webp", "none", null]) {
+    await expect(renderMedia({ ...options, input: "missing.jsx", ...({ imageFormat: format } as object) }))
+      .rejects.toThrow("png for video");
+  }
+  for (const [out, format] of [["wrong.mp4", "none"], ["wrong.mp4", "jpeg"], ["wrong.wav", "png"]]) {
+    const result = Bun.spawnSync([process.execPath, cli, "render", "missing.jsx", out!, "--image-format", format!]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("png for video or none for audio-only");
+  }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("media capture format preserves native pixels, alpha and WAV samples", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-media-capture-"));
+  async function invoke(...argv: string[]) {
+    const child = Bun.spawn([process.execPath, cli, "render", ...argv, "--renderer", "cpu", "--remotion-entry"], {
+      stdout: "pipe", stderr: "pipe",
+    });
+    const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    if (code !== 0) throw new Error(err);
+    return JSON.parse(out).probe.streams;
+  }
+  function decode(path: string, format: string, ...decoder: string[]) {
+    const result = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error",
+      ...decoder, "-i", path, "-threads", "1", "-f", format,
+      ...(format === "rawvideo" ? ["-pix_fmt", "rgba"] : []), "pipe:1"]);
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    return result.stdout;
+  }
+  try {
+    const normal = join(dir, "normal.mp4"), png = join(dir, "migration.mp4");
+    const { outputLocation: _out, ...opts } = options;
+    await renderMedia({ ...opts, outputLocation: normal });
+    const { buffer } = await renderMedia({ ...opts, imageFormat: "png" });
+    await Bun.write(png, buffer);
+    const expected = decode(normal, "rawvideo");
+    expect(expected).toHaveLength(5 * 64 * 48 * 4);
+    expect(decode(png, "rawvideo").equals(expected)).toBe(true);
+
+    const overlay = fileURLToPath(new URL("./fixtures/remotion-scope/transparent.tsx", import.meta.url));
+    const alpha = join(dir, "alpha.webm"), opaque = join(dir, "opaque.webm");
+    await invoke(overlay, alpha, "--composition", "Overlay", "--codec", "vp9", "--image-format", "png", "--pixel-format", "yuva420p");
+    await invoke(overlay, opaque, "--composition", "Overlay", "--codec", "vp9", "--image-format", "png");
+    const transparent = decode(alpha, "rawvideo", "-c:v", "libvpx-vp9");
+    expect(transparent).toHaveLength(2 * 48 * 24 * 4);
+    expect(transparent[3]).toBeLessThanOrEqual(3);
+    expect(transparent[(6 * 48 + 6) * 4 + 3]!).toBeGreaterThan(100);
+    expect(decode(opaque, "rawvideo")[3]).toBe(255);
+
+    const wav = join(dir, "sound.wav");
+    const wavStreams = await invoke(input, wav, "--composition", "Native", "--codec", "wav", "--image-format", "none");
+    expect(wavStreams).toMatchObject([{ codec_type: "audio", codec_name: "pcm_s16le" }]);
+    const baseWav = join(dir, "base.wav");
+    await invoke(input, baseWav, "--composition", "Native", "--codec", "wav");
+    const baselineAudio = decode(baseWav, "s16le");
+    expect(baselineAudio.length).toBeGreaterThan(0);
+    expect(decode(wav, "s16le").equals(baselineAudio)).toBe(true);
+    expect((await readdir(dir)).sort()).toEqual(["alpha.webm", "base.wav", "migration.mp4", "normal.mp4", "opaque.webm", "sound.wav"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 40_000);

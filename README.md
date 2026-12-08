@@ -164,6 +164,8 @@ For MP4, H.264 MKV, WebM, or ProRes MOV, set `separateAudioTo: "/absolute/path/t
 
 For audio only, pass `codec: "wav"`, `"mp3"`, or `"aac"` and a matching local filename. AAC accepts raw ADTS `.aac` or MPEG-4 `.m4a`. `imageFormat: "none"` is optional. The same frame ranges trim or concatenate the source audio, without rasterizing frames. WAV output is 48 kHz stereo PCM. Browser bundles and video-only settings are not supported by this path.
 
+When migrating a video or GIF render that specifies `imageFormat: "png"` (CLI: `--image-format png`), keep that setting. Rendrix passes uncompressed RGBA frames to its native encoder path rather than writing intermediate PNG files. The video codec and output pixel format still determine compression and alpha; PNG capture does not make an MP4 lossless or transparent. For audio-only exports, `imageFormat: "none"` / `--image-format none` is accepted. Lossy JPEG capture is not supported for native video; use image-sequence output if you need separate JPEG files.
+
 The scoped `renderMedia` adapter accepts `codec: "prores"` with a local `.mov` output. For transparent editing clips, use `proResProfile: "4444"` and `pixelFormat: "yuva444p10le"`; `imageFormat: "png"` is also accepted when migrating an existing call. Opaque programmatic exports default to HQ.
 
 ```sh
