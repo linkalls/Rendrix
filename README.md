@@ -127,6 +127,11 @@ This adapter takes the trusted local entry in place of `serveUrl`. With a file p
 
 Use `--props='{"title":"Intro"}'` or `--props ./props.json` with `compositions`, `render`, `still`, `render-frames`, or `preview`. Use a JSON file to avoid shell-quoting issues, especially on Windows. The file must contain a JSON object, paths are relative to the working directory, and preview reads the file once at startup.
 
+Scoped Remotion entries can import `Circle`, `Ellipse`, and `Rect` from
+`@remotion/shapes` for basic native SVG shapes. Position them with `style`,
+set a plain fill or stroke, or round a rectangle with `cornerRadius`.
+Canvas effects and path animation are not included.
+
 ## Export animated GIF
 
 A `.gif` filename (or `--codec gif`) writes a silent animation directly from native frames, without FFmpeg for encoding. GIF supports up to 50 fps after sampling and uses a 256-color palette per frame; `--transparent` gives binary transparency (alpha below 128 becomes transparent). By default the animation repeats forever; `--number-of-gif-loops 0` plays once, and positive values count repeats after the first play.

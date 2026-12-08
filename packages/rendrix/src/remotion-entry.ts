@@ -106,6 +106,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
             loader: "ts",
             contents: `export { getAudioDurationInSeconds, getImageDimensions, getVideoMetadata } from ${JSON.stringify(facade)};`,
           }));
+          build.onResolve({ filter: /^@remotion\/shapes$/ }, () => ({
+            path: import.meta.resolve("./remotion-shapes.tsx"), external: true,
+          }));
           build.onResolve({ filter: /^@remotion\/captions$/ }, () => ({
             path: import.meta.resolve("./remotion-captions.ts"), external: true,
           }));
