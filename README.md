@@ -190,11 +190,11 @@ FFmpeg needs `libvpx-vp9` for VP9, `libvpx` for VP8, and `libopus` for sound. Bo
 
 ## Export audio only
 
-Use an audio filename to mix a composition without rasterizing or encoding video frames. The mix is stereo at 48 kHz. Write `.wav` for lossless PCM16, `.mp3` for MP3, `.aac` for ADTS AAC, or `.m4a` for AAC in an MP4 container. The same frame range, props, mute behavior and supported audio clips apply. Rendrix still evaluates the React composition to discover its audio. MP3 and AAC encoding use FFmpeg; source decoding or resampling may also use it with any format. The native WAV writer does not need FFmpeg for compatible WAV sources.
+Use an audio filename to mix a composition without rasterizing or encoding video frames. The mix is stereo at 48 kHz. Write `.wav` for lossless PCM16, `.mp3` for MP3, `.aac` for ADTS AAC, or `.m4a` for AAC in an MP4 container. The same frame ranges, props, mute behavior and supported audio clips apply. Pass comma-separated ranges to join just those audio segments; only the last range may omit its end. Rendrix still evaluates the React composition to discover its audio. MP3 and AAC encoding use FFmpeg; source decoding or resampling may also use it with any format. The native WAV writer does not need FFmpeg for compatible WAV sources.
 
 ```bash
 bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/intro.wav
-bun run rendrix render tests/audio-timeline-fixture.tsx --audio-wav source.wav --frames 1-4 --out out/crop.wav
+bun run rendrix render tests/audio-timeline-fixture.tsx --audio-wav source.wav --frames 1-4,7- --out out/crop.wav
 bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/intro.m4a --codec aac
 ```
 

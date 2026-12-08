@@ -818,6 +818,17 @@ test.skipIf(!engine)("disjoint range audio follows the source cuts with exact sa
     const separate = Buffer.from(await Bun.file(separateAudioTo).arrayBuffer());
     expect(separate.readUInt32LE(40)).toBe(4 * n * 4);
     expect(separate.subarray(44)).toEqual(Buffer.concat([Buffer.alloc(2 * n * 4), segment(0), segment(1)]));
+    const audioOnly = join(dir, "cli-cut.wav");
+    const cli = Bun.spawnSync([process.execPath, "packages/rendrix/src/cli.ts", "render", base.input,
+      "--out", audioOnly, "--renderer", "cpu", "--engine", engine!, "--audio-wav", wav,
+      "--fps", "30", "--duration", "6", "--frames=1-2,4-"]);
+    if (cli.exitCode !== 0) throw new Error(cli.stderr.toString());
+    const streams = JSON.parse(cli.stdout.toString()).probe.streams;
+    expect(streams).toHaveLength(1);
+    expect(streams[0]).toMatchObject({codec_type: "audio", codec_name: "pcm_s16le", sample_rate: "48000", channels: 2});
+    const cliWav = Buffer.from(await Bun.file(audioOnly).arrayBuffer());
+    expect(cliWav.readUInt32LE(40)).toBe(4 * n * 4);
+    expect(cliWav.subarray(44)).toEqual(Buffer.concat(select.map(segment)));
   } finally {
     await rm(dir, {recursive: true, force: true});
   }

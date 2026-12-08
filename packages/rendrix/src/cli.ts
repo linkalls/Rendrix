@@ -422,10 +422,6 @@ try {
   const frameRange = /^\d+-\d*(?:,\d+-\d*)+$/.test(values.frames ?? "")
     ? sequenceRanges(values.frames, values.start, values.end)
     : cliFrameRange(values);
-  // The native renderMedia adapter can cut audio independently of the CLI contract.
-  if ("frameRanges" in frameRange && audioFormatForOutput(renderOut)) {
-    throw new Error("Multiple video frame ranges require MP4, MOV or WebM output");
-  }
   const controller = new AbortController();
   const cancel = () => controller.abort(new Error("Render cancelled"));
   process.on("SIGINT", cancel);
