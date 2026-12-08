@@ -44,6 +44,50 @@ test("default scoped interpolation extends exactly like Remotion without changin
   expect(() => remotionInterpolate(1, [0, 1], [2, Infinity])).toThrow("finite");
 });
 
+test("explicit scoped interpolation reads live easing slots and preserves option precedence", () => {
+  const input = [0, 4, 8], output = [0, 16, 32];
+  const linear = (progress: number) => progress;
+  const quadratic = (progress: number) => progress ** 2;
+  const steps = [linear, linear];
+  const options = { easing: steps, extrapolateRight: "identity" } as const;
+  expect(remotionInterpolate(-1, input, output, options)).toBe(-4);
+  expect(remotionInterpolate(10, input, output, options)).toBe(10);
+  expect(remotionInterpolate(2, input, output, options)).toBe(8);
+  steps[0] = quadratic;
+  expect(remotionInterpolate(2, input, output, options)).toBe(4);
+  delete steps[1];
+  expect(() => remotionInterpolate(2, input, output, options)).toThrow("one easing function per segment");
+  steps[1] = linear;
+  expect(remotionInterpolate(-1, input, output, { extrapolate: undefined })).toBe(0);
+  expect(remotionInterpolate(-1, input, output, { extrapolate: "clamp", extrapolateLeft: "extend" })).toBe(-4);
+
+  const getterCalls: string[] = [];
+  const accessorOptions = {
+    get posterize() { getterCalls.push("posterize"); return 2; },
+    get output() { getterCalls.push("output"); return "linear" as const; },
+    get easing() { getterCalls.push("easing"); return steps; },
+    get extrapolateRight() { getterCalls.push("right"); return "identity" as const; },
+  };
+  expect(remotionInterpolate(3, input, output, accessorOptions)).toBe(4);
+  expect(getterCalls).toEqual(["posterize", "output", "easing", "right"]);
+  const inherited = Object.create({ extrapolate: "identity" }) as { extrapolate?: "identity" };
+  expect(remotionInterpolate(-1, input, output, inherited)).toBe(-4);
+
+  let iterations = 0;
+  const custom = [linear, quadratic];
+  Object.defineProperty(custom, Symbol.iterator, {
+    get() {
+      iterations++;
+      return function* () { yield linear; yield null; };
+    },
+  });
+  expect(() => remotionInterpolate(2, input, output, { easing: custom })).toThrow("one easing function per segment");
+  expect(iterations).toBe(1);
+  const withoutIterator = [linear, quadratic];
+  Object.defineProperty(withoutIterator, Symbol.iterator, { value: undefined });
+  expect(remotionInterpolate(6, input, output, { easing: withoutIterator })).toBe(20);
+});
+
 test("scoped spring matches Remotion's critical response at higher damping", () => {
   for (const config of [{ damping: 40 }, { damping: 90, stiffness: 120, mass: 2 }, { stiffness: 4 }]) {
     for (const fps of [24, 30, 59]) {

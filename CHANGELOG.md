@@ -2,7 +2,7 @@
 
 ## Unreleased integration branch
 
-- Avoid temporary option objects on default scoped numeric interpolation calls.
+- Avoid temporary objects in scoped numeric interpolation and copies of standard easing arrays.
 
 - Set video bitrate, encoder buffer limits and maximum keyframe interval for H.264 MKV exports.
 

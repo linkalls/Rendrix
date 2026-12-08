@@ -172,7 +172,7 @@ The paired Intro/workload benchmark in `benchmarks/run.ts` reports wall time, ou
 
 ## Scoped numeric interpolation
 
-Use a specific revision as the baseline when measuring the no-options Remotion-compatible interpolation path:
+Use a specific revision as the baseline when measuring Remotion-compatible numeric interpolation:
 
 ```sh
 git show BASE_REV:packages/rendrix/src/interpolation.ts > /tmp/rendrix-before-interpolation.ts
@@ -180,8 +180,9 @@ bun benchmarks/numeric-interpolation.tsx /tmp/rendrix-before-interpolation.ts
 ```
 
 This reports nine timed rounds with rotated order after three warmups, comparing
-the baseline, the current implementation and Remotion 4.0.547. The first two
-cases time arithmetic and validation only. The 150-frame scene verifies the full
-generated HTML before measuring that stage; it does not rasterize or encode. Use
+the baseline, the current implementation and Remotion 4.0.547. The arithmetic
+cases time calculation and validation with no options, one curve, or a curve per
+segment. The 150-frame scene verifies the full generated HTML for both default
+and per-segment easing before measuring that stage; it does not rasterize or encode. Use
 a paired native CPU export with decoded-frame checks before claiming an
 end-to-end improvement.

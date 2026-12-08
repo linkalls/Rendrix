@@ -24,7 +24,10 @@ export function remotionInterpolate(frame: number, input: readonly number[], out
     if (!Number.isFinite(posterize) || posterize <= 0) throw new Error("posterize must be a positive finite number");
     frame = Math.floor(frame / posterize) * posterize;
   }
-  return interpolateRange(frame, input, output, { extrapolate: "extend", ...interpolation }, true, outputMode);
+  // The rest object already snapshots explicit options. Resolve its default
+  // without cloning it again, keeping explicit undefined distinct from omission.
+  const extrapolation = Object.hasOwn(interpolation, "extrapolate") ? interpolation.extrapolate ?? "clamp" : "extend";
+  return interpolateRange(frame, input, output, interpolation, true, outputMode, extrapolation);
 }
 
 // Apply wrapping against the entire clock before choosing an easing segment.
@@ -43,20 +46,40 @@ function validExtrapolation(mode: Extrapolation): boolean {
   return mode === "clamp" || mode === "extend" || mode === "identity" || mode === "wrap";
 }
 
+const standardArrayIterator = Array.prototype[Symbol.iterator];
+
+function hasSegmentEasing(easing: readonly EasingFunction[], segments: number): boolean {
+  if (!Array.isArray(easing) || easing.length !== segments) return false;
+  const iterator = easing[Symbol.iterator];
+  if (iterator !== standardArrayIterator) {
+    // Preserve custom iteration (and array-like behavior if iteration was disabled).
+    const curves = iterator == null
+      ? Array.from({ length: easing.length }, (_, i) => easing[i])
+      : Array.from({ [Symbol.iterator]: () => Reflect.apply(iterator, easing, []) });
+    return curves.every(curve => typeof curve === "function");
+  }
+  // This reads every slot like Array.from(), including holes, without the copy.
+  let valid = true;
+  for (let i = 0; i < easing.length; i++) {
+    if (typeof easing[i] !== "function") valid = false;
+  }
+  return valid;
+}
+
 function interpolateRange(frame: number, input: readonly number[], output: readonly number[],
-  options: InterpolationOptions, easeEndpoints: boolean, outputMode: InterpolationOutput = "linear") {
+  options: InterpolationOptions, easeEndpoints: boolean, outputMode: InterpolationOutput = "linear",
+  scopedExtrapolation?: Extrapolation) {
   if (!Number.isFinite(frame) || input.length < (easeEndpoints ? 1 : 2) || input.length !== output.length ||
     input.some((x, i) => !Number.isFinite(x) || (i > 0 && x <= input[i - 1])) ||
     output.some(x => !Number.isFinite(x))) throw new Error("Interpolation requires finite, matching ranges and increasing input");
-  const left = options.extrapolateLeft ?? options.extrapolate ?? "clamp";
-  const right = options.extrapolateRight ?? options.extrapolate ?? "clamp";
+  const left = options.extrapolateLeft ?? scopedExtrapolation ?? options.extrapolate ?? "clamp";
+  const right = options.extrapolateRight ?? scopedExtrapolation ?? options.extrapolate ?? "clamp";
   if (!validExtrapolation(left) || !validExtrapolation(right))
     throw new Error("Invalid interpolation extrapolation mode");
   const last = input.length - 1;
   const easing = options.easing;
   if (easing !== undefined && typeof easing !== "function" &&
-      (!Array.isArray(easing) || easing.length !== last ||
-       Array.from(easing).some(curve => typeof curve !== "function"))) {
+      !hasSegmentEasing(easing, last)) {
     throw new Error("Interpolation needs one easing function per segment");
   }
   if (last === 0) return output[0];
