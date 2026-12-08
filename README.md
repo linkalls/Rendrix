@@ -149,6 +149,8 @@ For H.264/H.265 MP4, pass `videoBitrate: "2M"` instead of `crf`, and optionally 
 
 Select embedded sound with `audioCodec`: H.264 MP4 accepts AAC or MP3, H.265 MP4 accepts AAC, WebM accepts Opus, and ProRes MOV accepts PCM16 (`"pcm-16"`, default) or AAC. Use `sampleRate: 44100` with AAC or MP3, including audio-only exports; omission keeps 48 kHz. PCM and Opus stay at 48 kHz. For audio-only export, `codec` selects the format instead of `audioCodec`.
 
+Set `metadata: { title: "My video" }` to embed text tags in MP4, WebM, or ProRes MOV. Keys are case-insensitively unique, and container-managed tags such as `encoder` are reserved. Use `gopSize: 30` to cap the gap between keyframes at 30 frames in software H.264/H.265 MP4 or VP8/VP9 WebM; `gopSize: 1` makes every frame a keyframe.
+
 For MP4, WebM, or ProRes MOV, set `separateAudioTo: "/absolute/path/track.wav"` to export the soundtrack in a separate file instead of embedding it. The same frame selection applies to both files; silent scenes get a silent soundtrack. The audio filename selects WAV, MP3, AAC, or M4A, so do not set `audioCodec`. Relative paths resolve from Rendrix's working directory. Both outputs must be new, even with `overwrite: true`; muted and audio-only exports cannot use this option.
 
 For audio only, pass `codec: "wav"`, `"mp3"`, or `"aac"` and a matching local filename. AAC accepts raw ADTS `.aac` or MPEG-4 `.m4a`. `imageFormat: "none"` is optional. The same frame ranges trim or concatenate the source audio, without rasterizing frames. WAV output is 48 kHz stereo PCM. Browser bundles and video-only settings are not supported by this path.

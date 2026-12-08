@@ -39,6 +39,38 @@ test("native renderMedia rejects incompatible bitrate constraints before evaluat
   await expect(renderMedia({ ...base, muted: true, audioBitrate: "128k" })).rejects.toThrow("requires compressed audio");
 });
 
+test("native renderMedia rejects invalid or unsupported encoding metadata and GOP", async () => {
+  const base = { ...options, input: "missing.tsx" };
+  await expect(renderMedia({ ...base, metadata: { Encoder: "override" } })).rejects.toThrow("reserved");
+  await expect(renderMedia({ ...base, metadata: { Title: "one", title: "two" } })).rejects.toThrow("duplicate");
+  await expect(renderMedia({ ...base, metadata: { title: "bad\0value" } })).rejects.toThrow("without NUL");
+  await expect(renderMedia({ ...base, gopSize: 1.5 })).rejects.toThrow("requires an integer");
+  await expect(renderMedia({ ...base, codec: "gif", outputLocation: "unused.gif",
+    ...({ metadata: {} } as object) })).rejects.toThrow("metadata requires MP4");
+  await expect(renderMedia({ ...base, codec: "prores", outputLocation: "unused.mov",
+    ...({ gopSize: 5 } as object) })).rejects.toThrow("requires software");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia muxes Unicode metadata and emits requested keyframes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-encoding-"));
+  try {
+    const outputLocation = join(dir, "tagged.mp4");
+    const metadata = { title: "冬の動画 = draft", "rendrix.job": "nightly" };
+    const result = await renderMedia({ ...options, outputLocation, metadata,
+      gopSize: 1, enforceAudioTrack: true });
+    expect(result.probe.format.tags).toMatchObject(metadata);
+    expect(result.probe.streams).toHaveLength(2);
+    expect(result.probe.streams[1]).toMatchObject({ codec_type: "audio" });
+    const ffprobe = Bun.spawnSync([process.env.RENDRIX_FFPROBE || "ffprobe", "-v", "error",
+      "-select_streams", "v:0", "-show_frames", "-show_entries", "frame=key_frame", "-of", "json", outputLocation]);
+    if (ffprobe.exitCode !== 0) throw new Error(ffprobe.stderr.toString());
+    const frames = JSON.parse(ffprobe.stdout.toString()).frames as { key_frame: number }[];
+    expect(frames.map(frame => frame.key_frame)).toEqual([1, 1, 1, 1, 1]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
 test("native renderMedia validates codec and sample-rate combinations", async () => {
   const base = { ...options, input: "missing.tsx" };
   await expect(renderMedia({ ...base, codec: "h265", ...({ audioCodec: "mp3" } as object) })).rejects.toThrow("must be aac");
