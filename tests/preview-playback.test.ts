@@ -73,6 +73,46 @@ test("playback holds its final frame through the last interval and restarts", as
   p.dispose();
 });
 
+test("loop wraps without cancelling a slow frame and can be disabled mid-pass", async () => {
+  const { p, sent, advance, complete, callbacks } = fixture(2);
+  expect(p.getLoop()).toBe(false);
+  p.setLoop(true);
+  p.play();
+  await complete(0);
+  advance(35);
+  advance(67);
+  advance(102);
+  expect(sent.map(x => x.frame)).toEqual([0, 1]);
+  await complete(1);
+  advance(134);
+  expect(sent.map(x => x.frame)).toEqual([0, 1, 0]);
+  expect(p.getSnapshot()).toEqual({ mode: "playing", frame: 0 });
+  await complete(2);
+  advance(150);
+  p.setLoop(false);
+  advance(166);
+  expect(p.getSnapshot().frame).toBe(0);
+  advance(168);
+  await complete(3);
+  expect(p.getSnapshot()).toEqual({ mode: "playing", frame: 1 });
+  advance(202);
+  expect(p.getSnapshot()).toEqual({ mode: "ended", frame: 1 });
+  expect(callbacks.size).toBe(0);
+});
+
+test("single-frame loop never reloads the same image and can end when disabled", async () => {
+  const { p, sent, advance, complete } = fixture(1);
+  p.setLoop(true);
+  p.play();
+  await complete(0);
+  advance(1000);
+  expect(p.getSnapshot()).toEqual({ mode: "playing", frame: 0 });
+  expect(sent.map(x => x.frame)).toEqual([0]);
+  p.setLoop(false);
+  advance(1035);
+  expect(p.getSnapshot()).toEqual({ mode: "ended", frame: 0 });
+});
+
 test("a failed frame stops playback and a disposed clock ignores late frames", async () => {
   const { p, advance, complete, callbacks } = fixture();
   p.play();

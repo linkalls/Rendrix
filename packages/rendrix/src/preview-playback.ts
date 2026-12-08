@@ -34,6 +34,7 @@ export function createPreviewPlayback<T>(
   let originTime = 0;
   let originFrame = 0;
   let playbackRate = 1;
+  let loop = false;
   let ticket: number | undefined;
   let pending: { frame: number } | undefined;
   let delivered: number | undefined;
@@ -55,8 +56,9 @@ export function createPreviewPlayback<T>(
   };
   const positionAt = (time: number) => originFrame + Math.max(0, time - originTime) * fps * playbackRate / 1000;
   const rawFrameAt = (time: number) => Math.floor(positionAt(time));
-  const frameAt = (time: number) => Math.min(last, rawFrameAt(time));
-  const beyondLast = (time: number) => rawFrameAt(time) > last;
+  const length = last + 1;
+  const frameAt = (time: number) => loop ? rawFrameAt(time) % length : Math.min(last, rawFrameAt(time));
+  const beyondLast = (time: number) => !loop && rawFrameAt(time) > last;
 
   const load = (frame: number) => {
     const task = { frame };
@@ -105,6 +107,19 @@ export function createPreviewPlayback<T>(
   return Object.freeze({
     getSnapshot: () => state,
     getPlaybackRate: () => playbackRate,
+    getLoop: () => loop,
+    setLoop(enabled: boolean) {
+      if (state.mode === "disposed" || enabled === loop) return;
+      if (isPlaying()) {
+        const now = clock.now();
+        const position = positionAt(now);
+        // Rebase to the current pass when switching off. Switching on near
+        // the end of a slow non-looping pass must not jump several loops.
+        originFrame = loop ? position % length : Math.min(length, position);
+        originTime = now;
+      }
+      loop = enabled;
+    },
     setPlaybackRate(rate: number) {
       if (!Number.isFinite(rate) || rate < 0.25 || rate > 2) {
         throw new RangeError("Preview playback rate must be between 0.25 and 2");

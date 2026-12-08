@@ -48,11 +48,16 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
     speed.append(option);
   }
   speed.value = String(playback.getPlaybackRate());
+  const loopLabel = doc.createElement("label");
+  const loop = doc.createElement("input");
+  loop.type = "checkbox";
+  loop.checked = playback.getLoop();
+  loopLabel.append(loop, " Loop");
   const frameReadout = doc.createElement("span");
   frameReadout.dataset.role = "frame";
   const errorReadout = doc.createElement("p");
   errorReadout.setAttribute("role", "status");
-  root.append(surface, toggle, scrub, speed, frameReadout, errorReadout);
+  root.append(surface, toggle, scrub, speed, loopLabel, frameReadout, errorReadout);
   host.append(root);
 
   let disposed = false;
@@ -112,6 +117,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   const onSpeed = () => {
     if (speed.selectedIndex !== -1) playback.setPlaybackRate(Number(speed.value));
   };
+  const onLoop = () => playback.setLoop(loop.checked);
   const onKeyDown = (event: KeyboardEvent) => {
     // Leave the button and slider's native keyboard behavior alone.
     if (event.target !== root || event.defaultPrevented || event.isComposing ||
@@ -133,6 +139,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   toggle.addEventListener("click", onToggle);
   scrub.addEventListener("input", onScrub);
   speed.addEventListener("change", onSpeed);
+  loop.addEventListener("change", onLoop);
   update();
   void playback.seek(0);
 
@@ -152,6 +159,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
       toggle.removeEventListener("click", onToggle);
       scrub.removeEventListener("input", onScrub);
       speed.removeEventListener("change", onSpeed);
+      loop.removeEventListener("change", onLoop);
       offFrame();
       offPlayback();
       playback.dispose();
