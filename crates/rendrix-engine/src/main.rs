@@ -44,6 +44,7 @@ struct Config {
     gif_loops: Option<u16>,
     gif_sampling: Option<GifSampling>,
     prores_profile: Option<ProResProfile>,
+    prores_bits_per_macroblock: Option<u32>,
     hevc_pixel_format: Option<HevcPixelFormat>,
     avc_chroma_format: Option<AvcChromaFormat>,
     renderer: Mode,
@@ -822,6 +823,16 @@ fn run() -> Result<()> {
         mov || config.prores_profile.is_none(),
         "ProRes profile requires a .mov output filename"
     );
+    if let Some(bits) = config.prores_bits_per_macroblock {
+        ensure!(
+            mov && config.audio_format.is_none(),
+            "Bits per macroblock requires ProRes MOV video"
+        );
+        ensure!(
+            (128..=8192).contains(&bits),
+            "ProRes bits per macroblock must be in 128..=8192"
+        );
+    }
     let prores = mov.then(|| {
         config.prores_profile.unwrap_or(if config.transparent {
             ProResProfile::FourFourFourFour
@@ -2073,6 +2084,9 @@ fn spawn_video_encoder(
     }
     if let Some(profile) = prores {
         command.args(["-profile:v", profile.index(), "-f", "mov"]);
+        if let Some(bits) = config.prores_bits_per_macroblock {
+            command.args(["-bits_per_mb", &bits.to_string()]);
+        }
     }
     if format == VideoFormat::Hevc {
         command.args([

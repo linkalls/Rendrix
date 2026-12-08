@@ -171,6 +171,8 @@ bun run rendrix render src/index.tsx --remotion-entry --composition Overlay out/
 
 Use `--transparent` as shorthand for the alpha pixel format. The scene itself must leave the background transparent. The typed API supports `proResProfile` and `transparent`.
 
+Use `--prores-bits-per-macroblock 1200` (API: `proResBitsPerMacroblock: 1200`) to set the software encoder bit budget for ProRes MOV. Accepts integers from 128 to 8192. The default (omitting the option, or passing `null` to `renderMedia`) lets the encoder use the profile default. This is not a constant bitrate or a promised file size.
+
 ## Export H.264 with full color detail
 
 `--codec h264` is equivalent to the default MP4 export. Most playback devices prefer the default 4:2:0. For fine colored text or one-pixel graphics, opt in to 4:4:4 with FFmpeg's software `libx264`:

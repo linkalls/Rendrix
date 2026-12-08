@@ -57,7 +57,7 @@ export type X264Preset = typeof x264Presets[number];
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -291,6 +291,13 @@ function validateEncoderOptions(options: RenderOptions) {
       throw new Error("H.265 pixel format must be yuv420p or yuv420p10le");
     }
   }
+  if (options.proResBitsPerMacroblock !== undefined) {
+    const bits = options.proResBitsPerMacroblock;
+    if (!mov) throw new Error("proResBitsPerMacroblock requires a ProRes .mov output filename");
+    if (!Number.isInteger(bits) || bits < 128 || bits > 8192) {
+      throw new Error("proResBitsPerMacroblock must be an integer from 128 to 8192");
+    }
+  }
   if (!mov && (options.proResProfile !== undefined || options.encoder === "prores_ks")) {
     throw new Error("ProRes requires a .mov output filename");
   }
@@ -364,31 +371,31 @@ export type RenderMediaOptions = Pick<RenderOptions,
       | { codec: "mp3" | "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate })
       & NoVideoRateOptions & { imageFormat?: "none"; scale?: never; metadata?: never; gopSize?: never; audioCodec?: never; separateAudioTo?: never;
         pixelFormat?: never; x264Preset?: never; crf?: never; enforceAudioTrack?: never;
-        proResProfile?: never; numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never })
+        proResProfile?: never; proResBitsPerMacroblock?: never; numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never })
   | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: never } & VideoRenderMediaOptions & Mp4RateOptions
       & RenderMediaAudio<{ audioCodec?: "aac" | "mp3"; audioBitrate?: string; sampleRate?: AudioOutputRate }>)
   | ({ codec: "h265"; x264Preset?: never; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions & Mp4RateOptions
       & RenderMediaAudio<{ audioCodec?: "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate }>)
   | ({ codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" } & VideoRenderMediaOptions & NoVideoRateOptions
       & RenderMediaAudio<{ audioCodec?: "opus"; audioBitrate?: string; sampleRate?: 48000 }>)
-  | (NoVideoRateOptions & RenderMediaAudio<ProResAudioOptions> & { codec: "prores"; metadata?: RenderOptions["metadata"]; gopSize?: never; proResProfile?: ProResProfile; imageFormat?: "png";
+  | (NoVideoRateOptions & RenderMediaAudio<ProResAudioOptions> & { codec: "prores"; metadata?: RenderOptions["metadata"]; gopSize?: never; proResProfile?: ProResProfile; proResBitsPerMacroblock?: number | null; imageFormat?: "png";
       pixelFormat?: "yuv422p10le" | "yuv444p10le" | "yuva444p10le"; enforceAudioTrack?: boolean;
       x264Preset?: never; crf?: never; numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never })
   | (NoVideoRateOptions & { codec: "gif"; metadata?: never; gopSize?: never; x264Preset?: never; pixelFormat?: never; crf?: never; enforceAudioTrack?: never;
-      audioBitrate?: never; audioCodec?: never; sampleRate?: never; separateAudioTo?: never; proResProfile?: never; imageFormat?: never; numberOfGifLoops?: number | null;
+      audioBitrate?: never; audioCodec?: never; sampleRate?: never; separateAudioTo?: never; proResProfile?: never; proResBitsPerMacroblock?: never; imageFormat?: never; numberOfGifLoops?: number | null;
       everyNthFrame?: number; transparent?: boolean })
 );
 
 type VideoRenderMediaOptions = Pick<RenderOptions, "crf" | "enforceAudioTrack" | "metadata" | "gopSize"> & {
   numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never;
-  proResProfile?: never; imageFormat?: never;
+  proResProfile?: never; proResBitsPerMacroblock?: never; imageFormat?: never;
 };
 
 const renderMediaKeys = new Set<string>([
   "input", "inputProps", "publicDir", "renderer", "engine", "scale", "muted",
   "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal", "cancelSignal", "timeoutMs",
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onProgress", "onNativeProgress",
-  "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "imageFormat",
+  "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "proResBitsPerMacroblock", "imageFormat",
   "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize",
   "metadata", "gopSize",
 ]);
@@ -436,7 +443,7 @@ export async function renderMedia(options: RenderMediaOptions) {
     if (!renderMediaKeys.has(key)) throw new Error(`Unsupported native renderMedia option: ${key}`);
   }
   const { codec, composition, outputLocation, frameRange, pixelFormat, numberOfGifLoops,
-    everyNthFrame, transparent, proResProfile, imageFormat, onProgress, onNativeProgress, cancelSignal, ...native } = options;
+    everyNthFrame, transparent, proResProfile, proResBitsPerMacroblock, imageFormat, onProgress, onNativeProgress, cancelSignal, ...native } = options;
   const signal = adapterSignal(native.signal, cancelSignal);
   if (onProgress !== undefined && typeof onProgress !== "function") {
     throw new Error("onProgress must be a function");
@@ -468,6 +475,7 @@ export async function renderMedia(options: RenderMediaOptions) {
       (typeof native.separateAudioTo !== "string" || native.separateAudioTo.includes("://"))) {
     throw new Error("Native renderMedia separateAudioTo requires a local file path");
   }
+  if (proResBitsPerMacroblock != null && !mov) throw new Error("Native renderMedia proResBitsPerMacroblock is ProRes-only");
   if (proResProfile !== undefined && !mov) throw new Error("Native renderMedia proResProfile is ProRes-only");
   if (imageFormat !== undefined && !(mov && imageFormat === "png") && !(audioOnly && imageFormat === "none")) {
     throw new Error("Native renderMedia imageFormat accepts png for ProRes only or none for audio-only output");
@@ -511,7 +519,7 @@ export async function renderMedia(options: RenderMediaOptions) {
     if (pixelFormat !== undefined && pixelFormat !== selected.pixelFormat) {
       throw new Error(`ProRes profile ${selected.profile} requires pixelFormat ${selected.pixelFormat}`);
     }
-    args = { ...common, encoder: "prores_ks", proResProfile: selected.profile, transparent: alpha };
+    args = { ...common, encoder: "prores_ks", proResProfile: selected.profile, proResBitsPerMacroblock: proResBitsPerMacroblock ?? undefined, transparent: alpha };
   } else if (hevc) {
     args = { ...common, encoder: "libx265",
       hevcPixelFormat: pixelFormat === "yuv420p10le" ? pixelFormat : undefined };
@@ -1161,6 +1169,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         ...(options.transparent ? { transparent: true } : {}),
         renderer, ...(!gif ? { encoder: options.encoder ?? (prores ? "prores_ks" : webm ? "libvpx-vp9" : "libx264") } : {}),
         ...(prores ? { prores_profile: prores.profile } : {}),
+        ...(options.proResBitsPerMacroblock === undefined ? {} : { prores_bits_per_macroblock: options.proResBitsPerMacroblock }),
         ...(options.hevcPixelFormat ? { hevc_pixel_format: options.hevcPixelFormat } : {}),
         ...(options.avcChromaFormat ? { avc_chroma_format: options.avcChromaFormat } : {}),
         ...(options.numberOfGifLoops === undefined ? {} : { gif_loops: options.numberOfGifLoops }),

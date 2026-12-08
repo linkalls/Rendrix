@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { render } from "../packages/rendrix/src/render";
+import { render, renderMedia } from "../packages/rendrix/src/render";
 
 const engine = process.env.RENDRIX_ENGINE;
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
@@ -108,6 +108,10 @@ test("ProRes validates options before starting the native engine", async () => {
     [["render", input, "bad.mov", "--prores-profile", "hq", "--transparent"], "needs the 4444"],
     [["render", input, "bad.mov", "--prores-profile", "4444", "--pixel-format", "yuv422p10le"], "requires --pixel-format"],
     [["render", input, "bad.mov", "--encoder", "libx264"], "requires the prores_ks"],
+    [["render", input, "bad.mp4", "--prores-bits-per-macroblock", "500"], "requires a ProRes .mov"],
+    [["render", input, "bad.mov", "--prores-bits-per-macroblock", "127"], "integer from 128 to 8192"],
+    [["render", input, "bad.mov", "--prores-bits-per-macroblock", "8193"], "integer from 128 to 8192"],
+    [["render", input, "bad.mov", "--prores-bits-per-macroblock", "512.5"], "integer from 128 to 8192"],
     [["render", input, "bad.mov", "--crf", "17"], "does not accept CRF"],
     [["render", input, "bad.webm", "--pixel-format", "yuva444p10le"], "requires a ProRes .mov"],
     [["render", input, "bad.mov", "--remotion-entry", "--composition", "Overlay", "--width", "49"], "requires even width"],
@@ -117,3 +121,37 @@ test("ProRes validates options before starting the native engine", async () => {
     expect(r.error).toContain(error);
   }
 });
+
+test("renderMedia rejects a ProRes budget on other codecs or outside the range", async () => {
+  const base = { input, composition: { id: "Overlay" } };
+  await expect(renderMedia({ ...base, codec: "h264", ...({ proResBitsPerMacroblock: 512 } as object) }))
+    .rejects.toThrow("ProRes-only");
+  for (const bits of [127, 8193, 512.5, NaN]) {
+    await expect(renderMedia({ ...base, codec: "prores", proResBitsPerMacroblock: bits }))
+      .rejects.toThrow("integer from 128 to 8192");
+  }
+});
+
+test.skipIf(!engine)("ProRes budgets change encoded size through CLI and renderMedia, with profile and frames intact", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-prores-budget-"));
+  const texture = fileURLToPath(new URL("./fixtures/remotion-scope/prores-budget.tsx", import.meta.url));
+  try {
+    const low = join(root, "low.mov");
+    const high = join(root, "high.mov");
+    const run = await invoke("render", texture, low, "--renderer", "cpu", "--remotion-entry",
+      "--composition", "Texture", "--codec", "prores", "--prores-profile", "hq", "--prores-bits-per-macroblock", "256");
+    if (run.code !== 0) throw new Error(run.error);
+    const source = { input: texture, composition: { id: "Texture" }, codec: "prores", renderer: "cpu", proResProfile: "hq" } as const;
+    const upper = await renderMedia({ ...source, outputLocation: high, proResBitsPerMacroblock: 2400 });
+    for (const video of [JSON.parse(run.text).probe.streams[0], upper.probe.streams[0]]) {
+      expect(video.codec_tag_string).toBe("apch");
+      expect(video.pix_fmt).toBe("yuv422p10le");
+      expect(video.nb_read_frames).toBe("1");
+    }
+    expect(Bun.file(low).size).toBeLessThan(Bun.file(high).size);
+    expect((await decode(high, "-an", "-f", "rawvideo", "-pix_fmt", "rgba")).byteLength).toBe(192 * 128 * 4);
+    const auto = await renderMedia(source);
+    const explicit = await renderMedia({ ...source, proResBitsPerMacroblock: null });
+    expect(explicit.buffer.equals(auto.buffer)).toBe(true);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30000);
