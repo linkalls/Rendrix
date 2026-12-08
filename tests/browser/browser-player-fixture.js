@@ -95,6 +95,15 @@ void (async () => {
   await q.seekTo(2); marker("Set Out").click();
   const scrubQ = q.root.querySelector("input[type=range]");
   good(scrubQ.min === "1" && scrubQ.max === "2", "marks update scrub bounds");
+  const frameNumber = q.root.querySelector("input[type=number]");
+  good(frameNumber.min === "2" && frameNumber.max === "3", "jump accepts one-based frames inside the markers");
+  frameNumber.value = "1";
+  good(!frameNumber.checkValidity(), "jump rejects a frame before In");
+  frameNumber.form.dispatchEvent(new SubmitEvent("submit", {cancelable:true})); await settle();
+  good(q.getCurrentFrame()===2, "synthetic invalid form submission cannot leave the marked range");
+  frameNumber.value = "2";
+  frameNumber.form.requestSubmit(); await settle();
+  good(q.getCurrentFrame()===1 && redB()===75 && frameNumber.value==="", "Go jumps to the one-based frame and clears the field");
   key(q.root,"Home"); await settle();
   good(q.getCurrentFrame()===1 && redB()===75,"Home seeks and paints In");
   loop.click(); q.play();

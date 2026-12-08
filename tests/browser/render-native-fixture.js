@@ -10,7 +10,7 @@ void (async () => {
   let player;
   try {
     player = mountBrowserPlayer(host, {
-      durationInFrames: input.durationInFrames, fps: input.fps, label: "Native preview",
+      durationInFrames: input.durationInFrames, fps: input.fps, initialFrame: 4, label: "Native preview",
       async load(frame) {
         const image = document.getElementById("frame-" + frame);
         if (!image?.complete || !image.naturalWidth) throw new Error("Native PNG has not loaded");
@@ -38,14 +38,25 @@ void (async () => {
       const timer = setTimeout(() => reject(new Error("No matching canvas paint for frame " + frame)), 2500);
       pending.set(frame, () => { clearTimeout(timer); pending.delete(frame); resolve(); });
     });
-    await waitFor(0);
-    for (const frame of [4, 0, 5, 4]) {
+    await waitFor(4);
+    const jump = player.root.querySelector("input[type=number]");
+    async function jumpTo(value, frame) {
+      const ready = waitFor(frame);
+      jump.value = String(value);
+      jump.form.requestSubmit();
+      await ready;
+    }
+    jump.value = "0";
+    if (jump.checkValidity()) throw new Error("Zero is not a UI frame number");
+    await jumpTo(1, 0);
+    await jumpTo(5, 4);
+    for (const frame of [0, 5, 4]) {
       const ready = waitFor(frame);
       scrubber.value = String(frame);
       scrubber.dispatchEvent(new Event("input"));
       await ready;
     }
-    if (paints.join(",") !== "0,4,0,5,4") throw new Error("Incorrect browser frame order");
+    if (paints.join(",") !== "4,0,4,0,5,4") throw new Error("Incorrect browser frame order");
     await player.dispose();
     status.textContent = "PASS: native preview canvas equals native pre-encode RGBA";
   } catch (error) {

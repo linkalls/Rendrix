@@ -37,7 +37,7 @@ try {
     const status = result.stdout.match(/<output id="status">(.*?)<\/output>/s)?.[1] ?? "no result";
     throw new Error("Native browser proof failed: " + status + "\n" + result.stderr.slice(-1200));
   }
-  console.log("PASS: all browser canvas bytes match native export pre-encode at 0→4→0→5→4");
+  console.log("PASS: all browser canvas bytes match native export pre-encode at initial 4, jumps 0→4 and scrub 0→5→4");
 } finally {
   await rm(out, { recursive: true, force: true });
 }

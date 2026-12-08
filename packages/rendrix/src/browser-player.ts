@@ -9,10 +9,16 @@ export interface BrowserPlayerOptions<T> {
   /** Releases a loaded value that never reached display, not a displayed value. */
   discard?(value: T): void;
   clock?: FrameClock;
+  /** Zero-based, like seekTo(). The UI displays one-based frame numbers. */
+  initialFrame?: number;
 }
 
 /** Mounts an independent view. The host owns frame loading and painting. */
 export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerOptions<T>) {
+  const initialFrame = options.initialFrame ?? 0;
+  if (!Number.isSafeInteger(initialFrame) || initialFrame < 0 || initialFrame >= options.durationInFrames) {
+    throw new RangeError("Initial frame is outside the preview composition");
+  }
   const doc = host.ownerDocument;
   const view = doc.defaultView;
   if (!view && !options.clock) throw new Error("Preview requires a window or an explicit frame clock");
@@ -39,6 +45,17 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   scrub.max = String(options.durationInFrames - 1);
   scrub.step = "1";
   scrub.setAttribute("aria-label", "Frame");
+  const jump = doc.createElement("form");
+  const jumpLabel = doc.createElement("label");
+  const jumpFrame = doc.createElement("input");
+  jumpFrame.type = "number";
+  jumpFrame.step = "1";
+  jumpFrame.required = true;
+  jumpLabel.append("Jump to frame ", jumpFrame);
+  const jumpButton = doc.createElement("button");
+  jumpButton.type = "submit";
+  jumpButton.textContent = "Go";
+  jump.append(jumpLabel, jumpButton);
   const speed = doc.createElement("select");
   speed.setAttribute("aria-label", "Playback speed");
   for (const rate of [0.25, 0.5, 1, 1.5, 2]) {
@@ -70,7 +87,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   frameReadout.dataset.role = "frame";
   const errorReadout = doc.createElement("p");
   errorReadout.setAttribute("role", "status");
-  root.append(surface, toggle, scrub, speed, loopLabel, marks, frameReadout, errorReadout);
+  root.append(surface, toggle, scrub, jump, speed, loopLabel, marks, frameReadout, errorReadout);
   host.append(root);
 
   let disposed = false;
@@ -86,6 +103,9 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
     scrub.min = String(start);
     scrub.max = String(end);
     scrub.value = String(snapshot.frame);
+    jumpFrame.min = String(start + 1);
+    jumpFrame.max = String(end + 1);
+    jumpFrame.placeholder = String(snapshot.frame + 1);
     const rangeText = `Frames ${start + 1}–${end + 1}`;
     if (rangeReadout.textContent !== rangeText) rangeReadout.textContent = rangeText;
     markIn.disabled = snapshot.mode === "playing" || snapshot.frame === start;
@@ -136,6 +156,14 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
     const { start, end } = playback.getRange();
     if (Number.isSafeInteger(target) && target >= start && target <= end) void playback.seek(target);
   };
+  const onJump = (event: SubmitEvent) => {
+    event.preventDefault();
+    const target = jumpFrame.valueAsNumber - 1;
+    const { start, end } = playback.getRange();
+    if (!Number.isSafeInteger(target) || target < start || target > end) return;
+    jumpFrame.value = "";
+    void playback.seek(target);
+  };
   const onSpeed = () => {
     if (speed.selectedIndex !== -1) playback.setPlaybackRate(Number(speed.value));
   };
@@ -167,13 +195,14 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   root.addEventListener("keydown", onKeyDown);
   toggle.addEventListener("click", onToggle);
   scrub.addEventListener("input", onScrub);
+  jump.addEventListener("submit", onJump);
   speed.addEventListener("change", onSpeed);
   loop.addEventListener("change", onLoop);
   markIn.addEventListener("click", onMarkIn);
   markOut.addEventListener("click", onMarkOut);
   resetRange.addEventListener("click", onResetRange);
+  void playback.seek(initialFrame);
   update();
-  void playback.seek(0);
 
   return Object.freeze({
     root,
@@ -190,6 +219,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
       root.removeEventListener("keydown", onKeyDown);
       toggle.removeEventListener("click", onToggle);
       scrub.removeEventListener("input", onScrub);
+      jump.removeEventListener("submit", onJump);
       speed.removeEventListener("change", onSpeed);
       loop.removeEventListener("change", onLoop);
       markIn.removeEventListener("click", onMarkIn);
