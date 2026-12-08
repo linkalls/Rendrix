@@ -201,7 +201,7 @@ try {
   }
   if ((values["max-rate"] !== undefined || values["buffer-size"] !== undefined)
       && (positionals[0] !== "render" || sequence)) {
-    throw new Error("--max-rate and --buffer-size only apply to MP4 or WebM video exports");
+    throw new Error("--max-rate and --buffer-size only apply to MP4, MKV or WebM video exports");
   }
   const gop = values.gop;
   if (gop !== undefined && (positionals[0] !== "render" || sequence)) {
@@ -211,7 +211,7 @@ try {
     throw new Error("--gop requires a positive integer in frames");
   }
   if (values["video-bitrate"] !== undefined && (positionals[0] !== "render" || sequence)) {
-    throw new Error("--video-bitrate only applies to MP4 or WebM video in rendrix render");
+    throw new Error("--video-bitrate only applies to MP4, MKV or WebM video in rendrix render");
   }
   if (values["audio-bitrate"] !== undefined && (positionals[0] !== "render" || sequence)) {
     throw new Error("--audio-bitrate only applies to compressed audio in rendrix render");

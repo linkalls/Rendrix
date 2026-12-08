@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Set video bitrate, encoder buffer limits and maximum keyframe interval for H.264 MKV exports.
+
 - Add `pauseAndReturnToPlayStart()` to the MP4-backed React preview.
 
 - Open the MP4-backed React preview at a chosen zero-based frame with `initialFrame`.

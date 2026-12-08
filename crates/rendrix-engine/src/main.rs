@@ -936,22 +936,22 @@ fn run() -> Result<()> {
     };
     let software_mp4 =
         suffix.eq_ignore_ascii_case("mp4") && matches!(requested_encoder, "libx264" | "libx265");
+    let supports_rate_control = config.audio_format.is_none()
+        && (software_mp4 || video_format == VideoFormat::MatroskaAvc || video_format.is_webm());
     if let Some(gop) = config.gop_size {
         ensure!(
             (1..=i32::MAX as u32).contains(&gop),
             "GOP size must be in 1..=2147483647 frames"
         );
         ensure!(
-            config.audio_format.is_none() && (software_mp4 || video_format.is_webm()),
+            supports_rate_control,
             "GOP size requires software H.264, H.265, VP8 or VP9 video"
         );
     }
-    let supports_rate_control =
-        config.audio_format.is_none() && (software_mp4 || video_format.is_webm());
     if let Some(bitrate) = config.video_bitrate {
         ensure!(
             supports_rate_control,
-            "Video bitrate requires MP4 with libx264 or libx265, or WebM with libvpx"
+            "Video bitrate requires MP4 with libx264 or libx265, MKV with libx264, or WebM with libvpx"
         );
         ensure!(
             config.crf.is_none(),
@@ -970,7 +970,7 @@ fn run() -> Result<()> {
     {
         ensure!(
             supports_rate_control,
-            "Encoding rate limits require MP4 with libx264 or libx265, or WebM with libvpx"
+            "Encoding rate limits require MP4 with libx264 or libx265, MKV with libx264, or WebM with libvpx"
         );
         ensure!(
             !video_format.is_webm() || config.video_bitrate.is_some(),

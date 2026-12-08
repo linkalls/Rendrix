@@ -154,13 +154,14 @@ function supportsVideoRateControl(options: RenderOptions) {
   const webm = isWebmOutput(options.out);
   const encoder = options.encoder ?? (webm ? "libvpx-vp9" : "libx264");
   return (isMp4Output(options.out) && (encoder === "libx264" || encoder === "libx265"))
+    || (isMkvOutput(options.out) && encoder === "libx264")
     || (webm && (encoder === "libvpx" || encoder === "libvpx-vp9"));
 }
 
 function resolveVideoBitrate(options: RenderOptions) {
   if (options.videoBitrate === undefined) return undefined;
   if (!supportsVideoRateControl(options)) {
-    throw new Error("--video-bitrate requires MP4 output with libx264 or libx265, or WebM with libvpx or libvpx-vp9");
+    throw new Error("--video-bitrate requires MP4 output with libx264 or libx265, MKV with libx264, or WebM with libvpx or libvpx-vp9");
   }
   if (options.crf !== undefined) throw new Error("--video-bitrate cannot be combined with --crf");
   const bps = bitrateInBits(options.videoBitrate);
@@ -179,7 +180,7 @@ function resolveVideoRateControl(options: RenderOptions) {
     throw new Error("Use --max-rate and --buffer-size together");
   }
   if (!supportsVideoRateControl(options)) {
-    throw new Error("--max-rate and --buffer-size require MP4 output with libx264 or libx265, or WebM with libvpx or libvpx-vp9");
+    throw new Error("--max-rate and --buffer-size require MP4 output with libx264 or libx265, MKV with libx264, or WebM with libvpx or libvpx-vp9");
   }
   if (isWebmOutput(options.out) && videoBitrate === undefined) {
     throw new Error("WebM --max-rate and --buffer-size require --video-bitrate");
@@ -207,10 +208,7 @@ function validateEncoderOptions(options: RenderOptions) {
     if (!Number.isInteger(options.gopSize) || options.gopSize < 1 || options.gopSize > 0x7fffffff) {
       throw new Error("--gop requires an integer from 1 to 2147483647 frames");
     }
-    const webm = isWebmOutput(options.out);
-    const enc = options.encoder ?? (webm ? "libvpx-vp9" : "libx264");
-    if (!((isMp4Output(options.out) && (enc === "libx264" || enc === "libx265"))
-        || (webm && (enc === "libvpx" || enc === "libvpx-vp9")))) {
+    if (!supportsVideoRateControl(options)) {
       throw new Error("--gop requires software H.264, H.265, VP8 or VP9 video");
     }
   }
@@ -394,8 +392,8 @@ export type RenderMediaOptions = Pick<RenderOptions,
         proResProfile?: never; proResBitsPerMacroblock?: never; numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never })
   | ({ codec: "h264"; x264Preset?: X264Preset; pixelFormat?: "yuv420p" | AvcChromaFormat } & VideoRenderMediaOptions & VideoRateOptions
       & RenderMediaAudio<{ audioCodec?: "aac" | "mp3"; audioBitrate?: string; sampleRate?: AudioOutputRate }>)
-  | ({ codec: "h264-mkv"; x264Preset?: X264Preset; pixelFormat?: "yuv420p" | AvcChromaFormat; gopSize?: never }
-      & RenderMediaAudio<MkvAudioOptions> & Omit<VideoRenderMediaOptions, "gopSize"> & NoVideoRateOptions)
+  | ({ codec: "h264-mkv"; x264Preset?: X264Preset; pixelFormat?: "yuv420p" | AvcChromaFormat }
+      & RenderMediaAudio<MkvAudioOptions> & VideoRenderMediaOptions & VideoRateOptions)
   | ({ codec: "h265"; x264Preset?: never; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions & VideoRateOptions
       & RenderMediaAudio<{ audioCodec?: "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate }>)
   | ({ codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" } & VideoRenderMediaOptions & VideoRateOptions

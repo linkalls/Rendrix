@@ -222,15 +222,18 @@ test("video bitrate rejects bad values, CRF conflicts and unsupported outputs", 
       await expect(render({ input, out: mp4, videoBitrate: value })).rejects.toThrow("64k to 200M");
     }
     await expect(render({ input, out: mp4, crf: 18, videoBitrate: "1M" })).rejects.toThrow("cannot be combined with --crf");
-    for (const ext of ["gif", "mov", "wav", "mkv"]) {
+    for (const ext of ["gif", "mov", "wav"]) {
       await expect(render({ input, out: join(dir, "bad." + ext), videoBitrate: "1M" })).rejects.toThrow("requires MP4");
     }
     for (const encoder of ["auto", "h264_nvenc"] as const) {
       await expect(render({ input, out: mp4, encoder, videoBitrate: "1M" })).rejects.toThrow("with libx264 or libx265");
     }
+    const mkv = join(dir, "bad.mkv");
+    await expect(render({ input, out: mkv, encoder: "auto", videoBitrate: "1M" })).rejects.toThrow("MKV output requires the libx264 encoder");
+    await expect(render({ input, out: mkv, crf: 18, videoBitrate: "1M" })).rejects.toThrow("cannot be combined with --crf");
     const seq = await cli(["render", input, "--sequence", "--out", join(dir, "frames"), "--video-bitrate", "1M"]);
     expect(seq.exit).not.toBe(0);
-    expect(seq.stderr).toContain("--video-bitrate only applies to MP4 or WebM video");
+    expect(seq.stderr).toContain("--video-bitrate only applies to MP4, MKV or WebM video");
     expect(await readdir(dir)).toEqual([]);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -426,6 +429,7 @@ test("GOP rejects invalid sizes, stills, and unsupported encoders before export"
       ["render", "mp4", ["--gop=2.5"], "positive integer"],
       ["render", "mp4", ["--gop=10", "--encoder", "auto"], "requires software"],
       ["render", "mp4", ["--gop=10", "--encoder", "h264_nvenc"], "requires software"],
+      ["render", "mkv", ["--gop=10", "--encoder", "auto"], "requires software"],
       ["render", "mov", ["--gop=10"], "requires software"],
       ["render", "wav", ["--gop=10"], "requires software"],
       ["render", "gif", ["--gop=10"], "requires software"],
@@ -444,7 +448,7 @@ test("GOP rejects invalid sizes, stills, and unsupported encoders before export"
   }
 }, 30_000);
 
-test.skipIf(!engine)("GOP caps actual keyframe gaps in software MP4 and WebM exports", async () => {
+test.skipIf(!engine)("GOP caps actual keyframe gaps in software MP4, MKV and WebM exports", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-gop-"));
   try {
     const input = "tests/gop-fixture.tsx";
@@ -457,7 +461,7 @@ test.skipIf(!engine)("GOP caps actual keyframe gaps in software MP4 and WebM exp
       expect(frames).toHaveLength(18);
       return frames.flatMap((frame, i) => frame.key_frame ? [i] : []);
     };
-    for (const [codec, ext] of [["h264", "mp4"], ["h265", "mp4"], ["vp8", "webm"], ["vp9", "webm"]] as const) {
+    for (const [codec, ext] of [["h264", "mp4"], ["h264-mkv", "mkv"], ["h265", "mp4"], ["vp8", "webm"], ["vp9", "webm"]] as const) {
       const out = join(dir, codec + "." + ext);
       const result = await cli(["render", input, out, "--codec", codec, "--gop", "5", "--frames=2-19", "--renderer", "cpu"]);
       if (result.exit !== 0) throw new Error(result.stderr);
@@ -474,7 +478,7 @@ test.skipIf(!engine)("GOP caps actual keyframe gaps in software MP4 and WebM exp
   }
 }, 45_000);
 
-test("encoding rate controls require a valid pair and a software MP4 encoder", async () => {
+test("encoding rate controls require a valid pair and a supported software encoder", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-vbv-invalid-"));
   try {
     const input = "tests/fixture.tsx";
@@ -484,6 +488,8 @@ test("encoding rate controls require a valid pair and a software MP4 encoder", a
       ["render", "mp4", ["--max-rate", "0", "--buffer-size", "500k"], "--max-rate requires 64k"],
       ["render", "mp4", ["--max-rate", "200k", "--buffer-size", "2G"], "--buffer-size requires 64k"],
       ["render", "mp4", ["--max-rate", "500k", "--buffer-size", "500k", "--video-bitrate", "1M"], "must not exceed"],
+      ["render", "mkv", ["--max-rate", "500k"], "Use --max-rate and --buffer-size together"],
+      ["render", "mkv", ["--max-rate", "500k", "--buffer-size", "500k", "--video-bitrate", "1M"], "must not exceed"],
       ["render", "webm", ["--max-rate", "500k", "--buffer-size", "500k"], "require --video-bitrate"],
       ["render", "webm", ["--video-bitrate", "600k", "--max-rate", "500k", "--buffer-size", "500k"], "must not exceed"],
       ["render", "webm", ["--video-bitrate", "600k", "--crf", "20"], "cannot be combined with --crf"],
@@ -531,6 +537,50 @@ test.skipIf(!engine)("rate limits reduce actual H.264 and H.265 bitrate with the
     await render({ input, out: abr, engine, renderer: "cpu", frames: 60,
       videoBitrate: "150k", encodingMaxRate: "200k", encodingBufferSize: "200k" });
     expect(await bitrate(abr)).toBeLessThan(400_000);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 45_000);
+
+test.skipIf(!engine)("MKV video bitrate controls change native H.264 packets through CLI and renderMedia", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-mkv-rate-"));
+  try {
+    const low = join(dir, "low.mkv");
+    // Infer MKV format from the filename in the CLI; explicitly select it in the API.
+    const cliResult = await cli(["render", "tests/vbv-fixture.tsx", low, "--renderer", "cpu",
+      "--frames", "60", "--gop", "10", "--video-bitrate", "125k", "--max-rate", "180k", "--buffer-size", "180k"]);
+    if (cliResult.exit !== 0) throw new Error(cliResult.stderr);
+    const high = join(dir, "high.mkv");
+    const { buffer } = await renderMedia({ input: "tests/fixtures/remotion-scope/vbv.tsx",
+      composition: { id: "Texture" }, frameRange: [0, 59], codec: "h264-mkv", renderer: "cpu",
+      gopSize: 10, videoBitrate: "750k", encodingMaxRate: "1M", encodingBufferSize: "1M" });
+    await Bun.write(high, buffer);
+    function videoPacketBytes(out: string) {
+      const result = Bun.spawnSync([process.env.RENDRIX_FFPROBE ?? "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-count_frames", "-show_streams", "-show_format", "-show_packets", "-show_entries",
+        "stream=codec_name,width,height,nb_read_frames:format=format_name:packet=size,flags,pts_time", "-of", "json", out]);
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      const { streams, format, packets } = JSON.parse(result.stdout.toString()) as {
+        streams: { codec_name: string; width: number; height: number; nb_read_frames: string }[];
+        format: { format_name: string };
+        packets: { size: string; flags: string; pts_time: string }[];
+      };
+      expect(format.format_name.split(",")).toContain("matroska");
+      expect(streams).toHaveLength(1);
+      expect(streams[0]).toMatchObject({ codec_name: "h264", width: 192, height: 192, nb_read_frames: "60" });
+      expect(packets).toHaveLength(60);
+      // Packet order can differ from presentation order with B-frames.
+      const keys = packets.filter(packet => packet.flags.includes("K"))
+        .map(packet => Math.round(Number(packet.pts_time) * 30)).sort((a, b) => a - b);
+      expect(keys[0]).toBe(0);
+      expect([...keys, 60].slice(1).every((frame, i) => frame - keys[i]! <= 10)).toBe(true);
+      return packets.reduce((sum, { size }) => sum + Number(size), 0);
+    }
+    const lowBytes = videoPacketBytes(low);
+    expect(lowBytes).toBeGreaterThan(0);
+    const highBytes = videoPacketBytes(high);
+    expect(highBytes).toBeGreaterThan(lowBytes * 1.5);
+    console.log(`MKV H.264 payload at 125k vs 750k targets: ${lowBytes} vs ${highBytes} bytes (60 decoded frames each)`);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
