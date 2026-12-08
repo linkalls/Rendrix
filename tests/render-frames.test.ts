@@ -361,7 +361,7 @@ test.skipIf(!engine)("CLI and composition adapter sample actual frames without c
   try {
     const child = Bun.spawn([process.execPath, cli, "render", input, "Samples", native,
       "--remotion-entry", "--sequence", "--frames", "3-7,109-", "--every-nth-frame", "3",
-      "--image-format", "png", "--renderer", "cpu", "--progress"], { stdout: "pipe", stderr: "pipe" });
+      "--image-format", "png", "--transparent", "--renderer", "cpu", "--progress"], { stdout: "pipe", stderr: "pipe" });
     const [out, err, status] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
     if (status) throw new Error(err);
     expect(JSON.parse(out)).toMatchObject({ frames: 3, startFrame: 3, endFrame: 112, fps: 12 });
