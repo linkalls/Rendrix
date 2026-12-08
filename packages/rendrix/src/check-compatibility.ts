@@ -9,6 +9,7 @@ const exportsByModule = new Map<string, Set<string>>([
     "cancelRender", "getInputProps", "getRemotionEnvironment", "getStaticFiles", "spring", "staticFile", "useCurrentFrame", "useRemotionEnvironment", "useVideoConfig"])],
   ["@remotion/animation-utils", new Set(["interpolateStyles", "makeTransform", "matrix", "rotate", "scale", "scaleX", "scaleY", "skew", "skewX", "skewY", "translate", "translateX", "translateY"])],
   ["@remotion/studio", new Set(["getStaticFiles"])],
+  ["@remotion/paths", new Set(["getLength", "getPointAtLength", "evolvePath"])],
   ["@remotion/shapes", new Set(["Circle", "Ellipse", "Rect", "Triangle"])],
   ["@remotion/media", new Set(["Audio", "Video"])],
   ["@remotion/media-utils", new Set(["getAudioDurationInSeconds", "getImageDimensions", "getVideoMetadata"])],

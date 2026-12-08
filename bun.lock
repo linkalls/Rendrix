@@ -11,6 +11,7 @@
       },
       "devDependencies": {
         "@remotion/bundler": "4.0.547",
+        "@remotion/paths": "4.0.547",
         "@remotion/renderer": "4.0.547",
         "@types/bun": "latest",
         "@types/react": "^19.2.0",
@@ -30,6 +31,8 @@
       "dependencies": {
         "react": "19.2.4",
         "react-dom": "19.2.4",
+        "svg-path-properties": "2.0.2",
+        "svg-pathdata": "8.0.0",
         "typescript": "^5.9.3",
       },
     },
@@ -446,6 +449,10 @@
     "style-loader": ["style-loader@4.0.0", "", { "peerDependencies": { "webpack": "^5.27.0" } }, "sha512-1V4WqhhZZgjVAVJyt7TdDPZoPBPNHbekX4fWnCJL1yQukhCeZhJySUL+gL9y6sNdN95uEOS83Y55SqHcP7MzLA=="],
 
     "supports-color": ["supports-color@8.1.1", "", { "dependencies": { "has-flag": "^4.0.0" } }, "sha512-MpUEN2OodtUzxvKQl72cUF7RQ5EiHsGvSsVG0ia9c5RbWGL2CI4C7EpPS8UTBIplnlzZiNuV56w+FuNxy3ty2Q=="],
+
+    "svg-path-properties": ["svg-path-properties@2.0.2", "", {}, "sha512-NsSMBNZmod9Gr22gxa8FOiZUIzrI8o65veuCyppoNftNfpKjP5qoouA3ZyioOsQ2a4O8cRV8rHmG9LZF2HhXvw=="],
+
+    "svg-pathdata": ["svg-pathdata@8.0.0", "", {}, "sha512-2Zqf5zsrX44Ws9y52EdHYrzGGnzyQG0jgREw+S3nP7zdx7QeH3QJonnGPvjtxPmYzU5mJMJ2YM+q2hUWGENWFg=="],
 
     "tailwindcss": ["tailwindcss@4.1.18", "", {}, "sha512-4+Z+0yiYyEtUVCScyfHCxOYP06L5Ne+JiHhY2IjR2KWMIWhJOYZKLSGZaP5HkZ8+bY0cxfzwDE5uOmzFXyIwxw=="],
 
