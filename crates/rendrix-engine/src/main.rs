@@ -934,8 +934,8 @@ fn run() -> Result<()> {
             (false, _) => VideoFormat::Mp4,
         }
     };
-    let software_mp4 = suffix.eq_ignore_ascii_case("mp4")
-        && matches!(requested_encoder, "libx264" | "libx265");
+    let software_mp4 =
+        suffix.eq_ignore_ascii_case("mp4") && matches!(requested_encoder, "libx264" | "libx265");
     if let Some(gop) = config.gop_size {
         ensure!(
             (1..=i32::MAX as u32).contains(&gop),
