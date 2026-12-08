@@ -493,9 +493,9 @@ test("encoding rate controls require a valid pair and a supported software encod
       ["render", "webm", ["--max-rate", "500k", "--buffer-size", "500k"], "require --video-bitrate"],
       ["render", "webm", ["--video-bitrate", "600k", "--max-rate", "500k", "--buffer-size", "500k"], "must not exceed"],
       ["render", "webm", ["--video-bitrate", "600k", "--crf", "20"], "cannot be combined with --crf"],
-      ["render", "mp4", ["--max-rate", "500k", "--buffer-size", "500k", "--encoder", "auto"], "require MP4 output"],
-      ["render", "gif", ["--max-rate", "500k", "--buffer-size", "500k"], "require MP4 output"],
-      ["render", "wav", ["--max-rate", "500k", "--buffer-size", "500k"], "require MP4 output"],
+      ["render", "mp4", ["--max-rate", "500k", "--buffer-size", "500k", "--encoder", "auto"], "require MP4/MKV output"],
+      ["render", "gif", ["--max-rate", "500k", "--buffer-size", "500k"], "require MP4/MKV output"],
+      ["render", "wav", ["--max-rate", "500k", "--buffer-size", "500k"], "require MP4/MKV output"],
       ["still", "png", ["--max-rate", "500k", "--buffer-size", "500k"], "only apply to MP4"],
     ] as const) {
       const result = await cli([cmd, input, join(dir, "bad." + extension), ...flags]);

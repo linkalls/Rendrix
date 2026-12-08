@@ -127,7 +127,7 @@ test("MKV rejects an incompatible container, format or encoder", async () => {
   expect(wrongSuffix.error).toContain("requires a .mkv output filename");
   const hardware = await run(invoke("bad.mkv", "--encoder", "h264_nvenc"));
   expect(hardware.code).toBe(1);
-  expect(hardware.error).toContain("requires the libx264 encoder");
+  expect(hardware.error).toContain("MKV output requires libx264 or libx265");
   const mkv = { input: remotionInput, composition: { id: "Even" }, codec: "h264-mkv" } as const;
   await expect(renderMedia({ ...mkv, outputLocation: "bad.mp4" })).rejects.toThrow("requires a local .mkv");
   for (const pixelFormat of ["yuva420p", "yuv420p10le"]) {
