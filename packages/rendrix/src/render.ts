@@ -351,7 +351,7 @@ export type RenderMediaOptions = Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
   "overwrite" | "signal" | "timeoutMs"> & CancelOptions & {
   composition: { id: string };
-  outputLocation: string;
+  outputLocation?: string | null;
   /** Reports native frame acknowledgements. The render promise signals file completion. */
   onNativeProgress?: (progress: RenderProgress) => void;
   frameRange?: number | InclusiveFrameRange | readonly InclusiveFrameRange[] | null;
@@ -419,7 +419,14 @@ function nativeRenderMediaRanges(frameRange: RenderMediaOptions["frameRange"]): 
   return ranges.length === 1 ? ranges[0]! : { frameRanges: ranges };
 }
 
+type RenderMediaFileResult = Awaited<ReturnType<typeof render>>;
+type RenderMediaBufferResult = { buffer: Buffer };
+const maxMediaBufferBytes = 256 * 1024 * 1024;
+
 /** Migrate a local video or audio server export without a browser bundle. */
+export function renderMedia(options: RenderMediaOptions & { outputLocation: string }): Promise<RenderMediaFileResult>;
+export function renderMedia(options: RenderMediaOptions & { outputLocation?: null }): Promise<RenderMediaBufferResult>;
+export function renderMedia(options: RenderMediaOptions): Promise<RenderMediaFileResult | RenderMediaBufferResult>;
 export async function renderMedia(options: RenderMediaOptions) {
   for (const key of Object.keys(options)) {
     if (!renderMediaKeys.has(key)) throw new Error(`Unsupported native renderMedia option: ${key}`);
@@ -439,8 +446,8 @@ export async function renderMedia(options: RenderMediaOptions) {
   const mov = codec === "prores";
   const hevc = codec === "h265";
   const extension = audioOnly ? `.${codec}` : gif ? ".gif" : webm ? ".webm" : mov ? ".mov" : ".mp4";
-  if (typeof outputLocation !== "string" || outputLocation.includes("://") ||
-      (extname(outputLocation).toLowerCase() !== extension && !(codec === "aac" && audioFormatForOutput(outputLocation) === "m4a"))) {
+  if (outputLocation != null && (typeof outputLocation !== "string" || outputLocation.includes("://") ||
+      (extname(outputLocation).toLowerCase() !== extension && !(codec === "aac" && audioFormatForOutput(outputLocation) === "m4a")))) {
     throw new Error(`Native renderMedia requires a local ${codec === "aac" ? ".aac or .m4a" : extension} outputLocation`);
   }
   if (audioOnly && [native.scale, native.crf, native.x264Preset, native.enforceAudioTrack,
@@ -477,24 +484,45 @@ export async function renderMedia(options: RenderMediaOptions) {
   if (typeof composition?.id !== "string" || !composition.id) {
     throw new Error("Native renderMedia requires a composition id");
   }
-  const common = { ...native, signal, remotionEntry: true, composition: composition.id, out: outputLocation,
+  // Route both destinations through exactly the same codec and range pipeline.
+  const common = { ...native, signal, remotionEntry: true, composition: composition.id,
     ...nativeRenderMediaRanges(frameRange), onProgress: onNativeProgress };
-  if (audioOnly) return render(common);
-  if (gif) return render({ ...common, numberOfGifLoops: numberOfGifLoops ?? undefined, everyNthFrame, transparent });
+  let args: Omit<RenderOptions, "out"> = common;
+  if (gif) args = { ...common, numberOfGifLoops: numberOfGifLoops ?? undefined, everyNthFrame, transparent };
   if (mov) {
     const alpha = pixelFormat === "yuva444p10le";
     const selected = proResSettings(proResProfile === undefined ? "hq" : proResProfile, alpha);
     if (pixelFormat !== undefined && pixelFormat !== selected.pixelFormat) {
       throw new Error(`ProRes profile ${selected.profile} requires pixelFormat ${selected.pixelFormat}`);
     }
-    return render({ ...common, encoder: "prores_ks", proResProfile: selected.profile, transparent: alpha });
+    args = { ...common, encoder: "prores_ks", proResProfile: selected.profile, transparent: alpha };
+  } else if (hevc) {
+    args = { ...common, encoder: "libx265",
+      hevcPixelFormat: pixelFormat === "yuv420p10le" ? pixelFormat : undefined };
+  } else if (!audioOnly && !gif) {
+    args = { ...common, encoder: codec === "vp8" ? "libvpx" : codec === "vp9" ? "libvpx-vp9" : "libx264",
+      ...(pixelFormat === "yuva420p" ? { transparent: true } : {}) };
   }
-  if (hevc) {
-    return render({ ...common, encoder: "libx265",
-      hevcPixelFormat: pixelFormat === "yuv420p10le" ? pixelFormat : undefined });
+  if (outputLocation != null) return render({ ...args, out: outputLocation });
+
+  // Separate audio is a paired file export, not an in-memory artifact.
+  if (native.separateAudioTo !== undefined) {
+    throw new Error("Native renderMedia separateAudioTo requires a file outputLocation");
   }
-  return render({ ...common, encoder: codec === "vp8" ? "libvpx" : codec === "vp9" ? "libvpx-vp9" : "libx264",
-    ...(pixelFormat === "yuva420p" ? { transparent: true } : {}) });
+  signal?.throwIfAborted();
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-media-buffer-"));
+  try {
+    // AAC buffers use the .aac output format, not the optional .m4a container.
+    const out = join(dir, `media${extension}`);
+    await render({ ...args, out });
+    signal?.throwIfAborted();
+    if ((await stat(out)).size > maxMediaBufferBytes) {
+      throw new Error("Native renderMedia buffer exceeds 256 MiB; specify a file outputLocation");
+    }
+    return { buffer: await readFile(out, { signal }) };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 /** Render an already loaded scene, using input as its local asset base. */

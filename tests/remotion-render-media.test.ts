@@ -26,6 +26,47 @@ test("native renderMedia rejects unsupported migration options before evaluating
   await expect(renderMedia({ ...options, composition: { id: "Missing" } })).rejects.toThrow("Unknown composition");
 });
 
+test("native renderMedia validates in-memory output without creating a paired file", async () => {
+  const { outputLocation: _file, ...memory } = options;
+  const controller = new AbortController();
+  controller.abort(new Error("cancelled before buffer render"));
+  await expect(renderMedia({ ...memory, signal: controller.signal })).rejects.toThrow("cancelled before buffer render");
+  await expect(renderMedia({ ...memory, outputLocation: null, separateAudioTo: "track.wav" }))
+    .rejects.toThrow("requires a file outputLocation");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia returns finalized MP4 and WAV buffers", async () => {
+  const { outputLocation: _file, ...memory } = options;
+  const frames: number[] = [];
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-buffer-probe-"));
+  try {
+    const { buffer } = await renderMedia({ ...memory, frameRange: [[0, 0], [3, 3]],
+      onNativeProgress: progress => frames.push(progress.compositionFrame) });
+    expect(Buffer.isBuffer(buffer)).toBe(true);
+    expect(buffer.toString("ascii", 4, 8)).toBe("ftyp");
+    expect(frames).toEqual([0, 3]);
+    const probe = async (name: string, bytes: Buffer) => {
+      const path = join(dir, name);
+      await Bun.write(path, bytes);
+      const ffprobe = Bun.spawnSync([process.env.RENDRIX_FFPROBE || "ffprobe",
+        "-v", "error", "-show_streams", "-of", "json", path]);
+      if (ffprobe.exitCode !== 0) throw new Error(ffprobe.stderr.toString());
+      return JSON.parse(ffprobe.stdout.toString()).streams;
+    };
+    expect(await probe("buffer.mp4", buffer)).toMatchObject([
+      { codec_name: "h264", width: 64, height: 48, nb_frames: "2" },
+    ]);
+    const { buffer: wav } = await renderMedia({ ...memory, codec: "wav",
+      outputLocation: null, frameRange: [0, 1] });
+    expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
+    expect(await probe("buffer.wav", wav)).toMatchObject([
+      { codec_name: "pcm_s16le", channels: 2, sample_rate: "48000" },
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
 test("native renderMedia rejects incompatible bitrate constraints before evaluating the entry", async () => {
   const base = { ...options, input: "missing.tsx" };
   await expect(renderMedia({ ...base, videoBitrate: "2M", crf: 25 })).rejects.toThrow("cannot be combined with --crf");
