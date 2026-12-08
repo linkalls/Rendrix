@@ -839,6 +839,7 @@ fn run() -> Result<()> {
     let is_gif = suffix.eq_ignore_ascii_case("gif");
     let mov = suffix.eq_ignore_ascii_case("mov");
     let mkv = suffix.eq_ignore_ascii_case("mkv");
+    let transport = suffix.eq_ignore_ascii_case("ts");
     ensure!(
         mov || config.prores_profile.is_none(),
         "ProRes profile requires a .mov output filename"
@@ -911,6 +912,22 @@ fn run() -> Result<()> {
     } else {
         "libx264"
     });
+    if transport {
+        ensure!(
+            requested_encoder == "libx264" && config.audio_format.is_none() && !config.transparent,
+            "MPEG-TS requires opaque software H.264 video"
+        );
+        ensure!(
+            config.audio_codec.is_none()
+                || config.audio_codec == Some(audio_mux::VideoAudioCodec::Aac),
+            "MPEG-TS supports AAC audio only"
+        );
+        ensure!(
+            config.metadata.is_empty() && config.separate_audio_to.is_none(),
+            "MPEG-TS does not support custom metadata or separate audio output"
+        );
+    }
+    // MPEG-TS is remuxed from the existing codec path, not encoded a second time.
     let video_format = if mov {
         ensure!(
             requested_encoder == "prores_ks",
@@ -959,18 +976,18 @@ fn run() -> Result<()> {
         !rec709
             || (config.audio_format.is_none()
                 && !config.transparent
-                && (suffix.eq_ignore_ascii_case("mp4") || mkv)
+                && (suffix.eq_ignore_ascii_case("mp4") || mkv || transport)
                 && matches!(requested_encoder, "libx264" | "libx265")),
-        "BT.709 requires opaque software H.264 or H.265 MP4/MKV"
+        "BT.709 requires opaque software H.264 or H.265 MP4/MKV, or software H.264 MPEG-TS"
     );
     ensure!(
         av1 || config.av1_preset.is_none(),
         "AV1 preset requires AV1 MP4 output"
     );
-    let software_mp4 = suffix.eq_ignore_ascii_case("mp4")
+    let software_mp4_or_ts = (suffix.eq_ignore_ascii_case("mp4") || transport)
         && matches!(requested_encoder, "libx264" | "libx265" | "libaom-av1");
     let supports_rate_control =
-        config.audio_format.is_none() && (software_mp4 || video_format.is_matroska());
+        config.audio_format.is_none() && (software_mp4_or_ts || video_format.is_matroska());
     if let Some(gop) = config.gop_size {
         ensure!(
             (1..=i32::MAX as u32).contains(&gop),
@@ -984,7 +1001,7 @@ fn run() -> Result<()> {
     if let Some(bitrate) = config.video_bitrate {
         ensure!(
             supports_rate_control,
-            "Video bitrate requires MP4/MKV with libx264 or libx265, MP4 with libaom-av1, or WebM with libvpx"
+            "Video bitrate requires MP4/MKV with libx264 or libx265, MPEG-TS with libx264, MP4 with libaom-av1, or WebM with libvpx"
         );
         ensure!(
             config.crf.is_none(),
@@ -1371,6 +1388,10 @@ fn run() -> Result<()> {
         .out
         .with_extension(format!("{}.partial.{extension}", std::process::id()));
     let _pending_output = (!audio_only).then(|| PendingOutput(temporary.clone()));
+    let transport_output = config
+        .out
+        .with_extension(format!("{}.partial.ts", std::process::id()));
+    let _pending_transport = transport.then(|| PendingOutput(transport_output.clone()));
     let mut encoder = if audio_only || is_gif {
         None
     } else {
@@ -1814,6 +1835,34 @@ fn run() -> Result<()> {
             } else {
                 &temporary
             };
+            let final_stage = if transport {
+                let mut remux = Command::new(executable("ffmpeg"));
+                remux
+                    .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
+                    .arg(final_stage)
+                    .args([
+                        "-map",
+                        "0:v:0",
+                        "-map",
+                        "0:a:0?",
+                        "-c",
+                        "copy",
+                        "-muxdelay",
+                        "0",
+                    ]);
+                ensure!(
+                    remux
+                        .args(["-f", "mpegts"])
+                        .arg(&transport_output)
+                        .status()?
+                        .success(),
+                    "FFmpeg MPEG-TS remux failed"
+                );
+                pad_short_transport(&transport_output)?;
+                &transport_output
+            } else {
+                final_stage
+            };
             let probe = Command::new(executable("ffprobe"))
                 .args([
                     "-v",
@@ -1822,6 +1871,8 @@ fn run() -> Result<()> {
                     "-show_entries",
                     if video_format.is_matroska() {
                         "stream=codec_name,codec_type,pix_fmt,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:stream_tags=DURATION,alpha_mode:format=format_name"
+                    } else if transport {
+                        "stream=codec_name,codec_type,pix_fmt,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time,time_base:format=format_name"
                     } else if mov || hevc || av1 || avc_chroma.is_some() {
                         "stream=codec_name,codec_type,codec_tag_string,pix_fmt,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:format_tags=major_brand"
                     } else {
@@ -1878,7 +1929,16 @@ fn run() -> Result<()> {
                     "Output did not preserve limited-range BT.709 video: {metadata}"
                 );
             }
-            if has_audio {
+            if transport {
+                verify_transport(
+                    &metadata,
+                    stream,
+                    has_audio,
+                    config.frames,
+                    config.fps,
+                    sample_rate,
+                )?;
+            } else if has_audio {
                 audio_mux::verify(
                     &streams[1],
                     config.frames as f64 / config.fps as f64,
@@ -1900,7 +1960,7 @@ fn run() -> Result<()> {
                 "Incorrect frame count: {metadata}"
             );
             ensure!(
-                stream["r_frame_rate"].as_str() == Some(&format!("{}/1", config.fps)),
+                transport || stream["r_frame_rate"].as_str() == Some(&format!("{}/1", config.fps)),
                 "Incorrect frame rate: {metadata}"
             );
             ensure!(
@@ -1949,34 +2009,36 @@ fn run() -> Result<()> {
                     "Incorrect H.264 MP4 video tag or pixel format: {metadata}"
                 );
             }
-            let (duration, duration_margin) = if video_format.is_matroska() {
-                let container = if mkv { "matroska" } else { "webm" };
-                ensure!(
-                    metadata["format"]["format_name"]
-                        .as_str()
-                        .is_some_and(|names| names.split(',').any(|name| name == container)),
-                    "Unexpected {container} container: {metadata}"
-                );
-                if mkv {
+            if !transport {
+                let (duration, duration_margin) = if video_format.is_matroska() {
+                    let container = if mkv { "matroska" } else { "webm" };
                     ensure!(
-                        stream["pix_fmt"] == pixel_format,
-                        "Unexpected MKV pixel format; expected {pixel_format}: {metadata}"
+                        metadata["format"]["format_name"]
+                            .as_str()
+                            .is_some_and(|names| names.split(',').any(|name| name == container)),
+                        "Unexpected {container} container: {metadata}"
                     );
-                }
-                (audio_mux::matroska_duration(stream)?, 0.002)
-            } else {
-                (
-                    stream["duration"]
-                        .as_str()
-                        .context("Missing duration")?
-                        .parse::<f64>()?,
-                    0.001,
-                )
-            };
-            ensure!(
-                (duration - config.frames as f64 / config.fps as f64).abs() < duration_margin,
-                "Incorrect duration: {duration}"
-            );
+                    if mkv {
+                        ensure!(
+                            stream["pix_fmt"] == pixel_format,
+                            "Unexpected MKV pixel format; expected {pixel_format}: {metadata}"
+                        );
+                    }
+                    (audio_mux::matroska_duration(stream)?, 0.002)
+                } else {
+                    (
+                        stream["duration"]
+                            .as_str()
+                            .context("Missing duration")?
+                            .parse::<f64>()?,
+                        0.001,
+                    )
+                };
+                ensure!(
+                    (duration - config.frames as f64 / config.fps as f64).abs() < duration_margin,
+                    "Incorrect duration: {duration}"
+                );
+            }
             (final_stage, metadata, encode_drain_ms)
         };
         drop(raw);
@@ -2128,6 +2190,88 @@ fn validate_metadata(tags: &BTreeMap<String, String>) -> Result<()> {
         ensure!(
             !value.is_empty() && !value.contains('\0'),
             "Metadata value for {key} must be nonempty text without NUL"
+        );
+    }
+    Ok(())
+}
+
+/// Very short exports can look like MPEG-PS to autodetection. Add standard
+/// TS null packets only to bring a sub-12-packet file up to probe size.
+fn pad_short_transport(path: &Path) -> Result<()> {
+    const PACKET_BYTES: u64 = 188;
+    const MIN_PACKETS: u64 = 12;
+    let bytes = fs::metadata(path)?.len();
+    ensure!(
+        bytes > 0 && bytes.is_multiple_of(PACKET_BYTES),
+        "MPEG-TS output is not aligned to 188-byte packets"
+    );
+    let count = bytes / PACKET_BYTES;
+    if count < MIN_PACKETS {
+        let mut file = fs::OpenOptions::new().append(true).open(path)?;
+        let mut null_packet = [0xff; PACKET_BYTES as usize];
+        null_packet[..4].copy_from_slice(&[0x47, 0x1f, 0xff, 0x10]);
+        for _ in count..MIN_PACKETS {
+            file.write_all(&null_packet)?;
+        }
+    }
+    Ok(())
+}
+
+/// TS uses a 90 kHz clock and has no MP4-style AAC edit list to hide priming.
+fn verify_transport(
+    probe: &serde_json::Value,
+    video: &serde_json::Value,
+    has_audio: bool,
+    frames: u32,
+    fps: u32,
+    sample_rate: u32,
+) -> Result<()> {
+    let seconds = |stream: &serde_json::Value, key: &str| -> Result<f64> {
+        let value = stream[key]
+            .as_str()
+            .context("Missing MPEG-TS clock value")?
+            .parse::<f64>()?;
+        ensure!(value.is_finite(), "Nonfinite MPEG-TS clock value");
+        Ok(value)
+    };
+    ensure!(
+        probe["format"]["format_name"] == "mpegts"
+            && video["time_base"] == "1/90000"
+            && video["pix_fmt"] == "yuv420p",
+        "Expected 90 kHz MPEG-TS with yuv420p video: {probe}"
+    );
+    let frame = 1.0 / f64::from(fps);
+    let duration = f64::from(frames) * frame;
+    let start = seconds(video, "start_time")?;
+    let reported = seconds(video, "duration")?;
+    // With fewer than three video frames FFprobe can report the H.264 field
+    // rate and a half-frame duration for the last packet.
+    let tick_margin = 3.0 / 90_000.0;
+    ensure!(
+        start >= -tick_margin
+            && start <= (2.0 * frame).max(1024.0 / f64::from(sample_rate)) + tick_margin
+            && ((reported - duration).abs() <= tick_margin
+                || (frames < 3 && (reported - duration + frame / 2.0).abs() <= tick_margin)),
+        "Incorrect MPEG-TS video timing: start {start}, duration {reported}, expected {duration}"
+    );
+    if has_audio {
+        let audio = &probe["streams"][1];
+        let packet = 1024.0 / f64::from(sample_rate);
+        let audio_start = seconds(audio, "start_time")?;
+        let audio_duration = seconds(audio, "duration")?;
+        ensure!(
+            audio["codec_type"] == "audio"
+                && audio["codec_name"] == "aac"
+                && audio["time_base"] == "1/90000"
+                && audio["sample_rate"]
+                    .as_str()
+                    .and_then(|value| value.parse::<u32>().ok())
+                    == Some(sample_rate)
+                && audio["channels"] == 2
+                && (start - audio_start - packet).abs() <= tick_margin
+                && audio_duration >= duration - tick_margin
+                && audio_duration <= duration + 2.0 * packet + tick_margin,
+            "Incorrect MPEG-TS AAC timing or format: {audio}"
         );
     }
     Ok(())
