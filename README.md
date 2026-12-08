@@ -145,6 +145,8 @@ A `.mov` filename selects ProRes for editing; `--codec prores` makes the choice 
 
 Pass `onNativeProgress: ({ completedFrames, totalFrames, compositionFrame }) => { … }` to observe native frame acknowledgements. `compositionFrame` is the original source frame, including with disjoint ranges. The last acknowledgement can arrive before MP4 finalization; use the resolved render promise to announce a ready file. This is not Remotion's `onProgress` payload and does not report encoded frame counts or muxing progress.
 
+For H.264/H.265 MP4, pass `videoBitrate: "2M"` instead of `crf`, and optionally pair `encodingMaxRate: "3M"` with `encodingBufferSize: "6M"`. Use `audioBitrate: "128k"` for compressed audio in MP4/WebM or MP3/AAC-only output. WAV, PCM ProRes, GIF, and muted exports do not accept an audio bitrate. These are encoder targets, not guaranteed measured bitrates.
+
 For audio only, pass `codec: "wav"`, `"mp3"`, or `"aac"` and a matching local filename. AAC accepts raw ADTS `.aac` or MPEG-4 `.m4a`. `imageFormat: "none"` is optional. The same frame ranges trim or concatenate the source audio, without rasterizing frames. WAV output is 48 kHz stereo PCM. Browser bundles and video-only settings are not supported by this path.
 
 The scoped `renderMedia` adapter accepts `codec: "prores"` with a local `.mov` output. For transparent editing clips, use `proResProfile: "4444"` and `pixelFormat: "yuva444p10le"`; `imageFormat: "png"` is also accepted when migrating an existing call. Opaque programmatic exports default to HQ.

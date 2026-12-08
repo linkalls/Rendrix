@@ -26,6 +26,19 @@ test("native renderMedia rejects unsupported migration options before evaluating
   await expect(renderMedia({ ...options, composition: { id: "Missing" } })).rejects.toThrow("Unknown composition");
 });
 
+test("native renderMedia rejects incompatible bitrate constraints before evaluating the entry", async () => {
+  const base = { ...options, input: "missing.tsx" };
+  await expect(renderMedia({ ...base, videoBitrate: "2M", crf: 25 })).rejects.toThrow("cannot be combined with --crf");
+  await expect(renderMedia({ ...base, encodingMaxRate: "2M" })).rejects.toThrow("together");
+  await expect(renderMedia({ ...base, videoBitrate: "3M", encodingMaxRate: "2M",
+    encodingBufferSize: "4M" })).rejects.toThrow("must not exceed");
+  await expect(renderMedia({ ...base, codec: "vp9", outputLocation: "unused.webm",
+    ...({ videoBitrate: "2M" } as object) })).rejects.toThrow("requires MP4");
+  await expect(renderMedia({ ...base, codec: "wav", outputLocation: "unused.wav",
+    ...({ audioBitrate: "128k" } as object) })).rejects.toThrow("requires compressed audio");
+  await expect(renderMedia({ ...base, muted: true, audioBitrate: "128k" })).rejects.toThrow("requires compressed audio");
+});
+
 test.skipIf(process.platform !== "linux")("native renderMedia times out a stalled encoder without replacing output", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-timeout-"));
   const engine = join(dir, "worker");
@@ -85,6 +98,23 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia selects local props
     await rm(dir, { recursive: true, force: true });
   }
 }, 30000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia applies bitrate and buffer constraints to its H.264 output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-rate-"));
+  try {
+    const outputLocation = join(dir, "rate.mp4");
+    const result = await renderMedia({ ...options, outputLocation, videoBitrate: "1.5M",
+      encodingMaxRate: "2M", encodingBufferSize: "4M" });
+    expect(result.probe.streams[0]).toMatchObject({ codec_name: "h264", nb_read_frames: "5" });
+    const h264 = (await readFile(outputLocation)).toString("latin1");
+    expect(h264).toContain("rc=abr");
+    expect(h264).toMatch(/\bbitrate=1500\b/);
+    expect(h264).toMatch(/\bvbv_maxrate=2000\b/);
+    expect(h264).toMatch(/\bvbv_bufsize=4000\b/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia keeps only the matching source video and audio spans", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-cuts-"));
@@ -162,13 +192,16 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("audio-only renderMedia cuts the source
       ["wav", "wav", "pcm_s16le"], ["mp3", "mp3", "mp3"], ["aac", "aac", "aac"], ["m4a", "aac", "aac"],
     ] as const) {
       const outputLocation = join(dir, `cut.${ext}`);
-      const result = await renderMedia({ input, composition: { id: "Cuts" }, codec, outputLocation,
-        imageFormat: "none", publicDir: dir, frameRange: [[2, 5], [12, null]], renderer: "cpu" });
+      const audioOptions = { input, composition: { id: "Cuts" }, outputLocation, imageFormat: "none",
+        publicDir: dir, frameRange: [[2, 5], [12, null]], renderer: "cpu" } as const;
+      const result = await renderMedia(codec === "mp3" ? { ...audioOptions, codec, audioBitrate: "64k" }
+        : { ...audioOptions, codec });
       expect(result).toMatchObject({ backend: "audio", samples: 48000 });
       const probe = JSON.parse(run(ffprobe, "-show_streams", "-show_format", "-of", "json", outputLocation).toString());
       expect(probe.streams).toHaveLength(1);
       expect(probe.streams[0]).toMatchObject({ codec_type: "audio", codec_name: probeCodec, sample_rate: "48000", channels: 2 });
       expect(probe.format.format_name.split(",")).toContain(ext);
+      if (codec === "mp3") expect(Number(probe.streams[0].bit_rate)).toBe(64000);
       const pcm = run(ffmpeg, "-i", outputLocation, "-map", "0:a:0", "-f", "s16le", "pipe:1");
       const samples = pcm.length / 4;
       if (ext === "wav") expect(samples).toBe(48000);
