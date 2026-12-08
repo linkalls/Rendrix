@@ -205,14 +205,18 @@ For HEVC with 48 kHz stereo PCM in Matroska, use the same command with an `.mkv`
 
 ```sh
 bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/intro.mp4 \
-  --codec av1 --crf 30
+  --codec av1 --crf 30 --av1-preset draft
 ```
 
 AV1 is opt-in and needs an FFmpeg build with `libaom-av1`; `rendrix doctor`
 checks it. It exports opaque, even-sized 8-bit `yuv420p` video with the
 `av01` MP4 tag and AAC when audio is present. Use `--crf 0..63` (default 30)
 or a target `--video-bitrate`; paired max rate/buffer limits require the
-target bitrate. The Remotion-style API accepts `codec: "av1"` and writes a
+target bitrate. `--av1-preset` (API: `av1Preset`) accepts `balanced`
+(the existing default), `quality` (more encoder effort), or `draft`
+(realtime encoding for quick reviews). These settings can change quality and
+file size at the same CRF; compare before delivery.
+The Remotion-style API accepts `codec: "av1"` and writes a
 local `.mp4` or returns a finalized buffer. Native calls can set
 `encoder: "libaom-av1"`. AV1 WebM/MKV, other embedded audio codecs,
 alpha, 10-bit and hardware encoding are outside this route.

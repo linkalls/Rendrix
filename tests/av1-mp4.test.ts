@@ -28,6 +28,12 @@ test("AV1 refuses unsupported containers, pixel formats, audio and inconsistent 
   await expect(render({...common, transparent: true})).rejects.toThrow("does not support transparency");
   await expect(render({...common, x264Preset: "slow"})).rejects.toThrow("does not accept an x264 preset");
   await expect(render({...common, crf: 64})).rejects.toThrow("0 to 63");
+  for (const av1Preset of ["realtime", "fast", ""]) {
+    await expect(render({...common, av1Preset} as never)).rejects.toThrow("requires quality, balanced or draft");
+  }
+  await expect(render({...common, encoder: "libx264", av1Preset: "balanced"})).rejects.toThrow("requires AV1 MP4");
+  const notAv1 = {input, composition: {id: "HevcMkv"}, codec: "h264", av1Preset: "quality"} as const;
+  await expect(renderMedia(notAv1)).rejects.toThrow("av1Preset requires codec av1");
   await expect(render({...common, audioCodec: "pcm-16"})).rejects.toThrow("must be aac");
   await expect(render({...common, videoBitrate: "1M", crf: 30})).rejects.toThrow("cannot be combined");
   await expect(render({...common, encodingMaxRate: "1M", encodingBufferSize: "2M"})).rejects.toThrow("require --video-bitrate");
@@ -36,6 +42,7 @@ test("AV1 refuses unsupported containers, pixel formats, audio and inconsistent 
   for (const [args, message] of [
     [["--pixel-format", "yuva420p"], "must be yuv420p"],
     [["--encoder", "libx264"], "conflicts"],
+    [["--av1-preset", "fast"], "requires quality, balanced or draft"],
   ] as const) {
     const result = await run([process.execPath, cli, "render", input, "unused.mp4", "--codec", "av1", ...args]);
     expect(result.code).toBe(1);
@@ -49,17 +56,20 @@ test.skipIf(!engine)("AV1 CLI and Remotion-style API produce decodable av01 MP4 
     await checked([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=970:sample_rate=48000",
       "-af", "atrim=end_sample=12800", "-ac", "2", "-c:a", "pcm_s16le", join(dir, "tones.wav")]);
     const cliOut = join(dir, "cli.MP4");
-    const result = JSON.parse((await checked([process.execPath, cli, "render", input, cliOut,
+    const cliResult = await run([process.execPath, cli, "render", input, cliOut,
       "--remotion-entry", "--composition", "HevcMkv", "--renderer", "cpu", "--public-dir", dir,
       "--codec", "av1", "--frames", "1-2,5-6", "--pixel-format", "yuv420p", "--video-bitrate", "350k",
-      "--max-rate", "400k", "--buffer-size", "700k", "--gop", "1", "--audio-codec", "aac"])).toString());
+      "--max-rate", "400k", "--buffer-size", "700k", "--gop", "1", "--audio-codec", "aac", "--av1-preset", "draft"]);
+    if (cliResult.code) throw new Error(cliResult.stderr);
+    expect(cliResult.stderr).toContain("AV1 preset: draft");
+    const result = JSON.parse(cliResult.stdout.toString());
     expect(result.encoder).toBe("libaom-av1");
     expect(result.probe.streams[0]).toMatchObject({codec_name: "av1", codec_tag_string: "av01", pix_fmt: "yuv420p",
       width: 64, height: 64, nb_read_frames: "4", start_time: "0.000000"});
     expect(result.probe.streams[1]).toMatchObject({codec_name: "aac", sample_rate: "48000", channels: 2, start_time: "0.000000"});
     const apiOut = join(dir, "api.mp4");
     const api = await renderMedia({input, composition: {id: "HevcMkv"}, renderer: "cpu", publicDir: dir, codec: "av1",
-      audioCodec: "aac", pixelFormat: "yuv420p", frameRange: [1, 6], crf: 30, gopSize: 1});
+      audioCodec: "aac", pixelFormat: "yuv420p", frameRange: [1, 6], crf: 30, gopSize: 1, av1Preset: "quality"});
     expect(api.buffer.subarray(4, 8).toString()).toBe("ftyp");
     await writeFile(apiOut, api.buffer);
     const inspect = async (path: string, white: boolean[], sampleCount: number) => {

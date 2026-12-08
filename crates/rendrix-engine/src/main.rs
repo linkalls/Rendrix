@@ -47,6 +47,7 @@ struct Config {
     prores_bits_per_macroblock: Option<u32>,
     hevc_pixel_format: Option<HevcPixelFormat>,
     avc_chroma_format: Option<AvcChromaFormat>,
+    av1_preset: Option<Av1Preset>,
     renderer: Mode,
     out: PathBuf,
     base_url: String,
@@ -947,6 +948,10 @@ fn run() -> Result<()> {
         }
     };
     let av1 = video_format == VideoFormat::Av1Mp4;
+    ensure!(
+        av1 || config.av1_preset.is_none(),
+        "AV1 preset requires AV1 MP4 output"
+    );
     let software_mp4 = suffix.eq_ignore_ascii_case("mp4")
         && matches!(requested_encoder, "libx264" | "libx265" | "libaom-av1");
     let supports_rate_control =
@@ -1330,6 +1335,12 @@ fn run() -> Result<()> {
     };
     let tool_probe_ms = tools_start.elapsed().as_secs_f64() * 1000.0;
     eprintln!("Selected encoder: {selected_encoder}");
+    if av1 {
+        eprintln!(
+            "AV1 preset: {}",
+            config.av1_preset.unwrap_or_default().name()
+        );
+    }
     if let Some(parent) = config.out.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -1993,6 +2004,42 @@ fn run() -> Result<()> {
     render_result
 }
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Av1Preset {
+    Quality,
+    #[default]
+    Balanced,
+    Draft,
+}
+
+impl Av1Preset {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Quality => "quality",
+            Self::Balanced => "balanced",
+            Self::Draft => "draft",
+        }
+    }
+
+    fn apply(self, command: &mut Command) {
+        match self {
+            Self::Quality => command.args(["-cpu-used", "5"]),
+            Self::Balanced => command.args(["-cpu-used", "6"]),
+            // GOOD usage clamps faster cpu-used values to 6. Use the distinct
+            // realtime encoder mode only when a draft is explicitly requested.
+            Self::Draft => command.args([
+                "-usage",
+                "realtime",
+                "-cpu-used",
+                "8",
+                "-lag-in-frames",
+                "0",
+            ]),
+        };
+    }
+}
+
 #[derive(Clone, Copy, Deserialize)]
 enum HevcPixelFormat {
     #[serde(rename = "yuv420p")]
@@ -2149,7 +2196,9 @@ fn spawn_video_encoder(
         }
     }
     if format == VideoFormat::Av1Mp4 {
-        command.args(["-tag:v", "av01", "-cpu-used", "6", "-row-mt", "1"]);
+        command.args(["-tag:v", "av01"]);
+        config.av1_preset.unwrap_or_default().apply(&mut command);
+        command.args(["-row-mt", "1"]);
         if let Some(bitrate) = config.video_bitrate {
             command.args(["-b:v", &bitrate.to_string()]);
         } else {

@@ -45,6 +45,24 @@ jobs:
           VK_DRIVER_FILES: /nonexistent/no-gpu.json
       - run: cargo build --release --locked
       - run: bun run render examples/intro.tsx --renderer cpu --out artifacts/intro.mp4
+      - name: Paired AV1 speed/quality benchmark
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/av1-speed-')
+        timeout-minutes: 8
+        shell: bash
+        env:
+          RENDRIX_ENGINE: target/release/rendrix-engine
+          VK_DRIVER_FILES: /nonexistent/no-gpu.json
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          lscpu | grep -E '^Model name:'
+          python3 benchmarks/av1-presets.py artifacts/av1-speed | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/av1-speed-')
+        with:
+          name: av1-speed
+          path: artifacts/av1-speed/results.json
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: cpu-video
