@@ -383,12 +383,15 @@ try {
   if (renderOut && pixelFormat !== undefined && audioFormatForOutput(renderOut)) throw new Error("--pixel-format requires a video output");
   if (renderOut && pixelFormat !== undefined && isGifOutput(renderOut)) throw new Error("GIF uses a palette; use --transparent instead of --pixel-format");
   const hevc = values.codec === "h265" || values.encoder === "libx265";
+  const av1 = values.codec === "av1" || values.encoder === "libaom-av1";
   let hevcPixelFormat: "yuv420p" | "yuv420p10le" | undefined;
   let avcChromaFormat: AvcChromaFormat | undefined;
   if (renderOut && pixelFormat !== undefined) {
     if (hevc) {
       if (pixelFormat !== "yuv420p" && pixelFormat !== "yuv420p10le") throw new Error("H.265 --pixel-format must be yuv420p or yuv420p10le (no alpha)");
       hevcPixelFormat = pixelFormat;
+    } else if (av1) {
+      if (pixelFormat !== "yuv420p") throw new Error("AV1 --pixel-format must be yuv420p (no alpha)");
     } else if (isMovOutput(renderOut)) {
       const selected = proResSettings(profile, transparent);
       if (pixelFormat !== selected.pixelFormat) throw new Error(`ProRes ${selected.profile} requires --pixel-format ${selected.pixelFormat}`);
@@ -401,8 +404,8 @@ try {
       throw new Error("10-bit --pixel-format requires a ProRes .mov output filename");
     }
   }
-  if (values.codec !== undefined && !["wav", "mp3", "aac", "gif", "vp8", "vp9", "prores", "h264", "h264-mkv", "h265"].includes(values.codec)) {
-    throw new Error("--codec accepts wav, mp3, aac, gif, vp8, vp9, prores, h264, h264-mkv or h265; omit --codec to use the output suffix");
+  if (values.codec !== undefined && !["wav", "mp3", "aac", "gif", "vp8", "vp9", "prores", "h264", "h264-mkv", "h265", "av1"].includes(values.codec)) {
+    throw new Error("--codec accepts wav, mp3, aac, gif, vp8, vp9, prores, h264, h264-mkv, h265 or av1; omit --codec to use the output suffix");
   }
   let encoder = values.encoder as Encoder | undefined;
   if ((values.codec === "vp8" || values.codec === "vp9") && renderOut) {
@@ -420,6 +423,10 @@ try {
   } else if (values.codec === "h265" && renderOut) {
     if (encoder !== undefined && encoder !== "libx265") throw new Error(`--codec h265 conflicts with --encoder ${encoder}`);
     encoder = "libx265";
+  } else if (values.codec === "av1" && renderOut) {
+    if (!isMp4Output(renderOut)) throw new Error("--codec av1 requires a .mp4 output filename");
+    if (encoder !== undefined && encoder !== "libaom-av1") throw new Error(`--codec av1 conflicts with --encoder ${encoder}`);
+    encoder = "libaom-av1";
   } else if (values.codec === "prores" && renderOut) {
     if (!isMovOutput(renderOut)) throw new Error("--codec prores requires a .mov output filename");
     if (encoder !== undefined && encoder !== "prores_ks") throw new Error(`--codec prores conflicts with --encoder ${encoder}`);
@@ -432,7 +439,7 @@ try {
       throw new Error("--codec must match the audio output filename (.wav, .mp3, .aac or .m4a)");
     }
   }
-  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h265] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--audio-wav PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
+  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--audio-wav PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
   const frameRange = /^\d+-\d*(?:,\d+-\d*)+$/.test(values.frames ?? "")
     ? sequenceRanges(values.frames, values.start, values.end)
     : cliFrameRange(values);

@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Export opaque AV1 MP4 with optional AAC through the CLI and Remotion-style API.
+
 - Deliver encoded composition frames through an awaited `onFrameBuffer` callback without retaining image files.
 
 - Render frames into a caller-created empty directory in the Remotion-style adapter without overwriting files.

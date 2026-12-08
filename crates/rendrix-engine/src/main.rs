@@ -243,6 +243,9 @@ fn encoder_works_for_pixel_format(name: &str, pixel_format: &str) -> Result<bool
             "pools=none:frame-threads=2:log-level=error",
         ]);
     }
+    if name == "libaom-av1" {
+        command.args(["-threads", "2", "-cpu-used", "6", "-row-mt", "1"]);
+    }
     let result = short_probe(command.args(["-f", "null", "-"]))
         .with_context(|| format!("probe video encoder {name}"))?;
     Ok(result.status.success())
@@ -787,7 +790,14 @@ fn run() -> Result<()> {
             "FFmpeg encoder enumeration failed"
         );
         let mut encode_probes = serde_json::Map::new();
-        for name in ["libx264", "h264_amf", "h264_nvenc", "h264_qsv", "libx265"] {
+        for name in [
+            "libx264",
+            "h264_amf",
+            "h264_nvenc",
+            "h264_qsv",
+            "libx265",
+            "libaom-av1",
+        ] {
             encode_probes.insert(name.into(), json!(encoder_works(name)?));
         }
         return emit(json!({"gpu_compiled":cfg!(feature="gpu"),
@@ -795,7 +805,7 @@ fn run() -> Result<()> {
             "encode_probes_128x128":encode_probes,
             "ffmpeg":executable("ffmpeg").to_string_lossy(),"ffprobe":executable("ffprobe").to_string_lossy(),
             "encoders":String::from_utf8_lossy(&encoders.stdout).lines()
-                .filter(|line| ["libx264","h264_amf","h264_nvenc","h264_qsv","libx265"].iter().any(|name| line.contains(name)))
+                .filter(|line| ["libx264","h264_amf","h264_nvenc","h264_qsv","libx265","libaom-av1"].iter().any(|name| line.contains(name)))
                 .collect::<Vec<_>>()}));
     }
     let mut lines = io::stdin().lock().lines();
@@ -926,11 +936,19 @@ fn run() -> Result<()> {
                 );
                 VideoFormat::Hevc
             }
+            (false, "libaom-av1") => {
+                ensure!(
+                    suffix.eq_ignore_ascii_case("mp4"),
+                    "AV1 requires a .mp4 output filename"
+                );
+                VideoFormat::Av1Mp4
+            }
             (false, _) => VideoFormat::Mp4,
         }
     };
-    let software_mp4 =
-        suffix.eq_ignore_ascii_case("mp4") && matches!(requested_encoder, "libx264" | "libx265");
+    let av1 = video_format == VideoFormat::Av1Mp4;
+    let software_mp4 = suffix.eq_ignore_ascii_case("mp4")
+        && matches!(requested_encoder, "libx264" | "libx265" | "libaom-av1");
     let supports_rate_control =
         config.audio_format.is_none() && (software_mp4 || video_format.is_matroska());
     if let Some(gop) = config.gop_size {
@@ -940,13 +958,13 @@ fn run() -> Result<()> {
         );
         ensure!(
             supports_rate_control,
-            "GOP size requires software H.264, H.265, VP8 or VP9 video"
+            "GOP size requires software H.264, H.265, AV1, VP8 or VP9 video"
         );
     }
     if let Some(bitrate) = config.video_bitrate {
         ensure!(
             supports_rate_control,
-            "Video bitrate requires MP4/MKV with libx264 or libx265, or WebM with libvpx"
+            "Video bitrate requires MP4/MKV with libx264 or libx265, MP4 with libaom-av1, or WebM with libvpx"
         );
         ensure!(
             config.crf.is_none(),
@@ -965,11 +983,11 @@ fn run() -> Result<()> {
     {
         ensure!(
             supports_rate_control,
-            "Encoding rate limits require MP4/MKV with libx264 or libx265, or WebM with libvpx"
+            "Encoding rate limits require MP4/MKV with libx264 or libx265, MP4 with libaom-av1, or WebM with libvpx"
         );
         ensure!(
-            !video_format.is_webm() || config.video_bitrate.is_some(),
-            "WebM encoding rate limits require a target video bitrate"
+            !(video_format.is_webm() || av1) || config.video_bitrate.is_some(),
+            "WebM and AV1 encoding rate limits require a target video bitrate"
         );
         ensure!(
             (64_000..=200_000_000).contains(&max_rate)
@@ -996,6 +1014,16 @@ fn run() -> Result<()> {
         hevc || config.hevc_pixel_format.is_none(),
         "HEVC pixel format requires libx265"
     );
+    if av1 {
+        ensure!(
+            !config.transparent && config.audio_format.is_none(),
+            "AV1 requires opaque video"
+        );
+        ensure!(
+            config.x264_preset.is_none(),
+            "AV1 does not accept an x264 preset"
+        );
+    }
     let avc_chroma = config.avc_chroma_format;
     if avc_chroma.is_some() {
         ensure!(
@@ -1022,7 +1050,7 @@ fn run() -> Result<()> {
     };
     let (min_crf, max_crf) = match video_format {
         VideoFormat::WebmVp8 => (4, 63),
-        VideoFormat::WebmVp9 => (0, 63),
+        VideoFormat::WebmVp9 | VideoFormat::Av1Mp4 => (0, 63),
         _ => (0, 51),
     };
     ensure!(
@@ -1037,7 +1065,7 @@ fn run() -> Result<()> {
             config.x264_preset.is_none(),
             "WebM output does not accept an x264 preset"
         );
-    } else if !hevc {
+    } else if !(hevc || av1) {
         ensure!(
             (config.crf.is_none() && config.x264_preset.is_none())
                 || requested_encoder == "libx264",
@@ -1101,8 +1129,10 @@ fn run() -> Result<()> {
         let supported = if let Some(format) = separate_format.or(config.audio_format) {
             format.compressed()
         } else {
-            (matches!(video_format, VideoFormat::Mp4 | VideoFormat::Hevc)
-                && config.audio_codec != Some(audio_mux::VideoAudioCodec::Pcm16))
+            (matches!(
+                video_format,
+                VideoFormat::Mp4 | VideoFormat::Hevc | VideoFormat::Av1Mp4
+            ) && config.audio_codec != Some(audio_mux::VideoAudioCodec::Pcm16))
                 || (mov && config.audio_codec == Some(audio_mux::VideoAudioCodec::Aac))
         };
         ensure!(supported, "44100 Hz requires AAC or MP3 output");
@@ -1277,7 +1307,7 @@ fn run() -> Result<()> {
     } else {
         check_tool("ffmpeg")?;
         check_tool("ffprobe")?;
-        if video_format.is_webm() || mov || hevc || avc_chroma.is_some() {
+        if video_format.is_webm() || mov || hevc || av1 || avc_chroma.is_some() {
             ensure!(
                 encoder_works_for_pixel_format(requested_encoder, pixel_format)?,
                 "{} export needs FFmpeg with working {requested_encoder} {pixel_format} support",
@@ -1285,6 +1315,8 @@ fn run() -> Result<()> {
                     "ProRes"
                 } else if hevc {
                     "H.265"
+                } else if av1 {
+                    "AV1"
                 } else if avc_chroma.is_some() {
                     "H.264"
                 } else {
@@ -1764,7 +1796,7 @@ fn run() -> Result<()> {
                     "-show_entries",
                     if video_format.is_matroska() {
                         "stream=codec_name,codec_type,pix_fmt,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:stream_tags=DURATION,alpha_mode:format=format_name"
-                    } else if mov || hevc || avc_chroma.is_some() {
+                    } else if mov || hevc || av1 || avc_chroma.is_some() {
                         "stream=codec_name,codec_type,codec_tag_string,pix_fmt,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time:format_tags=major_brand"
                     } else {
                         "stream=codec_name,codec_type,width,height,nb_read_frames,r_frame_rate,duration,sample_rate,channels,start_time"
@@ -1863,6 +1895,12 @@ fn run() -> Result<()> {
                     (mkv || stream["codec_tag_string"] == "hvc1")
                         && stream["pix_fmt"] == pixel_format,
                     "Incorrect H.265 video tag or pixel format: {metadata}"
+                );
+            }
+            if av1 {
+                ensure!(
+                    stream["codec_tag_string"] == "av01" && stream["pix_fmt"] == pixel_format,
+                    "Incorrect AV1 MP4 video tag or pixel format: {metadata}"
                 );
             }
             if avc_chroma.is_some() && !mkv {
@@ -2108,6 +2146,14 @@ fn spawn_video_encoder(
         command.args(["-profile:v", profile.index(), "-f", "mov"]);
         if let Some(bits) = config.prores_bits_per_macroblock {
             command.args(["-bits_per_mb", &bits.to_string()]);
+        }
+    }
+    if format == VideoFormat::Av1Mp4 {
+        command.args(["-tag:v", "av01", "-cpu-used", "6", "-row-mt", "1"]);
+        if let Some(bitrate) = config.video_bitrate {
+            command.args(["-b:v", &bitrate.to_string()]);
+        } else {
+            command.args(["-b:v", "0", "-crf", &config.crf.unwrap_or(30).to_string()]);
         }
     }
     if format == VideoFormat::Hevc {

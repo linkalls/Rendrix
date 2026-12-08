@@ -160,6 +160,12 @@ the callback, then removes the private staging directory when the call ends.
 The report's `out` is `null`. A callback error, abort, or configured timeout
 stops delivery; abort does not cancel the consumer's own work.
 
+The `renderMedia` adapter accepts `codec: "av1"` for an opaque MP4 with
+software `libaom-av1` and AAC if audio is present. Omit `outputLocation` to
+receive finalized MP4 bytes; a supplied path must end in `.mp4`. Only
+`yuv420p` is supported, with even dimensions. Use CRF 0–63 (default 30) or
+`videoBitrate`, with optional paired rate caps when a bitrate is supplied.
+
 For a server-side thumbnail migration, pass an object composition selected from a
 trusted local Remotion entry rather than supplying a browser bundle URL:
 
