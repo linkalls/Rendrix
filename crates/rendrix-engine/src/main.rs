@@ -640,6 +640,8 @@ struct PreviewConfig {
     renderer: Mode,
     scale: Option<f64>,
     #[serde(default)]
+    no_overwrite: bool,
+    #[serde(default)]
     transparent: bool,
     #[serde(default)]
     image_format: StillFormat,
@@ -710,7 +712,7 @@ fn run_preview() -> Result<()> {
             write_still_image(
                 &req.out,
                 format,
-                false,
+                config.no_overwrite,
                 jpeg_quality,
                 &pixels,
                 (width, height),

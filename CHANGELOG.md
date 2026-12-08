@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Render frames into a caller-created empty directory in the Remotion-style adapter without overwriting files.
+
 - Export H.265 MKV with 48 kHz stereo PCM from the CLI or the Remotion-style file adapter.
 
 - Embed 48 kHz stereo PCM16 in H.264 and H.265 MP4 without changing the default AAC.

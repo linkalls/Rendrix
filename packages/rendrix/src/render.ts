@@ -3,7 +3,7 @@ import { waitForRenderOperation } from "./render-wait.ts";
 import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
 import { withPreviewProtocol, type PreviewSeek } from "./preview-session-core.ts";
 import { launchPreviewTransport } from "./preview-transport.ts";
-import { mkdir, mkdtemp, readFile, rm, rmdir, stat } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, opendir, readFile, rm, rmdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve, dirname, extname, isAbsolute, join, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -690,6 +690,7 @@ function previewRenderer(requested: Renderer | undefined): Renderer {
 
 export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame" | "imageFormat" | "jpegQuality" | "overwrite" | "configOverrides"> & Pick<RenderOptions, "timeoutMs" | "signal">;
 type ImageSessionOptions = PreviewSessionOptions & Pick<RenderOptions, "configOverrides">;
+type ImageSessionPolicy = { opaqueBlack?: boolean; noOverwrite?: boolean };
 type ImageFrame<Format extends StillFormat> = { readonly frame: number; readonly format: Format; readonly out: string };
 type ImageSession<Format extends StillFormat> = {
   readonly durationInFrames: number;
@@ -712,23 +713,23 @@ async function withImageSession<T, Format extends StillFormat>(
   format: Format,
   jpegQuality: number | undefined,
   use: (session: ImageSession<Format>) => Promise<T>,
-  opaqueBlack = false,
+  policy: ImageSessionPolicy = {},
 ): Promise<T> {
   validateImageOptions(format, jpegQuality, options.transparent);
   options.signal?.throwIfAborted();
   const input = inputPath(options.input);
   if (options.remotionEntry) {
-    return withRemotionRoot(input, root => imageSessionInput(options, input, { root }, format, jpegQuality, use, opaqueBlack), { ...options, isRendering: true });
+    return withRemotionRoot(input, root => imageSessionInput(options, input, { root }, format, jpegQuality, use, policy), { ...options, isRendering: true });
   }
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
-  return imageSessionInput(options, input, await import(pathToFileURL(input).href), format, jpegQuality, use, opaqueBlack);
+  return imageSessionInput(options, input, await import(pathToFileURL(input).href), format, jpegQuality, use, policy);
 }
 
 async function imageSessionInput<T, Format extends StillFormat>(
   options: ImageSessionOptions, input: string, module: InputModule,
   format: Format, jpegQuality: number | undefined,
   use: (session: ImageSession<Format>) => Promise<T>,
-  opaqueBlack: boolean,
+  policy: ImageSessionPolicy,
 ): Promise<T> {
   const { Component, config: authored, props } = await selectRenderScene(options, module);
   const config = exportConfig(authored, options.configOverrides);
@@ -745,6 +746,7 @@ async function imageSessionInput<T, Format extends StillFormat>(
   const request = {
     width: config.width, height: config.height, fps: config.fps,
     duration_in_frames: duration, renderer, fonts,
+    ...(policy.noOverwrite ? { no_overwrite: true } : {}),
     ...(scale === 1 ? {} : { scale }),
     ...(options.transparent ? { transparent: true } : {}),
     ...(format !== "png" ? { image_format: format, jpeg_quality: jpegQuality } : {}),
@@ -753,7 +755,7 @@ async function imageSessionInput<T, Format extends StillFormat>(
   options.signal?.throwIfAborted();
   return withPreviewProtocol(launchPreviewTransport(engine, ["preview"], options.timeoutMs), request, format, async ({frame, out}) => ({
     out: await resolveStillDestination(out, [input, ...fonts], format),
-    html: frameHtml(Component, config, frame, props, { transparent: options.transparent, opaqueBlack }),
+    html: frameHtml(Component, config, frame, props, { transparent: options.transparent, opaqueBlack: policy.opaqueBlack }),
   }), use, options.signal);
 }
 
@@ -1017,7 +1019,7 @@ type FrameSequenceAdapter = { packed: boolean; onFrameUpdate?: FrameUpdate; onSt
 export function renderFrames(options: RenderFramesCompositionOptions):
   Promise<Awaited<ReturnType<typeof renderNativeFrames>> & { frameCount: number }>;
 export function renderFrames(options: RenderFramesOptions): ReturnType<typeof renderNativeFrames>;
-/** Write selected images into a new directory, without a video encoder. */
+/** Write selected images into a local directory, without a video encoder. */
 export async function renderFrames(options: RenderFramesOptions | RenderFramesCompositionOptions) {
   if (!Object.hasOwn(options, "outputDir") && !Object.hasOwn(options, "serveUrl") &&
       (options.composition === undefined || typeof options.composition === "string")) {
@@ -1035,7 +1037,7 @@ export async function renderFrames(options: RenderFramesOptions | RenderFramesCo
     throw new Error("Native renderFrames requires a trusted local JS/TS input entry, not a browser bundle URL");
   }
   if (typeof outputDir !== "string" || !outputDir || outputDir.includes("://")) {
-    throw new Error("Native renderFrames requires a new local outputDir");
+    throw new Error("Native renderFrames requires a local outputDir");
   }
   if (concurrency !== undefined && concurrency !== 1) throw new Error("Native renderFrames is serial; concurrency must be 1");
   if (onStart !== undefined && typeof onStart !== "function") throw new Error("onStart must be a function");
@@ -1048,6 +1050,16 @@ export async function renderFrames(options: RenderFramesOptions | RenderFramesCo
   const report = await renderNativeFrames({ ...native, ...selection, signal, everyNthFrame, remotionEntry: true, composition: composition.id,
     out: outputDir, imageFormat, transparent, imageSequencePattern }, { packed, onFrameUpdate, onStart });
   return { ...report, frameCount: report.frames };
+}
+
+async function isEmptyFrameDirectory(path: string) {
+  if (!(await lstat(path)).isDirectory()) return false;
+  const dir = await opendir(path);
+  try {
+    return await dir.read() === null;
+  } finally {
+    await dir.close();
+  }
 }
 
 async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameSequenceAdapter) {
@@ -1068,8 +1080,9 @@ async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameS
     const lastRange = ranges.at(-1)!;
     const lastSource = lastRange.startFrame + step * Math.floor((endFrame - 1 - lastRange.startFrame) / step);
     const filename = imageSequenceFilename(options.imageSequencePattern, format, adapter?.packed ? totalFrames - 1 : lastSource);
-    // Reserve the directory with a nonrecursive mkdir. Never overwrite an existing
-    // frame set, and leave completed images available if a later frame fails.
+    // The native out path still requires its own directory. The Remotion-shaped
+    // path also accepts an empty directory from the caller (e.g. mkdtemp).
+    // Its worker publishes each completed file without replacing any existing name.
     options.signal?.throwIfAborted();
     await mkdir(dirname(out), { recursive: true });
     options.signal?.throwIfAborted();
@@ -1078,7 +1091,11 @@ async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameS
       reserved = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      throw new Error("Image sequence output directory must not already exist", { cause: error });
+      if (!adapter || !(await isEmptyFrameDirectory(out))) {
+        throw new Error(adapter
+          ? "Image sequence output directory must not already exist unless it is an empty regular directory"
+          : "Image sequence output directory must not already exist", { cause: error });
+      }
     }
     options.signal?.throwIfAborted();
     adapter?.onStart?.({ frameCount: totalFrames, parallelEncoding: false, resolvedConcurrency: 1 });
@@ -1098,7 +1115,7 @@ async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameS
       }
     }
     return { out, format, frames: totalFrames, startFrame, endFrame, fps: session.fps };
-  }, adapter !== undefined).catch(async error => {
+  }, { opaqueBlack: adapter !== undefined, noOverwrite: adapter !== undefined }).catch(async error => {
     // The worker has closed. Drop only our own empty reservation, so a
     // failed first frame can be retried without removing any published files.
     if (reserved && completedFrames === 0) await rmdir(out).catch(() => undefined);

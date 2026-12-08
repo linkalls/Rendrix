@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -333,6 +334,44 @@ test.skipIf(!engine)("composition frame export reports readiness before the firs
     expect((await readdir(outputDir)).sort()).toEqual(["element-0.png", "element-1.png", "element-2.png"]);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30000);
+
+test.skipIf(!engine)("composition frame export reuses a caller-owned empty directory without clobbering files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-existing-frame-dir-"));
+  const input = fileURLToPath(new URL("./fixtures/remotion-frames-adapter/index.jsx", import.meta.url));
+  const options = { input, composition: { id: "Samples" }, renderer: "cpu", imageFormat: "png", frames: [3, 6] } as const;
+  try {
+    const outputDir = await mkdtemp(join(root, "created-"));
+    await expect(renderFrames({ ...options, outputDir, onStart() { throw new Error("declined before first frame"); } }))
+      .rejects.toThrow("declined before first frame");
+    expect(await readdir(outputDir)).toEqual([]);
+    await expect(renderFrames({ input, out: outputDir, renderer: "cpu", remotionEntry: true, composition: "Samples",
+      startFrame: 3, endFrame: 4 })).rejects.toThrow("must not already exist");
+    expect(await readdir(outputDir)).toEqual([]);
+    const ok = await renderFrames({ ...options, outputDir });
+    expect(ok).toMatchObject({ frameCount: 2, startFrame: 3, endFrame: 7 });
+    expect((await readdir(outputDir)).sort()).toEqual(["element-3.png", "element-6.png"]);
+    const first = await readFile(join(outputDir, "element-3.png"));
+    expect(first.subarray(1, 4).toString()).toBe("PNG");
+    await expect(renderFrames({ ...options, outputDir })).rejects.toThrow("must not already exist");
+    expect(await readFile(join(outputDir, "element-3.png"))).toEqual(first);
+
+    const collision = await mkdtemp(join(root, "collision-"));
+    await expect(renderFrames({ ...options, outputDir: collision, onStart() {
+      writeFileSync(join(collision, "element-3.png"), "other export");
+    } })).rejects.toThrow("without overwriting");
+    expect(await readdir(collision)).toEqual(["element-3.png"]);
+    expect(await readFile(join(collision, "element-3.png"), "utf8")).toBe("other export");
+
+    const partial = await mkdtemp(join(root, "partial-"));
+    const control = makeCancelSignal();
+    await expect(renderFrames({ ...options, outputDir: partial, cancelSignal: control.cancelSignal,
+      onFrameUpdate: () => { control.cancel(); } })).rejects.toThrow("Rendrix render cancelled");
+    expect(await readdir(partial)).toEqual(["element-3.png"]);
+    expect(await readFile(join(partial, "element-3.png"))).toEqual(first);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
 
 test("image sequence sampling validates the step and conflicts before scene loading", async () => {
   const options = { input: "not-loaded.tsx", out: "unused" };
