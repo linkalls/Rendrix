@@ -47,6 +47,7 @@ struct Config {
     prores_bits_per_macroblock: Option<u32>,
     hevc_pixel_format: Option<HevcPixelFormat>,
     avc_chroma_format: Option<AvcChromaFormat>,
+    av1_cpu_used: Option<u8>,
     renderer: Mode,
     out: PathBuf,
     base_url: String,
@@ -947,6 +948,10 @@ fn run() -> Result<()> {
         }
     };
     let av1 = video_format == VideoFormat::Av1Mp4;
+    if let Some(speed) = config.av1_cpu_used {
+        ensure!(av1, "AV1 cpu-used requires AV1 MP4 output");
+        ensure!(speed <= 8, "AV1 cpu-used must be in 0..=8");
+    }
     let software_mp4 = suffix.eq_ignore_ascii_case("mp4")
         && matches!(requested_encoder, "libx264" | "libx265" | "libaom-av1");
     let supports_rate_control =
@@ -1330,6 +1335,9 @@ fn run() -> Result<()> {
     };
     let tool_probe_ms = tools_start.elapsed().as_secs_f64() * 1000.0;
     eprintln!("Selected encoder: {selected_encoder}");
+    if av1 {
+        eprintln!("AV1 cpu-used: {}", config.av1_cpu_used.unwrap_or(6));
+    }
     if let Some(parent) = config.out.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -2149,7 +2157,14 @@ fn spawn_video_encoder(
         }
     }
     if format == VideoFormat::Av1Mp4 {
-        command.args(["-tag:v", "av01", "-cpu-used", "6", "-row-mt", "1"]);
+        command.args([
+            "-tag:v",
+            "av01",
+            "-cpu-used",
+            &config.av1_cpu_used.unwrap_or(6).to_string(),
+            "-row-mt",
+            "1",
+        ]);
         if let Some(bitrate) = config.video_bitrate {
             command.args(["-b:v", &bitrate.to_string()]);
         } else {

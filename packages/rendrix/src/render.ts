@@ -58,7 +58,7 @@ export type X264Preset = typeof x264Presets[number];
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1CpuUsed?: number; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void };
 export async function resolveEngine(path = process.env.RENDRIX_ENGINE || "target/release/rendrix-engine") {
   const engine = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
   const candidates = process.platform === "win32" && !engine.toLowerCase().endsWith(".exe")
@@ -202,6 +202,14 @@ function resolveVideoRateControl(options: RenderOptions) {
 }
 
 function validateEncoderOptions(options: RenderOptions) {
+  if (options.av1CpuUsed !== undefined) {
+    if (options.encoder !== "libaom-av1" || !isMp4Output(options.out)) {
+      throw new Error("--av1-cpu-used requires AV1 MP4 output");
+    }
+    if (!Number.isInteger(options.av1CpuUsed) || options.av1CpuUsed < 0 || options.av1CpuUsed > 8) {
+      throw new Error("--av1-cpu-used requires an integer from 0 to 8");
+    }
+  }
   if (options.frameRanges !== undefined &&
       !(isMp4Output(options.out) || isMkvOutput(options.out) || isMovOutput(options.out) || isWebmOutput(options.out) || audioFormatForOutput(options.out))) {
     throw new Error("Multiple video frame ranges require MP4, MKV, MOV or WebM output, or audio-only export");
@@ -415,7 +423,7 @@ export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOp
       & RenderMediaAudio<MkvAudioOptions> & VideoRenderMediaOptions & VideoRateOptions)
   | ({ codec: "h265"; x264Preset?: never; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions & VideoRateOptions
       & RenderMediaAudio<Mp4AudioOptions<"aac">>)
-  | ({ codec: "av1"; x264Preset?: never; pixelFormat?: "yuv420p" } & VideoRenderMediaOptions & VideoRateOptions
+  | ({ codec: "av1"; av1CpuUsed?: number; x264Preset?: never; pixelFormat?: "yuv420p" } & VideoRenderMediaOptions & VideoRateOptions
       & RenderMediaAudio<{ audioCodec?: "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate }>)
   | ({ codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" } & VideoRenderMediaOptions & VideoRateOptions
       & RenderMediaAudio<{ audioCodec?: "opus"; audioBitrate?: string; sampleRate?: 48000 }>)
@@ -438,7 +446,7 @@ const renderMediaKeys = new Set<string>([
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onStart", "onProgress", "onNativeProgress",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "proResBitsPerMacroblock", "imageFormat",
   "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize",
-  "metadata", "gopSize",
+  "metadata", "gopSize", "av1CpuUsed",
 ]);
 
 function nativeRenderMediaRange(tuple: unknown): FrameRange {
@@ -483,9 +491,10 @@ export async function renderMedia(options: RenderMediaOptions) {
   for (const key of Object.keys(options)) {
     if (!renderMediaKeys.has(key)) throw new Error(`Unsupported native renderMedia option: ${key}`);
   }
-  const { codec, composition, outputLocation, frameRange, pixelFormat, numberOfGifLoops,
+  const { codec, composition, outputLocation, frameRange, pixelFormat, av1CpuUsed, numberOfGifLoops,
     everyNthFrame, transparent, proResProfile, proResBitsPerMacroblock, imageFormat, onProgress, onNativeProgress, cancelSignal,
-    crf, videoBitrate, encodingMaxRate, encodingBufferSize, audioBitrate, metadata, gopSize, x264Preset, ...rest } = options;
+    crf, videoBitrate, encodingMaxRate, encodingBufferSize, audioBitrate, metadata, gopSize, x264Preset, ...rest
+  } = options as RenderMediaOptions & { av1CpuUsed?: number };
   // The Remotion-style adapter accepts explicit unset encoding defaults.
   // Normalize before any validation, without changing the stricter render API.
   const native = { ...rest, crf: crf ?? undefined, videoBitrate: videoBitrate ?? undefined,
@@ -508,6 +517,7 @@ export async function renderMedia(options: RenderMediaOptions) {
   const mov = codec === "prores";
   const hevc = codec === "h265";
   const av1 = codec === "av1";
+  if (av1CpuUsed !== undefined && !av1) throw new Error("Native renderMedia av1CpuUsed requires codec av1");
   const mkv = codec === "h264-mkv" || (hevc && typeof outputLocation === "string" && isMkvOutput(outputLocation));
   const extension = audioOnly ? `.${codec}` : gif ? ".gif" : webm ? ".webm" : mov ? ".mov" : mkv ? ".mkv" : ".mp4";
   if (outputLocation != null && (typeof outputLocation !== "string" || outputLocation.includes("://") ||
@@ -581,7 +591,7 @@ export async function renderMedia(options: RenderMediaOptions) {
     args = { ...common, encoder: "libx265",
       hevcPixelFormat: pixelFormat === "yuv420p10le" ? pixelFormat : undefined };
   } else if (av1) {
-    args = { ...common, encoder: "libaom-av1" };
+    args = { ...common, encoder: "libaom-av1", av1CpuUsed };
   } else if (codec === "h264" || mkv) {
     args = { ...common, encoder: "libx264",
       avcChromaFormat: pixelFormat === "yuv422p" || pixelFormat === "yuv444p" ? pixelFormat : undefined };
@@ -1319,6 +1329,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         ...(prores ? { prores_profile: prores.profile } : {}),
         ...(options.proResBitsPerMacroblock === undefined ? {} : { prores_bits_per_macroblock: options.proResBitsPerMacroblock }),
         ...(options.hevcPixelFormat ? { hevc_pixel_format: options.hevcPixelFormat } : {}),
+        ...(options.av1CpuUsed === undefined ? {} : { av1_cpu_used: options.av1CpuUsed }),
         ...(options.avcChromaFormat ? { avc_chroma_format: options.avcChromaFormat } : {}),
         ...(options.numberOfGifLoops === undefined ? {} : { gif_loops: options.numberOfGifLoops }),
         ...(step === 1 ? {} : { gif_sampling: { step, source_frames: sourceFrames } }),

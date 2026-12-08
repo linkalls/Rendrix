@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Expose AV1 encoder speed in the CLI and local render APIs without changing its default.
+
 - Export opaque AV1 MP4 with optional AAC through the CLI and Remotion-style API.
 
 - Deliver encoded composition frames through an awaited `onFrameBuffer` callback without retaining image files.

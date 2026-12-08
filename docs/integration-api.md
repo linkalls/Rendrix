@@ -165,6 +165,8 @@ software `libaom-av1` and AAC if audio is present. Omit `outputLocation` to
 receive finalized MP4 bytes; a supplied path must end in `.mp4`. Only
 `yuv420p` is supported, with even dimensions. Use CRF 0–63 (default 30) or
 `videoBitrate`, with optional paired rate caps when a bitrate is supplied.
+Set `av1CpuUsed` from 0 through 8, default 6, to trade encoder effort for
+speed; it is a Rendrix option only for AV1.
 
 For a server-side thumbnail migration, pass an object composition selected from a
 trusted local Remotion entry rather than supplying a browser bundle URL:
