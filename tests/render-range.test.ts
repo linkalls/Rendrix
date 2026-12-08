@@ -196,7 +196,7 @@ test.skipIf(!engine)("Remotion-style inclusive and open CLI ranges produce the e
 test("CLI rejects invalid range-list outputs before opening the entry", () => {
   for (const [output, flags, message] of [
     ["unused.wav", ["--muted", "--start", "1"], "Do not combine"],
-    ["unused.gif", ["--muted"], "MP4, MOV or WebM"],
+    ["unused.gif", ["--muted"], "MP4, MKV, MOV or WebM"],
     ["unused.mp4", ["--muted", "--start", "1"], "Do not combine"],
   ] as const) {
     const result = Bun.spawnSync([process.execPath, renderCli, "render", "entry-not-read.tsx",
