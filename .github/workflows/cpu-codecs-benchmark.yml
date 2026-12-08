@@ -48,7 +48,7 @@ jobs:
           test -x "$compositor"
           mkdir -p "$shared"
           cp "$compositor" "$(dirname "$compositor")"/lib*.so "$shared/"
-          ln -s "$(command -v ffmpeg)" "$shared/ffmpeg"
+          install -m 755 benchmarks/system-ffmpeg-for-remotion.sh "$shared/ffmpeg"
           ln -s "$(command -v ffprobe)" "$shared/ffprobe"
           printf 'REMOTION_BINARIES_DIRECTORY=%s\n' "$shared" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/bench-chrome"
@@ -73,7 +73,7 @@ jobs:
           done
           diff artifacts/codec-bench/{h264,av1}/source-hashes.txt
           echo "- Identical input clips; every timed file contains both expected clip markers and matching 440/660 Hz tones." >> "$GITHUB_STEP_SUMMARY"
-          echo "- System FFmpeg shared for encoding, AVC CRF18/veryfast, AV1 CRF30/cpu-used6/row-mt, 2 encoder threads, stereo AAC192k." >> "$GITHUB_STEP_SUMMARY"
+          echo "- System FFmpeg shared for encoding, AVC CRF18/veryfast, AV1 CRF30/cpu-used6/row-mt, 2 encoder threads, system AAC 192k on both." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
