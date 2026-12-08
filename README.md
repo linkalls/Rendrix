@@ -127,7 +127,7 @@ This adapter takes the trusted local entry in place of `serveUrl`. Remotion-styl
 
 Use `--props='{"title":"Intro"}'` or `--props ./props.json` with `compositions`, `render`, `still`, `render-frames`, or `preview`. Use a JSON file to avoid shell-quoting issues, especially on Windows. The file must contain a JSON object, paths are relative to the working directory, and preview reads the file once at startup.
 
-Scoped entries can keep `getLength`, `getPointAtLength`, and `evolvePath` imports from `@remotion/paths` for browserless SVG path measurement, moving markers, and drawing strokes. Morphing and other path helpers are not supported.
+Scoped entries can keep `getLength`, `getPointAtLength`, `getTangentAtLength`, `getBoundingBox`, and `evolvePath` imports from `@remotion/paths` to measure SVG paths, move and rotate markers, and draw strokes without a browser. Use `getBoundingBox(path).viewBox` to frame the path geometry; add padding for strokes or markers. Morphing and other path helpers are not supported.
 
 Scoped Remotion entries can import `Circle`, `Ellipse`, and `Rect` from
 `@remotion/shapes` for basic native SVG shapes. Position them with `style`,
