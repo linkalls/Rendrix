@@ -637,7 +637,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("media capture format preserves native 
     await invoke(overlay, opaque, "--composition", "Overlay", "--codec", "vp9", "--image-format", "png");
     const transparent = decode(alpha, "rawvideo", "-c:v", "libvpx-vp9");
     expect(transparent).toHaveLength(2 * 48 * 24 * 4);
-    expect(transparent[3]).toBeLessThanOrEqual(3);
+    expect(transparent[(20 * 48) * 4 + 3]).toBeLessThanOrEqual(3);
     expect(transparent[(6 * 48 + 6) * 4 + 3]!).toBeGreaterThan(100);
     expect(decode(opaque, "rawvideo")[3]).toBe(255);
 
