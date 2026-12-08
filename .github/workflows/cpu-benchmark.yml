@@ -1,66 +1,55 @@
 name: CPU export benchmark
 
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
-    paths:
-      - '.github/workflows/cpu-benchmark.yml'
-      - 'benchmarks/run.ts'
-      - 'benchmarks/report-cpu-ci.py'
+    branches: ['bench/cpu-numeric-*']
 
 permissions:
   contents: read
 
-concurrency:
-  group: cpu-export-benchmark-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  export:
+  paired-export:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        size: [1280x720@30, 1920x1080@30, 1920x1080@60, 3840x2160@30]
-    name: Intro / ${{ matrix.size }}
+    timeout-minutes: 25
     env:
-      RENDRIX_ENGINE: ${{ github.workspace }}/target/release/rendrix-engine
+      INTERPOLATION_BASE: 2a8acde552df8f7b45e17d876288dbfa705e7636
+      INTERPOLATION_CANDIDATE: 378037643db9b7605d572778892ee0dd22d6c517
       VK_DRIVER_FILES: /nonexistent/no-gpu.json
-      RENDRIX_BENCH_SIZE: ${{ matrix.size }}
-      RENDRIX_BENCH_DIR: artifacts/ci-benchmark
-      RENDRIX_BENCH_RUNS: '3'
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-      - name: Install and verify FFmpeg toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
-          ffmpeg -version
-          ffprobe -version
-      - name: Build native CPU renderer
-        run: |
-          rustc --version
-          bun install --frozen-lockfile
-          cargo build --release --locked
-      - name: Measure matched H.264 exports
-        run: bun benchmarks/run.ts
-      - name: Verify every timed MP4 and report medians
+      - name: Prepare exact comparison revisions and build shared CPU renderer
         shell: bash
         run: |
-          python3 benchmarks/report-cpu-ci.py "$RENDRIX_BENCH_DIR" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Preserve timings, not the videos
-        if: always()
-        uses: actions/upload-artifact@v4
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$INTERPOLATION_CANDIDATE"
+          test "$(git rev-parse "$INTERPOLATION_CANDIDATE"^)" = "$INTERPOLATION_BASE"
+          git diff --exit-code "$INTERPOLATION_CANDIDATE" HEAD -- packages crates Cargo.toml Cargo.lock bun.lock
+          git worktree add --detach "$RUNNER_TEMP/rendrix-baseline" "$INTERPOLATION_BASE"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version | head -1
+          lscpu | grep 'Model name'
+          bun install --frozen-lockfile
+          (cd "$RUNNER_TEMP/rendrix-baseline" && bun install --frozen-lockfile)
+          cargo build --release --locked
+      - name: Compare interpolation and rendered HTML with pinned Remotion
+        run: |
+          mkdir -p "$RUNNER_TEMP/numeric-benchmark"
+          bun benchmarks/numeric-interpolation.tsx "$RUNNER_TEMP/rendrix-baseline/packages/rendrix/src/interpolation.ts" \
+            | tee "$RUNNER_TEMP/numeric-benchmark/numeric-interpolation.json"
+      - name: Measure paired CPU exports with per-segment easing
+        run: |
+          python3 benchmarks/paired-numeric-export.py "$RUNNER_TEMP/rendrix-baseline" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/numeric-benchmark" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
         with:
-          name: intro-${{ matrix.size }}-results
-          path: artifacts/ci-benchmark/results.json
+          name: numeric-interpolation-paired-results
+          path: ${{ runner.temp }}/numeric-benchmark/*.json
           retention-days: 3
-          if-no-files-found: ignore
