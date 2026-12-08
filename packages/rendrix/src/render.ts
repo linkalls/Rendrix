@@ -19,6 +19,7 @@ const av1Presets = ["quality", "balanced", "draft"] as const;
 export type Av1Preset = typeof av1Presets[number];
 export const isMp4Output = (out: string) => extname(out).toLowerCase() === ".mp4";
 export const isMkvOutput = (out: string) => extname(out).toLowerCase() === ".mkv";
+export const isTsOutput = (out: string) => extname(out).toLowerCase() === ".ts";
 export type HevcPixelFormat = "yuv420p" | "yuv420p10le";
 type AudioFormat = "wav" | "mp3" | "aac" | "m4a";
 export function audioFormatForOutput(out: string): AudioFormat | undefined {
@@ -160,13 +161,14 @@ function supportsVideoRateControl(options: RenderOptions) {
   const encoder = options.encoder ?? (webm ? "libvpx-vp9" : "libx264");
   return (isMp4Output(options.out) && (encoder === "libx264" || encoder === "libx265" || encoder === "libaom-av1"))
     || (isMkvOutput(options.out) && (encoder === "libx264" || encoder === "libx265"))
+    || (isTsOutput(options.out) && encoder === "libx264")
     || (webm && (encoder === "libvpx" || encoder === "libvpx-vp9"));
 }
 
 function resolveVideoBitrate(options: RenderOptions) {
   if (options.videoBitrate === undefined) return undefined;
   if (!supportsVideoRateControl(options)) {
-    throw new Error("--video-bitrate requires MP4/MKV output with libx264 or libx265, MP4 with libaom-av1, or WebM with libvpx or libvpx-vp9");
+    throw new Error("--video-bitrate requires MP4/MKV output with libx264 or libx265, MPEG-TS with libx264, MP4 with libaom-av1, or WebM with libvpx or libvpx-vp9");
   }
   if (options.crf !== undefined) throw new Error("--video-bitrate cannot be combined with --crf");
   const bps = bitrateInBits(options.videoBitrate);
@@ -185,7 +187,7 @@ function resolveVideoRateControl(options: RenderOptions) {
     throw new Error("Use --max-rate and --buffer-size together");
   }
   if (!supportsVideoRateControl(options)) {
-    throw new Error("--max-rate and --buffer-size require MP4/MKV output with libx264 or libx265, MP4 with libaom-av1, or WebM with libvpx or libvpx-vp9");
+    throw new Error("--max-rate and --buffer-size require MP4/MKV output with libx264 or libx265, MPEG-TS with libx264, MP4 with libaom-av1, or WebM with libvpx or libvpx-vp9");
   }
   if ((isWebmOutput(options.out) || options.encoder === "libaom-av1") && videoBitrate === undefined) {
     throw new Error(`${options.encoder === "libaom-av1" ? "AV1" : "WebM"} --max-rate and --buffer-size require --video-bitrate`);
@@ -205,13 +207,17 @@ function resolveVideoRateControl(options: RenderOptions) {
 }
 
 function validateEncoderOptions(options: RenderOptions) {
+  const transport = isTsOutput(options.out);
+  if (transport && (options.encoder ?? "libx264") !== "libx264") {
+    throw new Error("MPEG-TS output requires libx264");
+  }
   if (options.colorSpace !== undefined && !["default", "bt601", "bt709"].includes(options.colorSpace)) {
     throw new Error("--color-space expects default, bt601 or bt709 (SDR)");
   }
   if (options.colorSpace === "bt709" && (options.transparent ||
-      !(isMp4Output(options.out) || isMkvOutput(options.out)) ||
+      !(isMp4Output(options.out) || isMkvOutput(options.out) || transport) ||
       !["libx264", "libx265"].includes(options.encoder ?? "libx264"))) {
-    throw new Error("--color-space bt709 requires opaque software H.264 or H.265 MP4/MKV");
+    throw new Error("--color-space bt709 requires opaque software H.264 or H.265 MP4/MKV, or software H.264 MPEG-TS");
   }
   if (options.av1Preset !== undefined) {
     if (options.encoder !== "libaom-av1" || !isMp4Output(options.out)) {
@@ -222,8 +228,8 @@ function validateEncoderOptions(options: RenderOptions) {
     }
   }
   if (options.frameRanges !== undefined &&
-      !(isMp4Output(options.out) || isMkvOutput(options.out) || isMovOutput(options.out) || isWebmOutput(options.out) || audioFormatForOutput(options.out))) {
-    throw new Error("Multiple video frame ranges require MP4, MKV, MOV or WebM output, or audio-only export");
+      !(isMp4Output(options.out) || isMkvOutput(options.out) || isMovOutput(options.out) || isWebmOutput(options.out) || transport || audioFormatForOutput(options.out))) {
+    throw new Error("Multiple video frame ranges require MP4, MKV, MOV or WebM output, MPEG-TS, or audio-only export");
   }
   if (options.gopSize !== undefined) {
     if (!Number.isInteger(options.gopSize) || options.gopSize < 1 || options.gopSize > 0x7fffffff) {
@@ -268,7 +274,7 @@ function validateEncoderOptions(options: RenderOptions) {
     }
   }
   if (options.audioCodec !== undefined) {
-    const choices: readonly VideoAudioCodec[] = webm ? ["opus"] : isMovOutput(options.out) ? ["pcm-16", "aac"]
+    const choices: readonly VideoAudioCodec[] = webm ? ["opus"] : isMovOutput(options.out) ? ["pcm-16", "aac"] : transport ? ["aac"]
       : isMkvOutput(options.out) ? (options.encoder === "libx265" ? ["pcm-16"] : ["pcm-16", "opus"]) : isMp4Output(options.out)
         ? (options.encoder === "libaom-av1" ? ["aac"] : options.encoder === "libx265" ? ["aac", "pcm-16"] : ["aac", "mp3", "pcm-16"]) : [];
     if (!choices.includes(options.audioCodec)) {
@@ -283,7 +289,7 @@ function validateEncoderOptions(options: RenderOptions) {
     if (options.muted || gif) throw new Error("--sample-rate cannot be used with --muted or GIF");
     const separateOrAudioOnly = audioFormatForOutput(options.separateAudioTo ?? options.out);
     if (options.sampleRate === 44100 && !(separateOrAudioOnly === "aac" || separateOrAudioOnly === "m4a"
-        || separateOrAudioOnly === "mp3" || isMp4Output(options.out) && options.audioCodec !== "pcm-16" && separateOrAudioOnly === undefined
+        || separateOrAudioOnly === "mp3" || (isMp4Output(options.out) || transport) && options.audioCodec !== "pcm-16" && separateOrAudioOnly === undefined
         || isMovOutput(options.out) && options.audioCodec === "aac" && separateOrAudioOnly === undefined)) {
       throw new Error("44100 Hz requires AAC or MP3 output; native WAV, embedded PCM and Opus stay at 48000 Hz");
     }
@@ -432,6 +438,9 @@ export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOp
       & RenderMediaAudio<Mp4AudioOptions<"aac" | "mp3">>)
   | ({ codec: "h264-mkv"; x264Preset?: X264Preset; pixelFormat?: "yuv420p" | AvcChromaFormat }
       & RenderMediaAudio<MkvAudioOptions> & VideoRenderMediaOptions & VideoRateOptions)
+  | ({ codec: "h264-ts"; x264Preset?: X264Preset; pixelFormat?: "yuv420p"; audioCodec?: "aac";
+       audioBitrate?: string; sampleRate?: AudioOutputRate; metadata?: never; separateAudioTo?: never }
+      & VideoRenderMediaOptions & VideoRateOptions)
   | ({ codec: "h265"; x264Preset?: never; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions & VideoRateOptions
       & RenderMediaAudio<Mp4AudioOptions<"aac">>)
   | ({ codec: "av1"; av1Preset?: Av1Preset; x264Preset?: never; pixelFormat?: "yuv420p" } & VideoRenderMediaOptions & VideoRateOptions
@@ -528,8 +537,8 @@ export async function renderMedia(options: RenderMediaOptions) {
     throw new Error("onNativeProgress must be a function");
   }
   const audioOnly = codec === "wav" || codec === "mp3" || codec === "aac";
-  if (!audioOnly && codec !== "h264" && codec !== "h264-mkv" && codec !== "h265" && codec !== "av1" && codec !== "vp8" && codec !== "vp9" && codec !== "prores" && codec !== "gif") {
-    throw new Error("Native renderMedia supports codecs h264, h264-mkv, h265, av1, vp8, vp9, prores, gif, wav, mp3 and aac");
+  if (!audioOnly && codec !== "h264" && codec !== "h264-mkv" && codec !== "h264-ts" && codec !== "h265" && codec !== "av1" && codec !== "vp8" && codec !== "vp9" && codec !== "prores" && codec !== "gif") {
+    throw new Error("Native renderMedia supports codecs h264, h264-mkv, h264-ts, h265, av1, vp8, vp9, prores, gif, wav, mp3 and aac");
   }
   const gif = codec === "gif";
   const webm = codec === "vp8" || codec === "vp9";
@@ -538,7 +547,8 @@ export async function renderMedia(options: RenderMediaOptions) {
   const av1 = codec === "av1";
   if (av1Preset !== undefined && !av1) throw new Error("Native renderMedia av1Preset requires codec av1");
   const mkv = codec === "h264-mkv" || (hevc && typeof outputLocation === "string" && isMkvOutput(outputLocation));
-  const extension = audioOnly ? `.${codec}` : gif ? ".gif" : webm ? ".webm" : mov ? ".mov" : mkv ? ".mkv" : ".mp4";
+  const transport = codec === "h264-ts";
+  const extension = audioOnly ? `.${codec}` : gif ? ".gif" : webm ? ".webm" : mov ? ".mov" : mkv ? ".mkv" : transport ? ".ts" : ".mp4";
   if (outputLocation != null && (typeof outputLocation !== "string" || outputLocation.includes("://") ||
       (extname(outputLocation).toLowerCase() !== extension && !(codec === "aac" && audioFormatForOutput(outputLocation) === "m4a")))) {
     throw new Error(`Native renderMedia requires a local ${codec === "aac" ? ".aac or .m4a" : hevc ? ".mp4 or .mkv" : extension} outputLocation`);
@@ -561,6 +571,7 @@ export async function renderMedia(options: RenderMediaOptions) {
     throw new Error("Native renderMedia H.265 supports opaque pixelFormat yuv420p or yuv420p10le");
   }
   if (pixelFormat !== undefined) {
+    if (transport && pixelFormat !== "yuv420p") throw new Error("Native renderMedia MPEG-TS supports only pixelFormat yuv420p");
     if (av1 && pixelFormat !== "yuv420p") throw new Error("Native renderMedia AV1 supports only opaque pixelFormat yuv420p");
     if ((codec === "h264" || codec === "h264-mkv") && pixelFormat !== "yuv420p" && pixelFormat !== "yuv422p" && pixelFormat !== "yuv444p") {
       throw new Error("Native renderMedia H.264 supports opaque pixelFormat yuv420p, yuv422p or yuv444p");
@@ -609,7 +620,7 @@ export async function renderMedia(options: RenderMediaOptions) {
       hevcPixelFormat: pixelFormat === "yuv420p10le" ? pixelFormat : undefined };
   } else if (av1) {
     args = { ...common, encoder: "libaom-av1", av1Preset };
-  } else if (codec === "h264" || mkv) {
+  } else if (codec === "h264" || mkv || transport) {
     args = { ...common, encoder: "libx264",
       avcChromaFormat: pixelFormat === "yuv422p" || pixelFormat === "yuv444p" ? pixelFormat : undefined };
   } else if (webm) {
