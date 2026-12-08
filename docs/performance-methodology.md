@@ -168,3 +168,20 @@ overhead. It checks the decoded-cache counters and a private-memory plateau
 guard after 1,000 frames; it is not a heap-sanitizer proof of every possible leak.
 
 The paired Intro/workload benchmark in `benchmarks/run.ts` reports wall time, output FPS, MP4 bytes and Linux process-tree peak RSS. The sampler sums current RSS for the benchmark Bun driver and its live descendants at roughly 100 ms intervals, including the native engine, Chromium or FFmpeg when they are live. The reported peak can miss short-lived spikes and can count shared pages in multiple processes. Use the same environment and sampling interval for comparisons. On other platforms the memory field has no samples.
+
+
+## Scoped numeric interpolation
+
+Use a specific revision as the baseline when measuring the no-options Remotion-compatible interpolation path:
+
+```sh
+git show BASE_REV:packages/rendrix/src/interpolation.ts > /tmp/rendrix-before-interpolation.ts
+bun benchmarks/numeric-interpolation.tsx /tmp/rendrix-before-interpolation.ts
+```
+
+This reports nine timed rounds with rotated order after three warmups, comparing
+the baseline, the current implementation and Remotion 4.0.547. The first two
+cases time arithmetic and validation only. The 150-frame scene verifies the full
+generated HTML before measuring that stage; it does not rasterize or encode. Use
+a paired native CPU export with decoded-frame checks before claiming an
+end-to-end improvement.

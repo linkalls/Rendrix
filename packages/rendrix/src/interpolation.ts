@@ -6,13 +6,17 @@ type InterpolationOptions = {
   extrapolateRight?: Extrapolation;
   extrapolate?: Extrapolation;
 };
+const defaultRemotionInterpolation: InterpolationOptions = { extrapolate: "extend" };
+
 export function interpolate(frame: number, input: readonly number[], output: readonly number[], options: InterpolationOptions = {}) {
   return interpolateRange(frame, input, output, options, false);
 }
 
 export function remotionInterpolate(frame: number, input: readonly number[], output: readonly number[],
   options?: InterpolationOptions & { posterize?: number; output?: InterpolationOutput }) {
-  const { posterize, output: outputMode = "linear", ...interpolation } = options ?? {};
+  // The common default call does not need two temporary option objects.
+  if (options == null) return interpolateRange(frame, input, output, defaultRemotionInterpolation, true);
+  const { posterize, output: outputMode = "linear", ...interpolation } = options;
   if (outputMode !== "linear" && outputMode !== "perceptual-scale") {
     throw new Error("Invalid interpolation output mode");
   }

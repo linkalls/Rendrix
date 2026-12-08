@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Avoid temporary option objects on default scoped numeric interpolation calls.
+
 - Set video bitrate, encoder buffer limits and maximum keyframe interval for H.264 MKV exports.
 
 - Add `pauseAndReturnToPlayStart()` to the MP4-backed React preview.

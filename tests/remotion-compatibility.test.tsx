@@ -29,6 +29,21 @@ test("animation adapters support endpoint modes and cubic Bezier easing", () => 
   expect(() => measureSpring({ fps: 30, config: { damping: 0 } })).toThrow();
 });
 
+test("default scoped interpolation extends exactly like Remotion without changing native clamping", () => {
+  const points = [0, 12, 30, 50];
+  const stops = [-0.25, 1.75, 0.25, 5];
+  for (const frame of [-100, -1, 0, 0.25, 12, 29.999, 30, 49, 50, 50.5, 100]) {
+    expect(remotionInterpolate(frame, points, stops)).toBe(referenceInterpolate(frame, points, stops));
+    expect(remotionInterpolate(frame, points, stops)).toBe(remotionInterpolate(frame, points, stops, {}));
+  }
+  expect(interpolate(-1, points, stops)).toBe(stops[0]!);
+  expect(interpolate(100, points, stops)).toBe(stops.at(-1)!);
+  expect(remotionInterpolate(100, [12], [6])).toBe(6);
+  expect(() => remotionInterpolate(NaN, points, stops)).toThrow("finite");
+  expect(() => remotionInterpolate(1, [0, 0], [2, 3])).toThrow("increasing");
+  expect(() => remotionInterpolate(1, [0, 1], [2, Infinity])).toThrow("finite");
+});
+
 test("scoped spring matches Remotion's critical response at higher damping", () => {
   for (const config of [{ damping: 40 }, { damping: 90, stiffness: 120, mass: 2 }, { stiffness: 4 }]) {
     for (const fps of [24, 30, 59]) {
