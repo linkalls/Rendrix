@@ -188,7 +188,7 @@ bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/in
 
 For a Matroska container, render to `.mkv` (or explicitly pass `--codec h264-mkv`). The local `renderMedia` adapter uses `codec: "h264-mkv"` and accepts a local `.mkv` path or returns finalized bytes. This native route writes opaque 8-bit H.264 with software libx264. It defaults to 4:2:0; opt in to `--pixel-format yuv422p` or `yuv444p` (API: `pixelFormat`) to preserve more color detail. The 4:2:2 mode needs an even width, and 4:4:4 permits odd dimensions. Audio defaults to stereo 48 kHz PCM when audio is present. Select compressed stereo 48 kHz Opus with `--audio-codec opus --audio-bitrate 96k` or `audioCodec: "opus", audioBitrate: "96k"`. A libopus-enabled FFmpeg is required for Opus. AAC/MP3, alpha, 10-bit output and hardware encoding are not supported in this MKV path. MP4 defaults are unchanged.
 
-## Export H.265 MP4
+## Export H.265 MP4 or MKV
 
 MP4 still defaults to H.264. Opt in with `--codec h265` (or `--encoder libx265`):
 
@@ -197,7 +197,9 @@ bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/in
   --codec h265 --pixel-format yuv420p10le --crf 23
 ```
 
-This needs FFmpeg with `libx265`. The output uses the `hvc1` tag and stereo 48 kHz AAC when audio is present. The default is 8-bit `yuv420p`; `yuv420p10le` requires a Main 10-capable FFmpeg/libx265 build and is not HDR or native 10-bit source rendering. Both require even output dimensions of at least 64×64. Integer CRF is 0–51 (default 23), with the encoder's veryfast preset. HEVC export is opaque and software-encoded; it supports normal composition ranges, scaling and mute. The typed API uses `encoder: "libx265"` and optional `hevcPixelFormat`.
+This needs FFmpeg with `libx265`. MP4 uses the `hvc1` tag and defaults to stereo 48 kHz AAC when audio is present. The default is 8-bit `yuv420p`; `yuv420p10le` requires a Main 10-capable FFmpeg/libx265 build and is not HDR or native 10-bit source rendering. Both require even output dimensions of at least 64×64. Integer CRF is 0–51 (default 23), with the encoder's veryfast preset. HEVC export is opaque and software-encoded; it supports normal composition ranges, scaling and mute. The typed API uses `encoder: "libx265"` and optional `hevcPixelFormat`.
+
+For HEVC with 48 kHz stereo PCM in Matroska, use the same command with an `.mkv` filename or `renderMedia({ …, codec: "h265", outputLocation: "intro.mkv", audioCodec: "pcm-16" })`. PCM is the MKV default and the only supported embedded audio codec in this HEVC path. Selecting HEVC is explicit: a bare `.mkv` filename still selects H.264. In-memory `h265` output remains MP4.
 
 ## Export WebM
 

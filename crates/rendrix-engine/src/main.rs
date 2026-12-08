@@ -899,11 +899,12 @@ fn run() -> Result<()> {
         );
         VideoFormat::ProRes
     } else if mkv {
-        ensure!(
-            requested_encoder == "libx264" && config.audio_format.is_none(),
-            "MKV output requires libx264 video"
-        );
-        VideoFormat::MatroskaAvc
+        ensure!(config.audio_format.is_none(), "MKV is a video output");
+        match requested_encoder {
+            "libx264" => VideoFormat::MatroskaAvc,
+            "libx265" => VideoFormat::MatroskaHevc,
+            _ => anyhow::bail!("MKV output requires libx264 or libx265 video"),
+        }
     } else {
         ensure!(
             requested_encoder != "prores_ks",
@@ -921,14 +922,6 @@ fn run() -> Result<()> {
                     suffix.eq_ignore_ascii_case("mp4"),
                     "H.265 requires a .mp4 output filename"
                 );
-                ensure!(
-                    !config.transparent && config.audio_format.is_none(),
-                    "H.265 requires opaque video"
-                );
-                ensure!(
-                    config.x264_preset.is_none(),
-                    "H.265 does not accept an x264 preset"
-                );
                 VideoFormat::Hevc
             }
             (false, _) => VideoFormat::Mp4,
@@ -936,8 +929,8 @@ fn run() -> Result<()> {
     };
     let software_mp4 =
         suffix.eq_ignore_ascii_case("mp4") && matches!(requested_encoder, "libx264" | "libx265");
-    let supports_rate_control = config.audio_format.is_none()
-        && (software_mp4 || video_format == VideoFormat::MatroskaAvc || video_format.is_webm());
+    let supports_rate_control =
+        config.audio_format.is_none() && (software_mp4 || video_format.is_matroska());
     if let Some(gop) = config.gop_size {
         ensure!(
             (1..=i32::MAX as u32).contains(&gop),
@@ -951,7 +944,7 @@ fn run() -> Result<()> {
     if let Some(bitrate) = config.video_bitrate {
         ensure!(
             supports_rate_control,
-            "Video bitrate requires MP4 with libx264 or libx265, MKV with libx264, or WebM with libvpx"
+            "Video bitrate requires MP4/MKV with libx264 or libx265, or WebM with libvpx"
         );
         ensure!(
             config.crf.is_none(),
@@ -970,7 +963,7 @@ fn run() -> Result<()> {
     {
         ensure!(
             supports_rate_control,
-            "Encoding rate limits require MP4 with libx264 or libx265, MKV with libx264, or WebM with libvpx"
+            "Encoding rate limits require MP4/MKV with libx264 or libx265, or WebM with libvpx"
         );
         ensure!(
             !video_format.is_webm() || config.video_bitrate.is_some(),
@@ -986,7 +979,17 @@ fn run() -> Result<()> {
             "Target video bitrate must not exceed encoding_max_rate"
         );
     }
-    let hevc = video_format == VideoFormat::Hevc;
+    let hevc = video_format.is_hevc();
+    if hevc {
+        ensure!(
+            !config.transparent && config.audio_format.is_none(),
+            "H.265 requires opaque video"
+        );
+        ensure!(
+            config.x264_preset.is_none(),
+            "H.265 does not accept an x264 preset"
+        );
+    }
     ensure!(
         hevc || config.hevc_pixel_format.is_none(),
         "HEVC pixel format requires libx265"
@@ -1855,8 +1858,9 @@ fn run() -> Result<()> {
             }
             if hevc {
                 ensure!(
-                    stream["codec_tag_string"] == "hvc1" && stream["pix_fmt"] == pixel_format,
-                    "Incorrect H.265 MP4 video tag or pixel format: {metadata}"
+                    (mkv || stream["codec_tag_string"] == "hvc1")
+                        && stream["pix_fmt"] == pixel_format,
+                    "Incorrect H.265 video tag or pixel format: {metadata}"
                 );
             }
             if avc_chroma.is_some() && !mkv {
@@ -1876,7 +1880,7 @@ fn run() -> Result<()> {
                 if mkv {
                     ensure!(
                         stream["pix_fmt"] == pixel_format,
-                        "Unexpected H.264 MKV pixel format; expected {pixel_format}: {metadata}"
+                        "Unexpected MKV pixel format; expected {pixel_format}: {metadata}"
                     );
                 }
                 (audio_mux::matroska_duration(stream)?, 0.002)
@@ -2105,9 +2109,10 @@ fn spawn_video_encoder(
         }
     }
     if format == VideoFormat::Hevc {
+        command.args(["-tag:v", "hvc1"]);
+    }
+    if format.is_hevc() {
         command.args([
-            "-tag:v",
-            "hvc1",
             "-preset",
             "veryfast",
             "-x265-params",
@@ -2120,11 +2125,11 @@ fn spawn_video_encoder(
             config.x264_preset.unwrap_or(X264Preset::Veryfast).as_str(),
         ]);
     }
-    if selected_encoder == "libx264" || format == VideoFormat::Hevc {
+    if selected_encoder == "libx264" || format.is_hevc() {
         if let Some(bitrate) = config.video_bitrate {
             command.args(["-b:v", &bitrate.to_string()]);
         } else {
-            let default_crf = if format == VideoFormat::Hevc { 23 } else { 18 };
+            let default_crf = if format.is_hevc() { 23 } else { 18 };
             command.args(["-crf", &config.crf.unwrap_or(default_crf).to_string()]);
         }
     }

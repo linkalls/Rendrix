@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { render } from "../packages/rendrix/src/render";
+import { render, renderMedia } from "../packages/rendrix/src/render";
 
 const engine = process.env.RENDRIX_ENGINE;
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
@@ -57,6 +57,59 @@ test.skipIf(!engine)("CLI H.265 produces a decodable 10-bit hvc1 MP4 with AAC", 
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30000);
 
+test.skipIf(!engine)("CLI and Remotion-style API export HEVC MKV cuts with exact PCM and zero-origin video", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-hevc-mkv-"));
+  const source = fileURLToPath(new URL("./fixtures/remotion-scope/hevc-mkv.jsx", import.meta.url));
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
+  const exec = async (args: string[]) => {
+    const result = await run(args);
+    if (result.code) throw new Error(result.error);
+    return Buffer.from(result.stdout);
+  };
+  try {
+    const wav = join(dir, "tones.wav");
+    await exec([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=970:sample_rate=48000",
+      "-af", "atrim=end_sample=12800", "-ac", "2", "-c:a", "pcm_s16le", wav]);
+    const pcm = await exec([ffmpeg, "-v", "error", "-i", wav, "-f", "s16le", "pipe:1"]);
+    const stride = 1600 * 4; // 48 kHz stereo PCM16 at 30 fps.
+    const expectedPcm = Buffer.concat([pcm.subarray(stride, 3 * stride), pcm.subarray(5 * stride, 7 * stride)]);
+    expect(expectedPcm.length).toBe(6400 * 4);
+    const eight = join(dir, "eight.MKV"), ten = join(dir, "ten.mkv");
+    const opts = { input: source, composition: { id: "HevcMkv" }, codec: "h265", renderer: "cpu",
+      publicDir: dir, frameRange: [[1, 2], [5, 6]] } as const;
+    const eightData = await renderMedia({ ...opts, outputLocation: eight, audioCodec: "pcm-16" });
+    const tenData = JSON.parse((await exec([process.execPath, cli, "render", source, ten,
+      "--remotion-entry", "--composition", "HevcMkv", "--renderer", "cpu", "--codec", "h265",
+      "--public-dir", dir, "--frames", "1-2,5-6", "--pixel-format", "yuv420p10le",
+      "--video-bitrate", "350k", "--gop", "1"])).toString());
+    for (const [path, report, fmt] of [[eight, eightData, "yuv420p"], [ten, tenData, "yuv420p10le"]] as const) {
+      expect(report.encoder).toBe("libx265");
+      expect(report.probe.format.format_name).toContain("matroska");
+      expect(report.probe.streams[0]).toMatchObject({ codec_name: "hevc", pix_fmt: fmt,
+        start_time: "0.000000", nb_read_frames: "4" });
+      expect(report.probe.streams[1]).toMatchObject({ codec_name: "pcm_s16le",
+        sample_rate: "48000", channels: 2, start_time: "0.000000" });
+      const audio = await exec([ffmpeg, "-v", "error", "-i", path, "-map", "0:a:0", "-f", "s16le", "pipe:1"]);
+      expect(audio).toEqual(expectedPcm);
+      const rgb = await exec([ffmpeg, "-v", "error", "-i", path, "-an", "-threads", "1",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
+      expect(rgb.length).toBe(4 * 64 * 64 * 3);
+      expect([0, 1, 2, 3].map(i => rgb[i * 64 * 64 * 3]! > 127)).toEqual([true, true, false, false]);
+    }
+    const coded = (await readFile(ten)).toString("latin1");
+    expect(coded).toContain("rc=abr");
+    expect(coded).toMatch(/bitrate=350\b/);
+    const probe = JSON.parse((await exec([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_frames",
+      "-show_entries", "frame=key_frame,best_effort_timestamp_time", "-of", "json", ten])).toString());
+    expect(probe.frames.map((f: { key_frame: number }) => f.key_frame)).toEqual([1, 1, 1, 1]);
+    expect(probe.frames.map((f: { best_effort_timestamp_time: string }) => f.best_effort_timestamp_time))
+      .toEqual(["0.000000", "0.033000", "0.067000", "0.100000"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 45_000);
+
 test("HEVC validates container, alpha, bit depth and encoder options", async () => {
   for (const [out, args, message] of [
     ["bad.webm", ["--codec", "h265"], "requires a .mp4"],
@@ -66,6 +119,9 @@ test("HEVC validates container, alpha, bit depth and encoder options", async () 
     ["bad.mp4", ["--pixel-format", "yuv420p10le"], "requires --codec h265"],
     ["bad.mp4", ["--codec", "h265", "--x264-preset", "slow"], "does not accept an x264 preset"],
     ["bad.mp4", ["--codec", "h265", "--crf", "52"], "integer from 0 to 51"],
+    ["bad.mkv", ["--codec", "h265", "--audio-codec", "aac"], "must be pcm-16"],
+    ["bad.mkv", ["--codec", "h265", "--sample-rate", "44100"], "44100 Hz requires AAC or MP3"],
+    ["bad.mkv", ["--codec", "h265", "--audio-bitrate", "128k"], "requires compressed audio"],
     ["bad.mp4", ["--codec", "h265", "--width", "49"], "requires even width and height"],
     ["bad.mp4", ["--codec", "h265", "--height", "48"], "requires at least 64×64"],
   ] as const) {

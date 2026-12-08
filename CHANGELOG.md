@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Export H.265 MKV with 48 kHz stereo PCM from the CLI or the Remotion-style file adapter.
+
 - Embed 48 kHz stereo PCM16 in H.264 and H.265 MP4 without changing the default AAC.
 
 - Accept explicit null encoding defaults in the Remotion-style renderMedia adapter.

@@ -448,6 +448,7 @@ pub(crate) struct SoundTrack {
 pub(crate) enum VideoFormat {
     Mp4,
     MatroskaAvc,
+    MatroskaHevc,
     Hevc,
     ProRes,
     WebmVp8,
@@ -460,13 +461,17 @@ impl VideoFormat {
     }
 
     pub fn is_matroska(self) -> bool {
-        self.is_webm() || self == Self::MatroskaAvc
+        self.is_webm() || matches!(self, Self::MatroskaAvc | Self::MatroskaHevc)
+    }
+
+    pub fn is_hevc(self) -> bool {
+        matches!(self, Self::Hevc | Self::MatroskaHevc)
     }
 
     pub fn extension(self) -> &'static str {
         match self {
             Self::Mp4 | Self::Hevc => "mp4",
-            Self::MatroskaAvc => "mkv",
+            Self::MatroskaAvc | Self::MatroskaHevc => "mkv",
             Self::ProRes => "mov",
             Self::WebmVp8 | Self::WebmVp9 => "webm",
         }
@@ -475,7 +480,7 @@ impl VideoFormat {
     pub fn video_codec(self) -> &'static str {
         match self {
             Self::Mp4 | Self::MatroskaAvc => "h264",
-            Self::Hevc => "hevc",
+            Self::Hevc | Self::MatroskaHevc => "hevc",
             Self::ProRes => "prores",
             Self::WebmVp8 => "vp8",
             Self::WebmVp9 => "vp9",
@@ -485,7 +490,7 @@ impl VideoFormat {
     pub(crate) fn default_audio_codec(self) -> VideoAudioCodec {
         match self {
             Self::Mp4 | Self::Hevc => VideoAudioCodec::Aac,
-            Self::ProRes | Self::MatroskaAvc => VideoAudioCodec::Pcm16,
+            Self::ProRes | Self::MatroskaAvc | Self::MatroskaHevc => VideoAudioCodec::Pcm16,
             Self::WebmVp8 | Self::WebmVp9 => VideoAudioCodec::Opus,
         }
     }
