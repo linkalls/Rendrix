@@ -37,9 +37,12 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped series preserves wrapper CSS, i
 test.skipIf(!process.env.RENDRIX_ENGINE)("scoped series rejects props that would otherwise be silently ignored", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-series-invalid-"));
   try {
-    for (const [mode, message] of [["rate", "Series playbackRate"], ["item-rate", "Series.Sequence playbackRate"],
+    for (const [mode, message] of [["invalid-rate", "Series playbackRate must be positive and finite"],
+      ["fractional-item", "Series.Sequence durationInFrames / playbackRate must be a safe whole parent-frame span"],
       ["wrapperless", "Series.Sequence style and className require layout"]]) {
-      await expect(render({ input, remotionEntry: true, renderer: "cpu", out: join(dir, "invalid.mp4"), inputProps: { mode } })).rejects.toThrow(message);
+      const out = join(dir, mode + ".mp4");
+      await expect(render({ input, remotionEntry: true, renderer: "cpu", out, inputProps: { mode } })).rejects.toThrow(message);
+      expect(await Bun.file(out).exists()).toBe(false);
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30000);

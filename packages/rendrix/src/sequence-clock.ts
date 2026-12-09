@@ -26,6 +26,17 @@ function exactRate(rate: number) {
   return r;
 }
 
+/** An integer parent span keeps subsequent Series siblings on the same clock. */
+export function wholeSeriesSpan(duration: number, rate: number) {
+  const speed = exactRate(rate);
+  const scaled = BigInt(duration) * speed.denominator;
+  const span = scaled / speed.numerator;
+  if (scaled % speed.numerator !== 0n || span > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error("Series.Sequence durationInFrames / playbackRate must be a safe whole parent-frame span");
+  }
+  return Number(span);
+}
+
 export const frozenSequenceClock = (frame: number): SequenceClock => () => ({
   numerator: BigInt(frame), denominator: 1n, rate: unitRate, aligned: true,
 });

@@ -1,6 +1,7 @@
 import { Children, isValidElement, type ReactNode, type CSSProperties } from "react";
 import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from "./index";
 import { LoopIterationProvider, LoopVolumeOffset, useLoopIteration } from "./loop-clock";
+import { wholeSeriesSpan } from "./sequence-clock";
 
 type TimelineLayout = "absolute-fill" | "none";
 type SeriesItemProps = {
@@ -18,7 +19,7 @@ type SeriesItemProps = {
 export function Series({ children, layout = "none", playbackRate = 1 }: {
   children: ReactNode; layout?: TimelineLayout; playbackRate?: number;
 }) {
-  if (playbackRate !== 1) throw new Error("Series playbackRate other than 1 is not supported");
+  if (!Number.isFinite(playbackRate) || playbackRate <= 0) throw new Error("Series playbackRate must be positive and finite");
   let cursor = 0;
   const sequences = Children.map(children, child => {
     if (child === null) return null;
@@ -31,16 +32,25 @@ export function Series({ children, layout = "none", playbackRate = 1 }: {
     if (itemLayout === "none" && (className !== undefined || style !== undefined)) {
       throw new Error('Series.Sequence style and className require layout="absolute-fill"');
     }
-    if (playbackRate !== 1) throw new Error("Series.Sequence playbackRate other than 1 is not supported");
+    if (!Number.isFinite(playbackRate) || playbackRate <= 0) throw new Error("Series.Sequence playbackRate must be positive and finite");
     if (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0 || !Number.isSafeInteger(offset))
       throw new Error("Series requires a positive integer duration and integer offset");
     const from = cursor + offset;
-    cursor = from + durationInFrames;
+    const span = playbackRate === 1 ? durationInFrames : wholeSeriesSpan(durationInFrames, playbackRate);
+    cursor = from + span;
     if (!Number.isSafeInteger(from) || !Number.isSafeInteger(cursor)) throw new Error("Series timeline exceeds the safe integer range");
+    if (playbackRate !== 1) {
+      // Gate by the exact parent span, then apply the speed to the local clock.
+      // Siblings use the same span, so rounding cannot add an extra cut frame.
+      return <Sequence from={from} durationInFrames={span} layout={itemLayout} className={className} style={style}>
+        <Sequence playbackRate={playbackRate} trimBefore={trimBefore} freeze={freeze} layout="none">{child}</Sequence>
+      </Sequence>;
+    }
     return <Sequence from={from} durationInFrames={durationInFrames} trimBefore={trimBefore}
       layout={itemLayout} className={className} style={style} freeze={freeze}>{child}</Sequence>;
   });
-  return layout === "absolute-fill" ? <AbsoluteFill>{sequences}</AbsoluteFill> : <>{sequences}</>;
+  const content = layout === "absolute-fill" ? <AbsoluteFill>{sequences}</AbsoluteFill> : <>{sequences}</>;
+  return playbackRate === 1 ? content : <Sequence layout="none" playbackRate={playbackRate}>{content}</Sequence>;
 }
 function SeriesItem({ children }: SeriesItemProps) { return <>{children}</>; }
 Series.Item = SeriesItem;

@@ -8,8 +8,8 @@ const Scene = () => {
 };
 
 function Timeline({ mode }) {
-  if (mode === "rate") return <Series playbackRate={2}><Series.Sequence durationInFrames={3}><Scene/></Series.Sequence></Series>;
-  if (mode === "item-rate") return <Series><Series.Sequence durationInFrames={3} playbackRate={2}><Scene/></Series.Sequence></Series>;
+  if (mode === "invalid-rate") return <Series playbackRate={0}><Series.Sequence durationInFrames={3}><Scene/></Series.Sequence></Series>;
+  if (mode === "fractional-item") return <Series><Series.Sequence durationInFrames={3} playbackRate={2}><Scene/></Series.Sequence></Series>;
   if (mode === "wrapperless") return <Series><Series.Sequence durationInFrames={3} layout="none" className="series-box"><Scene/></Series.Sequence></Series>;
   return <>
     <AbsoluteFill style={{ backgroundColor: "black" }}/>
