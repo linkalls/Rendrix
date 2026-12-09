@@ -8,25 +8,40 @@ const paths = new Map<string, PathMetrics>();
 const cacheSize = 32;
 const maxCachedPathLength = 4096;
 
-function pathMetrics(path: string): PathMetrics {
-  if (typeof path !== "string" || !path.trim()) throw new Error("No SVG path provided");
-  const found = paths.get(path);
-  if (found) return found;
+type PathCommand = ReturnType<typeof SVGPathData.parse>[number];
 
-  // Parse the full SVG syntax (including adjacent arc flags) before passing
-  // canonical commands to the independent geometry engine.
-  const commands = SVGPathData.parse(path);
-  if (commands[0]?.type !== SVGPathData.MOVE_TO) throw new Error("SVG path must start with a move command");
-  const canonical = SVGPathData.encode(commands.map(command => {
+function requireFiniteCommands(commands: readonly PathCommand[]) {
+  for (const command of commands) {
     if (Object.values(command).some(value => typeof value === "number" && !Number.isFinite(value))) {
       throw new Error("SVG path coordinates must be finite");
     }
-    if (command.type !== SVGPathData.ARC) return command;
-    // SVG treats a zero-radius elliptical arc as a line to the endpoint.
-    const { rX, rY, x, y, relative } = command;
-    return rX === 0 || rY === 0 ? { type: SVGPathData.LINE_TO, x, y, relative }
-      : { ...command, rX: Math.abs(rX), rY: Math.abs(rY) };
-  }));
+  }
+}
+
+function readPath(path: string): PathCommand[] {
+  if (typeof path !== "string" || !path.trim()) throw new Error("No SVG path provided");
+  // Use the SVG parser, which also handles adjacent arc flags and
+  // implicit line commands after an initial moveto.
+  const commands = SVGPathData.parse(path);
+  if (commands[0]?.type !== SVGPathData.MOVE_TO) throw new Error("SVG path must start with a move command");
+  requireFiniteCommands(commands);
+  return commands;
+}
+
+function drawingCommand(command: PathCommand): PathCommand {
+  if (command.type !== SVGPathData.ARC) return command;
+  // SVG treats a zero-radius elliptical arc as a line to the endpoint.
+  const { rX, rY, x, y, relative } = command;
+  return rX === 0 || rY === 0 ? { type: SVGPathData.LINE_TO, x, y, relative }
+    : { ...command, rX: Math.abs(rX), rY: Math.abs(rY) };
+}
+
+function pathMetrics(path: string): PathMetrics {
+  const found = paths.get(path);
+  if (found) return found;
+
+  const commands = readPath(path);
+  const canonical = SVGPathData.encode(commands.map(drawingCommand));
   let geometry = new svgPathProperties(canonical);
   let length = geometry.getTotalLength();
   if (!Number.isFinite(length) && commands.some(command => command.type === SVGPathData.ARC)) {
@@ -107,4 +122,61 @@ export function evolvePath(progress: number, path: string): { strokeDasharray: s
   const strokeDashoffset = progress === 0 ? dash : length - progress * length;
   if (!Number.isFinite(dash) || !Number.isFinite(strokeDashoffset)) throw new Error("SVG stroke progress exceeds finite range");
   return { strokeDasharray: `${dash} ${dash}`, strokeDashoffset };
+}
+
+function finiteTransform(x: number, y: number) {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error("SVG path transform coordinates must be finite");
+}
+
+function encodeTransform(result: SVGPathData): string {
+  requireFiniteCommands(result.commands);
+  return result.encode();
+}
+
+export function translatePath(path: string, x: number, y: number): string {
+  finiteTransform(x, y);
+  return encodeTransform(new SVGPathData(readPath(path)).translate(x, y));
+}
+
+export function resetPath(path: string): string {
+  const { x1, y1 } = getBoundingBox(path);
+  return translatePath(path, -x1, -y1);
+}
+
+export function centerPath(path: string, target: PathVector = { x: 0, y: 0 }): string {
+  finiteTransform(target?.x, target?.y);
+  const { x1, y1, width, height } = getBoundingBox(path);
+  return translatePath(path, target.x - (x1 + width / 2), target.y - (y1 + height / 2));
+}
+
+export function scalePath(path: string, xScale: number, yScale: number): string {
+  finiteTransform(xScale, yScale);
+  const { x1, y1 } = getBoundingBox(path);
+  const transform = new SVGPathData(readPath(path).map(drawingCommand));
+  // An arc collapsed to an axis can overshoot both endpoints. Convert
+  // these singular projections to Béziers so those excursions survive.
+  // For the usual nonsingular case retain the actual elliptical arcs.
+  if (xScale === 0 || yScale === 0) {
+    // Expand smooth commands before changing their predecessors. A
+    // same-endpoint arc is a no-op, not a full ellipse; skip it before
+    // invoking the cubic converter (which expects a nonzero sweep).
+    transform.toAbs().normalizeST();
+    let x = 0, y = 0, startX = 0, startY = 0;
+    transform.transform(command => {
+      if (command.type === SVGPathData.CLOSE_PATH) {
+        x = startX;
+        y = startY;
+        return command;
+      }
+      if (command.type === SVGPathData.ARC && command.x === x && command.y === y) return [];
+      if ("x" in command) x = command.x;
+      if ("y" in command) y = command.y;
+      if (command.type === SVGPathData.MOVE_TO) {
+        startX = x;
+        startY = y;
+      }
+      return command;
+    }).aToC();
+  }
+  return encodeTransform(transform.translate(-x1, -y1).scale(xScale, yScale).translate(x1, y1));
 }
