@@ -151,3 +151,59 @@ export function Star({ innerRadius, outerRadius, points, cornerRadius, edgeRound
   const { path, width, height } = makeStar({ innerRadius, outerRadius, points, cornerRadius, edgeRoundness });
   return <SvgShape {...props} width={width} height={height} draw={paint => <path d={path} {...paint} />} />;
 }
+
+type PieGeometry = {
+  radius: number;
+  progress: number;
+  rotation?: number;
+  counterClockwise?: boolean;
+  closePath?: boolean;
+};
+
+type PieInstruction = Instruction | {
+  type: "A"; rx: number; ry: number; xAxisRotation: number; largeArcFlag: boolean; sweepFlag: boolean;
+  x: number; y: number;
+};
+
+export function makePie({ radius, progress, rotation = 0, counterClockwise = false, closePath = true }: PieGeometry) {
+  const r = dimension(radius, "Pie radius");
+  if (!Number.isFinite(progress) || !Number.isFinite(rotation)) {
+    throw new Error("Pie progress and rotation must be finite numbers");
+  }
+  if (typeof counterClockwise !== "boolean" || typeof closePath !== "boolean") {
+    throw new Error("Pie counterClockwise and closePath must be booleans");
+  }
+  // A spring can overshoot its target. Keep the sector bounded to one revolution.
+  const fraction = Math.max(0, Math.min(progress, 1));
+  const turn = Math.PI * 2;
+  const angle = rotation % turn;
+  const direction = counterClockwise ? -1 : 1;
+  const point = (f: number) => {
+    const a = angle + direction * f * turn;
+    return { x: Number((r * (1 + Math.sin(a))).toFixed(5)), y: Number((r * (1 - Math.cos(a))).toFixed(5)) };
+  };
+  const start = point(0);
+  const arc = (end: { x: number; y: number }): PieInstruction => ({
+    type: "A", rx: r, ry: r, xAxisRotation: 0, largeArcFlag: false, sweepFlag: !counterClockwise, ...end,
+  });
+  const instructions: PieInstruction[] = [{ type: "M", ...start }];
+  // SVG endpoints alone cannot describe a full circle, so split at the antipode.
+  if (fraction > 0.5) instructions.push(arc(point(0.5)));
+  instructions.push(arc(fraction === 0 || fraction === 1 ? start : point(fraction)));
+  if (closePath) {
+    // Closing the complete circle must not add a spoke; empty sectors have no radial line.
+    if (fraction > 0 && fraction < 1) instructions.push({ type: "L", x: r, y: r });
+    instructions.push({ type: "Z" });
+  }
+  const path = instructions.map(step => {
+    if (step.type === "Z") return "Z";
+    if (step.type === "A") return `A ${r} ${r} 0 0 ${step.sweepFlag ? 1 : 0} ${step.x} ${step.y}`;
+    return `${step.type} ${step.x} ${step.y}`;
+  }).join(" ");
+  return { path, width: r * 2, height: r * 2, transformOrigin: `${r} ${r}`, instructions };
+}
+
+export function Pie({ radius, progress, rotation, counterClockwise, closePath, ...props }: ShapeProps & PieGeometry) {
+  const { path, width, height } = makePie({ radius, progress, rotation, counterClockwise, closePath });
+  return <SvgShape {...props} width={width} height={height} draw={paint => <path d={path} {...paint} />} />;
+}
