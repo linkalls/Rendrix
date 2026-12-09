@@ -24,7 +24,9 @@ test("Remotion video declares native audio only when unmuted", () => {
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" playbackRate={3} />, config, 0)).toThrow("muted");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted playbackRate={0} />, config, 0)).toThrow("playbackRate");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted playbackRate={1e-7} />, config, 0)).toThrow("rational range");
-  expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted loop />, config, 0)).toThrow("explicit trimAfter");
+  expect(frameHtml(() => <RemotionVideo src="clip.mp4" muted loop />, config, 0)).toContain("repeat_trim");
+  expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" loop volume={() => 1} />, config, 0))
+    .toThrow("repeating volume callback");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted trimBefore={3} trimAfter={3} />, config, 0)).toThrow("end after");
 });
 
@@ -292,3 +294,75 @@ integration("scoped video volume follows own and enclosing loops in a real MP4",
     await rm(root,{recursive:true,force:true});
   }
 }, 40_000);
+
+integration("natural-end VFR loops share the video clock with a shorter audio track at 1× and 1.5×", async () => {
+  const root = resolve(`artifacts/media-natural-loop-${process.pid}-${Date.now()}`);
+  await mkdir(root, { recursive: true });
+  const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
+  const ffprobe = process.env.RENDRIX_FFPROBE ?? "ffprobe";
+  try {
+    const sample = resolve(root, "色と短い音.mov");
+    const colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]];
+    const raw = new Uint8Array(32 * 24 * 4 * colors.length);
+    colors.forEach((rgb, frame) => {
+      for (let p = 0; p < 32 * 24; p++) raw.set([...rgb, 255], (frame * 32 * 24 + p) * 4);
+    });
+    await command([ffmpeg, "-v", "error", "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", "32x24", "-framerate", "5", "-i", "pipe:0",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.19",
+      "-vf", "settb=1/1000,setpts=if(eq(N\\,0)\\,0\\,if(eq(N\\,1)\\,37\\,if(eq(N\\,2)\\,96\\,270)))",
+      "-fps_mode", "passthrough", "-enc_time_base", "1:1000", "-video_track_timescale", "1000", "-c:v", "libx264rgb",
+      "-crf", "0", "-bf", "0", "-bsf:v", "setts=duration=if(eq(N\\,3)\\,200\\,DURATION)", "-c:a", "pcm_s16le", sample], raw);
+    const clock = JSON.parse(new TextDecoder().decode(await command([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_frames",
+      "-show_entries", "frame=best_effort_timestamp,duration,pkt_duration:stream=time_base", "-show_streams", "-of", "json", sample])));
+    const pts = clock.frames.map((frame: { best_effort_timestamp: number }) => Number(frame.best_effort_timestamp));
+    expect(clock.streams[0].time_base).toBe("1/1000");
+    expect(pts).toEqual([0, 37, 96, 270]);
+    const last = clock.frames.at(-1);
+    const end = pts.at(-1)! + Number(last.duration ?? last.pkt_duration);
+    expect(end).toBe(470);
+
+    const entry = resolve(root, "entry.tsx");
+    await Bun.write(entry, `import {AbsoluteFill, Composition, Html5Video, Sequence, registerRoot, staticFile} from "remotion";
+      const src = staticFile("色と短い音.mov");
+      function Scene({rate}) {
+        return <AbsoluteFill style={{backgroundColor:"black"}}><Sequence from={2}>
+          <Html5Video src={src} loop trimBefore={1} playbackRate={rate}
+            loopVolumeCurveBehavior="extend" volume={(frame) => frame >= 0 ? 1 : 0} />
+        </Sequence></AbsoluteFill>;
+      }
+      registerRoot(() => <Composition id="Clip" component={Scene} width={32} height={24} fps={30} durationInFrames={76}
+        defaultProps={{rate:1}} />);`);
+    const framesBytes = 32 * 24 * 4;
+    for (const [num, den] of [[1, 1], [3, 2]] as const) {
+      const rate = num / den;
+      const out = resolve(root, `loop-${num}.mp4`);
+      const rawFrames = resolve(root, `loop-${num}.rgba`);
+      const result = await render({ input: entry, out, rawFrames, renderer: "cpu", remotionEntry: true, composition: "Clip",
+        publicDir: root, inputProps: { rate } });
+      expect(result.probe.streams).toContainEqual(expect.objectContaining({ codec_name: "aac" }));
+      expect(result.media.sources).toBe(1);
+      const rgba = new Uint8Array(await Bun.file(rawFrames).arrayBuffer());
+      expect(rgba.length).toBe(76 * framesBytes);
+      for (let f = 0; f < 76; f++) {
+        // Compare only integer ticks on the source time base; expected natural
+        // end is neither the last frame's start nor the shorter audio's end.
+        const offset = f * framesBytes + (7 * 32 + 9) * 4;
+        const position = 1000 * den + ((f - 2) * 1000 * num) % (end * 30 * den - 1000 * den);
+        const color = f < 2 ? [0, 0, 0] : colors[pts.findLastIndex((tick: number) => tick * 30 * den <= position)]!;
+        expect([...rgba.slice(offset, offset + 3)]).toEqual(color);
+      }
+      const samples = new Float32Array((await command([ffmpeg, "-v", "error", "-i", out, "-map", "0:a:0",
+        "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"])).buffer);
+      const peak = (time: number) => samples.slice(Math.floor(48000 * time), Math.floor(48000 * (time + .025)))
+        .reduce((p, x) => Math.max(p, Math.abs(x)), 0);
+      const period = (end / 1000 - 1 / 30) / rate;
+      for (let cycle = 0; cycle < 5; cycle++) {
+        const start = 2 / 30 + cycle * period;
+        expect(peak(start + .05 / rate)).toBeGreaterThan(.055);
+        expect(peak(start + .30 / rate)).toBeLessThan(.015);
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60_000);

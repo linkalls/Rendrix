@@ -277,7 +277,16 @@ impl Layout {
     }
     #[doc(hidden)]
     pub fn video_audio_origin(&self, path: &std::path::Path) -> Result<i64> {
-        self.media.lock().unwrap().audio_origin(path)
+        Ok(self.video_audio_clock(path, false)?.0)
+    }
+
+    #[doc(hidden)]
+    pub fn video_audio_clock(
+        &self,
+        path: &std::path::Path,
+        natural_end: bool,
+    ) -> Result<(i64, Option<media::VideoSourceEnd>)> {
+        self.media.lock().unwrap().audio_clock(path, natural_end)
     }
 
     /// Set before the first scene of a CPU export. Preview and GPU keep their

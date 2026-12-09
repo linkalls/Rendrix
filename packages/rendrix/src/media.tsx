@@ -47,7 +47,6 @@ export function VideoClip({ src, from = 0, durationInFrames, trimStart = zero, t
   if (!src || !Number.isSafeInteger(from) || !Number.isSafeInteger(durationInFrames) || durationInFrames <= 0)
     throw new Error("VideoClip requires src, integer from and positive durationInFrames");
   validateRational(trimStart, true); validateRational(playbackRate);
-  if (loop && !trimEnd) throw new Error("VideoClip loop requires an explicit trimEnd");
   if (trimEnd) {
     validateRational(trimEnd);
     if (BigInt(trimEnd.numerator) * BigInt(trimStart.denominator) <= BigInt(trimStart.numerator) * BigInt(trimEnd.denominator))
@@ -108,8 +107,8 @@ function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero
   if (tempo) {
     validatePreservePitch(tempo.preservePitch);
     validateToneFrequency(tempo.toneFrequency);
-    if (!Number.isFinite(tempo.rate) || tempo.rate < 0.5 || tempo.rate > 2 || (loop && (!loop.rate || (videoAudio && !loop.end)))) {
-      throw new Error("AudioClip tempo requires a rate from 0.5 to 2, a rational loop rate, and explicit trim bounds for video audio loops");
+    if (!Number.isFinite(tempo.rate) || tempo.rate < 0.5 || tempo.rate > 2 || (loop && !loop.rate)) {
+      throw new Error("AudioClip tempo requires a rate from 0.5 to 2 and a rational loop rate");
     }
     if (tempo.end) validateRational(tempo.end);
   }

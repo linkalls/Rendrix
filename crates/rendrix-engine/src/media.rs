@@ -105,12 +105,19 @@ pub fn frame_index(
         * i128::from(request.trim.denominator);
     let mut numerator = trim_start + elapsed;
     if request.repeat_trim {
-        let trim_end = request
-            .end
-            .context("Video loop requires an explicit trim end")?;
-        trim_end.validate(false)?;
-        let scale = i128::from(trim_end.denominator);
-        let upper = i128::from(trim_end.numerator) * denominator;
+        let (upper, scale) = if let Some(trim_end) = request.end {
+            trim_end.validate(false)?;
+            (
+                i128::from(trim_end.numerator) * denominator,
+                i128::from(trim_end.denominator),
+            )
+        } else {
+            // The same decoded endpoint is available to the PCM mixer.
+            (
+                i128::from(end) * i128::from(time_base.0) * denominator,
+                i128::from(time_base.1),
+            )
+        };
         let lower = trim_start * scale;
         denominator *= scale;
         ensure!(upper > lower, "Video loop trim end must exceed trim start");
@@ -439,6 +446,42 @@ impl VideoFrame {
     }
 }
 
+/// The exclusive end of the decoded video timeline, relative to its first PTS.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct VideoSourceEnd {
+    numerator: i128,
+    denominator: i128,
+}
+
+impl VideoSourceEnd {
+    pub fn samples(self) -> Result<u32> {
+        u32::try_from(self.numerator * i128::from(crate::audio_pcm::SAMPLE_RATE) / self.denominator)
+            .context("Video loop end exceeds the PCM sample range")
+    }
+
+    /// Convert the source span to an exact output-frame period, not a rounded
+    /// sample count. The PCM clock floors each restart on the output timeline.
+    pub fn repeat_frames(self, trim: u32, fps: u32, speed: (u64, u64)) -> Result<(u64, u64)> {
+        ensure!(
+            fps > 0 && speed.0 > 0 && speed.1 > 0,
+            "Invalid video loop rate"
+        );
+        let span = self.numerator * i128::from(fps) - i128::from(trim) * self.denominator;
+        ensure!(span > 0, "Video loop trim end must exceed trim start");
+        let numerator = span * i128::from(speed.1);
+        let denominator = self.denominator * i128::from(speed.0);
+        let (mut a, mut b) = (numerator, denominator);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        Ok((
+            u64::try_from(numerator / a).context("Video loop period exceeds the PCM clock")?,
+            u64::try_from(denominator / a).context("Video loop period exceeds the PCM clock")?,
+        ))
+    }
+}
+
 #[derive(Default)]
 pub struct Media {
     sources: Vec<Source>,
@@ -504,7 +547,11 @@ impl Media {
         Ok(self.sources.len() - 1)
     }
 
-    pub fn audio_origin(&mut self, path: &std::path::Path) -> Result<i64> {
+    pub fn audio_clock(
+        &mut self,
+        path: &std::path::Path,
+        natural_end: bool,
+    ) -> Result<(i64, Option<VideoSourceEnd>)> {
         let index = self.source_id(path)?;
         let source = &self.sources[index];
         let ticks = i128::from(source.origin)
@@ -512,7 +559,13 @@ impl Media {
             * i128::from(crate::audio_pcm::SAMPLE_RATE);
         let denominator = i128::from(source.time_base.1);
         let rounded = (ticks.abs() + denominator / 2) / denominator * ticks.signum();
-        i64::try_from(rounded).context("Video audio origin exceeds the sample clock")
+        let origin =
+            i64::try_from(rounded).context("Video audio origin exceeds the sample clock")?;
+        let end = natural_end.then(|| VideoSourceEnd {
+            numerator: i128::from(source.end) * i128::from(source.time_base.0),
+            denominator,
+        });
+        Ok((origin, end))
     }
 
     pub fn image(&mut self, url: &url::Url, base: &str) -> Result<VideoFrame> {
@@ -618,6 +671,38 @@ impl Media {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn natural_end_drives_both_clocks_without_frame_rounding() {
+        let endpoint = VideoSourceEnd {
+            numerator: 470,
+            denominator: 1000,
+        };
+        assert_eq!(endpoint.samples().unwrap(), 22_560);
+        assert_eq!(endpoint.repeat_frames(1, 30, (1, 1)).unwrap(), (131, 10));
+        assert_eq!(endpoint.repeat_frames(1, 30, (3, 2)).unwrap(), (131, 15));
+        assert!(endpoint.repeat_frames(15, 30, (3, 2)).is_err());
+        let mut request = VideoRequest {
+            src: String::new(),
+            frame: 0,
+            fps: 30,
+            speed: Rational {
+                numerator: 3,
+                denominator: 2,
+            },
+            trim: Rational {
+                numerator: 1,
+                denominator: 30,
+            },
+            end: None,
+            repeat_trim: true,
+        };
+        let pts = [0, 37, 96, 270];
+        for (frame, index) in [(0, 0), (1, 1), (2, 2), (8, 3), (9, 1), (17, 3), (18, 1)] {
+            request.frame = frame;
+            assert_eq!(frame_index(&pts, (1, 1000), &request, 470).unwrap(), index);
+        }
+    }
+
     #[test]
     fn exact_vfr_speed_trim_and_boundaries() {
         let mut request = VideoRequest {

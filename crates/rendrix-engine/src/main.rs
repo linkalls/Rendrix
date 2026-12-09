@@ -1611,6 +1611,16 @@ fn run() -> Result<()> {
                             ensure!(destination != path, "Output is the audio source");
                         }
                     }
+                    let (video_origin, video_end) = if clip.video_audio {
+                        layout.video_audio_clock(
+                            &path,
+                            clip.repeat
+                                .as_ref()
+                                .is_some_and(|repeat| repeat.end.is_none()),
+                        )?
+                    } else {
+                        (0, None)
+                    };
                     let tempo = clip
                         .tempo
                         .as_ref()
@@ -1624,17 +1634,27 @@ fn run() -> Result<()> {
                             audio_mux::Tempo::new(
                                 tempo.rate,
                                 clip.trim.samples()?,
-                                tempo.end.as_ref().map(AudioTrim::samples).transpose()?,
+                                tempo
+                                    .end
+                                    .as_ref()
+                                    .map(AudioTrim::samples)
+                                    .transpose()?
+                                    .or(video_end.map(|end| end.samples()).transpose()?),
                                 tempo.varispeed,
                                 tempo.pitch.unwrap_or(1.0),
                             )
                         })
                         .transpose()?;
                     if clip.video_audio {
-                        let origin = layout.video_audio_origin(&path)?;
                         return Ok((
-                            decoded_sources.load_video(path, origin, clip.stream_index, tempo)?,
+                            decoded_sources.load_video(
+                                path,
+                                video_origin,
+                                clip.stream_index,
+                                tempo,
+                            )?,
                             None,
+                            video_end,
                         ));
                     }
                     let stream = clip.stream_index.unwrap_or_default();
@@ -1650,12 +1670,13 @@ fn run() -> Result<()> {
                     Ok((
                         Some(decoded_sources.load_normalized(path, stream, tempo)?),
                         source_length,
+                        None,
                     ))
                 })
                 .collect::<Result<Vec<_>>>()?;
             if pcm.is_none()
                 && separate_stage.is_none()
-                && sources.iter().any(|(source, _)| source.is_some())
+                && sources.iter().any(|(source, _, _)| source.is_some())
             {
                 let samples = timeline.samples(&audio_clock);
                 ensure!(
@@ -1689,10 +1710,10 @@ fn run() -> Result<()> {
                     .audio
                     .iter()
                     .zip(&sources)
-                    .filter_map(|(clip, (source, length))| {
-                        source.as_ref().map(|source| (clip, source, *length))
+                    .filter_map(|(clip, (source, length, video_end))| {
+                        source.as_ref().map(|source| (clip, source, *length, *video_end))
                     })
-                    .filter(|(clip, source, _)| {
+                    .filter(|(clip, source, _, _)| {
                         !clip.video_audio
                             || clip.tempo.is_some()
                             || clip
@@ -1700,7 +1721,7 @@ fn run() -> Result<()> {
                                 .samples()
                                 .map_or(true, |trim| trim < source.sample_count())
                     })
-                    .map(|(clip, source, source_length)| {
+                    .map(|(clip, source, source_length, video_end)| {
                         let mut repeat_frames = None;
                         let mut repeat_end = None;
                         if let Some(repeat) = &clip.repeat {
@@ -1730,6 +1751,9 @@ fn run() -> Result<()> {
                                         "Frame-based audio loop requires trim bounds in composition frames"
                                     );
                                     (u64::from(end.numerator - clip.trim.numerator) * scale, speed)
+                                } else if let Some(end) = video_end {
+                                    ensure!(clip.trim.denominator == config.fps, "Frame-based video audio trim requires composition frames");
+                                    end.repeat_frames(clip.trim.numerator, config.fps, (speed, scale))?
                                 } else {
                                     let end = source_length.context("Frame-based audio loop requires a trim end or a standalone source length")?;
                                     let remaining = end.checked_sub(clip.trim.samples()?)

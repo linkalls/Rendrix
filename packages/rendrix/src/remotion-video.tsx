@@ -48,7 +48,6 @@ export function RemotionVideo({
 
   const start = trimBefore ?? startFrom ?? 0;
   const end = mediaTrimEnd(start, trimAfter ?? endAt, mediaDuration);
-  if (loop && end === undefined) throw new Error("Remotion Video loop requires an explicit trimAfter, endAt or durationInFrames");
   let length = durationInFrames;
   if (!loop && end !== undefined) {
     const numerator = BigInt(end - start) * BigInt(speed.denominator);
@@ -57,7 +56,10 @@ export function RemotionVideo({
     if (trimmedFrames < BigInt(length)) length = Number(trimmedFrames);
   }
   let nativeVolume = volume;
-  if (!muted && loop && end !== undefined && loopVolumeCurveBehavior === "repeat" && typeof volume === "function") {
+  if (!muted && loop && loopVolumeCurveBehavior === "repeat" && typeof volume === "function") {
+    if (end === undefined) {
+      throw new Error('Remotion Video needs trimAfter, endAt or durationInFrames for a repeating volume callback; set loopVolumeCurveBehavior="extend" to use clip time');
+    }
     const speedNumerator = BigInt(speed.numerator);
     const sourceSpan = BigInt(end - start) * BigInt(speed.denominator);
     // Keep the local callback frame fractional for non-integral cycle lengths.
