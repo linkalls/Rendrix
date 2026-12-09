@@ -65,17 +65,76 @@ test.skipIf(!engine)("native CPU MP4 contains nonzero audio at the authored time
   }
 }, 60000);
 
-function toneInChannel(channel: 0 | 1, frequency: number, frames = 11000) {
+function toneInChannel(channel: 0 | 1, frequency: number, frames = 11000, rate = 48000) {
   const header = waveform().subarray(0, 44);
   const wav = Buffer.alloc(44 + frames * 4);
   header.copy(wav);
   wav.writeUInt32LE(wav.length - 8, 4);
   wav.writeUInt32LE(frames * 4, 40);
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 4, 28);
   for (let i = 0; i < frames; i++) {
-    wav.writeInt16LE(Math.round(13000 * Math.sin(2 * Math.PI * frequency * i / 48000)), 44 + i * 4 + 2 * channel);
+    wav.writeInt16LE(Math.round(13000 * Math.sin(2 * Math.PI * frequency * i / rate)), 44 + i * 4 + 2 * channel);
   }
   return wav;
 }
+
+test.skipIf(!engine)("44.1 kHz WAV imports and mixes on the existing 48 kHz edit clock", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-wav-input-rate-"));
+  try {
+    const source = join(dir, "素材 % 441.wav"), right = join(dir, "右.wav"), baseline = join(dir, "reference.wav");
+    // 4410 stereo frames are exactly 0.1 s at 44.1 kHz.
+    await Bun.write(source, toneInChannel(0, 970, 4410, 44100));
+    await Bun.write(right, toneInChannel(1, 1550, 11000));
+    const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+    const separate = join(dir, "from-cli.wav"), video = join(dir, "from-cli.mp4");
+    const run = (cmd: string[]) => {
+      const proc = Bun.spawnSync(cmd);
+      if (proc.exitCode !== 0) throw new Error(proc.stderr.toString());
+      return proc.stdout;
+    };
+    run([ffmpeg, "-v", "error", "-i", source, "-ar", "48000", "-c:a", "pcm_s16le", baseline]);
+    const input = "tests/audio-timeline-fixture.tsx";
+    run([process.execPath, "packages/rendrix/src/cli.ts", "render", input, video,
+      "--renderer", "cpu", "--audio-wav", source, "--separate-audio-to", separate, "--frames", "0-3"]);
+    const decode = (path: string) => run([ffmpeg, "-v", "error", "-i", path, "-f", "s16le", "-"]);
+    const cliPcm = decode(separate), expected = decode(baseline);
+    expect(cliPcm.length).toBe(Math.floor(4 * 48000 / 29) * 4);
+    expect(expected.length).toBe(4800 * 4);
+    let delta = 0;
+    for (let i = 0; i < expected.length; i += 2)
+      delta = Math.max(delta, Math.abs(cliPcm.readInt16LE(i) - expected.readInt16LE(i)));
+    expect(delta).toBeLessThanOrEqual(2);
+    expect(cliPcm.subarray(expected.length).every(byte => byte === 0)).toBe(true);
+
+    const tracks = [source, baseline];
+    const options = { input, renderer: "cpu" as const, engine };
+    const mixed = await Promise.all(tracks.map(async (path, i) => {
+      const out = join(dir, `mix-${i}.wav`);
+      await render({ ...options, out, audioTracks: [
+        { path, startFrame: 2, durationFrames: 4, trimSamples: 1200 },
+        { path: right, startFrame: 3, durationFrames: 2, gain: .4 },
+      ] });
+      return decode(out);
+    }));
+    const a = mixed[0]!, b = mixed[1]!;
+    expect(a.length).toBe(b.length);
+    delta = 0;
+    for (let i = 0; i < a.length; i += 2) delta = Math.max(delta, Math.abs(a.readInt16LE(i) - b.readInt16LE(i)));
+    expect(delta).toBeLessThanOrEqual(2);
+    const first = Math.floor(2 * 48000 / 29);
+    expect(a.subarray(0, first * 4).every(byte => byte === 0)).toBe(true);
+    expect(a.subarray(first * 4, (first + 300) * 4).some(byte => byte !== 0)).toBe(true);
+
+    // A one-sample source must not get dropped while priming the resampler.
+    const tiny = join(dir, "short.wav"), output = join(dir, "short-output.wav");
+    const sample = toneInChannel(0, 970, 1, 44100);
+    sample.writeInt16LE(12000, 44);
+    await Bun.write(tiny, sample);
+    await render({ ...options, out: output, endFrame: 1, audioWav: tiny });
+    expect(Math.abs(decode(output).readInt16LE(0))).toBeGreaterThan(1000);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 60000);
 
 test.skipIf(!engine)("overlapping PCM tracks mix on one 29 fps clock with independent gain and silence", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-two-tracks-"));
