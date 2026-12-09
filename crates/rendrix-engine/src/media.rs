@@ -750,6 +750,15 @@ mod tests {
         }
         assert!(frame_index(&pts, (1, 1000), &request, 140).is_err());
         request.end = None;
+        // Without an authored bound, wrap at the decoded endpoint instead.
+        for (frame, index) in [(0, 1), (1, 3), (2, 3), (3, 4), (4, 1), (u32::MAX, 4)] {
+            request.frame = frame;
+            assert_eq!(frame_index(&pts, (1, 1000), &request, 300).unwrap(), index);
+        }
+        request.trim = Rational {
+            numerator: 3,
+            denominator: 10,
+        };
         assert!(frame_index(&pts, (1, 1000), &request, 300).is_err());
     }
 }
