@@ -109,5 +109,37 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
     const { width } = measureText({ ...metricsOptions, fontSize: referenceSize });
     return { fontSize: withinWidth / (width / referenceSize) };
   }
-  return { measureText, fitText };
+  function fillTextBox(input: unknown) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new TypeError("fillTextBox expects an options object");
+    }
+    const { maxBoxWidth, maxLines } = input as Record<string, unknown>;
+    if (typeof maxBoxWidth !== "number" || !Number.isFinite(maxBoxWidth) || maxBoxWidth < 0) {
+      throw new Error("fillTextBox: maxBoxWidth must be a finite nonnegative number in CSS pixels");
+    }
+    if (typeof maxLines !== "number" || !Number.isSafeInteger(maxLines) || maxLines < 1) {
+      throw new Error("fillTextBox: maxLines must be a positive integer");
+    }
+    let lineWidth = 0;
+    let lines = 1;
+    return {
+      add(options: unknown): { exceedsBox: boolean; newLine: boolean } {
+        const { width } = measureText(options);
+        const nextWidth = lineWidth + width;
+        // Keep fractional widths for following tokens; compare only the
+        // rounded total. A rejected token must not consume width or a line.
+        if (Math.ceil(nextWidth) <= maxBoxWidth) {
+          lineWidth = nextWidth;
+          return { exceedsBox: false, newLine: false };
+        }
+        if (Math.ceil(width) > maxBoxWidth || lines >= maxLines) {
+          return { exceedsBox: true, newLine: false };
+        }
+        lines++;
+        lineWidth = width;
+        return { exceedsBox: false, newLine: true };
+      },
+    };
+  }
+  return { measureText, fitText, fillTextBox };
 }

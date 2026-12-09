@@ -11,11 +11,11 @@ const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.
 const font = fileURLToPath(new URL("../assets/Roboto.ttf", import.meta.url));
 const options = { text: "AVATAR", fontFamily: "Roboto", fontSize: 28 };
 
-test("scoped measureText and fitText are annotated, but multi-line fitting remains unsupported", async () => {
+test("scoped text measurement, fitting and text boxes are annotated, while fitTextOnNLines remains unsupported", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-check-layout-"));
   try {
     const input = join(dir, "check.ts");
-    await writeFile(input, 'import { measureText, fitText, fitTextOnNLines } from "@remotion/layout-utils";');
+    await writeFile(input, 'import { measureText, fitText, fillTextBox, fitTextOnNLines } from "@remotion/layout-utils";');
     expect((await checkCompatibility(input)).issues.map(issue => issue.api)).toEqual([
       "@remotion/layout-utils:fitTextOnNLines",
     ]);
@@ -95,6 +95,42 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native fitText matches pinned browser 
   expect(fitText({ text: "AVATAR", fontFamily: "Roboto", withinWidth: 0 }).fontSize).toBe(0);
 });
 
+test("fillTextBox validates its limits without spawning a native worker", () => {
+  const { fillTextBox } = createLocalTextMeasurer(() => undefined, "never-open-this");
+  for (const maxBoxWidth of [undefined, -1, NaN, Infinity, "100", null]) {
+    expect(() => fillTextBox({ maxBoxWidth, maxLines: 1 })).toThrow("maxBoxWidth");
+  }
+  for (const maxLines of [undefined, 0, 1.25, NaN, Infinity, "2", null]) {
+    expect(() => fillTextBox({ maxBoxWidth: 100, maxLines })).toThrow("maxLines");
+  }
+  const zero = fillTextBox({ maxBoxWidth: 0, maxLines: 1 });
+  expect(zero.add({ ...options, text: "" })).toEqual({ exceedsBox: false, newLine: false });
+  expect(() => zero.add({ ...options, fontSize: "1em" })).toThrow("CSS pixels");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("fillTextBox preserves fractional advances and rejects without consuming lines", () => {
+  const { fillTextBox } = createLocalTextMeasurer(() => undefined);
+  const same = { exceedsBox: false, newLine: false };
+  const wrap = { exceedsBox: false, newLine: true };
+  const overflow = { exceedsBox: true, newLine: false };
+  // Public API probes on Remotion 4.0.547 + Chromium 158 with local Roboto.ttf.
+  const edge = fillTextBox({ maxBoxWidth: 101.99, maxLines: 2 });
+  expect(edge.add(options)).toEqual(overflow);
+  expect(edge.add({ ...options, text: "a" })).toEqual(same);
+  const box = fillTextBox({ maxBoxWidth: 102, maxLines: 2 });
+  expect(box.add(options)).toEqual(same);
+  expect(box.add({ ...options, text: "AVATARAVATAR" })).toEqual(overflow);
+  expect(box.add(options)).toEqual(wrap);
+  expect(box.add(options)).toEqual(overflow);
+  expect(box.add({ ...options, text: "" })).toEqual(same);
+  expect(fillTextBox({ maxBoxWidth: 102, maxLines: 2 }).add(options)).toEqual(same);
+  for (const [maxBoxWidth, second] of [[30.96, overflow], [31, same]] as const) {
+    const narrow = fillTextBox({ maxBoxWidth, maxLines: 1 });
+    expect(narrow.add({ ...options, text: "a" })).toEqual(same);
+    expect(narrow.add({ ...options, text: "b" })).toEqual(second);
+  }
+});
+
 test.skipIf(!process.env.RENDRIX_ENGINE)("native worker rejects unexpected JSON options and oversized buffers", () => {
   const engine = resolveEngineSync();
   for (const data of [
@@ -116,13 +152,15 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Remotion still measures and fit
     await writeFile(entry, `
 import { AbsoluteFill, Composition, registerRoot } from "remotion";
 import { loadFont } from "@remotion/fonts";
-import { measureText, fitText } from "@remotion/layout-utils";
+import { measureText, fitText, fillTextBox } from "@remotion/layout-utils";
 import titleFont from "./ロボト font.ttf";
 await loadFont({family:"Local Measure Font", url:titleFont});
 const options={text:"AVATAR",fontSize:"28px",fontFamily:"Local Measure Font",validateFontIsLoaded:true};
 function Frame() {
   const {fontSize, ...fitOptions}=options;
   const width=fitText({...fitOptions,withinWidth:100}).fontSize;
+  const box=fillTextBox({maxBoxWidth:102,maxLines:2});
+  if (box.add(options).newLine || !box.add(options).newLine || !box.add(options).exceedsBox) throw new Error("Unexpected text box");
   return <AbsoluteFill style={{backgroundColor:"white"}}><div style={{position:"absolute",left:Math.ceil(width),width:5,height:8,backgroundColor:"red"}} /></AbsoluteFill>;
 }
 registerRoot(()=><Composition id="Measured" component={Frame} width={480} height={100} fps={30} durationInFrames={1}
