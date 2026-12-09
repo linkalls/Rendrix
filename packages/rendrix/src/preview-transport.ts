@@ -43,6 +43,7 @@ export function launchPreviewTransport(executable: string, args: string[], timeo
       }), "write");
     },
     read() { return bounded(reader.read(), "reply"); },
+    readBytes(length: number) { return bounded(reader.readBytes(length), "image bytes"); },
     async end() {
       if (pipeError) throw pipeError;
       await bounded(new Promise<void>(resolve => child.stdin.end(resolve)), "stdin close");

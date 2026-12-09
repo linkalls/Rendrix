@@ -3,7 +3,7 @@ import { waitForRenderOperation } from "./render-wait.ts";
 import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
 import { withPreviewProtocol, type PreviewSeek } from "./preview-session-core.ts";
 import { launchPreviewTransport } from "./preview-transport.ts";
-import { lstat, mkdir, mkdtemp, opendir, readFile, rm, rmdir, stat, unlink } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, opendir, readFile, rm, rmdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve, dirname, extname, isAbsolute, join, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -734,12 +734,15 @@ function previewRenderer(requested: Renderer | undefined): Renderer {
 
 export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame" | "imageFormat" | "jpegQuality" | "overwrite" | "configOverrides"> & Pick<RenderOptions, "timeoutMs" | "signal">;
 type ImageSessionOptions = PreviewSessionOptions & Pick<RenderOptions, "configOverrides">;
-type ImageSessionPolicy = { opaqueBlack?: boolean; noOverwrite?: boolean };
+type ImageSessionPolicy = { opaqueBlack?: boolean; noOverwrite?: boolean; binaryImages?: true };
 type ImageFrame<Format extends StillFormat> = { readonly frame: number; readonly format: Format; readonly out: string };
 type ImageSession<Format extends StillFormat> = {
   readonly durationInFrames: number;
   readonly fps: number;
   seek(input: PreviewSeek): Promise<ImageFrame<Format>>;
+};
+type InternalImageSession<Format extends StillFormat> = ImageSession<Format> & {
+  seekBuffer(frame: number): Promise<{ frame: number; format: Format; buffer: Buffer }>;
 };
 export type PreviewFrame = ImageFrame<"png">;
 export type PreviewSession = ImageSession<"png">;
@@ -756,7 +759,7 @@ async function withImageSession<T, Format extends StillFormat>(
   options: ImageSessionOptions,
   format: Format,
   jpegQuality: number | undefined,
-  use: (session: ImageSession<Format>) => Promise<T>,
+  use: (session: InternalImageSession<Format>) => Promise<T>,
   policy: ImageSessionPolicy = {},
 ): Promise<T> {
   validateImageOptions(format, jpegQuality, options.transparent);
@@ -772,7 +775,7 @@ async function withImageSession<T, Format extends StillFormat>(
 async function imageSessionInput<T, Format extends StillFormat>(
   options: ImageSessionOptions, input: string, module: InputModule,
   format: Format, jpegQuality: number | undefined,
-  use: (session: ImageSession<Format>) => Promise<T>,
+  use: (session: InternalImageSession<Format>) => Promise<T>,
   policy: ImageSessionPolicy,
 ): Promise<T> {
   const { Component, config: authored, props } = await selectRenderScene(options, module);
@@ -791,6 +794,7 @@ async function imageSessionInput<T, Format extends StillFormat>(
     width: config.width, height: config.height, fps: config.fps,
     duration_in_frames: duration, renderer, fonts,
     ...(policy.noOverwrite ? { no_overwrite: true } : {}),
+    ...(policy.binaryImages ? { binary_images: true as const } : {}),
     ...(scale === 1 ? {} : { scale }),
     ...(options.transparent ? { transparent: true } : {}),
     ...(format !== "png" ? { image_format: format, jpeg_quality: jpegQuality } : {}),
@@ -798,7 +802,7 @@ async function imageSessionInput<T, Format extends StillFormat>(
   };
   options.signal?.throwIfAborted();
   return withPreviewProtocol(launchPreviewTransport(engine, ["preview"], options.timeoutMs), request, format, async ({frame, out}) => ({
-    out: await resolveStillDestination(out, [input, ...fonts], format),
+    out: out === null ? null : await resolveStillDestination(out, [input, ...fonts], format),
     html: frameHtml(Component, config, frame, props, { transparent: options.transparent, opaqueBlack: policy.opaqueBlack }),
   }), use, options.signal);
 }
@@ -1109,23 +1113,11 @@ export async function renderFrames(options: RenderFramesOptions | RenderFramesCo
   const selection = frames !== undefined ? { frameRanges: sparseFrameRanges(frames) } : nativeRenderMediaRanges(frameRange);
   const packed = (everyNthFrame ?? 1) > 1 || (Array.isArray(frameRange) && Array.isArray(frameRange[0]));
   const signal = adapterSignal(native.signal, cancelSignal);
-  const run = (out: string) => renderNativeFrames({
+  const report = await renderFrameSequence({
     ...native, ...selection, signal, everyNthFrame, remotionEntry: true, composition: composition.id,
-    out, imageFormat, transparent, imageSequencePattern,
+    out: outputDir, imageFormat, transparent, imageSequencePattern,
   }, { packed, onFrameUpdate, onStart, onFrameBuffer });
-  if (outputDir !== null) {
-    const report = await run(outputDir);
-    return { ...report, frameCount: report.frames };
-  }
-
-  signal?.throwIfAborted();
-  const temp = await mkdtemp(join(tmpdir(), "rendrix-frame-buffer-"));
-  try {
-    const report = await run(temp);
-    return { ...report, out: null, frameCount: report.frames };
-  } finally {
-    await rm(temp, { recursive: true, force: true });
-  }
+  return { ...report, frameCount: report.frames };
 }
 
 async function isEmptyFrameDirectory(path: string) {
@@ -1138,12 +1130,17 @@ async function isEmptyFrameDirectory(path: string) {
   }
 }
 
-async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameSequenceAdapter) {
+async function renderNativeFrames(options: RenderFramesOptions) {
+  const report = await renderFrameSequence(options);
+  return { ...report, out: resolve(options.out) };
+}
+
+async function renderFrameSequence(options: Omit<RenderFramesOptions, "out"> & { out: string | null }, adapter?: FrameSequenceAdapter) {
   const step = options.everyNthFrame === undefined ? 1 : options.everyNthFrame;
   if (!Number.isSafeInteger(step) || step < 1 || step > 0xffffffff) {
     throw new Error("everyNthFrame must be a positive integer up to 4294967295");
   }
-  const out = resolve(options.out);
+  const out = options.out === null ? null : resolve(options.out);
   const started = performance.now();
   const format = options.imageFormat ?? "png";
   let reserved = false;
@@ -1156,21 +1153,21 @@ async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameS
     const lastRange = ranges.at(-1)!;
     const lastSource = lastRange.startFrame + step * Math.floor((endFrame - 1 - lastRange.startFrame) / step);
     const filename = imageSequenceFilename(options.imageSequencePattern, format, adapter?.packed ? totalFrames - 1 : lastSource);
-    // The native out path still requires its own directory. The Remotion-shaped
-    // path also accepts an empty directory from the caller (e.g. mkdtemp).
-    // Its worker publishes each completed file without replacing any existing name.
-    options.signal?.throwIfAborted();
-    await mkdir(dirname(out), { recursive: true });
-    options.signal?.throwIfAborted();
-    try {
-      await mkdir(out);
-      reserved = true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (!adapter || !(await isEmptyFrameDirectory(out))) {
-        throw new Error(adapter
-          ? "Image sequence output directory must not already exist unless it is an empty regular directory"
-          : "Image sequence output directory must not already exist", { cause: error });
+    if (out !== null) {
+      // File mode keeps the non-clobber guarantees of the existing directory API.
+      options.signal?.throwIfAborted();
+      await mkdir(dirname(out), { recursive: true });
+      options.signal?.throwIfAborted();
+      try {
+        await mkdir(out);
+        reserved = true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        if (!adapter || !(await isEmptyFrameDirectory(out))) {
+          throw new Error(adapter
+            ? "Image sequence output directory must not already exist unless it is an empty regular directory"
+            : "Image sequence output directory must not already exist", { cause: error });
+        }
       }
     }
     options.signal?.throwIfAborted();
@@ -1181,18 +1178,16 @@ async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameS
     for (const range of ranges) {
       for (let frame = range.startFrame; frame < range.endFrame; frame += step) {
         const frameStarted = onFrameUpdate ? performance.now() : 0;
-        const image = join(out, filename(adapter?.packed ? completedFrames : frame));
-        await session.seek({ frame, out: image });
-        completedFrames++;
-        if (onFrameBuffer) {
-          // The native worker currently publishes files: stage only this image,
-          // then release it before waiting on the consumer.
-          const buffer = await readFile(image, { signal: options.signal });
-          await unlink(image);
+        if (out !== null) {
+          const image = join(out, filename(adapter?.packed ? completedFrames : frame));
+          await session.seek({ frame, out: image });
+        } else {
+          const { buffer } = await session.seekBuffer(frame);
           await waitForRenderOperation(async () => {
-            await onFrameBuffer(buffer, frame);
+            await onFrameBuffer!(buffer, frame);
           }, options.timeoutMs, `onFrameBuffer for frame ${frame}`, options.signal);
         }
+        completedFrames++;
         if (onFrameUpdate) await waitForRenderOperation(async () => {
           await onFrameUpdate(completedFrames, frame, performance.now() - frameStarted);
         }, options.timeoutMs, `onFrameUpdate for frame ${frame}`, options.signal);
@@ -1202,10 +1197,14 @@ async function renderNativeFrames(options: RenderFramesOptions, adapter?: FrameS
       }
     }
     return { out, format, frames: totalFrames, startFrame, endFrame, fps: session.fps };
-  }, { opaqueBlack: adapter !== undefined, noOverwrite: adapter !== undefined }).catch(async error => {
+  }, {
+    opaqueBlack: adapter !== undefined,
+    noOverwrite: adapter !== undefined && out !== null,
+    binaryImages: out === null ? true : undefined,
+  }).catch(async error => {
     // The worker has closed. Drop only our own empty reservation, so a
     // failed first frame can be retried without removing any published files.
-    if (reserved && completedFrames === 0) await rmdir(out).catch(() => undefined);
+    if (out !== null && reserved && completedFrames === 0) await rmdir(out).catch(() => undefined);
     throw error;
   });
 }

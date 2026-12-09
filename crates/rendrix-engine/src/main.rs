@@ -565,45 +565,50 @@ fn write_still_image(
     rgb: &mut Vec<u8>,
 ) -> Result<()> {
     write_still(out, format, no_overwrite, |file| {
-        if let Some(quality) = jpeg_quality {
-            rgb.clear();
-            rgb.reserve(pixels.len() / 4 * 3);
-            rgb.extend(
-                pixels
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]),
-            );
-            image::codecs::jpeg::JpegEncoder::new_with_quality(file, quality).encode(
-                rgb,
-                width,
-                height,
-                image::ExtendedColorType::Rgb8,
-            )?;
-        } else if matches!(format, StillFormat::Webp) {
-            use image::ImageEncoder;
-            image::codecs::webp::WebPEncoder::new_lossless(file).write_image(
-                pixels,
-                width,
-                height,
-                image::ExtendedColorType::Rgba8,
-            )?;
-        } else {
-            encode_still_png(file, pixels, width, height)?;
-        }
-        Ok(())
+        encode_still(file, format, jpeg_quality, pixels, (width, height), rgb)
     })
 }
 
-fn encode_still_png(file: &mut fs::File, pixels: &[u8], width: u32, height: u32) -> Result<()> {
+fn encode_still(
+    output: impl Write,
+    format: StillFormat,
+    jpeg_quality: Option<u8>,
+    pixels: &[u8],
+    (width, height): (u32, u32),
+    rgb: &mut Vec<u8>,
+) -> Result<()> {
     use image::ImageEncoder;
-    image::codecs::png::PngEncoder::new(file).write_image(
-        pixels,
-        width,
-        height,
-        image::ExtendedColorType::Rgba8,
-    )?;
+    if let Some(quality) = jpeg_quality {
+        rgb.clear();
+        rgb.reserve(pixels.len() / 4 * 3);
+        rgb.extend(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]),
+        );
+        image::codecs::jpeg::JpegEncoder::new_with_quality(output, quality).encode(
+            rgb,
+            width,
+            height,
+            image::ExtendedColorType::Rgb8,
+        )?;
+    } else if matches!(format, StillFormat::Webp) {
+        image::codecs::webp::WebPEncoder::new_lossless(output).write_image(
+            pixels,
+            width,
+            height,
+            image::ExtendedColorType::Rgba8,
+        )?;
+    } else {
+        image::codecs::png::PngEncoder::new(output).write_image(
+            pixels,
+            width,
+            height,
+            image::ExtendedColorType::Rgba8,
+        )?;
+    }
     Ok(())
 }
 
@@ -654,6 +659,8 @@ struct PreviewConfig {
     #[serde(default)]
     no_overwrite: bool,
     #[serde(default)]
+    binary_images: bool,
+    #[serde(default)]
     transparent: bool,
     #[serde(default)]
     image_format: StillFormat,
@@ -669,8 +676,11 @@ struct PreviewSeek {
     id: u32,
     frame: i64,
     html: String,
-    out: PathBuf,
+    out: Option<PathBuf>,
 }
+
+// Bound the encoded frame on both sides of the local protocol.
+const MAX_PREVIEW_IMAGE_BYTES: usize = 272 * 1024 * 1024;
 
 fn run_preview() -> Result<()> {
     let mut lines = io::stdin().lock().lines();
@@ -697,7 +707,13 @@ fn run_preview() -> Result<()> {
     let mut backend = Backend::new(config.renderer, width, height)?;
     let mut pixels = Vec::new();
     let mut rgb = Vec::new();
-    emit(json!({"ready":true, "backend": backend.name(), "width":width, "height":height}))?;
+    let mut image_bytes = Vec::new();
+    let mut ready =
+        json!({"ready":true, "backend": backend.name(), "width":width, "height":height});
+    if config.binary_images {
+        ready["binary_images"] = json!(true);
+    }
+    emit(ready)?;
     for line in lines {
         let req: PreviewSeek = match serde_json::from_str(&line?) {
             Ok(value) => value,
@@ -711,6 +727,10 @@ fn run_preview() -> Result<()> {
                 (0..i64::from(config.duration_in_frames)).contains(&req.frame),
                 "Preview frame is outside the composition duration"
             );
+            ensure!(
+                config.binary_images == req.out.is_none(),
+                "Preview request does not match the selected file or binary image mode"
+            );
             pixels.clear();
             let scene = layout.scene(&req.html, req.frame as f64 / f64::from(config.fps))?;
             backend.render(scene, &mut pixels)?;
@@ -721,20 +741,48 @@ fn run_preview() -> Result<()> {
             if config.transparent && backend.pixels_are_premultiplied() {
                 straighten_image_alpha(&mut pixels);
             }
-            write_still_image(
-                &req.out,
-                format,
-                config.no_overwrite,
-                jpeg_quality,
-                &pixels,
-                (width, height),
-                &mut rgb,
-            )
+            if let Some(out) = &req.out {
+                write_still_image(
+                    out,
+                    format,
+                    config.no_overwrite,
+                    jpeg_quality,
+                    &pixels,
+                    (width, height),
+                    &mut rgb,
+                )
+            } else {
+                image_bytes.clear();
+                encode_still(
+                    &mut image_bytes,
+                    format,
+                    jpeg_quality,
+                    &pixels,
+                    (width, height),
+                    &mut rgb,
+                )?;
+                ensure!(
+                    image_bytes.len() <= MAX_PREVIEW_IMAGE_BYTES,
+                    "Encoded preview image exceeds size limit"
+                );
+                Ok(())
+            }
         })();
         match rendered {
-            Ok(()) => emit(
-                json!({"complete":true, "id":req.id,"frame":req.frame,"format":format.name()}),
-            )?,
+            Ok(()) => {
+                let mut reply =
+                    json!({"complete":true, "id":req.id,"frame":req.frame,"format":format.name()});
+                if config.binary_images {
+                    reply["byte_length"] = json!(image_bytes.len());
+                    let mut stdout = io::stdout().lock();
+                    serde_json::to_writer(&mut stdout, &reply)?;
+                    writeln!(stdout)?;
+                    stdout.write_all(&image_bytes)?;
+                    stdout.flush()?;
+                } else {
+                    emit(reply)?;
+                }
+            }
             Err(error) => {
                 emit(json!({"complete":false, "id":req.id,"error":format!("{error:#}")}))?
             }

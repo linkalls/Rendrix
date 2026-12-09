@@ -12,12 +12,25 @@ export function makePreviewReplyReader(
   let active = false;
   let disposed = false;
 
-  async function read(): Promise<Record<string, unknown>> {
+  async function guarded<T>(operation: () => Promise<T>) {
     if (disposed) throw new Error("Preview reply reader is closed");
     if (active) throw new Error("Preview reply is already pending");
     active = true;
-    let used = 0;
     try {
+      return await operation();
+    } catch (error) {
+      disposed = true;
+      // The scope owns process termination; this just releases its side of stdout.
+      void reader.cancel().catch(() => undefined);
+      throw error;
+    } finally {
+      active = false;
+    }
+  }
+
+  function read(): Promise<Record<string, unknown>> {
+    return guarded(async () => {
+      let used = 0;
       while (true) {
         if (at === chunk.length) {
           const next = await reader.read();
@@ -42,14 +55,31 @@ export function makePreviewReplyReader(
         }
         return value as Record<string, unknown>;
       }
-    } catch (error) {
-      disposed = true;
-      // The scope owns process termination; this just releases its side of stdout.
-      void reader.cancel().catch(() => undefined);
-      throw error;
-    } finally {
-      active = false;
-    }
+    });
+  }
+
+  function readBytes(length: number): Promise<Buffer> {
+    return guarded(async () => {
+      // Match the native engine's bound before allocating any payload.
+      if (!Number.isSafeInteger(length) || length < 1 || length > 272 * 1024 * 1024) {
+        throw new Error("Invalid preview image byte length");
+      }
+      const buffer = Buffer.allocUnsafe(length);
+      let written = 0;
+      while (written < length) {
+        if (at === chunk.length) {
+          const next = await reader.read();
+          if (next.done) throw new Error("Truncated preview image");
+          chunk = next.value;
+          at = 0;
+        }
+        const count = Math.min(length - written, chunk.length - at);
+        buffer.set(chunk.subarray(at, at + count), written);
+        written += count;
+        at += count;
+      }
+      return buffer;
+    });
   }
 
   async function dispose() {
@@ -58,5 +88,5 @@ export function makePreviewReplyReader(
     await reader.cancel();
   }
 
-  return { read, dispose };
+  return { read, readBytes, dispose };
 }

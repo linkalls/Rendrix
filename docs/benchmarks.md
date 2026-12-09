@@ -143,3 +143,16 @@ bun benchmarks/encode.ts
 ```
 
 Set `REMOTION_BROWSER` to an existing compatible Chrome Headless Shell if automatic download is unavailable through your proxy. The benchmark writes MP4s, a first-frame PNG, phase data and probe metadata to `artifacts/benchmark/`. Run without competing builds or render jobs. Timing will vary across hosts, cache state and library versions; keep lockfiles and report all measured runs.
+
+### Buffered frame delivery
+
+Compare two built CPU checkouts with the same Bun version:
+
+```sh
+bun benchmarks/buffered-frames.ts /path/to/baseline /path/to/baseline/rendrix-engine target/release/rendrix-engine
+```
+
+This times a 60-frame 1280×720 PNG sequence delivered to `onFrameBuffer`.
+It checks encoded frame order and exact bytes, then compares the median of
+five alternating trials after warming up both builds. It does not benchmark
+video encoding or rendering through a browser.
