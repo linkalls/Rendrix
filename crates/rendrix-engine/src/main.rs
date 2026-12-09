@@ -783,6 +783,9 @@ fn static_html_eligible(html: &str) -> bool {
 }
 
 fn run() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("fit-text-on-n-lines") {
+        return text_metrics::run_fit();
+    }
     if std::env::args().nth(1).as_deref() == Some("measure-text") {
         return text_metrics::run();
     }

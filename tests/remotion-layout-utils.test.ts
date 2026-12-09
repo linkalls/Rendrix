@@ -11,14 +11,12 @@ const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.
 const font = fileURLToPath(new URL("../assets/Roboto.ttf", import.meta.url));
 const options = { text: "AVATAR", fontFamily: "Roboto", fontSize: 28 };
 
-test("scoped text measurement, fitting and text boxes are annotated, while fitTextOnNLines remains unsupported", async () => {
+test("scoped text measurement, fitting and text boxes are recognized", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-check-layout-"));
   try {
     const input = join(dir, "check.ts");
     await writeFile(input, 'import { measureText, fitText, fillTextBox, fitTextOnNLines } from "@remotion/layout-utils";');
-    expect((await checkCompatibility(input)).issues.map(issue => issue.api)).toEqual([
-      "@remotion/layout-utils:fitTextOnNLines",
-    ]);
+    expect((await checkCompatibility(input)).issues).toEqual([]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -152,6 +150,56 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("fillTextBox drops indentation from the
   expect(run(7, 1, [" ", " "])).toEqual([same, same]);
 });
 
+test("fitTextOnNLines validates bounds and local styles before spawning", () => {
+  const { fitTextOnNLines } = createLocalTextMeasurer(() => undefined, "never-open-this");
+  const args = { text: "short caption", fontFamily: "Roboto", maxBoxWidth: 100, maxLines: 2 };
+  for (const maxLines of [undefined, 0, 1.5, 4097]) {
+    expect(() => fitTextOnNLines({ ...args, maxLines })).toThrow("maxLines");
+  }
+  for (const maxBoxWidth of [undefined, -1, NaN, Infinity, "100"]) {
+    expect(() => fitTextOnNLines({ ...args, maxBoxWidth })).toThrow("maxBoxWidth");
+  }
+  for (const maxFontSize of [0, 2001, NaN, "12px"]) {
+    expect(() => fitTextOnNLines({ ...args, maxFontSize })).toThrow("maxFontSize");
+  }
+  expect(() => fitTextOnNLines({ ...args, fontSize: 12 })).toThrow("not fontSize");
+  expect(() => fitTextOnNLines({ ...args, fontFamily: "Unregistered" })).toThrow("register");
+  expect(() => fitTextOnNLines({ ...args, text: " ".repeat(96) })).toThrow("96 space-separated");
+  expect(() => fitTextOnNLines({ ...args, additionalStyles: { padding: "10px" } })).toThrow("unsupported additional style");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native fitting matches scoped public API reference for the same Roboto face", () => {
+  const { fitTextOnNLines } = createLocalTextMeasurer(() => undefined);
+  // Observed Remotion 4.0.547 + Chromium 158 (no hinting).
+  const reference = [
+    {"text":"AVATAR","maxBoxWidth":100,"maxLines":1,"maxFontSize":80,"fontSize":27.59,"lines":["AVATAR"]},
+    {"text":"Hello World and more","maxBoxWidth":100,"maxLines":2,"maxFontSize":80,"fontSize":19.48,"lines":["Hello World","and more"]},
+    {"text":"Hello World and more","maxBoxWidth":100,"maxLines":3,"maxFontSize":80,"fontSize":23.73,"lines":["Hello","World","and more"]},
+    {"text":"A   B C","maxBoxWidth":100,"maxLines":2,"maxFontSize":80,"fontSize":65.74,"lines":["A","B C"]},
+    {"text":"  A B  ","maxBoxWidth":100,"maxLines":1,"maxFontSize":80,"fontSize":39.78,"lines":["  A B"]},
+    {"text":"  A B  ","maxBoxWidth":100,"maxLines":3,"maxFontSize":80,"fontSize":80,"lines":["  A","B"]},
+    {"text":"A\nB C","maxBoxWidth":100,"maxLines":1,"maxFontSize":80,"fontSize":64.48,"lines":["A\nB C"]},
+    {"text":"A\nB C","maxBoxWidth":100,"maxLines":3,"maxFontSize":80,"fontSize":80,"lines":["A\nB","C"]},
+    {"text":"WWWWW W W WWW","maxBoxWidth":100,"maxLines":2,"maxFontSize":80,"fontSize":20.28,"lines":["WWWWW","W W WWW"]},
+    {"text":"A B","maxBoxWidth":100,"maxLines":2,"maxFontSize":1,"fontSize":1,"lines":["A B"]},
+  ];
+  for (const { fontSize, lines, ...args } of reference) {
+    const fit = fitTextOnNLines({ ...args, fontFamily: "Roboto" });
+    expect(fit.lines).toEqual(lines);
+    expect(Math.abs(fit.fontSize - fontSize)).toBeLessThanOrEqual(0.09);
+  }
+  const zero = { text: "", fontFamily: "Roboto", maxBoxWidth: 0, maxLines: 2 };
+  expect(fitTextOnNLines(zero)).toEqual({ fontSize: 2000, lines: [""] });
+  expect(fitTextOnNLines({ ...zero, maxFontSize: 1.13 })).toEqual({ fontSize: 1.13, lines: [""] });
+  expect(fitTextOnNLines({ ...zero, maxFontSize: 1.139 })).toEqual({ fontSize: 1.13, lines: [""] });
+  expect(fitTextOnNLines({ ...zero, text: " " })).toEqual({ fontSize: 2000, lines: ["", ""] });
+  expect(fitTextOnNLines({ ...zero, text: "W" })).toEqual({ fontSize: 0.1, lines: [] });
+  const first = fitTextOnNLines(zero);
+  first.fontSize = -1;
+  first.lines.push("mutated");
+  expect(fitTextOnNLines(zero)).toEqual({ fontSize: 2000, lines: [""] });
+}, 30_000);
+
 test.skipIf(!process.env.RENDRIX_ENGINE)("native worker rejects unexpected JSON options and oversized buffers", () => {
   const engine = resolveEngineSync();
   for (const data of [
@@ -173,19 +221,21 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Remotion still measures and fit
     await writeFile(entry, `
 import { AbsoluteFill, Composition, registerRoot } from "remotion";
 import { loadFont } from "@remotion/fonts";
-import { measureText, fitText, fillTextBox } from "@remotion/layout-utils";
+import { measureText, fitText, fillTextBox, fitTextOnNLines } from "@remotion/layout-utils";
 import titleFont from "./ロボト font.ttf";
 await loadFont({family:"Local Measure Font", url:titleFont});
 const options={text:"AVATAR",fontSize:"28px",fontFamily:"Local Measure Font",validateFontIsLoaded:true};
 function Frame() {
   const {fontSize, ...fitOptions}=options;
   const width=fitText({...fitOptions,withinWidth:100}).fontSize;
+  const fit=fitTextOnNLines({...fitOptions,text:"Hello World and more",maxLines:2,maxBoxWidth:100,maxFontSize:80});
+  if (fit.lines.join("|") !== "Hello World|and more" || Math.abs(fit.fontSize-19.48)>0.09) throw new Error("Unexpected fitted lines");
   const box=fillTextBox({maxBoxWidth:102,maxLines:2});
   if (box.add(options).newLine || !box.add(options).newLine || !box.add(options).exceedsBox) throw new Error("Unexpected text box");
   return <AbsoluteFill style={{backgroundColor:"white"}}><div style={{position:"absolute",left:Math.ceil(width),width:5,height:8,backgroundColor:"red"}} /></AbsoluteFill>;
 }
 registerRoot(()=><Composition id="Measured" component={Frame} width={480} height={100} fps={30} durationInFrames={1}
-    calculateMetadata={() => ({width:Math.ceil(measureText(options).width)+10, height:Math.ceil(fitText({text:"AVATAR",withinWidth:100,fontFamily:options.fontFamily}).fontSize)})} />);
+    calculateMetadata={() => ({width:Math.ceil(measureText(options).width)+fitTextOnNLines({text:"A B",maxBoxWidth:200,maxFontSize:10,maxLines:2,fontFamily:options.fontFamily}).fontSize, height:Math.ceil(fitText({text:"AVATAR",withinWidth:100,fontFamily:options.fontFamily}).fontSize)})} />);
 `);
     const proc = Bun.spawn([process.execPath, cli, "still", entry, "Measured", output, "--remotion-entry", "--renderer", "cpu"],
       { stdout: "pipe", stderr: "pipe" });

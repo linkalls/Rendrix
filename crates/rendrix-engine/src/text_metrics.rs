@@ -100,7 +100,7 @@ fn escape_text(text: &str) -> String {
     escaped
 }
 
-fn measure(request: Request) -> Result<Measurement> {
+fn validate(request: &Request, min: f64, max: f64) -> Result<()> {
     ensure!(
         request.text.chars().count() <= 4096
             && request
@@ -113,20 +113,30 @@ fn measure(request: Request) -> Result<Measurement> {
         "Text metrics supports up to 4096 characters and 128 line breaks, with no tabs or NUL"
     );
     ensure!(
-        valid_number(request.font_size, 1.0, 512.0)
+        valid_number(request.font_size, min, max)
             && valid_number(request.letter_spacing, -64.0, 64.0)
             && request
                 .line_height
                 .is_none_or(|h| valid_number(h, 0.0, 2048.0)),
         "Text metrics received an unsupported CSS pixel value"
     );
+    Ok(())
+}
+
+fn measure(request: Request) -> Result<Measurement> {
+    validate(&request, 1.0, 512.0)?;
     if request.text.is_empty() {
         return Ok(Measurement {
             width: 0.0,
             height: 0.0,
         });
     }
-    let face = match request.font {
+    let fonts = prepare_font(request.font.clone())?;
+    measure_span(&request.text, request.font_size, &request, &fonts)
+}
+
+fn prepare_font(font: Option<PathBuf>) -> Result<FontContext> {
+    let face = match font {
         Some(path) => read_font(path)?,
         None => include_bytes!("../../../assets/Roboto.ttf").to_vec(),
     };
@@ -139,9 +149,24 @@ fn measure(request: Request) -> Result<Measurement> {
         }),
     );
     ensure!(!registered.is_empty(), "No usable measurement font");
+    Ok(fonts)
+}
+
+fn measure_span(
+    text: &str,
+    font_size: f64,
+    request: &Request,
+    fonts: &FontContext,
+) -> Result<Measurement> {
+    if text.is_empty() {
+        return Ok(Measurement {
+            width: 0.0,
+            height: 0.0,
+        });
+    }
     let mut doc = BaseDocument::new(DocumentConfig {
         viewport: Some(Viewport::new(4096, 4096, 1.0, ColorScheme::Light)),
-        font_ctx: Some(fonts),
+        font_ctx: Some(fonts.clone()),
         ..Default::default()
     });
     let line_height = request
@@ -151,11 +176,11 @@ fn measure(request: Request) -> Result<Measurement> {
     // add nodes, styles or resource requests to this measurement document.
     let html = format!(
         "<!doctype html><body><span id='measure' style='position:absolute;display:inline-block;white-space:pre;font-family:RendrixMeasurementFont;font-size:{}px;letter-spacing:{}px;line-height:{};text-transform:{}'>{}</span>",
-        request.font_size,
+        font_size,
         request.letter_spacing,
         line_height,
         request.text_transform.css(),
-        escape_text(&request.text),
+        escape_text(text),
     );
     DocumentHtmlParser::parse_into_mutator(&mut doc.mutate(), &html);
     doc.resolve(0.0);
@@ -198,5 +223,186 @@ pub(crate) fn run() -> Result<()> {
     let mut stdout = io::stdout().lock();
     serde_json::to_writer(&mut stdout, &metrics)?;
     writeln!(stdout)?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Fit {
+    text: String,
+    font: Option<PathBuf>,
+    max_font_size: f64,
+    max_box_width: f64,
+    max_lines: usize,
+    letter_spacing: f64,
+    line_height: Option<f64>,
+    #[serde(default)]
+    text_transform: Transform,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FitResult {
+    font_size: f64,
+    lines: Vec<String>,
+}
+
+// String.trimStart/End use ECMAScript whitespace, not Unicode White_Space.
+fn js_trim_space(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0009}'..='\u{000d}' | ' ' | '\u{00a0}' | '\u{1680}'
+            | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}'
+            | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
+    )
+}
+
+// Quantize downward without losing a centipixel to floating-point multiplication.
+fn font_units(size: f64) -> u32 {
+    let nearest = (size * 100.0).round() as u32;
+    if f64::from(nearest) / 100.0 > size {
+        nearest - 1
+    } else {
+        nearest
+    }
+}
+
+fn layout_lines(
+    words: &[String],
+    style: &Request,
+    font: &FontContext,
+    size: f64,
+    max_width: f64,
+    max_lines: usize,
+) -> Result<Option<Vec<String>>> {
+    fn width<'a>(
+        token: &'a str,
+        widths: &mut std::collections::HashMap<&'a str, f64>,
+        size: f64,
+        style: &Request,
+        font: &FontContext,
+    ) -> Result<f64> {
+        if let Some(&measured) = widths.get(token) {
+            return Ok(measured);
+        }
+        let measured = measure_span(token, size, style, font)?.width;
+        widths.insert(token, measured);
+        Ok(measured)
+    }
+    // Each trial has a separate width cache but shares the prepared font.
+    let mut widths = std::collections::HashMap::new();
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut advance = 0.0;
+    for token in words {
+        let token = token.as_str();
+        let current = width(token, &mut widths, size, style, font)?;
+        if (advance + current).ceil() <= max_width {
+            line.push_str(token);
+            advance += current;
+            continue;
+        }
+        if lines.len() + 1 >= max_lines {
+            return Ok(None);
+        }
+        let trimmed = token.trim_start_matches(js_trim_space);
+        let measured = width(trimmed, &mut widths, size, style, font)?;
+        if measured.ceil() > max_width {
+            return Ok(None);
+        }
+        lines.push(line.trim_end_matches(js_trim_space).to_owned());
+        line.clear();
+        line.push_str(trimmed);
+        advance = measured;
+    }
+    lines.push(line.trim_end_matches(js_trim_space).to_owned());
+    Ok(Some(lines))
+}
+
+fn fit(req: Fit) -> Result<FitResult> {
+    ensure!(
+        req.max_box_width.is_finite() && req.max_box_width >= 0.0,
+        "Invalid box width"
+    );
+    ensure!((1..=4096).contains(&req.max_lines), "Invalid line limit");
+    let style = Request {
+        text: req.text,
+        font: req.font,
+        font_size: req.max_font_size,
+        letter_spacing: req.letter_spacing,
+        line_height: req.line_height,
+        text_transform: req.text_transform,
+    };
+    validate(&style, 0.1, 2000.0)?;
+    let words: Vec<String> = style
+        .text
+        .split(' ')
+        .enumerate()
+        .map(|(index, token)| {
+            if index == 0 {
+                token.to_owned()
+            } else {
+                format!(" {token}")
+            }
+        })
+        .collect();
+    ensure!(words.len() <= 96, "Too many text parts for bounded fit");
+    let cap = font_units(style.font_size);
+    if style.text.is_empty() {
+        return Ok(FitResult {
+            font_size: f64::from(cap) / 100.0,
+            lines: vec![String::new()],
+        });
+    }
+    let font = prepare_font(style.font.clone())?;
+    let layout = |size| {
+        layout_lines(
+            &words,
+            &style,
+            &font,
+            size,
+            req.max_box_width,
+            req.max_lines,
+        )
+    };
+    let cap_size = f64::from(cap) / 100.0;
+    if let Some(lines) = layout(cap_size)? {
+        return Ok(FitResult {
+            font_size: cap_size,
+            lines,
+        });
+    }
+    let mut lo = 10;
+    let mut hi = cap - 1;
+    let mut best = FitResult {
+        font_size: 0.1,
+        lines: Vec::new(),
+    };
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2;
+        let size = f64::from(mid) / 100.0;
+        if let Some(lines) = layout(size)? {
+            best = FitResult {
+                font_size: size,
+                lines,
+            };
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    Ok(best)
+}
+
+pub(crate) fn run_fit() -> Result<()> {
+    let mut data = Vec::new();
+    io::stdin()
+        .lock()
+        .take((LIMIT_REQUEST + 1) as u64)
+        .read_to_end(&mut data)?;
+    ensure!(data.len() <= LIMIT_REQUEST, "Request exceeds 32 KiB");
+    let res = fit(serde_json::from_slice(&data)?)?;
+    let stdout = io::stdout();
+    serde_json::to_writer(stdout.lock(), &res)?;
     Ok(())
 }

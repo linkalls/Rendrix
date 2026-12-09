@@ -10,7 +10,7 @@ const exportsByModule = new Map<string, Set<string>>([
   ["@remotion/animation-utils", new Set(["interpolateStyles", "makeTransform", "matrix", "rotate", "scale", "scaleX", "scaleY", "skew", "skewX", "skewY", "translate", "translateX", "translateY"])],
   ["@remotion/gif", new Set(["Gif", "getGifDurationInSeconds"])],
   ["@remotion/fonts", new Set(["loadFont"])],
-  ["@remotion/layout-utils", new Set(["measureText", "fitText", "fillTextBox"])],
+  ["@remotion/layout-utils", new Set(["measureText", "fitText", "fillTextBox", "fitTextOnNLines"])],
   ["@remotion/studio", new Set(["getStaticFiles"])],
   ["@remotion/paths", new Set(["getLength", "getPointAtLength", "evolvePath", "getTangentAtLength", "getBoundingBox"])],
   ["@remotion/shapes", new Set(["Circle", "Ellipse", "Rect", "Triangle"])],
