@@ -17,7 +17,7 @@ const outsideScope = /^(?:@?remotion\/|.*\.(?:scss|sass|less)(?:\?|$))/i;
 
 /** Evaluate an explicitly opted-in Remotion entry with a bundle-local catalog slot. */
 export async function withRemotionRoot<R>(entry: string, use: (root: ComponentType) => Promise<R> | R,
-  options: { publicDir?: string; inputProps?: InputProps; isRendering?: boolean } = {},
+  options: { publicDir?: string; inputProps?: InputProps; isRendering?: boolean; engine?: string } = {},
 ): Promise<R> {
   const initialProps = propsObject(options.inputProps, "inputProps");
   const directory = remotionPublicDirectory(entry, options.publicDir);
@@ -209,7 +209,8 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               import { createLocalAudioDataReader } from "rendrix-shared-audio-data";
               const audioData = createLocalAudioDataReader(${JSON.stringify(dirname(entry))});
               import { createLocalGifAdapter } from "rendrix-shared-remotion-gif";
-              const gifs = createLocalGifAdapter(${JSON.stringify(dirname(entry))}, ${JSON.stringify(dir)}, resolveSource);
+              const gifs = createLocalGifAdapter(${JSON.stringify(dirname(entry))}, ${JSON.stringify(dir)}, resolveSource,
+                ${JSON.stringify(options.engine)});
               export const { Gif, AnimatedImage, getGifDurationInSeconds } = gifs;
               export function clearEntryMedia() { audioData.clear(); gifs.clear(); }
               export { getWaveformPortion, visualizeAudioWaveform, createSmoothSvgPath, visualizeAudio } from "rendrix-shared-audio-data";

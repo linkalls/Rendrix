@@ -1,3 +1,4 @@
+mod animated_webp;
 mod audio_mux;
 mod gif_animation;
 
@@ -781,6 +782,14 @@ fn static_html_eligible(html: &str) -> bool {
 }
 
 fn run() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("decode-animated-webp") {
+        let budget = std::env::args()
+            .nth(2)
+            .context("Missing WebP decoded-pixel budget")?
+            .parse::<usize>()
+            .context("Invalid WebP decoded-pixel budget")?;
+        return animated_webp::run(budget);
+    }
     if std::env::args().nth(1).as_deref() == Some("preview") {
         return run_preview();
     }
