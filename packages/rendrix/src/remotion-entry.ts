@@ -53,7 +53,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
       // Bun's file loader may emit a Unicode basename incorrectly in JS.
       naming: { asset: "asset-[hash].[ext]" },
       loader: {
-        ".svg": "file", ".png": "file", ".apng": "file", ".jpg": "file", ".jpeg": "file",
+        ".svg": "file", ".png": "file", ".apng": "file", ".avif": "file", ".jpg": "file", ".jpeg": "file",
         ".webp": "file", ".gif": "file", ".mp4": "file", ".mov": "file",
         ".webm": "file", ".wav": "file", ".mp3": "file", ".m4a": "file",
         ".flac": "file", ".aac": "file", ".woff": "file", ".woff2": "file",

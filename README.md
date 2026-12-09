@@ -133,7 +133,7 @@ Keep top-level `loadFont({ family: "Title", url: staticFile("title.ttf") })` fro
 
 Scoped entries can also keep `Gif` and `getGifDurationInSeconds` from `@remotion/gif`. Use a local GIF through `staticFile()` or a bundled asset import. Duration discovery needs no decoder; the first rendered frame decodes the asset once with local FFmpeg and reuses its composed transparent frames on seeks and loops. This API retains legacy GIF timing without needing a browser canvas.
 
-Keep `AnimatedImage` imports from `remotion` for local GIFs, APNGs and animated WebP. The native adapter follows the modern nearest-frame timing, including playback rate, trim, and the option to clear after playback. APNG must include its default image as the first animation frame. Zero-delay GIFs can use legacy `Gif`. Animated WebP uses the native engine, including transparent disposal, without FFmpeg for decoding. Animated AVIF and browser effects are not supported by this adapter.
+Keep `AnimatedImage` imports from `remotion` for local GIFs, APNGs, animated WebP and animated AVIF. The native adapter follows the modern nearest-frame timing, including playback rate, trim, and the option to clear after playback. APNG must include its default image as the first animation frame. Zero-delay GIFs can use legacy `Gif`. Animated WebP uses the native engine, including transparent disposal, without FFmpeg for decoding. Animated AVIF uses local FFmpeg with verified picture and optional linked alpha tracks. The initial AVIF subset is full-range 8-bit SDR without transforms or nontrivial edits; browser effects are not supported.
 
 Scoped Remotion entries can import `Circle`, `Ellipse`, and `Rect` from
 `@remotion/shapes` for basic native SVG shapes. Position them with `style`,

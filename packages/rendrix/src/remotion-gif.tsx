@@ -5,6 +5,7 @@ import type { CSSProperties } from "react";
 import { Sequence, useCurrentFrame, useVideoConfig } from "./index";
 import { localProbePathSync } from "./remotion-local-asset";
 import { resolveEngineSync } from "./engine-path";
+import { decodeAvif, looksLikeAvif } from "./remotion-avif";
 import { animatedFrameIndex, apngTimeline, pngSignature, maxAnimatedDecodedBytes as maxDecoded,
   maxAnimatedDimension as maxDimension, maxAnimatedFrames as maxFrames,
   type AnimatedLoopBehavior, type AnimatedTimeline } from "./remotion-apng";
@@ -114,7 +115,7 @@ export function gifFrameIndex(ends: readonly number[], frame: number, fps: numbe
 }
 
 type FfmpegImageFormat = "gif" | "apng";
-type ImageFormat = FfmpegImageFormat | "webp";
+type ImageFormat = FfmpegImageFormat | "webp" | "avif";
 
 function frameUrls(dir: string, frames: number, label: string) {
   const files = readdirSync(dir).sort();
@@ -238,17 +239,19 @@ export function createLocalGifAdapter(directory: string, tempDir: string, resolv
     const bytes = readAnimatedFile(file);
     if (inputBytes + bytes.length > maxInput) throw new Error(label + ": animated image source cache exceeds 32 MiB");
     const webp = bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP";
+    const avif = looksLikeAvif(bytes);
     let value: Source;
-    if (webp) {
+    if (webp || avif) {
       if (label !== "AnimatedImage") throw new Error(operation + ": use a GIF source");
-      const result = decodeWebp(bytes, tempDir, Math.min(maxDecoded, 2 * maxDecoded - decodedBytes), enginePath);
-      value = { bytes, format: "webp", ...result };
+      const budget = Math.min(maxDecoded, 2 * maxDecoded - decodedBytes);
+      const result = avif ? decodeAvif(bytes, tempDir, budget) : decodeWebp(bytes, tempDir, budget, enginePath);
+      value = { bytes, format: avif ? "avif" : "webp", ...result };
       const { width, height, ends } = result.timeline;
       decodedBytes += width * height * ends.length * 4;
     } else {
       const format = bytes.subarray(0, 8).equals(pngSignature) ? "apng" : "gif";
       if (label === "AnimatedImage" && format === "gif" && !/^GIF8[79]a$/.test(bytes.toString("latin1", 0, 6))) {
-        throw new Error(label + ": only local GIF, APNG and animated WebP are supported");
+        throw new Error(label + ": only local GIF, APNG, animated WebP and animated AVIF are supported");
       }
       const timeline = format === "apng" ? apngTimeline(bytes) : gifTimeline(bytes);
       value = { bytes: bytes.subarray(0, timeline.fileBytes), timeline, format };
@@ -269,7 +272,7 @@ export function createLocalGifAdapter(directory: string, tempDir: string, resolv
       const t = source.timeline;
       const cost = t.width * t.height * t.ends.length * 4;
       if (decodedBytes + cost > 2 * maxDecoded) throw new Error(label + ": scoped animated image decoded-pixel budget exceeds 128 MiB");
-      if (source.format === "webp") throw new Error(label + ": decoded WebP frames are unavailable");
+      if (source.format === "webp" || source.format === "avif") throw new Error(label + ": decoded animation frames are unavailable");
       source.images = extractPngFrames(source.bytes, t.ends.length, tempDir, source.format, label);
       decodedBytes += cost;
     }
