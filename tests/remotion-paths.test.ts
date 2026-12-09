@@ -67,13 +67,13 @@ test("path evolution matches reference start, end and finite extrapolation", () 
   expect(() => evolvePath(Infinity, path)).toThrow("finite");
 });
 
-test("preflight accepts two-path interpolation but reports unimplemented multi-keyframe morphs", async () => {
+test("preflight accepts the two morph imports but reports unimplemented path cutting", async () => {
   expect((await checkCompatibility(fixture)).issues).toEqual([]);
   const dir = await mkdtemp(join(tmpdir(), "rendrix-paths-preflight-"));
   try {
     const file = join(dir, "entry.ts");
-    await Bun.write(file, 'import { interpolatePath, interpolatePaths, getLength } from "@remotion/paths";');
-    expect((await checkCompatibility(file)).issues.map(issue => issue.api)).toEqual(["@remotion/paths:interpolatePaths"]);
+    await Bun.write(file, 'import { interpolatePath, interpolatePaths, cutPath, getLength } from "@remotion/paths";');
+    expect((await checkCompatibility(file)).issues.map(issue => issue.api)).toEqual(["@remotion/paths:cutPath"]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

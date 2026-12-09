@@ -1,6 +1,7 @@
 import React from "react";
-import { AbsoluteFill, Composition, registerRoot, useCurrentFrame } from "remotion";
-import { interpolatePath } from "@remotion/paths";
+import { AbsoluteFill, Composition, Folder, registerRoot, useCurrentFrame } from "remotion";
+import { interpolatePath, interpolatePaths } from "@remotion/paths";
+import { times, shapes, keyframeOptions } from "./path-keyframes-data";
 
 export const pairs = [
   ["m18 25 h80 v80 h-80 z m22 22 h35 v36 h-35 z", "M28 14L117 34 101 107 13 92Z M46 37 L83 46 79 81 37 73 Z"],
@@ -23,5 +24,20 @@ function Scene({ referencePaths }: Props) {
   </AbsoluteFill>;
 }
 
-registerRoot(() => <Composition id="PathMorph" component={Scene} defaultProps={{} as Props}
-  width={256} height={128} fps={30} durationInFrames={frames} />);
+type KeyframeProps = { referencePaths?: string[] };
+function Keyframes({ referencePaths }: KeyframeProps) {
+  const frame = useCurrentFrame();
+  const d = referencePaths?.[frame] ?? interpolatePaths(frame - 2, times, shapes, keyframeOptions);
+  return <AbsoluteFill style={{ backgroundColor: "#201632" }}>
+    <svg width={128} height={96} viewBox="0 0 128 96">
+      <path d={d} fill="#ffd09b" stroke="#f483ac" strokeWidth={2} fillRule="evenodd" />
+    </svg>
+  </AbsoluteFill>;
+}
+
+registerRoot(() => <Folder name="SVG">
+  <Composition id="PathMorph" component={Scene} defaultProps={{} as Props}
+    width={256} height={128} fps={30} durationInFrames={frames} />
+  <Composition id="PathKeyframes" component={Keyframes} defaultProps={{} as KeyframeProps}
+    width={128} height={96} fps={30} durationInFrames={28} />
+</Folder>);

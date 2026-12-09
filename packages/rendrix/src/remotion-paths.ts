@@ -1,5 +1,6 @@
 import { svgPathProperties } from "svg-path-properties";
 import { SVGPathData, SVGPathDataTransformer } from "svg-pathdata";
+import { wrapInput } from "./interpolation";
 
 type PathVector = { x: number; y: number };
 type PathBox = { x1: number; y1: number; x2: number; y2: number; width: number; height: number; viewBox: string };
@@ -232,6 +233,10 @@ function morphCommands(path: string): readonly PathCommand[] {
 
 /** Morph corresponding line and Bézier contours, retaining the authored endpoints. */
 export function interpolatePath(progress: number, firstPath: string, secondPath: string): string {
+  return blendPath(progress, firstPath, secondPath, false);
+}
+
+function blendPath(progress: number, firstPath: string, secondPath: string, promoteLines: boolean): string {
   if (!Number.isFinite(progress)) throw new Error("SVG path interpolation progress must be finite");
   if (progress === 0 || progress === 1) {
     const endpoint = progress === 0 ? firstPath : secondPath;
@@ -247,20 +252,91 @@ export function interpolatePath(progress: number, firstPath: string, secondPath:
     if (!Number.isFinite(result)) throw new Error("SVG path interpolation exceeded finite coordinates");
     return result;
   };
+  let ax = 0, ay = 0, bx = 0, by = 0, aMoveX = 0, aMoveY = 0, bMoveX = 0, bMoveY = 0;
   return start.map((a, i) => {
     const b = end[i]!;
-    if (a.type !== b.type) throw new Error(mismatch);
-    if (a.type === SVGPathData.CLOSE_PATH && b.type === SVGPathData.CLOSE_PATH) return "Z";
-    if ((a.type === SVGPathData.MOVE_TO || a.type === SVGPathData.LINE_TO) &&
-        (b.type === SVGPathData.MOVE_TO || b.type === SVGPathData.LINE_TO)) {
-      return printPathCommand({ ...a, x: blend(a.x, b.x), y: blend(a.y, b.y) });
+    if (a.type === SVGPathData.CLOSE_PATH && b.type === SVGPathData.CLOSE_PATH) {
+      ax = aMoveX; ay = aMoveY; bx = bMoveX; by = bMoveY;
+      return "Z";
     }
-    if (a.type === SVGPathData.CURVE_TO && b.type === SVGPathData.CURVE_TO) {
-      return printPathCommand({ ...a, x1: blend(a.x1, b.x1), y1: blend(a.y1, b.y1),
-        x2: blend(a.x2, b.x2), y2: blend(a.y2, b.y2), x: blend(a.x, b.x), y: blend(a.y, b.y) });
+    if ((a.type === SVGPathData.MOVE_TO && b.type === SVGPathData.MOVE_TO) ||
+        (a.type === SVGPathData.LINE_TO && b.type === SVGPathData.LINE_TO)) {
+      ax = a.x; ay = a.y; bx = b.x; by = b.y;
+      if (a.type === SVGPathData.MOVE_TO) {
+        aMoveX = ax; aMoveY = ay; bMoveX = bx; bMoveY = by;
+      }
+      return printPathCommand({ ...a, x: blend(ax, bx), y: blend(ay, by) });
+    }
+    if ((a.type === SVGPathData.CURVE_TO || (promoteLines && a.type === SVGPathData.LINE_TO)) &&
+        (b.type === SVGPathData.CURVE_TO || (promoteLines && b.type === SVGPathData.LINE_TO))) {
+      // A straight cubic with coincident endpoint handles can morph into an
+      // authored Bézier without introducing a bend at the line endpoint.
+      const result = printPathCommand({
+        type: SVGPathData.CURVE_TO, relative: false,
+        x1: blend(a.type === SVGPathData.CURVE_TO ? a.x1 : ax, b.type === SVGPathData.CURVE_TO ? b.x1 : bx),
+        y1: blend(a.type === SVGPathData.CURVE_TO ? a.y1 : ay, b.type === SVGPathData.CURVE_TO ? b.y1 : by),
+        x2: blend(a.type === SVGPathData.CURVE_TO ? a.x2 : a.x, b.type === SVGPathData.CURVE_TO ? b.x2 : b.x),
+        y2: blend(a.type === SVGPathData.CURVE_TO ? a.y2 : a.y, b.type === SVGPathData.CURVE_TO ? b.y2 : b.y),
+        x: blend(a.x, b.x), y: blend(a.y, b.y),
+      });
+      ax = a.x; ay = a.y; bx = b.x; by = b.y;
+      return result;
     }
     throw new Error(mismatch);
   }).join(" ");
+}
+
+type PathExtrapolation = "extend" | "clamp" | "wrap";
+type PathEasing = (progress: number) => number;
+export type InterpolatePathsOptions = {
+  easing?: PathEasing | readonly PathEasing[];
+  extrapolateLeft?: PathExtrapolation;
+  extrapolateRight?: PathExtrapolation;
+  posterize?: number;
+};
+const pathExtrapolation: readonly PathExtrapolation[] = ["extend", "clamp", "wrap"];
+
+/** Morph between successive SVG keyframes using the scoped composition clock. */
+export function interpolatePaths(input: number, inputRange: readonly number[],
+  outputRange: readonly string[], options: InterpolatePathsOptions = {}): string {
+  if (!Number.isFinite(input) || !inputRange.length || inputRange.length !== outputRange.length) {
+    throw new Error("Path keyframes require finite input and equally sized nonempty ranges");
+  }
+  const last = inputRange.length - 1;
+  for (let i = 0; i <= last; i++) {
+    if (!Number.isFinite(inputRange[i]) || (i > 0 && inputRange[i]! <= inputRange[i - 1]!)) {
+      throw new Error("Path keyframe times must be finite and strictly increasing");
+    }
+  }
+  const { easing, posterize, extrapolateLeft = "extend", extrapolateRight = "extend" } = options;
+  if (!pathExtrapolation.includes(extrapolateLeft) || !pathExtrapolation.includes(extrapolateRight)) {
+    throw new Error("Path keyframe extrapolation must be extend, clamp, or wrap");
+  }
+  if (easing !== undefined && typeof easing !== "function" &&
+      (!Array.isArray(easing) || easing.length !== last ||
+       Array.from(easing).some(curve => typeof curve !== "function"))) {
+    throw new Error("Path keyframes need one easing function per segment");
+  }
+  if (posterize !== undefined) {
+    if (!Number.isFinite(posterize) || posterize <= 0) throw new Error("posterize must be a positive finite number");
+    input = Math.floor(input / posterize) * posterize;
+    if (!Number.isFinite(input)) throw new Error("Posterized path keyframe input must be finite");
+  }
+  if (last === 0) return interpolatePath(0, outputRange[0]!, outputRange[0]!);
+  const firstTime = inputRange[0]!, lastTime = inputRange[last]!;
+  input = wrapInput(input, firstTime, lastTime, extrapolateLeft, extrapolateRight);
+  if (extrapolateLeft === "clamp") input = Math.max(firstTime, input);
+  if (extrapolateRight === "clamp") input = Math.min(lastTime, input);
+
+  // An interior keyframe belongs to the preceding segment. This matters
+  // when the authored easing does not end at exactly 1.
+  let index = 0;
+  while (index < last - 1 && input > inputRange[index + 1]!) index++;
+  const from = inputRange[index]!, to = inputRange[index + 1]!;
+  if (!Number.isFinite(to - from)) throw new Error("Path keyframe segment duration must be finite");
+  const t = (input - from) / (to - from);
+  const curve = typeof easing === "function" ? easing : easing?.[index];
+  return blendPath(curve ? curve(t) : t, outputRange[index]!, outputRange[index + 1]!, true);
 }
 
 export function getSubpaths(path: string): string[] {
