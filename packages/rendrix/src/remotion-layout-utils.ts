@@ -93,5 +93,21 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
     cache.set(request, metrics);
     return { ...metrics };
   }
-  return { measureText };
+  function fitText(input: unknown): { fontSize: number } {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new TypeError("fitText expects an options object");
+    }
+    const { withinWidth, fontSize: unsupportedSize, ...metricsOptions } = input as Record<string, unknown>;
+    if (unsupportedSize !== undefined) throw new Error("fitText: use withinWidth, not fontSize");
+    if (typeof withinWidth !== "number" || !Number.isFinite(withinWidth) || withinWidth < 0) {
+      throw new Error("fitText: withinWidth must be a finite nonnegative number in CSS pixels");
+    }
+    // Match the observed scaling behavior of Remotion 4.0.547, not an
+    // iterative fit. Fixed pixel tracking is measured at the reference
+    // size, so a result is not an exact line fit with nonzero tracking.
+    const referenceSize = 100;
+    const { width } = measureText({ ...metricsOptions, fontSize: referenceSize });
+    return { fontSize: withinWidth / (width / referenceSize) };
+  }
+  return { measureText, fitText };
 }

@@ -11,13 +11,13 @@ const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.
 const font = fileURLToPath(new URL("../assets/Roboto.ttf", import.meta.url));
 const options = { text: "AVATAR", fontFamily: "Roboto", fontSize: 28 };
 
-test("scoped measureText is annotated, but other browser-only layout utilities remain unsupported", async () => {
+test("scoped measureText and fitText are annotated, but multi-line fitting remains unsupported", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-check-layout-"));
   try {
     const input = join(dir, "check.ts");
-    await writeFile(input, 'import { measureText, fitText } from "@remotion/layout-utils";');
+    await writeFile(input, 'import { measureText, fitText, fitTextOnNLines } from "@remotion/layout-utils";');
     expect((await checkCompatibility(input)).issues.map(issue => issue.api)).toEqual([
-      "@remotion/layout-utils:fitText",
+      "@remotion/layout-utils:fitTextOnNLines",
     ]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -65,6 +65,36 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native dimensions match pinned referen
   expect(measureText({ ...options, text: "avatar", textTransform: "uppercase" })).toEqual(measureText(options));
 });
 
+test("fitText validates target widths and retains the reference zero-advance results", () => {
+  const { fitText } = createLocalTextMeasurer(() => undefined, "never-open-this");
+  const empty = { text: "", fontFamily: "Roboto" };
+  expect(fitText({ ...empty, withinWidth: 100 }).fontSize).toBe(Infinity);
+  expect(Number.isNaN(fitText({ ...empty, withinWidth: 0 }).fontSize)).toBe(true);
+  for (const withinWidth of [undefined, -1, NaN, Infinity, "100", null]) {
+    expect(() => fitText({ ...empty, withinWidth })).toThrow("withinWidth");
+  }
+  expect(() => fitText({ ...empty, withinWidth: 100, fontSize: 18 })).toThrow("not fontSize");
+  expect(() => fitText({ ...empty, withinWidth: 100, textTransform: "invalid" })).toThrow("textTransform");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native fitText matches pinned browser measurements for local Roboto", () => {
+  const { fitText } = createLocalTextMeasurer(() => undefined);
+  // Actual Remotion 4.0.547 + Chromium 158 public API, using the same Roboto file.
+  const reference = [
+    { text: "AVATAR", withinWidth: 40, letterSpacing: "0px", size: 11.03448275862069 },
+    { text: "AVATAR", withinWidth: 100, letterSpacing: "1.25px", size: 27.027027027027028 },
+    { text: "AVATAR", withinWidth: 300, letterSpacing: "1.25px", size: 81.08108108108108 },
+    { text: "Hello, world", withinWidth: 300, letterSpacing: "-0.5px", size: 58.26303331917217 },
+    { text: "A fi fl W", withinWidth: 100, letterSpacing: "-0.5px", size: 29.265169875165757 },
+    { text: " spaces ", withinWidth: 100, letterSpacing: "1.25px", size: 26.422260754685823 },
+    { text: "first\nsecond", withinWidth: 300, letterSpacing: "0px", size: 92.16589861751152 },
+  ];
+  for (const { size, ...params } of reference) {
+    expect(Math.abs(fitText({ ...params, fontFamily: "Roboto" }).fontSize - size)).toBeLessThan(0.006);
+  }
+  expect(fitText({ text: "AVATAR", fontFamily: "Roboto", withinWidth: 0 }).fontSize).toBe(0);
+});
+
 test.skipIf(!process.env.RENDRIX_ENGINE)("native worker rejects unexpected JSON options and oversized buffers", () => {
   const engine = resolveEngineSync();
   for (const data of [
@@ -78,7 +108,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native worker rejects unexpected JSON 
   }
 });
 
-test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Remotion still uses registered font dimensions in metadata and frame rendering", async () => {
+test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Remotion still measures and fits a registered font in metadata and rendering", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-layout-still-"));
   try {
     const entry = join(dir, "entry.jsx"), output = join(dir, "measured.png");
@@ -86,24 +116,25 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Remotion still uses registered 
     await writeFile(entry, `
 import { AbsoluteFill, Composition, registerRoot } from "remotion";
 import { loadFont } from "@remotion/fonts";
-import { measureText } from "@remotion/layout-utils";
+import { measureText, fitText } from "@remotion/layout-utils";
 import titleFont from "./ロボト font.ttf";
 await loadFont({family:"Local Measure Font", url:titleFont});
 const options={text:"AVATAR",fontSize:"28px",fontFamily:"Local Measure Font",validateFontIsLoaded:true};
 function Frame() {
-  const {width}=measureText(options);
+  const {fontSize, ...fitOptions}=options;
+  const width=fitText({...fitOptions,withinWidth:100}).fontSize;
   return <AbsoluteFill style={{backgroundColor:"white"}}><div style={{position:"absolute",left:Math.ceil(width),width:5,height:8,backgroundColor:"red"}} /></AbsoluteFill>;
 }
 registerRoot(()=><Composition id="Measured" component={Frame} width={480} height={100} fps={30} durationInFrames={1}
-    calculateMetadata={() => ({width:Math.ceil(measureText(options).width)+10, height:24})} />);
+    calculateMetadata={() => ({width:Math.ceil(measureText(options).width)+10, height:Math.ceil(fitText({text:"AVATAR",withinWidth:100,fontFamily:options.fontFamily}).fontSize)})} />);
 `);
     const proc = Bun.spawn([process.execPath, cli, "still", entry, "Measured", output, "--remotion-entry", "--renderer", "cpu"],
       { stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     if (exitCode !== 0) throw new Error(stderr);
-    expect(JSON.parse(stdout)).toMatchObject({ backend: "cpu", frame: 0, width: 112, height: 24 });
+    expect(JSON.parse(stdout)).toMatchObject({ backend: "cpu", frame: 0, width: 112, height: 28 });
     const png = await readFile(output);
     expect(png.readUInt32BE(16)).toBe(112);
-    expect(png.readUInt32BE(20)).toBe(24);
+    expect(png.readUInt32BE(20)).toBe(28);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
