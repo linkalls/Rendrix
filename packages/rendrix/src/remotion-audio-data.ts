@@ -84,6 +84,7 @@ type WindowedAudioOptions = {
 const windowedAudio = "useWindowedAudioData";
 const maxWindowSeconds = 600;
 const flacPrerollSeconds = 2;
+const mp3PrerollSeconds = 4;
 const pcmWavCodecs = new Set(["pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_u8", "pcm_f32le", "pcm_f64le"]);
 // Round only values indistinguishable from an integer after a few float operations.
 function floorAudioBoundary(value: number) {
@@ -92,44 +93,108 @@ function floorAudioBoundary(value: number) {
     ? rounded : Math.floor(value);
 }
 
-type WindowedTrack = { file: string; container: "wav" | "flac"; sampleRate: number; channels: number; samples: number };
+type WindowedTrack = { file: string; container: "wav" | "flac" | "mp3"; sampleRate: number; channels: number; samples: number };
 type WindowedResult = { audioData: MediaUtilsAudioData | null; dataOffsetInSeconds: number };
+
+type PacketTiming = {
+  pts?: number;
+  duration?: number;
+  side_data_list?: { side_data_type?: string; skip_samples?: number; discard_padding?: number }[];
+};
+
+function mp3DecodedSampleCount(file: string, sampleRate: number, timeBase: string | undefined,
+  durationTicks: number, startTicks: number | undefined): number {
+  const diagnostic = `${windowedAudio} requires verifiable MP3 gapless timing; convert the source to PCM WAV or FLAC`;
+  const clock = /^(\d{1,12})\/(\d{1,12})$/.exec(timeBase ?? "");
+  if (!clock || clock[1] === "0" || clock[2] === "0") throw new Error(diagnostic);
+  const numerator = BigInt(clock[1]!) * BigInt(sampleRate), denominator = BigInt(clock[2]!);
+  if (numerator < 1n || denominator < 1n) throw new Error(diagnostic);
+  function samples(ticks?: number): number {
+    if (typeof ticks !== "number" || !Number.isSafeInteger(ticks) || ticks < 0) throw new Error(diagnostic);
+    const scaled = BigInt(ticks) * numerator;
+    if (scaled % denominator !== 0n || scaled / denominator > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error(diagnostic);
+    }
+    return Number(scaled / denominator);
+  }
+
+  function packets(interval: string): PacketTiming[] {
+    const metadata = audioCommand("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mp3",
+      "-select_streams", "a:0", "-read_intervals", interval, "-show_packets",
+      "-show_entries", "packet=pts,duration:packet_side_data=side_data_type,skip_samples,discard_padding",
+      "-of", "json", "-i", file], 10_000, windowedAudio);
+    return (JSON.parse(metadata.toString()) as { packets?: PacketTiming[] }).packets ?? [];
+  }
+  const reportedSamples = samples(durationTicks);
+  const begin = packets("%+#1")[0];
+  const headSkips = begin?.side_data_list?.filter(side => side.side_data_type === "Skip Samples") ?? [];
+  const skip = headSkips[0]?.skip_samples ?? 0;
+  if (begin?.pts !== 0 || headSkips.length !== 1 || !Number.isSafeInteger(skip) || skip <= 0 ||
+      skip >= reportedSamples || samples(startTicks) !== skip) throw new Error(diagnostic);
+
+  // FFmpeg 7 reports the padded packet duration; FFmpeg 8 can already omit
+  // encoder padding. Check the real endpoint and match either convention.
+  const tailStart = Math.max(0, reportedSamples / sampleRate - 2);
+  const maxPacketEnd = Math.min(Number.MAX_SAFE_INTEGER, reportedSamples + 8192);
+  const tail = packets(tailStart === 0 ? "%+#300" : `${tailStart.toFixed(6)}%+#300`);
+  if (!tail.length || tail.length > 300) throw new Error(diagnostic);
+  let next = samples(tail[0]?.pts), padding = 0;
+  for (const packet of tail) {
+    const size = samples(packet.duration);
+    if (samples(packet.pts) !== next || size < 1 || size > 1152 || size > maxPacketEnd - next) throw new Error(diagnostic);
+    next += size;
+    const discards = packet.side_data_list?.filter(side => side.side_data_type === "Skip Samples") ?? [];
+    const discard = discards[0]?.discard_padding ?? 0;
+    if (discards.length > 1 || !Number.isSafeInteger(discard) || discard < 0 || discard > size) throw new Error(diagnostic);
+    padding += discard;
+  }
+  const decodedSamples = next - skip - padding;
+  if (decodedSamples < 1 || (reportedSamples !== next && reportedSamples !== decodedSamples)) throw new Error(diagnostic);
+  return decodedSamples;
+}
 
 function probeWindowedTrack(src: string, directory: string): WindowedTrack {
   const file = localProbePathSync(src, directory, windowedAudio, "audio");
   const metadata = audioCommand("ffprobe", ["-v", "error", ...inputFlags, "-select_streams", "a:0",
-    "-show_entries", "stream=codec_name,channels,sample_rate,duration_ts,time_base:format=format_name",
+    "-show_entries", "stream=codec_name,channels,sample_rate,duration_ts,time_base,start_pts:format=format_name",
     "-of", "json", "-i", file], 10_000, windowedAudio);
   const { streams, format } = JSON.parse(metadata.toString()) as {
-    streams?: { codec_name?: string; channels?: number; sample_rate?: string; duration_ts?: number; time_base?: string }[];
+    streams?: { codec_name?: string; channels?: number; sample_rate?: string; duration_ts?: number; time_base?: string; start_pts?: number }[];
     format?: { format_name?: string };
   };
   const stream = streams?.[0], container = format?.format_name;
   const codec = stream?.codec_name;
-  if (!stream || !codec || !((container === "wav" && pcmWavCodecs.has(codec)) || (container === "flac" && codec === "flac"))) {
-    throw new Error(`${windowedAudio} currently requires a local PCM WAV or FLAC file`);
+  if (!stream || !codec || !((container === "wav" && pcmWavCodecs.has(codec)) ||
+      (container === "flac" && codec === "flac") || (container === "mp3" && codec === "mp3"))) {
+    throw new Error(`${windowedAudio} currently requires a local PCM WAV, FLAC or gapless MP3 file`);
   }
-  const sampleRate = Number(stream.sample_rate), channels = stream.channels ?? 0, samples = stream.duration_ts ?? 0;
+  const sampleRate = Number(stream.sample_rate), channels = stream.channels ?? 0, duration = stream.duration_ts ?? 0;
   if (!Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 96_000 ||
       !Number.isInteger(channels) || channels < 1 || channels > 8 ||
-      !Number.isSafeInteger(samples) || samples < 1 || stream.time_base !== `1/${sampleRate}`) {
-    throw new Error(`${windowedAudio} requires PCM WAV or FLAC at 8–96 kHz, 1–8 channels, and a valid sample count`);
+      !Number.isSafeInteger(duration) || duration < 1 || (container !== "mp3" && stream.time_base !== `1/${sampleRate}`)) {
+    throw new Error(`${windowedAudio} requires 8–96 kHz, 1–8 channels, and a valid audio sample clock`);
   }
+  const samples = container === "mp3"
+    ? mp3DecodedSampleCount(file, sampleRate, stream.time_base, duration, stream.start_pts) : duration;
   return { file, container, sampleRate, channels, samples };
 }
 
 function decodeWindow(track: WindowedTrack, first: number, count: number, channel: number,
   isRemote: boolean): MediaUtilsAudioData {
   const { file, container, sampleRate, samples } = track;
-  // Some FLAC files fail to seek right at the final block. Seek slightly
-  // earlier and discard the bounded lead-in by sample count, not timestamps.
-  const seek = container === "flac" ? Math.max(0, first - flacPrerollSeconds * sampleRate) : first;
+  // Compressed formats may not decode stably immediately after seeking.
+  // Discard a bounded lead-in by sample count; sparse VBR MP3 needs more
+  // preroll than FLAC with some FFmpeg versions.
+  const preroll = container === "mp3" ? mp3PrerollSeconds : container === "flac" ? flacPrerollSeconds : 0;
+  const seek = Math.max(0, first - preroll * sampleRate);
+  // FFmpeg's explicit seek to zero does not always preserve MP3 encoder delay.
+  const seekFlags = container === "mp3" && seek === 0 ? [] : ["-ss", (seek / sampleRate).toFixed(9)];
   const skip = first - seek;
   // Input seek avoids decoding the prefix; atrim limits the output and pan
   // selects a channel without averaging it with other channels.
   const pcm = audioCommand("ffmpeg", ["-nostdin", "-hide_banner", "-v", "error", "-xerror",
     "-protocol_whitelist", "file", "-format_whitelist", container, "-threads", "1",
-    "-ss", (seek / sampleRate).toFixed(9), "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn",
+    ...seekFlags, "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn",
     "-af", `pan=mono|c0=c${channel},atrim=start_sample=${skip}:end_sample=${skip + count}`,
     "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"], 30_000, windowedAudio, count * 4 + 65_536);
   if (pcm.length !== count * 4) throw new Error(`${windowedAudio} received an incomplete PCM window`);

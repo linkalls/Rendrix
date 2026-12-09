@@ -24,4 +24,6 @@ registerRoot(() => <>
     fps={4} durationInFrames={4} defaultProps={{ filename: "long.wav" }} />
   <Composition id="WindowedFlac" component={WindowedAudio} width={128} height={56}
     fps={4} durationInFrames={4} defaultProps={{ filename: "long.flac" }} />
+  <Composition id="WindowedMp3" component={WindowedAudio} width={128} height={56}
+    fps={4} durationInFrames={4} defaultProps={{ filename: "long.mp3" }} />
 </>);

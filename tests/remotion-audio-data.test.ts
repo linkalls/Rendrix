@@ -298,7 +298,7 @@ test.skipIf(!ffmpeg || !ffprobe)("windowed reader selects exact source-clock sam
     expect(() => readWindow({ ...base, frame: 1, windowInSeconds: 1e-8 })).toThrow("at least one sample");
     const compressed = join(dir, "converted.m4a");
     run([ffmpeg!, "-v", "error", "-i", join(dir, src), "-c:a", "aac", compressed]);
-    expect(() => readWindow({ ...base, src: compressed, frame: 1 })).toThrow("local PCM WAV or FLAC");
+    expect(() => readWindow({ ...base, src: compressed, frame: 1 })).toThrow("local PCM WAV, FLAC or gapless MP3");
     clear();
     expect(readWindow({ ...base, frame: 2 }).audioData?.resultId).not.toBe(same.audioData?.resultId);
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -338,6 +338,47 @@ test.skipIf(!ffmpeg || !ffprobe)("windowed FLAC preserves 24-bit source samples 
       }
       expect(readWindow({ ...opts, frame: size }).audioData).toBeNull();
     }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test.skipIf(!ffmpeg || !ffprobe)("windowed tagged MP3 matches the full gapless decode at the start, midstream and tail", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-mp3-window-"));
+  try {
+    const { readWindow } = createLocalAudioDataReader(dir);
+    for (const [sampleRate, mode] of [[24_000, "vbr"], [48_000, "cbr"], [24_000, "sparse"]] as const) {
+      const frames = (mode === "sparse" ? 30 : 6) * sampleRate + 217, src = join(dir, `gapless ${sampleRate} ${mode}.mp3`);
+      const original = join(dir, `sample ${sampleRate} ${mode}.wav`), chunk = sampleRate / 8;
+      let entropy = 64489;
+      const lane = () => Array.from({ length: frames }, (_, i) => {
+        if (mode === "sparse" && i >= 2001 && i < frames - 2001 &&
+            (i < Math.floor(frames / 2) || i >= Math.floor(frames / 2) + 2001)) return 0;
+        entropy = (Math.imul(entropy, 1664525) + 1013904223) | 0;
+        return (entropy >> 16) / 32768;
+      });
+      await writeFile(original, samplesWav([lane(), lane()], sampleRate));
+      run([ffmpeg!, "-v", "error", "-i", original, "-c:a", "libmp3lame",
+        ...(mode === "cbr" ? ["-b:a", "128k"] : ["-q:a", "2"]), src]);
+      const raw = run([ffmpeg!, "-v", "error", "-i", src, "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"]);
+      const decoded = raw.length / 8;
+      expect(decoded).toBeGreaterThan(6 * sampleRate);
+      const options = { src, fps: sampleRate, windowInSeconds: chunk / sampleRate };
+      for (const frame of [0, chunk, 38 * chunk + 13, Math.floor(decoded / 2) + 13, decoded - 1]) {
+        const bucket = Math.floor(frame / chunk);
+        const first = Math.max(0, bucket - 1) * chunk;
+        const last = Math.min(decoded, (bucket + 2) * chunk);
+        for (const channelIndex of [0, 1]) {
+          const result = readWindow({ ...options, channelIndex, frame });
+          expect(result.dataOffsetInSeconds).toBe(first / sampleRate);
+          expect(result.audioData).toMatchObject({ sampleRate, durationInSeconds: decoded / sampleRate, numberOfChannels: 1 });
+          const exact = Float32Array.from({ length: last - first }, (_, i) => raw.readFloatLE(((i + first) * 2 + channelIndex) * 4));
+          expect(result.audioData?.channelWaveforms[0]).toEqual(exact);
+        }
+      }
+      expect(readWindow({ ...options, frame: decoded }).audioData).toBeNull();
+    }
+    const untagged = join(dir, "without-index.mp3");
+    run([ffmpeg!, "-v", "error", "-i", join(dir, "sample 24000 vbr.wav"), "-c:a", "libmp3lame", "-write_xing", "0", untagged]);
+    expect(() => readWindow({ src: untagged, frame: 0, fps: 4, windowInSeconds: 1 })).toThrow("verifiable MP3 gapless timing");
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
@@ -399,3 +440,28 @@ test.skipIf(!process.env.RENDRIX_ENGINE || !ffmpeg || !ffprobe)("windowed WAV an
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
+
+
+test.skipIf(!process.env.RENDRIX_ENGINE || !ffmpeg || !ffprobe)("windowed MP3 renders the correct channel one hour into a native composition", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-window-mp3-video-"));
+  try {
+    const entry = fileURLToPath(new URL("./fixtures/remotion-scope/windowed-audio.jsx", import.meta.url));
+    const source = join(dir, "long.wav"), mp3 = join(dir, "long.mp3"), out = join(dir, "mp3.mp4");
+    await writeLongWindowFixture(source);
+    run([ffmpeg!, "-v", "error", "-i", source, "-c:a", "libmp3lame", "-q:a", "2", mp3]);
+    run([process.execPath, cli, "render", entry, "WindowedMp3", out, "--remotion-entry", "--renderer", "cpu",
+      "--public-dir", dir, "--crf", "0", "--muted"]);
+    const probe = JSON.parse(run([ffprobe!, "-v", "error", "-show_streams", "-of", "json", out]).toString());
+    expect(probe.streams).toMatchObject([{ codec_name: "h264", width: 128, height: 56, nb_frames: "4", duration: "1.000000" }]);
+    const gray = run([ffmpeg!, "-v", "error", "-i", out, "-map", "0:v:0", "-pix_fmt", "gray",
+      "-threads", "1", "-f", "rawvideo", "pipe:1"]);
+    expect(gray.length).toBe(4 * 128 * 56);
+    const height = (frame: number, bin: number) => Array.from({ length: 56 }, (_, y) =>
+      gray[(frame * 56 + y) * 128 + bin * 8 + 3]! > 200).filter(Boolean).length;
+    for (const frame of [0, 1, 2, 3]) {
+      const [present, absent] = frame % 2 ? [9, 2] : [2, 9];
+      expect(height(frame, present)).toBeGreaterThan(25);
+      expect(height(frame, absent)).toBeLessThan(5);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 45_000);
