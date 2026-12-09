@@ -13,6 +13,7 @@ const exportsByModule = new Map<string, Set<string>>([
   ["@remotion/layout-utils", new Set(["measureText", "fitText", "fillTextBox", "fitTextOnNLines"])],
   ["@remotion/studio", new Set(["getStaticFiles"])],
   ["@remotion/paths", new Set(["getLength", "getPointAtLength", "evolvePath", "getTangentAtLength", "getBoundingBox"])],
+  ["@remotion/rounded-text-box", new Set(["createRoundedTextBox"])],
   ["@remotion/shapes", new Set(["Circle", "Ellipse", "Rect", "Triangle"])],
   ["@remotion/media", new Set(["Audio", "Video"])],
   ["@remotion/media-utils", new Set(["getAudioDurationInSeconds", "getImageDimensions", "getVideoMetadata",
