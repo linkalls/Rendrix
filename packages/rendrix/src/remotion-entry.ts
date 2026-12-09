@@ -50,7 +50,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
       outdir: join(dir, "bundle"),
       publicPath: pathToFileURL(join(dir, "bundle") + sep).href,
       loader: {
-        ".svg": "file", ".png": "file", ".jpg": "file", ".jpeg": "file",
+        ".svg": "file", ".png": "file", ".apng": "file", ".jpg": "file", ".jpeg": "file",
         ".webp": "file", ".gif": "file", ".mp4": "file", ".mov": "file",
         ".webm": "file", ".wav": "file", ".mp3": "file", ".m4a": "file",
         ".flac": "file", ".aac": "file", ".woff": "file", ".woff2": "file",
@@ -207,7 +207,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               const audioData = createLocalAudioDataReader(${JSON.stringify(dirname(entry))});
               import { createLocalGifAdapter } from "rendrix-shared-remotion-gif";
               const gifs = createLocalGifAdapter(${JSON.stringify(dirname(entry))}, ${JSON.stringify(dir)}, resolveSource);
-              export const { Gif, getGifDurationInSeconds } = gifs;
+              export const { Gif, AnimatedImage, getGifDurationInSeconds } = gifs;
               export function clearEntryMedia() { audioData.clear(); gifs.clear(); }
               export { getWaveformPortion, visualizeAudioWaveform, createSmoothSvgPath, visualizeAudio } from "rendrix-shared-audio-data";
               export function useAudioData(src, options) {
