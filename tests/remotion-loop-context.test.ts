@@ -1,22 +1,14 @@
 import { expect, test } from "bun:test";
-import { createRequire } from "node:module";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { createElement as h, Fragment } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import * as native from "rendrix";
+import { referenceFrame, remotion } from "./reference-remotion-ssr";
 import { checkCompatibility } from "../packages/rendrix/src/check-compatibility";
 
 type Scope = Pick<typeof native, "Loop" | "Sequence" | "Freeze" | "useCurrentFrame">;
 const config = { width: 64, height: 48, fps: 12, durationInFrames: 12 };
-const refRequire = createRequire(import.meta.url);
-
-// Use the pinned package's actual CJS runtime for SSR with an explicit timeline.
-// This is a test oracle only; the Rendrix façade does not import these internals.
-const remotion = refRequire("remotion");
-const { VideoContext } = refRequire(join(dirname(refRequire.resolve("remotion")), "use-video.js"));
-
 const makeScene = ({ Loop, Sequence, Freeze, useCurrentFrame }: Scope) => {
   function Probe({ name }: { name: string }) {
     const frame = useCurrentFrame(), loop = Loop.useLoop();
@@ -35,21 +27,12 @@ const makeScene = ({ Loop, Sequence, Freeze, useCurrentFrame }: Scope) => {
   };
 };
 
-function referenceFrame(Scene: ReturnType<typeof makeScene>, frame: number) {
-  const i = remotion.Internals;
-  const time = { frame: { Test: frame }, isPlaying: () => false, isInsideFreeze: false, audioAndVideoTags: { current: [] } };
-  const environment = { isStudio: false, isRendering: true, isClientSideRendering: false, isPlayer: false, isReadOnlyStudio: false };
-  return renderToStaticMarkup(h(i.RemotionEnvironmentContext.Provider, { value: environment },
-    h(i.CanUseRemotionHooksProvider, null, h(VideoContext.Provider,
-      { value: { ...config, id: "Test", defaultProps: {}, props: {}, component: Scene } },
-      h(i.TimelineContext.Provider, { value: time }, h(i.AbsoluteTimeContext.Provider, { value: time }, h(Scene)))))));
-}
 const markers = (html: string) => [...html.matchAll(/data-clock="([^"]*)"/g)].map(match => match[1]);
 
 test("nearest Loop or looping Sequence iteration matches pinned Remotion on nested timelines", () => {
   const Reference = makeScene(remotion), Rendrix = makeScene(native);
   for (let i = 0; i < config.durationInFrames; i++) {
-    expect(markers(native.frameHtml(Rendrix, config, i))).toEqual(markers(referenceFrame(Reference, i)));
+    expect(markers(native.frameHtml(Rendrix, config, i))).toEqual(markers(referenceFrame(Reference, config, i)));
   }
   expect(markers(native.frameHtml(Rendrix, config, 6))).toEqual([
     "outside:6:-", "outer:2:1/3", "frozen:0:1/3", "sequence:1:1/2",

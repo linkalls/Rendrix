@@ -1,5 +1,6 @@
 import { createContext, useContext, type CSSProperties } from "react";
 import { useCurrentFrame, useVideoConfig } from "./index";
+import { RetimedSequenceContext } from "./sequence-clock";
 
 /** Exact rational seconds/speed; no accumulated floating-point playback clock. */
 export type Rational = { numerator: number; denominator: number };
@@ -44,6 +45,7 @@ export function validateRational(value: Rational, allowZero = false) {
 export function VideoClip({ src, from = 0, durationInFrames, trimStart = zero, trimEnd, loop = false, playbackRate = one, style }: VideoClipProps) {
   const frame = useCurrentFrame() - from;
   const { fps } = useVideoConfig();
+  const retimed = useContext(RetimedSequenceContext);
   if (!src || !Number.isSafeInteger(from) || !Number.isSafeInteger(durationInFrames) || durationInFrames <= 0)
     throw new Error("VideoClip requires src, integer from and positive durationInFrames");
   validateRational(trimStart, true); validateRational(playbackRate);
@@ -53,6 +55,7 @@ export function VideoClip({ src, from = 0, durationInFrames, trimStart = zero, t
       throw new Error("VideoClip trimEnd must exceed trimStart");
   }
   if (frame < 0 || frame >= durationInFrames) return null;
+  if (retimed) throw new Error("Retimed Sequence supports visual animations only; set playbackRate on the video clip instead");
   const query = new URLSearchParams({ request: JSON.stringify({ src, frame, fps, speed: playbackRate, trim: trimStart, end: trimEnd ?? null, ...(loop ? { repeat_trim: true } : {}) }) });
   return <img alt="" src={`rendrix-video:frame?${query}`} style={style} />;
 }
@@ -97,6 +100,7 @@ export function VideoAudio(props: AudioClipProps) {
 
 function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero, volume = 1, muted = false, fadeInFrames = 0, fadeOutFrames = 0, audioStreamIndex, loop, tempo }: AudioClipProps, videoAudio: boolean) {
   const declarations = useContext(AudioDeclarations);
+  const retimed = useContext(RetimedSequenceContext);
   const frame = useCurrentFrame() - from;
   validateRational(trimStart, true);
   if (typeof src !== "string" || !src || !Number.isSafeInteger(from) || !Number.isSafeInteger(durationInFrames) || durationInFrames <= 0 || durationInFrames > 0xffffffff ||
@@ -121,6 +125,7 @@ function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero
     }
   }
   if (!declarations || muted || frame < 0 || frame >= durationInFrames) return null;
+  if (retimed) throw new Error("Retimed Sequence supports visual animations only; set playbackRate on the audio clip instead");
   const gain = typeof volume === "function" ? volume(frame) : volume;
   if (!Number.isFinite(gain) || gain < 0 || gain > 8) throw new Error("AudioClip volume must be finite and between 0 and 8; leave headroom when mixing");
   if (declarations.length >= 64) throw new Error("Too many active AudioClips");

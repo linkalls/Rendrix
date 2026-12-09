@@ -2,6 +2,7 @@ import { createContext, useContext, type ComponentType, type ReactNode, type CSS
 import { renderToStaticMarkup } from "react-dom/server";
 import { AudioDeclarations, type AudioRequest } from "./media";
 import { LoopIterationProvider, LoopVolumeOffset } from "./loop-clock";
+import { RetimedSequenceContext } from "./sequence-clock";
 
 export type VideoConfig = { width: number; height: number; fps: number; durationInFrames: number };
 export type Renderer = "auto" | "cpu" | "gpu" | "hybrid";
@@ -38,6 +39,11 @@ function sequenceCrop(layout: "absolute-fill" | "none", style: CSSProperties | u
   const r = Math.max(l, (1 - right) * 100), b = Math.max(t, (1 - bottom) * 100);
   return `polygon(${l}% ${t}%, ${r}% ${t}%, ${r}% ${b}%, ${l}% ${b}%)`;
 }
+function validSequenceFrame(value: number, retimed: boolean) {
+  return retimed
+    ? Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER
+    : Number.isSafeInteger(value);
+}
 export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = "absolute-fill", width, height, className, style,
   cropLeft = 0, cropRight = 0, cropTop = 0, cropBottom = 0, freeze, loop = false, playbackRate = 1, children }: {
   from?: number; durationInFrames?: number; trimBefore?: number; layout?: "absolute-fill" | "none";
@@ -45,22 +51,25 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
   cropLeft?: number; cropRight?: number; cropTop?: number; cropBottom?: number; freeze?: number | null; loop?: boolean; playbackRate?: number; children?: ReactNode;
 }) {
   const context = useFrameContext();
+  const parentRetimed = useContext(RetimedSequenceContext);
   const duration = durationInFrames ?? Infinity;
   if (!Number.isSafeInteger(from) || (durationInFrames !== undefined && (!Number.isSafeInteger(duration) || duration <= 0))) throw new Error("Sequence requires integer from and positive integer duration");
   if (!Number.isSafeInteger(trimBefore) || trimBefore < 0) throw new Error("Sequence trimBefore requires a nonnegative integer");
   if ((width !== undefined && (!Number.isFinite(width) || width <= 0)) ||
       (height !== undefined && (!Number.isFinite(height) || height <= 0))) throw new Error("Sequence width and height must be positive finite numbers");
   const clipPath = sequenceCrop(layout, style, cropLeft, cropRight, cropTop, cropBottom);
-  if (playbackRate !== 1) throw new Error("Sequence playbackRate other than 1 is not supported");
+  if (!Number.isFinite(playbackRate) || playbackRate <= 0) throw new Error("Sequence playbackRate must be positive and finite");
   if (loop && durationInFrames === undefined) throw new Error("Sequence loop requires a finite durationInFrames");
-  const relativeFrame = context.frame - from;
+  const relativeFrame = (context.frame - from) * playbackRate;
   if (relativeFrame < 0 || (!loop && relativeFrame >= duration)) return null;
-  if (!Number.isSafeInteger(relativeFrame)) throw new Error("Sequence elapsed frame exceeds the safe integer range");
+  const retimed = parentRetimed || playbackRate !== 1;
+  if (!validSequenceFrame(relativeFrame, retimed)) throw new Error("Sequence elapsed frame exceeds the safe range");
   const cycleFrame = loop ? relativeFrame % duration : relativeFrame;
   const frame = cycleFrame + trimBefore;
-  if (!Number.isSafeInteger(frame)) throw new Error("Sequence child frame exceeds the safe integer range");
+  if (!validSequenceFrame(frame, retimed)) throw new Error("Sequence child frame exceeds the safe range");
+  const body = freeze == null ? children : <Freeze frame={freeze}>{children}</Freeze>;
   const child = <Context.Provider value={{ ...context, frame, width: width ?? context.width, height: height ?? context.height }}>
-    {freeze == null ? children : <Freeze frame={freeze}>{children}</Freeze>}
+    {playbackRate === 1 ? body : <RetimedSequenceContext.Provider value>{body}</RetimedSequenceContext.Provider>}
   </Context.Provider>;
   const content = loop
     ? <LoopIterationProvider value={{ durationInFrames: duration, iteration: Math.floor(relativeFrame / duration) }}>

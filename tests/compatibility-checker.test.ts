@@ -201,7 +201,6 @@ test("CLI reports explicit unsupported Sequence timing without executing the sce
       { stdout: "pipe", stderr: "inherit" });
     const report = await new Response(cli.stdout).json() as Awaited<ReturnType<typeof checkCompatibility>>;
     expect(report.issues.map(({ line, api }) => [line, api])).toEqual([
-      [4, "remotion:Sequence.playbackRate"],
       [4, "remotion:Sequence.premountFor"],
       [5, "remotion:Sequence.postmountFor"],
       [9, "remotion:Sequence.playbackRate"],

@@ -233,7 +233,9 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
         if (!initializer || !ts.isJsxExpression(initializer)) continue;
         const value = literalNumber(initializer.expression);
         if (value === undefined) continue;
-        if (prop === "playbackRate" && value !== 1) {
+        if (prop === "playbackRate" && component === "Sequence" && (!Number.isFinite(value) || value <= 0)) {
+          add(attr.name, "remotion:Sequence.playbackRate", "Sequence playbackRate must be finite and positive.");
+        } else if (prop === "playbackRate" && component !== "Sequence" && value !== 1) {
           add(attr.name, "remotion:" + component + "." + prop,
             "Native " + component + " only accepts 1×. Retiming a whole scene requires adapting its frame math or rendering it separately.");
         } else if (prop !== "playbackRate" && value > 0) {

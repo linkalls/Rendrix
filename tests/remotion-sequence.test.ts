@@ -94,11 +94,11 @@ if (process.env.RENDRIX_ENGINE) test("Sequence loop replays trimmed frames and s
 }, 25000);
 
 
-test("Sequence loop requires a finite range and rejects unsupported speed", () => {
+test("Sequence loop requires a finite range and validates speed", () => {
   const config = { width: 32, height: 16, fps: 12, durationInFrames: 9 };
   expect(() => frameHtml(() => createElement(Sequence, { loop: true }), config, 1)).toThrow("finite durationInFrames");
-  expect(() => frameHtml(() => createElement(Sequence, { loop: true, durationInFrames: 3, playbackRate: 2 }), config, 1))
-    .toThrow("playbackRate other than 1");
+  expect(() => frameHtml(() => createElement(Sequence, { loop: true, durationInFrames: 3, playbackRate: 0 }), config, 1))
+    .toThrow("playbackRate must be positive and finite");
 });
 
 test("Sequence crop accepts unit ratios on an existing box and rejects ambiguous clipping", () => {
