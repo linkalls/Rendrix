@@ -3,10 +3,11 @@ import { createContext } from "react";
 export type ExactFrame = { numerator: bigint; denominator: bigint };
 type ExactClock = ExactFrame & { rate: ExactFrame; aligned: boolean };
 type SequenceClock = () => ExactClock;
+class ClockPrecisionError extends Error {}
 const unitRate = { numerator: 1n, denominator: 1n };
 
-// Visual hooks use the author-facing floating-point clock. Media looks up
-// its exact local frame and the effective rate only when a clip is active.
+// Share one rational clock for retimed visibility, loop boundaries and media.
+// Ordinary integer frames do not construct an exact clock.
 export const RetimedSequenceContext = createContext<SequenceClock | null>(null);
 
 function reduce(numerator: bigint, denominator: bigint): ExactFrame {
@@ -15,14 +16,20 @@ function reduce(numerator: bigint, denominator: bigint): ExactFrame {
   return { numerator: numerator / a, denominator: denominator / a };
 }
 
+// Props usually reuse a handful of rates across the entire render.
+const rateCache = new Map<number, ExactFrame>();
 function exactRate(rate: number) {
+  if (rate === 1) return unitRate;
+  const hit = rateCache.get(rate);
+  if (hit) return hit;
   const [decimal, exponent = "0"] = rate.toString().split("e");
   const [whole, after = ""] = decimal.split(".");
   const scale = Number(exponent) - after.length;
   const r = reduce(BigInt(whole + after) * 10n ** BigInt(Math.max(0, scale)), 10n ** BigInt(Math.max(0, -scale)));
   if (r.numerator > 1_000_000n || r.denominator > 1_000_000n) {
-    throw new Error("Retimed media requires Sequence rates with a bounded rational representation");
+    throw new ClockPrecisionError("Retimed media requires Sequence rates with a bounded rational representation");
   }
+  if (rateCache.size < 128) rateCache.set(rate, r);
   return r;
 }
 
@@ -70,7 +77,7 @@ export function deriveSequenceClock(parent: SequenceClock | null, parentFrame: n
     const frame = reduce(n + BigInt(trimBefore) * d, d);
     if (frame.denominator > 1_000_000_000_000n ||
         effective.numerator > 1_000_000_000_000n || effective.denominator > 1_000_000_000_000n) {
-      throw new Error("Retimed media clock exceeds the native precision budget");
+      throw new ClockPrecisionError("Retimed media clock exceeds the native precision budget");
     }
     // The PCM path mixes integer output-frame spans. Detect a parent cut or
     // loop reset between output frames instead of silently rounding it.
@@ -79,6 +86,35 @@ export function deriveSequenceClock(parent: SequenceClock | null, parentFrame: n
       (span === null || (span * effective.denominator) % audioDen === 0n);
     return { ...frame, rate: effective, aligned };
   };
+}
+
+export function readRetimedPosition(parent: SequenceClock | null, parentFrame: number, from: number,
+  rate: number, duration: number, loop: boolean) {
+  // Preserve visual-only playback for rates beyond the native precision budget.
+  // A media descendant still reports the original precision error on lookup.
+  if (parent === null && !Number.isSafeInteger(parentFrame)) return null;
+  let elapsed: ExactClock;
+  try {
+    elapsed = deriveSequenceClock(parent, parentFrame, from, rate, duration, false, 0)();
+  } catch (error) {
+    if (error instanceof ClockPrecisionError) return null;
+    throw error;
+  }
+  const span = Number.isFinite(duration) ? BigInt(duration) * elapsed.denominator : null;
+  const beforeStart = elapsed.numerator < 0n;
+  const pastEnd = span !== null && elapsed.numerator >= span;
+  const cycles = loop && span !== null && !beforeStart ? elapsed.numerator / span : 0n;
+  const completed = span === null ? 0n : cycles * span;
+  const local = completed === 0n ? elapsed : { ...elapsed, numerator: elapsed.numerator - completed };
+  return {
+    beforeStart, pastEnd, local, iteration: Number(cycles),
+    elapsedFrame: exactFrameNumber(elapsed),
+    completedFrames: completed === 0n ? 0 : Number(completed) / Number(elapsed.denominator),
+  };
+}
+
+export function exactFrameNumber(frame: ExactFrame) {
+  return Number(frame.numerator) / Number(frame.denominator);
 }
 
 export function videoFrameOnClock(clock: SequenceClock, from: number, duration: number) {

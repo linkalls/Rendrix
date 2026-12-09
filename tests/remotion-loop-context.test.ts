@@ -225,3 +225,81 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("retimed Loop restarts decoded video an
     await rm(dir, { recursive: true, force: true });
   }
 }, 45_000);
+
+test("decimal retiming does not put exact loop resets and nested cuts one frame late", () => {
+  const timeline = { ...config, durationInFrames: 103 };
+  const scene = ({ Loop, Sequence, useCurrentFrame }: Scope) => {
+    const Probe = ({ name }: { name: string }) => h("i", {
+      "data-clock": `${name}:${Number(useCurrentFrame().toFixed(9))}:${Loop.useLoop()?.iteration ?? "-"}`,
+    });
+    return () => h(Fragment, null,
+      h(Sequence, { durationInFrames: 29, playbackRate: .58, loop: true, layout: "none" }, h(Probe, { name: "seqLoop" })),
+      h(Loop, { durationInFrames: 29, playbackRate: .58, layout: "none" }, h(Probe, { name: "loop" })),
+      h(Sequence, { durationInFrames: 29, playbackRate: .58, layout: "none" }, h(Probe, { name: "end" })),
+      h(Loop, { durationInFrames: 29, playbackRate: .58, times: 1, layout: "none" }, h(Probe, { name: "limit" })),
+      h(Sequence, { playbackRate: .58, layout: "none" },
+        h(Sequence, { from: 29, layout: "none" }, h(Probe, { name: "start" })),
+        h(Loop, { durationInFrames: 29, times: 1, layout: "none" }, h(Probe, { name: "nestedLimit" }))));
+  };
+  const Native = scene(native), Ref = scene(remotion);
+  for (let frame = 0; frame < timeline.durationInFrames; frame++) {
+    expect(markers(native.frameHtml(Native, timeline, frame)), `output frame ${frame}`)
+      .toEqual(markers(referenceFrame(Ref, timeline, frame)));
+  }
+  expect(markers(native.frameHtml(Native, timeline, 50))).toEqual([
+    "seqLoop:0:1", "loop:0:1", "start:0:-",
+  ]);
+});
+
+test("visual retiming keeps working outside the native media precision budget", () => {
+  const rate = 1 / 3;
+  const scene = () => h(native.Sequence, { playbackRate: rate },
+    h(native.Loop, { durationInFrames: 4, times: 2 }, "visual content"));
+  expect(native.frameHtml(scene, config, 8)).toContain("visual content");
+  const video = () => h(native.Sequence, { playbackRate: rate },
+    h(native.VideoClip, { src: "clip.mp4", durationInFrames: 6 }));
+  expect(() => native.frameHtml(video, config, 2)).toThrow("bounded rational representation");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("decimal loop reset reaches the same decoded video frame and React overlay", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-decimal-loop-cut-"));
+  const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
+  function run(args: string[], stdin?: Uint8Array) {
+    const proc = Bun.spawnSync(args, stdin ? { stdin } : {});
+    if (proc.exitCode !== 0) throw new Error(proc.stderr.toString());
+    return proc.stdout;
+  }
+  try {
+    const entry = join(dir, "index.jsx"), out = join(dir, "reset.mp4");
+    const source = Uint8Array.from(Array.from({ length: 29 * 16 * 16 * 3 }, (_, i) =>
+      Math.floor(i / (16 * 16 * 3)) === 0 ? (i % 3 === 0 ? 255 : 0) : (i % 3 === 2 ? 255 : 0)));
+    run([ffmpeg, "-v", "error", "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", "16x16",
+      "-framerate", "25", "-i", "pipe:0", "-c:v", "libx264", "-pix_fmt", "yuv420p", join(dir, "clip.mp4")], source);
+    await Bun.write(entry, `
+      import { Composition, Loop, OffthreadVideo, registerRoot, staticFile } from "remotion";
+      function Probe() {
+        return <div style={{position:"absolute",left:16,top:0,width:16,height:16,
+          background:Loop.useLoop().iteration === 0 ? "blue" : "red"}}/>;
+      }
+      const Scene=()=><Loop durationInFrames={29} playbackRate={.58} layout="none">
+        <OffthreadVideo src={staticFile("clip.mp4")} muted style={{width:16,height:16}} />
+        <Probe />
+      </Loop>;
+      registerRoot(()=><Composition id="Scene" component={Scene} fps={25} width={32} height={16} durationInFrames={54}/>);
+    `);
+    run([process.execPath, "packages/rendrix/src/cli.ts", "render", entry, "Scene", out, "--remotion-entry",
+      "--renderer", "cpu", "--public-dir", dir, "--frames", "49-51"]);
+    const pixels=run([ffmpeg, "-v", "error", "-i", out, "-f", "rawvideo", "-pix_fmt", "rgb24", "-threads", "1", "-"]);
+    expect(pixels.length).toBe(3 * 32 * 16 * 3);
+    const color = (f: number, x: number) => {
+      const i = ((f * 16 + 8) * 32 + x) * 3;
+      if (pixels[i]! > 200 && pixels[i + 2]! < 40) return "red";
+      if (pixels[i + 2]! > 200 && pixels[i]! < 40) return "blue";
+      return "other";
+    };
+    expect([0, 1, 2].map(f => [color(f, 8), color(f, 24)]))
+      .toEqual([["blue", "blue"], ["red", "red"], ["red", "red"]]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);

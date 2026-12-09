@@ -2,7 +2,7 @@ import { Children, isValidElement, useContext, type ReactNode, type CSSPropertie
 import { AbsoluteFill, FrameProvider, Freeze, Sequence, useCurrentFrame, useVideoConfig } from "./index";
 import { LoopIterationProvider, LoopVolumeOffset, useLoopIteration } from "./loop-clock";
 import {
-  addSeriesFrames, deriveSequenceClock, RetimedSequenceContext, seriesItemSpan,
+  addSeriesFrames, deriveSequenceClock, readRetimedPosition, RetimedSequenceContext, seriesItemSpan,
   shiftExactSequenceClock, type ExactFrame,
 } from "./sequence-clock";
 
@@ -105,18 +105,25 @@ export function Loop({ durationInFrames, times = Infinity, layout, style, classN
   playbackRate?: number; name?: string; showInTimeline?: boolean; children?: ReactNode;
 }) {
   const frame = useCurrentFrame();
+  const parent = useContext(RetimedSequenceContext);
   if (!Number.isFinite(playbackRate) || playbackRate <= 0) throw new Error("Loop playbackRate must be positive and finite");
   if (layout === "none" && (style !== undefined || className !== undefined)) {
     throw new Error('Loop style and className require layout="absolute-fill"');
   }
   if (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0 || (times !== Infinity && (!Number.isSafeInteger(times) || times <= 0)))
     throw new Error("Loop requires a positive integer duration and positive times");
-  const elapsed = frame * playbackRate;
-  if (elapsed < 0) return null;
+  // An enclosing exact Sequence already rounded the hook frame once.
+  // At unit speed only a frame next to an integer cut needs a rational read.
+  const nearInteger = parent && Math.abs(frame - Math.round(frame)) <= Number.EPSILON * 2 * Math.max(1, Math.abs(frame));
+  const exact = nearInteger || playbackRate !== 1
+    ? readRetimedPosition(parent, frame, 0, playbackRate, durationInFrames, true)
+    : null;
+  const elapsed = exact?.elapsedFrame ?? frame * playbackRate;
+  if (exact ? exact.beforeStart : elapsed < 0) return null;
   if (!Number.isFinite(elapsed) || elapsed > Number.MAX_SAFE_INTEGER) {
     throw new Error("Loop elapsed frame exceeds the safe range");
   }
-  const iteration = Math.floor(elapsed / durationInFrames);
+  const iteration = exact?.iteration ?? Math.floor(elapsed / durationInFrames);
   if (iteration >= times) return null;
   // The pinned renderer budgets durationInFrames on the child clock.
   // Reuse Sequence's exact loop clock so visual and native media cuts agree.

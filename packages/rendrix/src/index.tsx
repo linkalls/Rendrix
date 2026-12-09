@@ -2,7 +2,8 @@ import { createContext, useContext, type ComponentType, type ReactNode, type CSS
 import { renderToStaticMarkup } from "react-dom/server";
 import { AudioDeclarations, type AudioRequest } from "./media";
 import { LoopIterationProvider, LoopVolumeOffset } from "./loop-clock";
-import { deriveSequenceClock, frozenSequenceClock, RetimedSequenceContext } from "./sequence-clock";
+import { deriveSequenceClock, exactFrameNumber, frozenSequenceClock, readRetimedPosition, RetimedSequenceContext,
+  shiftExactSequenceClock } from "./sequence-clock";
 
 export type VideoConfig = { width: number; height: number; fps: number; durationInFrames: number };
 export type Renderer = "auto" | "cpu" | "gpu" | "hybrid";
@@ -60,23 +61,25 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
   const clipPath = sequenceCrop(layout, style, cropLeft, cropRight, cropTop, cropBottom);
   if (!Number.isFinite(playbackRate) || playbackRate <= 0) throw new Error("Sequence playbackRate must be positive and finite");
   if (loop && durationInFrames === undefined) throw new Error("Sequence loop requires a finite durationInFrames");
-  const relativeFrame = (context.frame - from) * playbackRate;
-  if (relativeFrame < 0 || (!loop && relativeFrame >= duration)) return null;
   const retimed = parentRetimed !== null || playbackRate !== 1;
+  const exact = retimed ? readRetimedPosition(parentRetimed, context.frame, from, playbackRate, duration, loop) : null;
+  const relativeFrame = exact?.elapsedFrame ?? (context.frame - from) * playbackRate;
+  if (exact ? exact.beforeStart || (!loop && exact.pastEnd) : relativeFrame < 0 || (!loop && relativeFrame >= duration)) return null;
   if (!validSequenceFrame(relativeFrame, retimed)) throw new Error("Sequence elapsed frame exceeds the safe range");
-  const cycleFrame = loop ? relativeFrame % duration : relativeFrame;
-  const frame = cycleFrame + trimBefore;
+  const cycleFrame = exact ? exactFrameNumber(exact.local) : loop ? relativeFrame % duration : relativeFrame;
+  const exactLocal = exact ? shiftExactSequenceClock(exact.local, trimBefore) : null;
+  const frame = exactLocal ? exactFrameNumber(exactLocal) : cycleFrame + trimBefore;
   if (!validSequenceFrame(frame, retimed)) throw new Error("Sequence child frame exceeds the safe range");
   const body = freeze == null ? children : <Freeze frame={freeze}>{children}</Freeze>;
-  const clock = retimed
+  const clock = exactLocal ? () => exactLocal : retimed
     ? deriveSequenceClock(parentRetimed, context.frame, from, playbackRate, duration, loop, trimBefore)
     : null;
   const child = <Context.Provider value={{ ...context, frame, width: width ?? context.width, height: height ?? context.height }}>
     {clock === null ? body : <RetimedSequenceContext.Provider value={clock}>{body}</RetimedSequenceContext.Provider>}
   </Context.Provider>;
   const content = loop
-    ? <LoopIterationProvider value={{ durationInFrames: duration, iteration: Math.floor(relativeFrame / duration) }}>
-      <LoopVolumeOffset.Provider value={relativeFrame - cycleFrame}>{child}</LoopVolumeOffset.Provider>
+    ? <LoopIterationProvider value={{ durationInFrames: duration, iteration: exact?.iteration ?? Math.floor(relativeFrame / duration) }}>
+      <LoopVolumeOffset.Provider value={exact?.completedFrames ?? relativeFrame - cycleFrame}>{child}</LoopVolumeOffset.Provider>
     </LoopIterationProvider>
     : child;
   if (layout === "none") return content;
