@@ -65,7 +65,8 @@ export function Series({ children, layout = "none", playbackRate = 1 }: {
       // Gate by the exact parent span, then apply the speed to the local clock.
       // Siblings use the same span, so rounding cannot add an extra cut frame.
       return <Sequence from={from} durationInFrames={span} layout={itemLayout} className={className} style={style}>
-        <Sequence playbackRate={playbackRate} trimBefore={trimBefore} freeze={freeze} layout="none">{child}</Sequence>
+        <Sequence playbackRate={playbackRate} durationInFrames={durationInFrames}
+          trimBefore={trimBefore} freeze={freeze} layout="none">{child}</Sequence>
       </Sequence>;
     }
     return <Sequence from={from} durationInFrames={durationInFrames} trimBefore={trimBefore}
@@ -89,7 +90,8 @@ function SeriesItemOnExactClock({
   if (local.numerator > BigInt(Number.MAX_SAFE_INTEGER) * local.denominator) {
     throw new Error("Sequence child frame exceeds the safe range");
   }
-  const content = <FrameProvider {...config} frame={Number(local.numerator) / Number(local.denominator)}>
+  const content = <FrameProvider {...config} frame={Number(local.numerator) / Number(local.denominator)}
+    clipDurationInFrames={durationInFrames}>
     <RetimedSequenceContext.Provider value={() => local}>
       {freeze == null ? children : <Freeze frame={freeze}>{children}</Freeze>}
     </RetimedSequenceContext.Provider>

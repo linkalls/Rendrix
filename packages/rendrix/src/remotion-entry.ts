@@ -291,7 +291,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               export { Solid } from "rendrix-shared-remotion-solid";
               export { remotionInterpolate as interpolate, interpolateColors } from "rendrix-shared-remotion-interpolation";
               export { AbsoluteFill, Folder, Freeze, Sequence, Series, Loop, useCurrentFrame,
-                useVideoConfig, Easing } from ${JSON.stringify(runtime)};
+                useRemotionVideoConfig as useVideoConfig, Easing } from ${JSON.stringify(runtime)};
               export { random } from "rendrix-shared-remotion-random";
               export { spring, measureSpring } from ${JSON.stringify(motion)};
               import { createRemotionStaticFile, createRemotionStaticFiles } from ${JSON.stringify(assets)};

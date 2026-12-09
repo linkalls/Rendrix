@@ -7,8 +7,9 @@ import { deriveSequenceClock, exactFrameNumber, frozenSequenceClock, readRetimed
 
 export type VideoConfig = { width: number; height: number; fps: number; durationInFrames: number };
 export type Renderer = "auto" | "cpu" | "gpu" | "hybrid";
-const Context = createContext<(VideoConfig & { frame: number }) | null>(null);
-export function FrameProvider({ children, ...value }: VideoConfig & { frame: number; children: ReactNode }) {
+type FrameState = VideoConfig & { frame: number; clipDurationInFrames?: number };
+const Context = createContext<FrameState | null>(null);
+export function FrameProvider({ children, ...value }: FrameState & { children: ReactNode }) {
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 function useFrameContext() {
@@ -20,6 +21,11 @@ export function useCurrentFrame() { return useFrameContext().frame; }
 export function useVideoConfig(): VideoConfig {
   const { width, height, fps, durationInFrames } = useFrameContext();
   return { width, height, fps, durationInFrames };
+}
+/** The scoped Remotion hook uses the local authored duration, not the output length. */
+export function useRemotionVideoConfig(): VideoConfig {
+  const { width, height, fps, durationInFrames, clipDurationInFrames } = useFrameContext();
+  return { width, height, fps, durationInFrames: clipDurationInFrames ?? durationInFrames };
 }
 export { interpolate } from "./interpolation";
 
@@ -54,13 +60,13 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
   const context = useFrameContext();
   const parentRetimed = useContext(RetimedSequenceContext);
   const duration = durationInFrames ?? Infinity;
-  if (!Number.isSafeInteger(from) || (durationInFrames !== undefined && (!Number.isSafeInteger(duration) || duration <= 0))) throw new Error("Sequence requires integer from and positive integer duration");
+  if (!Number.isSafeInteger(from) || (duration !== Infinity && (!Number.isSafeInteger(duration) || duration <= 0))) throw new Error("Sequence requires integer from and positive integer duration");
   if (!Number.isSafeInteger(trimBefore) || trimBefore < 0) throw new Error("Sequence trimBefore requires a nonnegative integer");
   if ((width !== undefined && (!Number.isFinite(width) || width <= 0)) ||
       (height !== undefined && (!Number.isFinite(height) || height <= 0))) throw new Error("Sequence width and height must be positive finite numbers");
   const clipPath = sequenceCrop(layout, style, cropLeft, cropRight, cropTop, cropBottom);
   if (!Number.isFinite(playbackRate) || playbackRate <= 0) throw new Error("Sequence playbackRate must be positive and finite");
-  if (loop && durationInFrames === undefined) throw new Error("Sequence loop requires a finite durationInFrames");
+  if (loop && duration === Infinity) throw new Error("Sequence loop requires a finite durationInFrames");
   const retimed = parentRetimed !== null || playbackRate !== 1;
   const exact = retimed ? readRetimedPosition(parentRetimed, context.frame, from, playbackRate, duration, loop) : null;
   const relativeFrame = exact?.elapsedFrame ?? (context.frame - from) * playbackRate;
@@ -74,7 +80,10 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
   const clock = exactLocal ? () => exactLocal : retimed
     ? deriveSequenceClock(parentRetimed, context.frame, from, playbackRate, duration, loop, trimBefore)
     : null;
-  const child = <Context.Provider value={{ ...context, frame, width: width ?? context.width, height: height ?? context.height }}>
+  const child = <Context.Provider value={{
+    ...context, frame, width: width ?? context.width, height: height ?? context.height,
+    clipDurationInFrames: duration === Infinity ? context.durationInFrames : duration,
+  }}>
     {clock === null ? body : <RetimedSequenceContext.Provider value={clock}>{body}</RetimedSequenceContext.Provider>}
   </Context.Provider>;
   const content = loop
