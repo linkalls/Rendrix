@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkCompatibility } from "../packages/rendrix/src/check-compatibility";
-import { createLocalAudioDataReader, createSmoothSvgPath, getWaveformPortion, visualizeAudioWaveform } from "../packages/rendrix/src/remotion-audio-data";
+import { createLocalAudioDataReader, createSmoothSvgPath, getWaveformPortion, visualizeAudio, visualizeAudioWaveform } from "../packages/rendrix/src/remotion-audio-data";
 
 const ffmpeg = process.env.RENDRIX_FFMPEG || Bun.which("ffmpeg");
 const ffprobe = process.env.RENDRIX_FFPROBE || Bun.which("ffprobe");
@@ -190,5 +190,67 @@ test.skipIf(!process.env.RENDRIX_ENGINE || !ffmpeg || !ffprobe)("scoped smooth S
       expect(pixel(frame, 48, 24)).toBeGreaterThan(200);
       expect(pixel(frame, 48, 2)).toBeLessThan(10);
     }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test("FFT magnitudes retain Remotion's bins, edge padding, offsets, and default smoothing", () => {
+  const audioData = {
+    channelWaveforms: [Float32Array.from({ length: 64 }, () => 1), new Float32Array(64)],
+    sampleRate: 32, durationInSeconds: 2, numberOfChannels: 2, resultId: "dc", isRemote: false,
+  };
+  const options = { audioData, numberOfSamples: 8, fps: 32, frame: 32, smoothing: false };
+  // Golden from Remotion 4.0.547 for 16 samples of DC.
+  const golden = [2, 1.0617283950617284, .48559670781893005, .20576131687242796,
+    .08321902149062642, .03261697911903673, .012091652695219224, 0];
+  const bins = visualizeAudio(options);
+  expect(bins.length).toBe(golden.length);
+  for (const [i, expected] of golden.entries()) expect(bins[i]).toBeCloseTo(expected, 12);
+  expect(visualizeAudio({ ...options, optimizeFor: "speed" })).toEqual(bins);
+  expect(visualizeAudio({ ...options, frame: 64, dataOffsetInSeconds: 1 })).toEqual(bins);
+  expect(visualizeAudio({ ...options, frame: 0 })[0]).toBe(1);
+  expect(visualizeAudio({ ...options, frame: -10 })).toEqual(Array(8).fill(0));
+  expect(visualizeAudio({ ...options, frame: 63 })[0]).toBe(1.125);
+  expect(visualizeAudio({ ...options, frame: 0, smoothing: undefined })).toEqual(bins.map((_, i) =>
+    [-1, 0, 1].reduce((sum, frame) => sum + visualizeAudio({ ...options, frame })[i]!, 0) / 3));
+  expect(() => visualizeAudio({ ...options, numberOfSamples: 3 })).toThrow("power of two");
+  expect(() => visualizeAudio({ ...options, numberOfSamples: 64 })).toThrow("at least twice");
+  expect(() => visualizeAudio({ ...options, fps: 0 })).toThrow("positive fps");
+
+  // Isolate a windowed impulse; the FFT is flat and its gain is set by the outer sample.
+  const samples = new Float32Array(64);
+  samples[0] = -1; samples[32] = .5;
+  const impulse = { ...options, audioData: { ...audioData, channelWaveforms: [samples] } };
+  expect(visualizeAudio(impulse)).toEqual(Array(8).fill(16383 / 8 / 32768));
+  // Do not reuse a stale normalization peak for caller-created samples.
+  samples[0] = 0;
+  expect(visualizeAudio(impulse)).toEqual(Array(8).fill(16383 / 8 / 16383.5));
+  samples[32] = 0;
+  expect(visualizeAudio(impulse)).toEqual(Array(8).fill(0));
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE || !ffmpeg || !ffprobe)("native spectrum video follows low and high tones and includes the audio", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-spectrum-"));
+  try {
+    const entry = fileURLToPath(new URL("./fixtures/remotion-scope/audio-spectrum.jsx", import.meta.url));
+    const stage = (frequency: number, length: number) =>
+      Array.from({ length }, (_, i) => .5 * Math.sin(2 * Math.PI * frequency * i / 8000));
+    const tones = [500, 2250, 500, 2250].flatMap(hz => stage(hz, 2000));
+    await writeFile(join(dir, "tones.wav"), samplesWav([tones, tones.map(x => -x / 2)]));
+    const out = join(dir, "spectrum.mp4");
+    expect((await checkCompatibility(entry)).issues).toEqual([]);
+    run([process.execPath, cli, "render", entry, "AudioSpectrum", out, "--remotion-entry", "--renderer", "cpu",
+      "--public-dir", dir, "--crf", "0", "--audio-codec", "pcm-16"]);
+    const probe = JSON.parse(run([ffprobe!, "-v", "error", "-show_streams", "-of", "json", out]).toString());
+    expect(probe.streams).toMatchObject([
+      { codec_name: "h264", width: 128, height: 56, nb_frames: "4", duration: "1.000000" },
+      { codec_name: "pcm_s16le", sample_rate: "48000", channels: 2, duration: "1.000000" },
+    ]);
+    const gray = run([ffmpeg!, "-v", "error", "-i", out, "-map", "0:v:0", "-pix_fmt", "gray",
+      "-threads", "1", "-f", "rawvideo", "pipe:1"]);
+    expect(gray.length).toBe(4 * 128 * 56);
+    const height = (frame: number, bin: number) => Array.from({ length: 56 }, (_, y) =>
+      gray[(frame * 56 + y) * 128 + bin * 8 + 3]! > 200).filter(Boolean).length;
+    expect([0, 1, 2, 3].map(frame => [height(frame, 2), height(frame, 9)]))
+      .toEqual([[36, 0], [0, 40], [36, 0], [0, 40]]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);

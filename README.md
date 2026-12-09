@@ -359,9 +359,9 @@ CLI options: `--renderer`, `--encoder`, repeatable `--font PATH`, `--engine PATH
 
 ### Audio waveforms in Remotion entries
 
-In Remotion entry mode, `getAudioData()` and `useAudioData()` from `@remotion/media-utils` read the first audio stream with local FFmpeg. `getWaveformPortion()` and `visualizeAudioWaveform()` let a composition draw audio waveforms without a browser; use `createSmoothSvgPath({ points })` for a smooth cubic SVG path through the waveform points. A scene's first `useAudioData()` call decodes synchronously; playback frames reuse entry-local data by source and sample rate. Use local files, `staticFile()`, bundled audio, or an explicit `RENDRIX_ASSET_MAP` entry. No HTTP fetch or `requestInit`, FFT-based `visualizeAudio()`, or windowed hook yet. Default 48 kHz; 8–96 kHz, up to 8 channels and at most 30 minutes or 128 MiB of decoded PCM per source, whichever comes first.
+In Remotion entry mode, `getAudioData()` and `useAudioData()` from `@remotion/media-utils` read the first audio stream with local FFmpeg. `getWaveformPortion()` and `visualizeAudioWaveform()` let a composition draw audio waveforms without a browser; use `createSmoothSvgPath({ points })` for a smooth cubic SVG path through the waveform points. A scene's first `useAudioData()` call decodes synchronously; playback frames reuse entry-local data by source and sample rate. Use local files, `staticFile()`, bundled audio, or an explicit `RENDRIX_ASSET_MAP` entry. `visualizeAudio()` produces first-channel frequency bins via FFT (1–65,536 bins, power of two), with optional three-frame smoothing and a time offset. Both `optimizeFor` values use the same transform; treat decoded PCM as read-only. No HTTP fetch, `requestInit`, or windowed hook yet. Default 48 kHz; 8–96 kHz, up to 8 channels and at most 30 minutes or 128 MiB of decoded PCM per source, whichever comes first.
 
-See [a native scene that draws waveforms and includes the original audio](tests/fixtures/remotion-scope/audio-waveform.jsx).
+See native scenes that render a [waveform](tests/fixtures/remotion-scope/audio-waveform.jsx) or [frequency spectrum](tests/fixtures/remotion-scope/audio-spectrum.jsx) with the original audio.
 
 ## Verify
 

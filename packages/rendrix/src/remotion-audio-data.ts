@@ -13,6 +13,8 @@ type AudioDataOptions = { sampleRate?: number; requestInit?: unknown };
 const maxDecodedBytes = 128 * 1024 * 1024;
 const maxCachedBytes = 192 * 1024 * 1024;
 const maxCacheEntries = 16;
+// Only cache peak scans for our own decoded PCM, which scenes should treat as read-only.
+const decodedSpectrumPeaks = new WeakMap<Float32Array, number | undefined>();
 const formats = "wav,mp3,flac,ogg,mov,matroska,webm,aac,aiff,mpegts";
 const inputFlags = ["-protocol_whitelist", "file", "-format_whitelist", formats];
 
@@ -69,6 +71,7 @@ function decodeLocalAudio(source: string, directory: string, sampleRate: number,
     }
     return samples;
   });
+  decodedSpectrumPeaks.set(channelWaveforms[0]!, undefined);
   return { channelWaveforms, sampleRate, durationInSeconds: frames / sampleRate, numberOfChannels: channels,
     resultId: crypto.randomUUID(), isRemote };
 }
@@ -193,4 +196,106 @@ export function createSmoothSvgPath({ points }: { readonly points: readonly SvgP
     segments.push(`C ${x1},${y1} ${x2},${y2} ${to.x},${to.y}`);
   }
   return segments.join(" ");
+}
+
+type VisualizeSpectrumOptions = {
+  audioData: MediaUtilsAudioData;
+  frame: number;
+  fps: number;
+  numberOfSamples: number;
+  smoothing?: boolean;
+  optimizeFor?: "accuracy" | "speed";
+  dataOffsetInSeconds?: number;
+};
+
+function pcmScale(sample: number): number {
+  return sample * (sample < 0 ? 32768 : 32767);
+}
+
+function spectrumPeak(samples: Float32Array): number {
+  const cached = decodedSpectrumPeaks.get(samples);
+  if (cached !== undefined) return cached;
+  let peak = 0;
+  for (const sample of samples) {
+    const magnitude = Math.abs(pcmScale(sample));
+    if (Number.isFinite(magnitude) && magnitude > peak) peak = magnitude;
+  }
+  if (decodedSpectrumPeaks.has(samples)) decodedSpectrumPeaks.set(samples, peak);
+  return peak;
+}
+
+/** An in-place radix-2 transform with a bit-reversed input layout. */
+function fft(real: Float64Array, imag: Float64Array) {
+  for (let size = 2; size <= real.length; size *= 2) {
+    const half = size / 2, angle = -2 * Math.PI / size;
+    const stepRe = Math.cos(angle), stepIm = Math.sin(angle);
+    for (let left = 0; left < real.length; left += size) {
+      let re = 1, im = 0;
+      for (let j = 0; j < half; j++) {
+        const a = left + j, b = a + half;
+        const u = real[b]! * re - imag[b]! * im;
+        const v = real[b]! * im + imag[b]! * re;
+        real[b] = real[a]! - u; imag[b] = imag[a]! - v;
+        real[a] = real[a]! + u; imag[a] = imag[a]! + v;
+        const nextRe = re * stepRe - im * stepIm;
+        im = re * stepIm + im * stepRe;
+        re = nextRe;
+      }
+    }
+  }
+}
+
+function spectrumAt(samples: Float32Array, center: number, count: number, peak: number): number[] {
+  const start = center - count;
+  if (!peak || center + count <= 0 || start >= samples.length) return Array<number>(count).fill(0);
+  const size = 2 * count;
+  const real = new Float64Array(size), imag = new Float64Array(size);
+  for (let i = 0, reversed = 0; i < size; i++) {
+    // Round to Float32 before converting to signed PCM16.
+    real[reversed] = (Math.fround(pcmScale(samples[start + i] ?? 0)) << 16) >> 16;
+    let bit = size >> 1;
+    while (bit && (reversed & bit)) { reversed ^= bit; bit >>= 1; }
+    reversed ^= bit;
+  }
+  fft(real, imag);
+  const bins = Array.from({ length: count }, (_, i) => Math.hypot(real[i]!, imag[i]!) / count / peak);
+  // Keep the endpoints and smooth neighboring frequencies before optional frame blending.
+  const raw = bins.slice();
+  for (let i = 1; i < count - 1; i++) bins[i] = (raw[i - 1]! + raw[i]! + raw[i + 1]!) / 3;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 1; i < count - 1; i++) bins[i] = (bins[i - 1]! + bins[i]! + bins[i + 1]!) / 3;
+  }
+  return bins;
+}
+
+/** Analyze the first channel with the same bounded FFT for either optimizeFor mode. */
+export function visualizeAudio({ audioData, frame, fps, numberOfSamples, smoothing = true,
+  optimizeFor = "accuracy", dataOffsetInSeconds = 0 }: VisualizeSpectrumOptions): number[] {
+  if (!Number.isSafeInteger(numberOfSamples) || numberOfSamples < 1 || numberOfSamples > 65_536 ||
+      (numberOfSamples & (numberOfSamples - 1)) !== 0) {
+    throw new RangeError("visualizeAudio numberOfSamples must be a power of two from 1 to 65536");
+  }
+  if (optimizeFor !== "accuracy" && optimizeFor !== "speed") {
+    throw new RangeError("visualizeAudio optimizeFor must be accuracy or speed");
+  }
+  if (!Number.isFinite(fps) || fps <= 0 || !Number.isFinite(frame) || !Number.isFinite(dataOffsetInSeconds) ||
+      !Number.isFinite(audioData.sampleRate) || audioData.sampleRate <= 0) {
+    throw new RangeError("visualizeAudio requires a finite frame and offset, positive fps and positive sampleRate");
+  }
+  const samples = audioData.channelWaveforms[0];
+  if (!samples || samples.length < 2 * numberOfSamples) {
+    throw new RangeError("visualizeAudio needs at least twice numberOfSamples PCM samples in the first channel");
+  }
+  const peak = spectrumPeak(samples);
+  const at = (f: number) => {
+    const center = Math.floor((f / fps - dataOffsetInSeconds) * audioData.sampleRate);
+    if (!Number.isSafeInteger(center) || Math.abs(center) > Number.MAX_SAFE_INTEGER - numberOfSamples) {
+      throw new RangeError("visualizeAudio sample position is outside the safe integer range");
+    }
+    return spectrumAt(samples, center, numberOfSamples, peak);
+  };
+  const current = at(frame);
+  if (!smoothing) return current;
+  const previous = at(frame - 1), next = at(frame + 1);
+  return current.map((value, i) => (previous[i]! + value + next[i]!) / 3);
 }
