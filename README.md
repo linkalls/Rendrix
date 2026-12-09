@@ -129,6 +129,8 @@ Use `--props='{"title":"Intro"}'` or `--props ./props.json` with `compositions`,
 
 Scoped entries can keep `getLength`, `getPointAtLength`, `getTangentAtLength`, `getBoundingBox`, and `evolvePath` imports from `@remotion/paths` to measure SVG paths, move and rotate markers, and draw strokes without a browser. Use `getBoundingBox(path).viewBox` to frame the path geometry; add padding for strokes or markers. Morphing and other path helpers are not supported.
 
+Keep top-level `loadFont({ family: "Title", url: staticFile("title.ttf") })` from `@remotion/fonts` in a scoped entry, then use `fontFamily: "Title"` in the scene. Local TTF and OTF work with no browser or network; bundled asset imports and explicit local asset mappings also work. Register faces before rendering, with an optional single weight and normal or italic style. WOFF/WOFF2, automatic Google Fonts downloads and fonts loaded via browser effects are not supported.
+
 Scoped Remotion entries can import `Circle`, `Ellipse`, and `Rect` from
 `@remotion/shapes` for basic native SVG shapes. Position them with `style`,
 set a plain fill or stroke, or round a rectangle with `cornerRadius`.

@@ -40,7 +40,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
     // Bun's disk resolver handles absolute local paths natively, including
     // Windows drive letters. The generated import is escaped as a JS string.
     await Bun.write(wrapper, `
-      export { requireRoot, configure, clearAudioData } from ${JSON.stringify(facade)};
+      export { requireRoot, configure, clearAudioData, finishFontRegistration } from ${JSON.stringify(facade)};
       export async function loadEntry() { await import(${JSON.stringify(entry)}); }
     `);
     const bundle = await Bun.build({
@@ -78,6 +78,16 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           }));
           build.onResolve({ filter: /^rendrix-shared-remotion-assets$/ }, () => ({
             path: import.meta.resolve("./remotion-assets.ts"), external: true,
+          }));
+          build.onResolve({ filter: /^rendrix-shared-remotion-fonts$/ }, () => ({
+            path: import.meta.resolve("./remotion-fonts.ts"), external: true,
+          }));
+          build.onResolve({ filter: /^@remotion\/fonts$/ }, () => ({
+            path: "fonts", namespace: "rendrix-remotion-fonts",
+          }));
+          build.onLoad({ filter: /.*/, namespace: "rendrix-remotion-fonts" }, () => ({
+            loader: "ts",
+            contents: `export { loadFont } from ${JSON.stringify(facade)};`,
           }));
           build.onResolve({ filter: /^rendrix-shared-remotion-audio$/ }, () => ({
             path: import.meta.resolve("./remotion-audio.tsx"), external: true,
@@ -175,6 +185,13 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
                 const file = assetMap.get(src);
                 if (!file) throw new Error("Remote media URL requires a local mapping in RENDRIX_ASSET_MAP: " + src);
                 return file;
+              }
+              import { createLocalFontRegistry } from "rendrix-shared-remotion-fonts";
+              const fontFaces = createLocalFontRegistry(${JSON.stringify(dirname(entry))}, resolveSource);
+              export const loadFont = fontFaces.loadFont;
+              export function finishFontRegistration() {
+                const rules = fontFaces.seal();
+                if (rules) stylesheets = rules + "\\n" + stylesheets;
               }
               import { createLocalAudioDataReader } from "rendrix-shared-audio-data";
               const audioData = createLocalAudioDataReader(${JSON.stringify(dirname(entry))});
@@ -286,11 +303,13 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
       clearAudioData(): void;
       configure(css: string, sources: Record<string, string>, inputProps: InputProps, isRendering: boolean): void;
       loadEntry(): Promise<void>;
+      finishFontRegistration(): void;
     };
     // Configure the isolated facade before authored top-level code runs.
     releaseAudioData = scoped.clearAudioData;
     scoped.configure(stylesheets, assetMap, initialProps, options.isRendering === true);
     await scoped.loadEntry();
+    scoped.finishFontRegistration();
     return await use(scoped.requireRoot());
   } finally {
     releaseAudioData?.();
