@@ -51,14 +51,31 @@ export function Loop({ durationInFrames, times = Infinity, layout, style, classN
   playbackRate?: number; name?: string; showInTimeline?: boolean; children?: ReactNode;
 }) {
   const frame = useCurrentFrame();
-  if (playbackRate !== 1) throw new Error("Loop playbackRate other than 1 is not supported");
+  if (!Number.isFinite(playbackRate) || playbackRate <= 0) throw new Error("Loop playbackRate must be positive and finite");
   if (layout === "none" && (style !== undefined || className !== undefined)) {
     throw new Error('Loop style and className require layout="absolute-fill"');
   }
   if (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0 || (times !== Infinity && (!Number.isSafeInteger(times) || times <= 0)))
     throw new Error("Loop requires a positive integer duration and positive times");
-  const iteration = Math.floor(frame / durationInFrames);
-  if (iteration < 0 || iteration >= times) return null;
+  const elapsed = frame * playbackRate;
+  if (elapsed < 0) return null;
+  if (!Number.isFinite(elapsed) || elapsed > Number.MAX_SAFE_INTEGER) {
+    throw new Error("Loop elapsed frame exceeds the safe range");
+  }
+  const iteration = Math.floor(elapsed / durationInFrames);
+  if (iteration >= times) return null;
+  // The pinned renderer budgets durationInFrames on the child clock.
+  // Reuse Sequence's exact loop clock so visual and native media cuts agree.
+  if (playbackRate !== 1) {
+    // Direct Loop also scales the completed-iteration contribution to the
+    // legacy extending volume curve; it doesn't move the media read position.
+    return <Sequence loop durationInFrames={durationInFrames} playbackRate={playbackRate}
+      layout={layout} style={style} className={className}>
+      <LoopVolumeOffset.Provider value={iteration * durationInFrames * playbackRate}>
+        {children}
+      </LoopVolumeOffset.Provider>
+    </Sequence>;
+  }
   const iterationStart = iteration * durationInFrames;
   return <Sequence from={iterationStart} durationInFrames={durationInFrames} layout={layout} style={style} className={className}>
     <LoopIterationProvider value={{ durationInFrames, iteration }}>

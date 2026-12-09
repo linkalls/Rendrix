@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Support retimed Loop iterations on the pinned Remotion clock, including native video and frame-aligned audio.
+
 - Apply a composition's calculated default audio sample rate unless the export explicitly overrides it.
 
 - Expose AV1 encoder speed in the CLI and local render APIs without changing its default.
