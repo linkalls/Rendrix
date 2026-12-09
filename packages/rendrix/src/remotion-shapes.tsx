@@ -1,7 +1,15 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Sequence } from "./index";
 
-type Paint = { fill?: string; stroke?: string; strokeWidth?: number | string };
+type Paint = {
+  fill?: string;
+  stroke?: string;
+  strokeWidth?: number | string;
+  strokeDasharray?: number | string;
+  strokeDashoffset?: number | string;
+  strokeLinecap?: "butt" | "round" | "square";
+  strokeLinejoin?: "miter" | "round" | "bevel";
+};
 type ShapeProps = Paint & {
   style?: CSSProperties;
   from?: number;
@@ -29,7 +37,33 @@ function paintColor(value: string | undefined) {
   return value;
 }
 
-function SvgShape({ width, height, draw, fill, stroke, strokeWidth, style, from, durationInFrames,
+const svgLength = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[+-]?[0-9]+)?(?:px)?$/i;
+
+function strokeLength(value: unknown, label: string, allowNegative = false) {
+  const token = typeof value === "string" ? value.trim() : value;
+  const n = typeof token === "number" ? token
+    : typeof token === "string" && svgLength.test(token) ? Number(token.replace(/px$/i, "")) : NaN;
+  if (!Number.isFinite(n) || (!allowNegative && n < 0)) {
+    throw new Error("Native shape " + label + " requires " + (allowNegative ? "a finite" : "a nonnegative finite")
+      + " SVG length (user units or px)");
+  }
+  return n;
+}
+
+function dashPattern(value: number | string | undefined) {
+  if (value === undefined) return undefined;
+  if (typeof value === "number") return String(strokeLength(value, "strokeDasharray"));
+  if (typeof value !== "string" || value.length > 4096) {
+    throw new Error("Native shape strokeDasharray requires a bounded list of SVG lengths");
+  }
+  if (value.trim() === "none") return "none";
+  const parts = value.trim().split(/\s*,\s*|\s+/);
+  if (parts.length > 128) throw new Error("Native shape strokeDasharray supports at most 128 lengths");
+  return parts.map(part => strokeLength(part, "strokeDasharray")).join(" ");
+}
+
+function SvgShape({ width, height, draw, fill, stroke, strokeWidth, strokeDasharray, strokeDashoffset, strokeLinecap,
+  strokeLinejoin, style, from, durationInFrames,
   hidden, name: _name, showInTimeline: _showInTimeline, effects, pixelDensity = 1, debug, ...rest }:
   ShapeProps & { width: number; height: number; draw: (paint: Paint) => ReactNode }) {
   if (Object.keys(rest).length) throw new Error("Unsupported native shape props: " + Object.keys(rest).join(", "));
@@ -42,7 +76,18 @@ function SvgShape({ width, height, draw, fill, stroke, strokeWidth, style, from,
   if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0)) {
     throw new Error("Native shape strokeWidth requires a nonnegative number or pixel length");
   }
-  const paint = { fill: paintColor(fill), stroke: paintColor(stroke), strokeWidth: value };
+  if (strokeLinecap !== undefined && strokeLinecap !== "butt" && strokeLinecap !== "round" && strokeLinecap !== "square") {
+    throw new Error("Native shape strokeLinecap must be butt, round, or square");
+  }
+  if (strokeLinejoin !== undefined && strokeLinejoin !== "miter" && strokeLinejoin !== "round" && strokeLinejoin !== "bevel") {
+    throw new Error("Native shape strokeLinejoin must be miter, round, or bevel");
+  }
+  const paint = {
+    fill: paintColor(fill), stroke: paintColor(stroke), strokeWidth: value,
+    strokeDasharray: dashPattern(strokeDasharray),
+    strokeDashoffset: strokeDashoffset === undefined ? undefined : strokeLength(strokeDashoffset, "strokeDashoffset", true),
+    strokeLinecap, strokeLinejoin,
+  };
   if (hidden) return null;
   return <Sequence from={from} durationInFrames={durationInFrames} layout="none">
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} xmlns="http://www.w3.org/2000/svg"

@@ -142,7 +142,9 @@ Scoped Remotion entries can import `Circle`, `Ellipse`, and `Rect` from
 set a plain fill or stroke, or round a rectangle with `cornerRadius`. Sharp
 `Polygon` and `Star` shapes also expose `makePolygon()` and `makeStar()` geometry.
 Use `Pie` or `makePie()` for closed sectors or open progress arcs, including reversed sweeps.
-Canvas effects and path animation are not included.
+Spread `evolvePath(progress, path)` into these shapes to animate their outlines.
+Stroke dash lengths and offsets accept user units or pixels, not percentages.
+Canvas effects and general path styling are not included.
 
 ## Export animated GIF
 
