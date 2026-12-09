@@ -13,7 +13,7 @@ const exportsByModule = new Map<string, Set<string>>([
   ["@remotion/shapes", new Set(["Circle", "Ellipse", "Rect", "Triangle"])],
   ["@remotion/media", new Set(["Audio", "Video"])],
   ["@remotion/media-utils", new Set(["getAudioDurationInSeconds", "getImageDimensions", "getVideoMetadata",
-    "getAudioData", "useAudioData", "getWaveformPortion", "visualizeAudioWaveform", "createSmoothSvgPath", "visualizeAudio"])],
+    "getAudioData", "useAudioData", "useWindowedAudioData", "getWaveformPortion", "visualizeAudioWaveform", "createSmoothSvgPath", "visualizeAudio"])],
   ["@remotion/captions", new Set(["parseSrt", "parseVtt", "serializeSrt", "createTikTokStyleCaptions"])],
   ["@remotion/transitions", new Set(["TransitionSeries", "linearTiming", "springTiming", "useTransitionProgress",
     "fade", "slide", "wipe", "none", "iris", "clockWipe"])],

@@ -108,7 +108,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           }));
           build.onLoad({ filter: /.*/, namespace: "rendrix-remotion-media-utils" }, () => ({
             loader: "ts",
-            contents: `export { getAudioDurationInSeconds, getImageDimensions, getVideoMetadata, getAudioData, useAudioData, getWaveformPortion, visualizeAudioWaveform, createSmoothSvgPath, visualizeAudio } from ${JSON.stringify(facade)};`,
+            contents: `export { getAudioDurationInSeconds, getImageDimensions, getVideoMetadata, getAudioData, useAudioData, useWindowedAudioData, getWaveformPortion, visualizeAudioWaveform, createSmoothSvgPath, visualizeAudio } from ${JSON.stringify(facade)};`,
           }));
           build.onResolve({ filter: /^@remotion\/paths$/ }, () => ({
             path: import.meta.resolve("./remotion-paths.ts"), external: true,
@@ -182,6 +182,11 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               export { getWaveformPortion, visualizeAudioWaveform, createSmoothSvgPath, visualizeAudio } from "rendrix-shared-audio-data";
               export function useAudioData(src, options) {
                 return audioData.read(resolveSource(src), options, typeof src === "string" && /^https?:/i.test(src));
+              }
+              export function useWindowedAudioData(options) {
+                const src = options?.src;
+                return audioData.readWindow({ ...options, src: resolveSource(src) },
+                  typeof src === "string" && /^https?:/i.test(src));
               }
               export async function getAudioData(src, options) {
                 return useAudioData(src, options);

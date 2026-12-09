@@ -30,16 +30,17 @@ function sampleRateFor(options: AudioDataOptions) {
   return sampleRate;
 }
 
-function audioCommand(tool: "ffmpeg" | "ffprobe", args: string[], timeout: number) {
+function audioCommand(tool: "ffmpeg" | "ffprobe", args: string[], timeout: number,
+  operation = "getAudioData", maxBuffer = tool === "ffmpeg" ? maxDecodedBytes + 65_536 : 1_048_576) {
   const binary = (tool === "ffmpeg" ? process.env.RENDRIX_FFMPEG : process.env.RENDRIX_FFPROBE) || tool;
   let result;
   try {
     result = Bun.spawnSync([binary, ...args], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout, killSignal: "SIGKILL",
-      maxBuffer: tool === "ffmpeg" ? maxDecodedBytes + 65_536 : 1_048_576 });
+      maxBuffer });
   } catch {
-    throw new Error(`getAudioData could not start ${tool}; install FFmpeg or set RENDRIX_${tool.toUpperCase()}`);
+    throw new Error(`${operation} could not start ${tool}; install FFmpeg or set RENDRIX_${tool.toUpperCase()}`);
   }
-  if (!result.success) throw new Error(`getAudioData ${tool} failed (invalid file, unsupported format or timeout)`);
+  if (!result.success) throw new Error(`${operation} ${tool} failed (invalid file, unsupported format or timeout)`);
   return result.stdout;
 }
 
@@ -76,20 +77,76 @@ function decodeLocalAudio(source: string, directory: string, sampleRate: number,
     resultId: crypto.randomUUID(), isRemote };
 }
 
+type WindowedAudioOptions = {
+  src: string; frame: number; fps: number; windowInSeconds: number; channelIndex?: number; requestInit?: unknown;
+};
+
+const windowedAudio = "useWindowedAudioData";
+const maxWindowSeconds = 600;
+const pcmWavCodecs = new Set(["pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_u8", "pcm_f32le", "pcm_f64le"]);
+// Round only values indistinguishable from an integer after a few float operations.
+function floorAudioBoundary(value: number) {
+  const rounded = Math.round(value);
+  return Math.abs(rounded - value) <= Math.min(1e-6, 4 * Number.EPSILON * Math.max(1, value))
+    ? rounded : Math.floor(value);
+}
+
+type WindowedTrack = { file: string; sampleRate: number; channels: number; samples: number };
+type WindowedResult = { audioData: MediaUtilsAudioData | null; dataOffsetInSeconds: number };
+
+function probeWindowedWav(src: string, directory: string): WindowedTrack {
+  const file = localProbePathSync(src, directory, windowedAudio, "audio");
+  const metadata = audioCommand("ffprobe", ["-v", "error", ...inputFlags, "-select_streams", "a:0",
+    "-show_entries", "stream=codec_name,channels,sample_rate,duration_ts,time_base:format=format_name",
+    "-of", "json", "-i", file], 10_000, windowedAudio);
+  const { streams, format } = JSON.parse(metadata.toString()) as {
+    streams?: { codec_name?: string; channels?: number; sample_rate?: string; duration_ts?: number; time_base?: string }[];
+    format?: { format_name?: string };
+  };
+  const stream = streams?.[0];
+  if (format?.format_name !== "wav" || !stream?.codec_name || !pcmWavCodecs.has(stream.codec_name)) {
+    throw new Error(`${windowedAudio} currently requires an uncompressed local PCM WAV file`);
+  }
+  const sampleRate = Number(stream.sample_rate), channels = stream.channels ?? 0, samples = stream.duration_ts ?? 0;
+  if (!Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 96_000 ||
+      !Number.isInteger(channels) || channels < 1 || channels > 8 ||
+      !Number.isSafeInteger(samples) || samples < 1 || stream.time_base !== `1/${sampleRate}`) {
+    throw new Error(`${windowedAudio} requires PCM WAV at 8–96 kHz, 1–8 channels, and a valid sample count`);
+  }
+  return { file, sampleRate, channels, samples };
+}
+
+function decodeWavWindow(track: WindowedTrack, first: number, count: number, channel: number,
+  isRemote: boolean): MediaUtilsAudioData {
+  const { file, sampleRate, samples } = track;
+  // Input seek avoids decoding the prefix; end_sample and the byte limit bound
+  // work by window size, not track length. Select (rather than downmix) a channel.
+  const pcm = audioCommand("ffmpeg", ["-nostdin", "-hide_banner", "-v", "error", "-xerror",
+    "-protocol_whitelist", "file", "-format_whitelist", "wav", "-threads", "1",
+    "-ss", (first / sampleRate).toFixed(9), "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn",
+    "-af", `pan=mono|c0=c${channel},atrim=end_sample=${count}`,
+    "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"], 30_000, windowedAudio, count * 4 + 65_536);
+  if (pcm.length !== count * 4) throw new Error(`${windowedAudio} received an incomplete PCM window`);
+  const floats = new Float32Array(count), source = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+  for (let i = 0; i < count; i++) floats[i] = source.getFloat32(i * 4, true);
+  decodedSpectrumPeaks.set(floats, undefined);
+  return { channelWaveforms: [floats], sampleRate, durationInSeconds: samples / sampleRate, numberOfChannels: 1,
+    resultId: crypto.randomUUID(), isRemote };
+}
+
 /** Entry-local cache: native SSR needs audio synchronously on the first frame. */
 export function createLocalAudioDataReader(directory: string) {
   const cache = new Map<string, { data: MediaUtilsAudioData; bytes: number }>();
   let cachedBytes = 0;
-  function read(source: string, options: AudioDataOptions = {}, isRemote = false): MediaUtilsAudioData {
-    const sampleRate = sampleRateFor(options);
-    const key = JSON.stringify([source, sampleRate, isRemote]);
+  const tracks = new Map<string, WindowedTrack>();
+  function cachedData(key: string, decode: () => MediaUtilsAudioData) {
     const cached = cache.get(key);
     if (cached) {
       cache.delete(key);
       cache.set(key, cached);
       return cached.data;
     }
-    const data = decodeLocalAudio(source, directory, sampleRate, isRemote);
+    const data = decode();
     const bytes = data.channelWaveforms.reduce((sum, channel) => sum + channel.byteLength, 0);
     while (cachedBytes + bytes > maxCachedBytes || cache.size >= maxCacheEntries) {
       const oldest = cache.keys().next().value as string;
@@ -100,7 +157,48 @@ export function createLocalAudioDataReader(directory: string) {
     cachedBytes += bytes;
     return data;
   }
-  return { read, clear() { cache.clear(); cachedBytes = 0; } };
+  function read(source: string, options: AudioDataOptions = {}, isRemote = false): MediaUtilsAudioData {
+    const sampleRate = sampleRateFor(options);
+    return cachedData(JSON.stringify([source, sampleRate, isRemote]),
+      () => decodeLocalAudio(source, directory, sampleRate, isRemote));
+  }
+  function readWindow({ src, frame, fps, windowInSeconds, channelIndex = 0, requestInit }: WindowedAudioOptions,
+    isRemote = false): WindowedResult {
+    if (requestInit !== undefined) throw new Error(`${windowedAudio} cannot use requestInit or fetch remote media`);
+    if (!Number.isFinite(frame) || !Number.isFinite(fps) || fps <= 0 ||
+        !Number.isFinite(windowInSeconds) || windowInSeconds <= 0 || windowInSeconds > maxWindowSeconds) {
+      throw new RangeError(`${windowedAudio} requires a finite frame, positive fps and windowInSeconds up to ${maxWindowSeconds}`);
+    }
+    if (!Number.isSafeInteger(channelIndex) || channelIndex < 0 || channelIndex > 7) {
+      throw new RangeError(`${windowedAudio} requires an existing channelIndex`);
+    }
+    const time = Math.max(0, frame / fps);
+    if (!Number.isFinite(time)) throw new RangeError(`${windowedAudio} time is outside the finite range`);
+    let track = tracks.get(src);
+    if (track) tracks.delete(src);
+    else {
+      track = probeWindowedWav(src, directory);
+      if (tracks.size >= maxCacheEntries) tracks.delete(tracks.keys().next().value!);
+    }
+    tracks.set(src, track);
+    const { channels, sampleRate, samples } = track;
+    if (channelIndex >= channels) throw new RangeError(`${windowedAudio} requires an existing channelIndex`);
+    if (windowInSeconds * sampleRate < 1) throw new RangeError(`${windowedAudio} window must cover at least one sample`);
+    if (time >= samples / sampleRate) return { audioData: null, dataOffsetInSeconds: 0 };
+    const bucket = floorAudioBoundary(time / windowInSeconds);
+    const first = floorAudioBoundary(Math.max(0, (bucket - 1) * windowInSeconds) * sampleRate);
+    const last = Math.min(samples, floorAudioBoundary((bucket + 2) * windowInSeconds * sampleRate));
+    const count = last - first;
+    if (!Number.isSafeInteger(count) || count < 1 || count * 4 > maxDecodedBytes) {
+      throw new RangeError(`${windowedAudio} window exceeds the 128 MiB decoded-audio limit or has no samples`);
+    }
+    return {
+      audioData: cachedData(JSON.stringify(["window", src, first, last, channelIndex, isRemote]),
+        () => decodeWavWindow(track, first, count, channelIndex, isRemote)),
+      dataOffsetInSeconds: first / sampleRate,
+    };
+  }
+  return { read, readWindow, clear() { cache.clear(); tracks.clear(); cachedBytes = 0; } };
 }
 
 type WaveformOptions = {

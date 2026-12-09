@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -119,12 +119,17 @@ test.skipIf(!ffmpeg || !ffprobe)("scoped audio data resolves an explicit HTTP as
     await writeFile(entry, `
 import React from "react";
 import { Composition, registerRoot } from "remotion";
-import { getAudioData } from "@remotion/media-utils";
+import { getAudioData, useWindowedAudioData } from "@remotion/media-utils";
 registerRoot(() => <Composition id="Mapped" component={() => null} width={32} height={32}
   fps={4} durationInFrames={1} calculateMetadata={async () => {
     const data = await getAudioData(${JSON.stringify(source)}, { sampleRate: 8000 });
     if (!data.isRemote || data.numberOfChannels !== 1 || data.channelWaveforms[0][0] !== 0.25) {
       throw new Error("mapped source did not preserve origin or samples");
+    }
+    const window = useWindowedAudioData({ src: ${JSON.stringify(source)}, frame: 2, fps: 4, windowInSeconds: .25 });
+    if (!window.audioData?.isRemote || window.dataOffsetInSeconds !== .25 ||
+        window.audioData.channelWaveforms[0].length !== 4000 || window.audioData.channelWaveforms[0][0] !== .25) {
+      throw new Error("mapped window did not preserve origin, samples or offset");
     }
     return { durationInFrames: Math.round(4 * data.durationInSeconds) };
   }} />);
@@ -245,6 +250,103 @@ test.skipIf(!process.env.RENDRIX_ENGINE || !ffmpeg || !ffprobe)("native spectrum
       { codec_name: "h264", width: 128, height: 56, nb_frames: "4", duration: "1.000000" },
       { codec_name: "pcm_s16le", sample_rate: "48000", channels: 2, duration: "1.000000" },
     ]);
+    const gray = run([ffmpeg!, "-v", "error", "-i", out, "-map", "0:v:0", "-pix_fmt", "gray",
+      "-threads", "1", "-f", "rawvideo", "pipe:1"]);
+    expect(gray.length).toBe(4 * 128 * 56);
+    const height = (frame: number, bin: number) => Array.from({ length: 56 }, (_, y) =>
+      gray[(frame * 56 + y) * 128 + bin * 8 + 3]! > 200).filter(Boolean).length;
+    expect([0, 1, 2, 3].map(frame => [height(frame, 2), height(frame, 9)]))
+      .toEqual([[36, 0], [0, 40], [36, 0], [0, 40]]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test("windowed reader rejects invalid coordinates, missing channels and unmapped media", () => {
+  const { readWindow } = createLocalAudioDataReader(tmpdir());
+  const options = { src: "http://example.test/window.wav", frame: 1, fps: 4, windowInSeconds: .5 };
+  for (const overrides of [{ fps: 0 }, { frame: Infinity }, { windowInSeconds: 0 },
+    { windowInSeconds: 601 }, { frame: Number.MAX_VALUE, fps: Number.MIN_VALUE }]) {
+    expect(() => readWindow({ ...options, ...overrides })).toThrow(RangeError);
+  }
+  expect(() => readWindow({ ...options, channelIndex: -1 })).toThrow("existing channelIndex");
+  expect(() => readWindow({ ...options, requestInit: {} })).toThrow("requestInit");
+  for (const src of [options.src, "pipe:0", "//host/a.wav", "file:///tmp/a.wav?query"]) {
+    expect(() => readWindow({ ...options, src })).toThrow("local");
+  }
+});
+
+test.skipIf(!ffmpeg || !ffprobe)("windowed reader selects exact source-clock samples and reuses cached windows", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-audio-window-"));
+  try {
+    const src = "声 % 割.wav", sampleRate = 44_100;
+    const left = Array.from({ length: 13_439 }, (_, i) => (i % 1024) / 2048);
+    const right = left.map(x => -x / 2);
+    await writeFile(join(dir, src), samplesWav([left, right], sampleRate));
+    const { readWindow, clear } = createLocalAudioDataReader(dir);
+    const base = { src, fps: 20, windowInSeconds: .05, channelIndex: 1 };
+    for (const [frame, first, last] of [[0, 0, 4410], [2, 2205, 8820], [4, 6615, 13230], [6, 11025, 13439]] as const) {
+      const result = readWindow({ ...base, frame });
+      expect(result.dataOffsetInSeconds).toBe(first / sampleRate);
+      expect(result.audioData).toMatchObject({ sampleRate, numberOfChannels: 1, durationInSeconds: left.length / sampleRate, isRemote: false });
+      expect(result.audioData?.channelWaveforms[0]).toEqual(Float32Array.from(right.slice(first, last)));
+    }
+    const same = readWindow({ ...base, frame: 2 });
+    expect(readWindow({ ...base, frame: 2.5 }).audioData).toBe(same.audioData);
+    expect(readWindow({ ...base, frame: 2 }, true).audioData?.isRemote).toBe(true);
+    expect(readWindow({ ...base, frame: 2, channelIndex: 0 }).audioData?.channelWaveforms[0]?.[0]).toBe(left[2205]!);
+    expect(readWindow({ ...base, frame: 7 }).audioData).toBeNull();
+    expect(() => readWindow({ ...base, frame: 1, channelIndex: 2 })).toThrow("existing channelIndex");
+    expect(() => readWindow({ ...base, frame: 1, windowInSeconds: 1e-8 })).toThrow("at least one sample");
+    const notWav = join(dir, "converted.flac");
+    run([ffmpeg!, "-v", "error", "-i", join(dir, src), "-c:a", "flac", notWav]);
+    expect(() => readWindow({ ...base, src: notWav, frame: 1 })).toThrow("uncompressed local PCM WAV");
+    clear();
+    expect(readWindow({ ...base, frame: 2 }).audioData?.resultId).not.toBe(same.audioData?.resultId);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+async function writeLongWindowFixture(path: string) {
+  const sampleRate = 8000, start = 3600 * sampleRate;
+  const tones = [500, 2250, 500, 2250].flatMap(hz =>
+    Array.from({ length: 2000 }, (_, i) => .5 * Math.sin(2 * Math.PI * hz * i / sampleRate)));
+  const wave = samplesWav([Array<number>(tones.length).fill(0), tones], sampleRate);
+  const dataSize = (start + tones.length) * 4;
+  wave.writeUInt32LE(36 + dataSize, 4);
+  wave.writeUInt32LE(dataSize, 40);
+  const handle = await open(path, "w");
+  try {
+    await handle.write(wave.subarray(0, 44), 0, 44, 0);
+    await handle.write(wave.subarray(44), 0, tones.length * 4, 44 + start * 4);
+  } finally { await handle.close(); }
+}
+
+test.skipIf(!ffmpeg || !ffprobe)("windowed audio seeks one hour into WAV without decoding the entire track", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-window-long-"));
+  try {
+    const path = join(dir, "long.wav");
+    await writeLongWindowFixture(path);
+    const { readWindow } = createLocalAudioDataReader(dir);
+    const { audioData, dataOffsetInSeconds } = readWindow({
+      src: pathToFileURL(path).href, frame: 14_401, fps: 4, windowInSeconds: .5, channelIndex: 1,
+    });
+    expect(dataOffsetInSeconds).toBe(3599.5);
+    expect(audioData?.durationInSeconds).toBe(3601);
+    expect(audioData?.channelWaveforms[0]?.length).toBe(12_000);
+    expect(audioData?.channelWaveforms[0]?.[3999]).toBe(0);
+    expect(audioData?.channelWaveforms[0]?.[4004]).toBe(.5);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE || !ffmpeg || !ffprobe)("windowed WAV drives native spectral video via the scoped CLI", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-window-video-"));
+  try {
+    const entry = fileURLToPath(new URL("./fixtures/remotion-scope/windowed-audio.jsx", import.meta.url));
+    await writeLongWindowFixture(join(dir, "long.wav"));
+    expect((await checkCompatibility(entry)).issues).toEqual([]);
+    const out = join(dir, "window.mp4");
+    run([process.execPath, cli, "render", entry, "WindowedAudio", out, "--remotion-entry", "--renderer", "cpu",
+      "--public-dir", dir, "--crf", "0", "--muted"]);
+    const probe = JSON.parse(run([ffprobe!, "-v", "error", "-show_streams", "-of", "json", out]).toString());
+    expect(probe.streams).toMatchObject([{ codec_name: "h264", width: 128, height: 56, nb_frames: "4", duration: "1.000000" }]);
     const gray = run([ffmpeg!, "-v", "error", "-i", out, "-map", "0:v:0", "-pix_fmt", "gray",
       "-threads", "1", "-f", "rawvideo", "pipe:1"]);
     expect(gray.length).toBe(4 * 128 * 56);
