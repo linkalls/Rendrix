@@ -1,6 +1,6 @@
 import { createContext } from "react";
 
-type ExactFrame = { numerator: bigint; denominator: bigint };
+export type ExactFrame = { numerator: bigint; denominator: bigint };
 type ExactClock = ExactFrame & { rate: ExactFrame; aligned: boolean };
 type SequenceClock = () => ExactClock;
 const unitRate = { numerator: 1n, denominator: 1n };
@@ -26,29 +26,45 @@ function exactRate(rate: number) {
   return r;
 }
 
-/** An integer parent span keeps subsequent Series siblings on the same clock. */
-export function wholeSeriesSpan(duration: number, rate: number) {
-  const speed = exactRate(rate);
-  const scaled = BigInt(duration) * speed.denominator;
-  const span = scaled / speed.numerator;
-  if (scaled % speed.numerator !== 0n || span > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new Error("Series.Sequence durationInFrames / playbackRate must be a safe whole parent-frame span");
+const integerFrame = (value: number): ExactFrame => ({ numerator: BigInt(value), denominator: 1n });
+const maxFrame = BigInt(Number.MAX_SAFE_INTEGER);
+
+function boundedSeriesFrame(frame: ExactFrame) {
+  const limit = maxFrame * frame.denominator;
+  if (frame.numerator > limit || frame.numerator < -limit || frame.denominator > 1_000_000_000_000n) {
+    throw new Error("Series timeline exceeds the safe frame range or precision budget");
   }
-  return Number(span);
+  return frame;
+}
+
+export function seriesItemSpan(duration: number, rate: number) {
+  const speed = rate === 1 ? unitRate : exactRate(rate);
+  return boundedSeriesFrame(reduce(BigInt(duration) * speed.denominator, speed.numerator));
+}
+
+export function addSeriesFrames(left: number | ExactFrame, right: number | ExactFrame) {
+  const a = typeof left === "number" ? integerFrame(left) : left;
+  const b = typeof right === "number" ? integerFrame(right) : right;
+  return boundedSeriesFrame(reduce(a.numerator * b.denominator + b.numerator * a.denominator, a.denominator * b.denominator));
+}
+
+export function shiftExactSequenceClock(clock: ExactClock, frames: number): ExactClock {
+  return { ...clock, numerator: clock.numerator + BigInt(frames) * clock.denominator };
 }
 
 export const frozenSequenceClock = (frame: number): SequenceClock => () => ({
   numerator: BigInt(frame), denominator: 1n, rate: unitRate, aligned: true,
 });
 
-export function deriveSequenceClock(parent: SequenceClock | null, parentFrame: number, from: number,
+export function deriveSequenceClock(parent: SequenceClock | null, parentFrame: number, from: number | ExactFrame,
   rate: number, duration: number, loop: boolean, trimBefore: number): SequenceClock {
   return () => {
     const p = parent?.() ?? frozenSequenceClock(parentFrame)();
     const speed = rate === 1 ? unitRate : exactRate(rate);
     const effective = reduce(p.rate.numerator * speed.numerator, p.rate.denominator * speed.denominator);
-    let n = (p.numerator - BigInt(from) * p.denominator) * speed.numerator;
-    const d = p.denominator * speed.denominator;
+    const origin = typeof from === "number" ? integerFrame(from) : from;
+    let n = (p.numerator * origin.denominator - origin.numerator * p.denominator) * speed.numerator;
+    const d = p.denominator * origin.denominator * speed.denominator;
     const span = Number.isFinite(duration) ? BigInt(duration) * d : null;
     if (loop && span !== null) n %= span;
     const frame = reduce(n + BigInt(trimBefore) * d, d);

@@ -38,7 +38,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped series rejects props that would
   const dir = await mkdtemp(join(tmpdir(), "rendrix-series-invalid-"));
   try {
     for (const [mode, message] of [["invalid-rate", "Series playbackRate must be positive and finite"],
-      ["fractional-item", "Series.Sequence durationInFrames / playbackRate must be a safe whole parent-frame span"],
+      ["invalid-item", "Series.Sequence playbackRate must be positive and finite"],
       ["wrapperless", "Series.Sequence style and className require layout"]]) {
       const out = join(dir, mode + ".mp4");
       await expect(render({ input, remotionEntry: true, renderer: "cpu", out, inputProps: { mode } })).rejects.toThrow(message);

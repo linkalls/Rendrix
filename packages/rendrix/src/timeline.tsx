@@ -1,7 +1,10 @@
-import { Children, isValidElement, type ReactNode, type CSSProperties } from "react";
-import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from "./index";
+import { Children, isValidElement, useContext, type ReactNode, type CSSProperties } from "react";
+import { AbsoluteFill, FrameProvider, Freeze, Sequence, useCurrentFrame, useVideoConfig } from "./index";
 import { LoopIterationProvider, LoopVolumeOffset, useLoopIteration } from "./loop-clock";
-import { wholeSeriesSpan } from "./sequence-clock";
+import {
+  addSeriesFrames, deriveSequenceClock, RetimedSequenceContext, seriesItemSpan,
+  shiftExactSequenceClock, type ExactFrame,
+} from "./sequence-clock";
 
 type TimelineLayout = "absolute-fill" | "none";
 type SeriesItemProps = {
@@ -20,7 +23,8 @@ export function Series({ children, layout = "none", playbackRate = 1 }: {
   children: ReactNode; layout?: TimelineLayout; playbackRate?: number;
 }) {
   if (!Number.isFinite(playbackRate) || playbackRate <= 0) throw new Error("Series playbackRate must be positive and finite");
-  let cursor = 0;
+  let cursor: number | ExactFrame = 0;
+  let exactItems = false;
   const sequences = Children.map(children, child => {
     if (child === null) return null;
     if (!isValidElement<SeriesItemProps>(child) || child.type !== SeriesItem)
@@ -35,10 +39,28 @@ export function Series({ children, layout = "none", playbackRate = 1 }: {
     if (!Number.isFinite(playbackRate) || playbackRate <= 0) throw new Error("Series.Sequence playbackRate must be positive and finite");
     if (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0 || !Number.isSafeInteger(offset))
       throw new Error("Series requires a positive integer duration and integer offset");
-    const from = cursor + offset;
-    const span = playbackRate === 1 ? durationInFrames : wholeSeriesSpan(durationInFrames, playbackRate);
-    cursor = from + span;
-    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(cursor)) throw new Error("Series timeline exceeds the safe integer range");
+    // Keep ordinary integer Series on the number-only path. Retimed items
+    // accumulate rational spans so a fractional cut never rounds a sibling.
+    let from: number, span: number;
+    if (!exactItems && typeof cursor === "number" && playbackRate === 1) {
+      from = cursor + offset;
+      span = durationInFrames;
+      cursor = from + span;
+      if (!Number.isSafeInteger(from) || !Number.isSafeInteger(cursor)) {
+        throw new Error("Series timeline exceeds the safe integer range");
+      }
+    } else {
+      const start = addSeriesFrames(cursor, offset);
+      const length = seriesItemSpan(durationInFrames, playbackRate);
+      const end = addSeriesFrames(start, length);
+      cursor = end.denominator === 1n ? Number(end.numerator) : end;
+      // Stay on the exact clock even if later items add up to an integer:
+      // an enclosing decimal playback rate can still put a float on the wrong side of that cut.
+      exactItems ||= start.denominator !== 1n || length.denominator !== 1n;
+      if (exactItems) return <SeriesItemOnExactClock start={start} {...child.props}>{child}</SeriesItemOnExactClock>;
+      from = Number(start.numerator);
+      span = Number(length.numerator);
+    }
     if (playbackRate !== 1) {
       // Gate by the exact parent span, then apply the speed to the local clock.
       // Siblings use the same span, so rounding cannot add an extra cut frame.
@@ -51,6 +73,28 @@ export function Series({ children, layout = "none", playbackRate = 1 }: {
   });
   const content = layout === "absolute-fill" ? <AbsoluteFill>{sequences}</AbsoluteFill> : <>{sequences}</>;
   return playbackRate === 1 ? content : <Sequence layout="none" playbackRate={playbackRate}>{content}</Sequence>;
+}
+function SeriesItemOnExactClock({
+  start, durationInFrames, playbackRate = 1, trimBefore = 0, layout = "absolute-fill", freeze, className, style, children,
+}: SeriesItemProps & { start: ExactFrame }) {
+  const frame = useCurrentFrame();
+  const config = useVideoConfig();
+  const parent = useContext(RetimedSequenceContext);
+  if (!Number.isSafeInteger(trimBefore) || trimBefore < 0) {
+    throw new Error("Sequence trimBefore requires a nonnegative integer");
+  }
+  const elapsed = deriveSequenceClock(parent, frame, start, playbackRate, durationInFrames, false, 0)();
+  if (elapsed.numerator < 0n || elapsed.numerator >= BigInt(durationInFrames) * elapsed.denominator) return null;
+  const local = shiftExactSequenceClock(elapsed, trimBefore);
+  if (local.numerator > BigInt(Number.MAX_SAFE_INTEGER) * local.denominator) {
+    throw new Error("Sequence child frame exceeds the safe range");
+  }
+  const content = <FrameProvider {...config} frame={Number(local.numerator) / Number(local.denominator)}>
+    <RetimedSequenceContext.Provider value={() => local}>
+      {freeze == null ? children : <Freeze frame={freeze}>{children}</Freeze>}
+    </RetimedSequenceContext.Provider>
+  </FrameProvider>;
+  return layout === "none" ? content : <AbsoluteFill className={className} style={style}>{content}</AbsoluteFill>;
 }
 function SeriesItem({ children }: SeriesItemProps) { return <>{children}</>; }
 Series.Item = SeriesItem;

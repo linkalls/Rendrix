@@ -1,7 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import ts from "typescript";
-import { wholeSeriesSpan } from "./sequence-clock";
+import { seriesItemSpan } from "./sequence-clock";
 
 const transitions = new Set(["fade", "slide", "wipe", "none", "iris", "clock-wipe"]);
 const exportsByModule = new Map<string, Set<string>>([
@@ -242,10 +242,10 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
             const duration = durationArg && ts.isJsxExpression(durationArg) ? literalNumber(durationArg.expression) : undefined;
             if (duration !== undefined && Number.isSafeInteger(duration) && duration > 0) {
               try {
-                wholeSeriesSpan(duration, value);
+                seriesItemSpan(duration, value);
               } catch {
                 add(attr.name, "remotion:Series.Sequence.playbackRate",
-                  "Choose a duration and rate with a safe whole durationInFrames / playbackRate span in the parent timeline.");
+                  "Choose a rate and duration whose parent-frame span fits Rendrix’s rational precision limits.");
               }
             }
           }

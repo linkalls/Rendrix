@@ -232,6 +232,7 @@ test("CLI diagnoses unsupported Series timing and wrapper styles before renderin
       'const override = <Timeline.Sequence layout="none" layout="absolute-fill" style={{}} />;',
       'const validRate = <R.Series playbackRate={2}><R.Series.Sequence durationInFrames={8} playbackRate={2} /></R.Series>;',
       'const fraction = <R.Series.Sequence durationInFrames={5} playbackRate={2} />;',
+      'const outsidePrecision = <R.Series.Sequence durationInFrames={5} playbackRate={0.0000001} />;',
       'const exactDecimal = <R.Series.Sequence durationInFrames={14} playbackRate={.14} />;',
       'throw new Error("must never be executed");',
     ].join("\n"));
@@ -244,7 +245,7 @@ test("CLI diagnoses unsupported Series timing and wrapper styles before renderin
       [6, "remotion:Series.Sequence.className"],
       [7, "remotion:Series.Sequence.playbackRate"],
       [12, "remotion:Series.Sequence.style"],
-      [16, "remotion:Series.Sequence.playbackRate"],
+      [17, "remotion:Series.Sequence.playbackRate"],
     ]);
     expect(report.issues.every(issue => issue.file === "series.tsx" && issue.column > 1 && issue.migration)).toBe(true);
     expect(await cli.exited).toBe(1);
