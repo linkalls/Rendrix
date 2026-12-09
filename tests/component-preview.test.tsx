@@ -33,3 +33,22 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player host renders input pr
   });
   await expect(fetch(src)).rejects.toThrow();
 }, 30_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("component Player gets the clip duration but the scene keeps its original clock", async () => {
+  await withComponentPreview({
+    input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu",
+    compositionWidth: 32, compositionHeight: 32, fps: 30, durationInFrames: 3, startFrame: 1, endFrame: 2,
+  }, async ({ playerProps }) => {
+    expect(playerProps.durationInFrames).toBe(1);
+    const response = await fetch(playerProps.src);
+    const decoded = Bun.spawn([
+      process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", "pipe:0",
+      "-map", "0:v:0", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+    ], { stdin: response, stdout: "pipe", stderr: "inherit" });
+    const bytes = new Uint8Array(await new Response(decoded.stdout).arrayBuffer());
+    expect(await decoded.exited).toBe(0);
+    expect(bytes.length).toBe(32 * 32 * 3);
+    expect(bytes[0]).toBeLessThan(20);
+    expect(bytes[2]).toBeGreaterThan(235);
+  });
+}, 30_000);

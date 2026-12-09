@@ -263,12 +263,22 @@ bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/in
 
 `--codec wav|mp3|aac` is optional and must match the explicit output filename. Lossy formats can have encoder priming/padding; use WAV for sample-exact cuts, or M4A rather than raw AAC to retain trim metadata.
 
+## Preview an audio/video range
+
+```sh
+bun run rendrix preview examples/intro.tsx --renderer cpu --audio --frames 30-89
+```
+
+This generates a seekable loopback MP4 for source frames 30–89 inclusive,
+including composition audio when present. The clip starts at playback time zero.
+Omit the end (`--frames 30-`) to preview through the composition end.
+
 ## Preview one frame
 
 `bun run rendrix still INPUT --frame N --out frame.png` renders one native PNG without starting FFmpeg or rendering earlier frames. The frame defaults to 0. Negative indices count back from the resolved composition duration: `--frame -1` exports the last frame. You can put the output file after INPUT or use `--out FILE` or `--output FILE`. The same composition, props, metadata, local assets, fonts and renderer selection apply as in video export, including `--remotion-entry` for supported projects. For JPEG thumbnails, pass `--image-format jpeg --out frame.jpg` (or `.jpeg`) and optionally `--jpeg-quality 0..100` (default 80; 0 uses the minimum encoder quality). Use `--image-format webp --out frame.webp` for lossless WebP. All three formats write natively without FFmpeg. Preview and per-frame video stills remain PNG.
 
 ```bash
-bun run rendrix still tests/composition-fixture.tsx --composition Detail --frame 4 --out artifacts/detail.png --renderer cpu
+bun run rendrix still tests/composition-fixture.tsx --composition Detail --frame 2 --out artifacts/detail.png --renderer cpu
 ```
 
 Use `import { renderStill } from "rendrix/render"` within the workspace for the programmatic equivalent. Pass `--timeout-ms 5000` (API: `timeoutMs: 5000`) to cap the wait for the native still worker, excluding scene loading and worker cleanup. The API also accepts an `AbortSignal`; the CLI stops the worker on Ctrl+C. Incomplete images are not published. The composition-based `renderStill({ input, composition, output: null })` returns PNG, JPEG, or WebP bytes without staging an image file; file output remains available. This is a native frame preview, not Studio, a Player, an audio preview, or a browser compatibility renderer.

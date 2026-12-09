@@ -98,6 +98,8 @@ jobs:
           bun test tests/remotion-render-media.test.ts --test-name-pattern "nullable encoding|bitrate and buffer|media capture format"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           bun test tests/render-range.test.ts --test-name-pattern "Remotion-style|CLI rejects"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun test tests/preview-range.test.ts tests/component-preview.test.tsx
   browser-player:
     runs-on: ubuntu-latest
     timeout-minutes: 4

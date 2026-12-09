@@ -299,10 +299,17 @@ try {
   } else if (positionals[0] === "compositions" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer" || key === "remotion-entry" || key === "public-dir" || key === "env-file" || key === "props")) {
     console.log(JSON.stringify(await listCompositions(positionals[1]!, { remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], inputProps: await readInputProps(values.props) }), null, 2));
   } else if (positionals[0] === "preview") {
-    const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props", "audio", "audio-wav", "timeout-ms"];
+    const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props", "audio", "audio-wav", "timeout-ms", "frames"];
     if (positionals.length !== 2 || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix preview INPUT [--audio] [--audio-wav PATH] [--timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix preview INPUT [--audio [--frames START-END|START-]] [--audio-wav PATH] [--timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
     }
+    const audio = values.audio || values["audio-wav"] !== undefined;
+    const frames = values.frames;
+    if (frames !== undefined && !audio) throw new Error("Preview --frames requires --audio or --audio-wav");
+    if (frames !== undefined && !/^\d+-\d*$/.test(frames)) {
+      throw new Error("Preview --frames expects one contiguous range: START-END or START-");
+    }
+    const range = cliFrameRange({ frames });
     const stop = new AbortController();
     const cancel = () => stop.abort();
     process.on("SIGINT", cancel);
@@ -310,7 +317,8 @@ try {
     try {
       await withPreviewServer({
         input: positionals[1]!, engine: values.engine, fonts: values.font, renderer: values.renderer as Renderer,
-        audio: values.audio || values["audio-wav"] !== undefined, audioWav: values["audio-wav"], signal: stop.signal,
+        audio, audioWav: values["audio-wav"], signal: stop.signal,
+        startFrame: range.startFrame, endFrame: range.endFrame,
         timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]),
         remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
         composition: values.composition, inputProps: await readInputProps(values.props),

@@ -46,7 +46,7 @@ export async function withPreviewPlayer<T>(
 
 
 export type PreviewServerOptions = PreviewSessionOptions &
-  Pick<RenderOptions, "audioWav" | "audioTracks"> & { audio?: boolean };
+  Pick<RenderOptions, "audioWav" | "audioTracks" | "startFrame" | "endFrame"> & { audio?: boolean };
 
 type PreviewSite = { readonly url: URL };
 type PreviewRoute = (route: string, request: Request) => Response | Promise<Response>;
@@ -128,7 +128,7 @@ type ComponentPlayerProps = Required<Pick<PlayerProps,
   "src" | "fps" | "durationInFrames" | "compositionWidth" | "compositionHeight">>;
 
 export type ComponentPreviewOptions<Props extends object> =
-  Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "signal" | "timeoutMs"> &
+  Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "signal" | "timeoutMs" | "startFrame" | "endFrame"> &
   Omit<ComponentPlayerProps, "src"> & { component: ComponentType<Props>; inputProps: Props };
 
 /** Render a component on the Bun host and serve a synchronized video snapshot. */
@@ -141,9 +141,11 @@ export function withComponentPreview<Props extends object, Result>(
   const { component, inputProps, fps, durationInFrames, compositionWidth, compositionHeight, ...renderOptions } = options;
   const Scene = () => createElement(component, inputProps);
   const config = { fps, durationInFrames, width: compositionWidth, height: compositionHeight };
+  // Keep the full composition clock while rendering, but expose the trimmed MP4 clock.
+  const clipFrames = (renderOptions.endFrame ?? durationInFrames) - (renderOptions.startFrame ?? 0);
   return withPreviewSnapshot(
     out => renderLoadedComponent({ ...renderOptions, out }, Scene, config),
-    ({ url }) => use({ url, playerProps: { src: new URL("preview.mp4", url).href, fps, durationInFrames,
+    ({ url }) => use({ url, playerProps: { src: new URL("preview.mp4", url).href, fps, durationInFrames: clipFrames,
       compositionWidth, compositionHeight } }),
     renderOptions.signal,
   );
@@ -157,6 +159,8 @@ export async function withPreviewServer<T>(
   if (options.audio) return withPreviewSnapshot(out => render({ ...options, out }), use, options.signal);
   if (options.audioWav !== undefined || options.audioTracks !== undefined)
     throw new Error("Audio tracks require preview audio mode");
+  if (options.startFrame !== undefined || options.endFrame !== undefined)
+    throw new Error("Preview frame ranges require audio mode");
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL("./preview-server-client.ts", import.meta.url))],
     target: "browser",
