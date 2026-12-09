@@ -37,11 +37,11 @@ test("visual Sequence speeds match Remotion on fractional, trimmed, nested and l
   }
 });
 
-test("retimed audio fails explicitly while sibling audio remains on the original clock", () => {
+test("misaligned retimed audio fails explicitly while sibling audio remains on the original clock", () => {
   const make = (child: ReactNode) => () =>
-    h(native.Sequence, { playbackRate: .5 }, h(native.Sequence, null, child));
+    h(native.Sequence, { playbackRate: 2, trimBefore: 1 }, h(native.Sequence, null, child));
   const clip = { src: "/unused.fixture", durationInFrames: 8 };
-  expect(() => native.frameData(make(h(native.AudioClip, clip)), config, 1)).toThrow("does not support audible media");
+  expect(() => native.frameData(make(h(native.AudioClip, clip)), config, 1)).toThrow("boundaries on whole output frames");
   const scene = () => h(Fragment, null, h(native.Sequence, { playbackRate: .5 }, "visual"),
     h(native.AudioClip, { src: "/unused.fixture", durationInFrames: 8 }));
   expect(native.frameData(scene, config, 3).audio.map(a => a.frame)).toEqual([3]);

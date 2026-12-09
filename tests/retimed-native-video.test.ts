@@ -27,8 +27,10 @@ test("native video receives exact fractional frames through Sequence rate, trim,
   expect(frameData(supported,config,1).audio).toEqual([]);
   expect(request(frameData(supported,config,1).html)).toMatchObject({frame:0,frame_fraction:{numerator:1,denominator:2},
     speed:{numerator:2,denominator:1}});
-  const unsupported = () => h(Sequence, {playbackRate:.5}, h(RemotionVideo,{src:"clip.mp4"}));
-  expect(() => frameData(unsupported,config,1)).toThrow("does not support audible media");
+  const audible = () => h(Sequence, {playbackRate:.5}, h(RemotionVideo,{src:"clip.mp4"}));
+  expect(frameData(audible,config,1).audio[0]).toMatchObject({
+    frame:1, duration:18, tempo:{rate:.5}, video_audio:true,
+  });
 });
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("retimed muted VFR clip picks exact native PTS with nested and media rates", async () => {

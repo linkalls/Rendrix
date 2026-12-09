@@ -1,6 +1,6 @@
 import { createContext, useContext, type CSSProperties } from "react";
 import { useCurrentFrame, useVideoConfig } from "./index";
-import { RetimedSequenceContext, videoFrameOnClock } from "./sequence-clock";
+import { audioTrackOnClock, RetimedSequenceContext, videoFrameOnClock } from "./sequence-clock";
 
 /** Exact rational seconds/speed; no accumulated floating-point playback clock. */
 export type Rational = { numerator: number; denominator: number };
@@ -126,13 +126,23 @@ function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero
     }
   }
   if (!declarations || muted || frame < 0 || frame >= durationInFrames) return null;
-  if (retimed) throw new Error("Retimed Sequence does not support audible media; set playbackRate on the media clip instead or mute the video");
+  if (retimed && loop) throw new Error("Retimed Sequence does not support a media clip's own audible loop");
+  const timeline = retimed ? audioTrackOnClock(retimed, from, durationInFrames, fadeInFrames, fadeOutFrames)
+    : { frame, duration: durationInFrames, fade_in: fadeInFrames, fade_out: fadeOutFrames, rate: 1 };
+  const rate = (tempo?.rate ?? 1) * timeline.rate;
+  if (!Number.isFinite(rate) || rate < .5 || rate > 2) {
+    throw new Error("Combined Sequence and audio playbackRate must be between 0.5 and 2");
+  }
   const gain = typeof volume === "function" ? volume(frame) : volume;
   if (!Number.isFinite(gain) || gain < 0 || gain > 8) throw new Error("AudioClip volume must be finite and between 0 and 8; leave headroom when mixing");
   if (declarations.length >= 64) throw new Error("Too many active AudioClips");
-  const nativeTempo = tempo?.preservePitch === undefined && tempo?.toneFrequency === undefined ? tempo : { rate: tempo.rate, end: tempo.end,
-    ...(tempo.preservePitch === false && tempo.rate !== 1 ? { varispeed: true as const } : {}),
-    ...(tempo.toneFrequency !== undefined && tempo.toneFrequency !== 1 ? { pitch: tempo.toneFrequency } : {}) };
-  declarations.push({ src, frame, trim: trimStart, gain, duration: durationInFrames, fade_in: fadeInFrames, fade_out: fadeOutFrames, ...(loop ? { repeat: loop } : {}), ...(videoAudio ? { video_audio: true } : {}), ...(audioStreamIndex === undefined ? {} : { stream_index: audioStreamIndex }), tempo: nativeTempo });
+  const pitch = tempo?.toneFrequency;
+  const nativeTempo = rate !== 1 || (pitch !== undefined && pitch !== 1) || (!retimed && tempo)
+    ? { rate, end: tempo?.end,
+      ...(tempo?.preservePitch === false && rate !== 1 ? { varispeed: true as const } : {}),
+      ...(pitch !== undefined && pitch !== 1 ? { pitch } : {}) }
+    : undefined;
+  declarations.push({ src, frame: timeline.frame, trim: trimStart, gain, duration: timeline.duration,
+    fade_in: timeline.fade_in, fade_out: timeline.fade_out, ...(loop ? { repeat: loop } : {}), ...(videoAudio ? { video_audio: true } : {}), ...(audioStreamIndex === undefined ? {} : { stream_index: audioStreamIndex }), tempo: nativeTempo });
   return null;
 }

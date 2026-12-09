@@ -1,5 +1,6 @@
 import { useContext } from "react";
 import { LoopVolumeOffset } from "./loop-clock";
+import { RetimedSequenceContext } from "./sequence-clock";
 import { mediaTrimEnd } from "./remotion-media-duration";
 import { useVideoConfig } from "./index";
 import { AudioClip, rationalPlaybackRate, validateAudioStreamIndex, validatePreservePitch, validateToneFrequency, type AudioClipProps } from "./media";
@@ -28,6 +29,7 @@ function ScopedAudio({
 }: RemotionAudioProps & { extendEnclosingLoop: boolean }) {
   const { fps, durationInFrames } = useVideoConfig();
   const outerLoopOffset = useContext(LoopVolumeOffset);
+  const retimed = useContext(RetimedSequenceContext);
   validateAudioStreamIndex(audioStreamIndex);
   validatePreservePitch(preservePitch);
   validateToneFrequency(toneFrequency);
@@ -69,7 +71,7 @@ function ScopedAudio({
   const length = loop || end === undefined ? durationInFrames : Math.min(durationInFrames, Math.ceil((end - start) / playbackRate));
   return <AudioClip src={src} audioStreamIndex={audioStreamIndex} durationInFrames={length} trimStart={{ numerator: start, denominator: fps }}
     loop={loop ? { end: trimEnd, rate: loopRate } : undefined}
-    tempo={processAudio ? { rate: playbackRate, end: trimEnd, preservePitch, toneFrequency } : undefined}
+    tempo={processAudio || (retimed && !loop) ? { rate: playbackRate, end: trimEnd, preservePitch, toneFrequency } : undefined}
     volume={nativeVolume} muted={muted} />;
 }
 

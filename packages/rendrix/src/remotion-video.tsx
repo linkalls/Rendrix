@@ -1,5 +1,6 @@
 import { useContext, type CSSProperties } from "react";
 import { LoopVolumeOffset } from "./loop-clock";
+import { RetimedSequenceContext } from "./sequence-clock";
 import { mediaTrimEnd } from "./remotion-media-duration";
 import { useVideoConfig } from "./index";
 import { VideoAudio, VideoClip, rationalPlaybackRate, validateAudioStreamIndex, validatePreservePitch, validateToneFrequency, type AudioClipProps } from "./media";
@@ -29,6 +30,7 @@ export function RemotionVideo({
 }: Props) {
   const { fps, durationInFrames } = useVideoConfig();
   const outerLoopOffset = useContext(LoopVolumeOffset);
+  const retimed = useContext(RetimedSequenceContext);
   validateAudioStreamIndex(audioStreamIndex);
   validatePreservePitch(preservePitch);
   validateToneFrequency(toneFrequency);
@@ -75,6 +77,6 @@ export function RemotionVideo({
       trimStart={trimStart} trimEnd={trimEnd} />
     {!muted && <VideoAudio src={src} audioStreamIndex={audioStreamIndex} durationInFrames={length} trimStart={trimStart} volume={nativeVolume}
       loop={loop ? { end: trimEnd, rate: processAudio ? speed : undefined } : undefined}
-      tempo={processAudio ? { rate: playbackRate, end: trimEnd, preservePitch, toneFrequency } : undefined} />}
+      tempo={processAudio || (retimed && !loop) ? { rate: playbackRate, end: trimEnd, preservePitch, toneFrequency } : undefined} />}
   </>;
 }

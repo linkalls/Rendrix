@@ -69,7 +69,7 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
   if (!validSequenceFrame(frame, retimed)) throw new Error("Sequence child frame exceeds the safe range");
   const body = freeze == null ? children : <Freeze frame={freeze}>{children}</Freeze>;
   const clock = retimed
-    ? deriveSequenceClock(parentRetimed, context.frame, from, playbackRate, loop ? duration : null, trimBefore)
+    ? deriveSequenceClock(parentRetimed, context.frame, from, playbackRate, duration, loop, trimBefore)
     : null;
   const child = <Context.Provider value={{ ...context, frame, width: width ?? context.width, height: height ?? context.height }}>
     {clock === null ? body : <RetimedSequenceContext.Provider value={clock}>{body}</RetimedSequenceContext.Provider>}
