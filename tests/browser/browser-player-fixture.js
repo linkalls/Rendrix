@@ -318,6 +318,45 @@ void (async () => {
   live.pauseAndReturnToPlayStart();
   await checkDecoded(1, 1, "native playback uses its own starting frame");
 
+  renderMedia({initiallyMuted: true, initialVolume: 0.35, preservePitch: false, playbackRate: 1.5}, "audio-defaults");
+  await checkDecoded(0, 0, "audio options do not affect the decoded image");
+  const audioElement = mediaHost.querySelector("video");
+  good(mediaRef.current.isMuted() && mediaRef.current.getVolume() === 0.35 &&
+    audioElement.playbackRate === 1.5 && audioElement.preservesPitch === false,
+    "mount audio preferences apply to the actual MP4 video element");
+  mediaRef.current.setVolume(0.6);
+  mediaRef.current.unmute();
+  renderMedia({initiallyMuted: true, initialVolume: 0.1, preservePitch: true, playbackRate: 1.5}, "audio-defaults");
+  good(mediaHost.querySelector("video") === audioElement && !mediaRef.current.isMuted() &&
+    mediaRef.current.getVolume() === 0.6 && audioElement.preservesPitch &&
+    audioElement.currentTime === 0, "rerender keeps user volume and mute choice, and updates pitch in place");
+  renderMedia({initiallyMuted: true, muted: false, initialVolume: 0}, "explicit-mute-precedence");
+  good(!mediaRef.current.isMuted() && mediaRef.current.getVolume() === 0, "explicit muted wins and zero initial volume is valid");
+
+  const playTail = async (rewind, key) => {
+    renderMedia({muted: true, playbackRate: 2, moveToBeginningWhenEnded: rewind}, key);
+    await checkDecoded(0, 0, "ready to play the ending");
+    const current = mediaRef.current;
+    const ended = new Promise((resolve, reject) => {
+      const done = event => {
+        clearTimeout(timer);
+        current.removeEventListener("ended", done);
+        resolve(event.detail.frame);
+      };
+      const timer = setTimeout(() => {
+        current.removeEventListener("ended", done);
+        reject(new Error("MP4 did not end: " + key));
+      }, 3000);
+      current.addEventListener("ended", done);
+    });
+    current.seekTo(88);
+    await current.play();
+    good(await ended === 89 && !current.isPlaying(), "ended publishes the actual final frame: " + key);
+  };
+  await playTail(true, "rewind-on-end");
+  await checkDecoded(0, 0, "rewind displays the first frame after ending");
+  await playTail(undefined, "default-hold-end");
+  good(mediaRef.current.getCurrentFrame() === 89, "default ending keeps the final frame");
   flushSync(() => mediaRoot.unmount());
   mediaHost.remove();
 

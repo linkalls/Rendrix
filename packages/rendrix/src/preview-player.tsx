@@ -31,7 +31,15 @@ export type PlayerProps = {
   autoPlay?: boolean;
   loop?: boolean;
   muted?: boolean;
+  /** Default mute state, read on mount. An explicit muted prop takes precedence. */
+  initiallyMuted?: boolean;
+  /** Initial volume, read on mount (0 to 1, not persisted). */
+  initialVolume?: number;
   playbackRate?: number;
+  /** Keep the pitch of the rendered MP4 when adjusting its playback rate. */
+  preservePitch?: boolean;
+  /** Rewind the non-looping preview when playback ends. Off by default. */
+  moveToBeginningWhenEnded?: boolean;
   /** Zero-based starting frame, read on mount. Use seekTo() to move after mounting. */
   initialFrame?: number;
   style?: CSSProperties;
@@ -46,7 +54,8 @@ const mediaTimeForFrame = (frame: number, fps: number) =>
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight,
-  controls = true, autoPlay, loop, muted, playbackRate = 1, initialFrame = 0, style, ref,
+  controls = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, playbackRate = 1,
+  preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
     throw new Error("Preview Player requires a positive FPS and frame count");
@@ -57,6 +66,11 @@ export function Player({
     if (!Number.isSafeInteger(initialFrame) || initialFrame < 0 || initialFrame >= durationInFrames)
       throw new RangeError("Preview Player initialFrame is outside the composition");
     return initialFrame;
+  });
+  const [initialAudio] = useState(() => {
+    if (initialVolume !== undefined && (!Number.isFinite(initialVolume) || initialVolume < 0 || initialVolume > 1))
+      throw new RangeError("Preview Player initialVolume must be between 0 and 1");
+    return { muted: initiallyMuted, volume: initialVolume };
   });
   const video = useRef<HTMLVideoElement>(null);
   const initializedSource = useRef<string | undefined>(undefined);
@@ -78,9 +92,17 @@ export function Player({
     element.defaultPlaybackRate = playbackRate;
     element.playbackRate = playbackRate;
   }, [playbackRate, src]);
+  useLayoutEffect(() => {
+    const element = video.current;
+    if (element && initialAudio.volume !== undefined) element.volume = initialAudio.volume;
+  }, [initialAudio]);
+  useLayoutEffect(() => {
+    const element = video.current;
+    if (element && "preservesPitch" in element) element.preservesPitch = preservePitch;
+  }, [preservePitch, src]);
   const lastFrame = useRef<number>(-1);
   const lastRate = useRef(1);
-  const lastMuted = useRef<boolean>(muted ?? false);
+  const lastMuted = useRef<boolean>(muted ?? initialAudio.muted);
   const [events] = useState(() => new EventTarget());
   const clampFrame = (frame: number) => Math.max(0, Math.min(durationInFrames - 1, frame));
   const frameAt = (element: HTMLVideoElement | null) =>
@@ -170,7 +192,7 @@ export function Player({
   }), [durationInFrames, events, fps]);
 
   return <video ref={video} src={src} width={compositionWidth} height={compositionHeight} controls={controls}
-    autoPlay={autoPlay} loop={loop} muted={muted} style={style} playsInline preload="metadata"
+    autoPlay={autoPlay} loop={loop} muted={muted ?? initialAudio.muted} style={style} playsInline preload="metadata"
     onLoadStart={() => { lastFrame.current = -1; }}
     onPlay={event => {
       const element = event.currentTarget;
@@ -191,8 +213,13 @@ export function Player({
     }}
     onEnded={event => {
       const element = event.currentTarget;
-      if (element.ended) playStart.current = null;
-      notify("ended", element);
+      const last = frameAt(element);
+      if (element.ended) {
+        playStart.current = null;
+        if (moveToBeginningWhenEnded && !element.loop) element.currentTime = 0;
+      }
+      // The event describes the frame that finished, even if already rewound.
+      notify("ended", element, last);
     }}
     onTimeUpdate={event => {
       const element = event.currentTarget;

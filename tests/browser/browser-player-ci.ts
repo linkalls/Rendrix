@@ -19,9 +19,12 @@ try {
   const colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255], ...Array.from({ length: 87 }, () => [255, 255, 0])];
   const rgb = Uint8Array.from(colors.flatMap(color => Array.from({ length: 32 * 32 }, () => color).flat()));
   const movie = join(out, "frames.mp4");
+  // Give the preview a real AAC stream for its audio preference checks.
   const encoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg",
     "-v", "error", "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", "32x32",
-    "-framerate", "30", "-i", "pipe:0", "-c:v", "libx264", "-threads", "1", "-g", "4",
+    "-framerate", "30", "-i", "pipe:0", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3",
+    "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-shortest",
+    "-c:v", "libx264", "-threads", "1", "-g", "4",
     "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", movie,
   ], { stdin: rgb });
   if (encoded.exitCode !== 0) throw new Error(encoded.stderr.toString());
@@ -70,7 +73,7 @@ try {
     finished.resolve();
     await server.stop(true);
   }
-  console.log("PASS: Chromium timeline, real H.264 pixels, trimmed snapshot source-frame jumps and playback speeds");
+  console.log("PASS: Chromium timeline, real H.264 pixels, trimmed snapshot jumps, playback speed and pitch, initial audio, and end rewind");
 } finally {
   await rm(out, { recursive: true, force: true });
 }
