@@ -4,8 +4,9 @@ type TextMetrics = { width: number; height: number };
 type FittedText = { fontSize: number; lines: string[] };
 
 const keys = new Set(["text", "fontFamily", "fontSize", "fontWeight", "letterSpacing",
-  "textTransform", "validateFontIsLoaded", "additionalStyles"]);
+  "textTransform", "validateFontIsLoaded", "additionalStyles", "fontVariantNumeric"]);
 const px = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)px$/i;
+const unitless = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const transforms = new Set(["none", "uppercase", "lowercase", "capitalize"]);
 
 function pixels(label: string, value: unknown, lo: number, hi: number, method: string) {
@@ -23,7 +24,7 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
   const cache = new Map<string, TextMetrics>();
   const fitCache = new Map<string, FittedText>();
 
-  function parseStyle(input: unknown, method: string, minSize: number, maxSize: number) {
+  function parseStyle(input: unknown, method: string, minSize: number, maxSize: number, widthOnly = false) {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       throw new TypeError(`${method} expects an options object`);
     }
@@ -31,7 +32,7 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
       if (value !== undefined && !keys.has(key)) throw new Error(`${method}: unsupported option ` + key);
     }
     const { text, fontFamily, fontSize, fontWeight = "normal", letterSpacing = "normal",
-      textTransform = "none", validateFontIsLoaded, additionalStyles } = input as Record<string, unknown>;
+      textTransform = "none", validateFontIsLoaded, additionalStyles, fontVariantNumeric = "normal" } = input as Record<string, unknown>;
     if (typeof text !== "string" || text.length > 8192 || Array.from(text).length > 4096 ||
         /[\t\0]/.test(text) || (text.match(/\r|\n/g)?.length ?? 0) > 128) {
       throw new Error(`${method}: text must contain at most 4096 characters and 128 line breaks, with no tabs or NUL`);
@@ -56,6 +57,10 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
     if (typeof textTransform !== "string" || !transforms.has(textTransform)) {
       throw new Error(`${method}: unsupported textTransform`);
     }
+    if (fontVariantNumeric !== "normal") {
+      throw new Error(`${method}: unsupported option fontVariantNumeric (only normal is supported)`);
+    }
+    const size = pixels("fontSize", fontSize, minSize, maxSize, method);
     let lineHeight: number | undefined;
     if (additionalStyles !== undefined) {
       if (!additionalStyles || typeof additionalStyles !== "object" || Array.isArray(additionalStyles)) {
@@ -64,15 +69,23 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
       for (const [key, value] of Object.entries(additionalStyles)) {
         if (value === undefined) continue;
         if (key !== "lineHeight") throw new Error(`${method}: unsupported additional style ` + key);
-        if (value !== "normal") {
-          if (typeof value !== "string" || !px.test(value.trim())) {
-            throw new Error(`${method}: lineHeight must be normal or a CSS pixel string`);
-          }
+        if (value === "normal") continue;
+        if (typeof value === "string" && px.test(value.trim())) {
           lineHeight = pixels("lineHeight", value, 0, 2048, method);
+          continue;
         }
+        const factor = typeof value === "number" ? value
+          : typeof value === "string" && unitless.test(value.trim()) ? Number(value.trim()) : NaN;
+        if (!Number.isFinite(factor) || factor < 0 || factor > 2048) {
+          throw new Error(`${method}: lineHeight must be normal, a CSS pixel string, or a finite unitless multiplier from 0 to 2048`);
+        }
+        // Multiplied line-height affects height, not glyph advances. The
+        // multiline fit varies candidate font sizes and uses only glyph
+        // advances, so it does not need a resolved height at its size cap.
+        if (!widthOnly) lineHeight = pixels("lineHeight", size * factor, 0, 2048, method);
       }
     }
-    return { text, font, fontSize: pixels("fontSize", fontSize, minSize, maxSize, method),
+    return { text, font, fontSize: size,
       letterSpacing: letterSpacing === "normal" ? 0 : pixels("letterSpacing", letterSpacing, -64, 64, method),
       lineHeight, textTransform };
   }
@@ -173,7 +186,7 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
     if (typeof maxFontSize !== "number" || !Number.isFinite(maxFontSize) || maxFontSize < 0.1 || maxFontSize > 2000) {
       throw new Error("fitTextOnNLines: maxFontSize must be a number from 0.1 to 2000");
     }
-    const { fontSize: cap, ...style } = parseStyle({ ...options, fontSize: maxFontSize }, "fitTextOnNLines", 0.1, 2000);
+    const { fontSize: cap, ...style } = parseStyle({ ...options, fontSize: maxFontSize }, "fitTextOnNLines", 0.1, 2000, true);
     if (style.text.split(" ").length > 96) throw new Error("fitTextOnNLines: text exceeds 96 space-separated parts");
     const request = JSON.stringify({ ...style, maxFontSize: cap, maxBoxWidth, maxLines });
     if (Buffer.byteLength(request) > 32 * 1024) throw new Error("fitTextOnNLines: request exceeds 32 KiB");

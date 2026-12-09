@@ -33,8 +33,11 @@ test("text measurement rejects unsupported styles, fonts and malformed inputs be
   expect(() => measureText({ ...options, fontVariantNumeric: "tabular-nums" })).toThrow("unsupported option");
   expect(() => measureText({ ...options, additionalStyles: { backgroundImage: "url(file:///etc/hosts)" } }))
     .toThrow("unsupported additional style");
-  expect(() => measureText({ ...options, additionalStyles: { lineHeight: 1.2 } }))
-    .toThrow("lineHeight");
+  for (const lineHeight of [NaN, Infinity, -1, "0x12", "1.2em", "125%", "1;color:red", null, 100]) {
+    expect(() => measureText({ ...options, additionalStyles: { lineHeight } })).toThrow("lineHeight");
+  }
+  expect(measureText({ ...options, text: "", fontVariantNumeric: "normal", additionalStyles: { lineHeight: 1.2 } }))
+    .toEqual({ width: 0, height: 0 });
   expect(() => measureText({ ...options, textTransform: "unset" })).toThrow("textTransform");
 });
 
@@ -61,6 +64,29 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native dimensions match pinned referen
   const a = measureText(options); a.width = -1;
   expect(measureText(options).width).toBeGreaterThan(0);
   expect(measureText({ ...options, text: "avatar", textTransform: "uppercase" })).toEqual(measureText(options));
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("unitless line height scales at the measured size and leaves widths unchanged", () => {
+  const { measureText, fitText, fillTextBox, fitTextOnNLines } = createLocalTextMeasurer(() => undefined);
+  const numeric = { fontVariantNumeric: "normal", additionalStyles: { lineHeight: 1.25 } };
+  for (const fontSize of [12, 24, 40, 83.5]) {
+    const args = { ...options, text: "Caption 123\nSecond line 456", fontSize };
+    const measured = measureText({ ...args, ...numeric });
+    expect(measured).toEqual(measureText({ ...args, additionalStyles: { lineHeight: `${fontSize * 1.25}px` } }));
+    expect(measured).toEqual(measureText({ ...args, additionalStyles: { lineHeight: " 1.25 " } }));
+    expect(Math.abs(measured.height - 2 * fontSize * 1.25)).toBeLessThanOrEqual(0.1);
+    expect(measured.width).toBe(measureText(args).width);
+  }
+  expect(measureText({ ...options, fontVariantNumeric: "normal" })).toEqual(measureText(options));
+  const fit = { text: "a caption with digits 123", fontFamily: "Roboto", withinWidth: 180 };
+  expect(fitText({ ...fit, ...numeric })).toEqual(fitText(fit));
+  const box = { maxBoxWidth: 90, maxLines: 2 };
+  const multiline = { text: "a caption with digits 123", fontFamily: "Roboto", ...box };
+  expect(fitTextOnNLines({ ...multiline, ...numeric })).toEqual(fitTextOnNLines(multiline));
+  const styled = fillTextBox(box), plain = fillTextBox(box);
+  for (const text of ["first", " line", " second line", " 123"]) {
+    expect(styled.add({ ...options, text, ...numeric })).toEqual(plain.add({ ...options, text }));
+  }
 });
 
 test("fitText validates target widths and retains the reference zero-advance results", () => {
@@ -166,6 +192,7 @@ test("fitTextOnNLines validates bounds and local styles before spawning", () => 
   expect(() => fitTextOnNLines({ ...args, fontFamily: "Unregistered" })).toThrow("register");
   expect(() => fitTextOnNLines({ ...args, text: " ".repeat(96) })).toThrow("96 space-separated");
   expect(() => fitTextOnNLines({ ...args, additionalStyles: { padding: "10px" } })).toThrow("unsupported additional style");
+  expect(() => fitTextOnNLines({ ...args, additionalStyles: { lineHeight: -1 } })).toThrow("lineHeight");
 });
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("native fitting matches scoped public API reference for the same Roboto face", () => {
@@ -230,8 +257,10 @@ import { loadFont } from "@remotion/fonts";
 import { measureText, fitText, fillTextBox, fitTextOnNLines } from "@remotion/layout-utils";
 import titleFont from "./ロボト font.ttf";
 await loadFont({family:"Local Measure Font", url:titleFont});
-const options={text:"AVATAR",fontSize:"28px",fontFamily:"Local Measure Font",validateFontIsLoaded:true};
+const options={text:"AVATAR",fontSize:"28px",fontFamily:"Local Measure Font",validateFontIsLoaded:true,
+  fontVariantNumeric:"normal",additionalStyles:{lineHeight:1.25}};
 function Frame() {
+  if (Math.abs(measureText({...options,text:"A\\nB"}).height-70)>0.1) throw new Error("Unexpected relative line height");
   const {fontSize, ...fitOptions}=options;
   const width=fitText({...fitOptions,withinWidth:100}).fontSize;
   const fit=fitTextOnNLines({...fitOptions,text:"Hello World and more",maxLines:2,maxBoxWidth:100,maxFontSize:80});
