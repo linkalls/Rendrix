@@ -1,5 +1,5 @@
 import { svgPathProperties } from "svg-path-properties";
-import { SVGPathData } from "svg-pathdata";
+import { SVGPathData, SVGPathDataTransformer } from "svg-pathdata";
 
 type PathVector = { x: number; y: number };
 type PathBox = { x1: number; y1: number; x2: number; y2: number; width: number; height: number; viewBox: string };
@@ -207,6 +207,60 @@ export function normalizePath(path: string): string {
   const { commands } = new SVGPathData(readPath(path)).toAbs();
   requireFiniteCommands(commands);
   return commands.map(printPathCommand).join(" ");
+}
+
+const morphPaths = new Map<string, readonly PathCommand[]>();
+
+function morphCommands(path: string): readonly PathCommand[] {
+  const cached = morphPaths.get(path);
+  if (cached) return cached;
+  const input = readPath(path);
+  if (input.some(command => command.type === SVGPathData.ARC)) {
+    throw new Error("SVG path interpolation does not support arcs; convert them to cubic curves first");
+  }
+  // Preserve CLOSE and preserve degenerate curves: both are part of the
+  // authored correspondence, even if a control point lies on the chord.
+  const { commands } = new SVGPathData(input).toAbs().normalizeST()
+    .transform(SVGPathDataTransformer.NORMALIZE_HVZ(false, true, true, false)).qtToC();
+  requireFiniteCommands(commands);
+  if (path.length <= maxCachedPathLength) {
+    if (morphPaths.size === cacheSize) morphPaths.delete(morphPaths.keys().next().value!);
+    morphPaths.set(path, commands);
+  }
+  return commands;
+}
+
+/** Morph corresponding line and Bézier contours, retaining the authored endpoints. */
+export function interpolatePath(progress: number, firstPath: string, secondPath: string): string {
+  if (!Number.isFinite(progress)) throw new Error("SVG path interpolation progress must be finite");
+  if (progress === 0 || progress === 1) {
+    const endpoint = progress === 0 ? firstPath : secondPath;
+    readPath(endpoint);
+    return endpoint;
+  }
+  const start = morphCommands(firstPath);
+  const end = morphCommands(secondPath);
+  const mismatch = "SVG path interpolation needs matching contours and line/curve commands";
+  if (start.length !== end.length) throw new Error(mismatch);
+  const blend = (a: number, b: number) => {
+    const result = (1 - progress) * a + progress * b;
+    if (!Number.isFinite(result)) throw new Error("SVG path interpolation exceeded finite coordinates");
+    return result;
+  };
+  return start.map((a, i) => {
+    const b = end[i]!;
+    if (a.type !== b.type) throw new Error(mismatch);
+    if (a.type === SVGPathData.CLOSE_PATH && b.type === SVGPathData.CLOSE_PATH) return "Z";
+    if ((a.type === SVGPathData.MOVE_TO || a.type === SVGPathData.LINE_TO) &&
+        (b.type === SVGPathData.MOVE_TO || b.type === SVGPathData.LINE_TO)) {
+      return printPathCommand({ ...a, x: blend(a.x, b.x), y: blend(a.y, b.y) });
+    }
+    if (a.type === SVGPathData.CURVE_TO && b.type === SVGPathData.CURVE_TO) {
+      return printPathCommand({ ...a, x1: blend(a.x1, b.x1), y1: blend(a.y1, b.y1),
+        x2: blend(a.x2, b.x2), y2: blend(a.y2, b.y2), x: blend(a.x, b.x), y: blend(a.y, b.y) });
+    }
+    throw new Error(mismatch);
+  }).join(" ");
 }
 
 export function getSubpaths(path: string): string[] {
