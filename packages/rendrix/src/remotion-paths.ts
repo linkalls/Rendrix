@@ -180,3 +180,114 @@ export function scalePath(path: string, xScale: number, yScale: number): string 
   }
   return encodeTransform(transform.translate(-x1, -y1).scale(xScale, yScale).translate(x1, y1));
 }
+
+function printPathCommand(command: PathCommand): string {
+  if (command.type === SVGPathData.CLOSE_PATH) return "Z";
+  let letter: string;
+  let values: number[];
+  switch (command.type) {
+    case SVGPathData.MOVE_TO: letter = "M"; values = [command.x, command.y]; break;
+    case SVGPathData.LINE_TO: letter = "L"; values = [command.x, command.y]; break;
+    case SVGPathData.HORIZ_LINE_TO: letter = "H"; values = [command.x]; break;
+    case SVGPathData.VERT_LINE_TO: letter = "V"; values = [command.y]; break;
+    case SVGPathData.QUAD_TO: letter = "Q"; values = [command.x1, command.y1, command.x, command.y]; break;
+    case SVGPathData.SMOOTH_QUAD_TO: letter = "T"; values = [command.x, command.y]; break;
+    case SVGPathData.CURVE_TO: letter = "C"; values = [
+      command.x1, command.y1, command.x2, command.y2, command.x, command.y,
+    ]; break;
+    case SVGPathData.SMOOTH_CURVE_TO: letter = "S"; values = [command.x2, command.y2, command.x, command.y]; break;
+    case SVGPathData.ARC: letter = "A"; values = [
+      command.rX, command.rY, command.xRot, command.lArcFlag, command.sweepFlag, command.x, command.y,
+    ]; break;
+  }
+  return [command.relative ? letter.toLowerCase() : letter, ...values].join(" ");
+}
+
+export function normalizePath(path: string): string {
+  const { commands } = new SVGPathData(readPath(path)).toAbs();
+  requireFiniteCommands(commands);
+  return commands.map(printPathCommand).join(" ");
+}
+
+export function getSubpaths(path: string): string[] {
+  const original = readPath(path);
+  const absolute = new SVGPathData(original.map(command => ({ ...command }))).toAbs().commands;
+  requireFiniteCommands(absolute);
+  const result: string[] = [];
+  let part: string[] = [];
+  for (let i = 0; i < original.length; i++) {
+    const command = original[i]!;
+    if (command.type === SVGPathData.MOVE_TO) {
+      if (part.length) result.push(part.join(" "));
+      // Anchor each contour independently, without altering its following
+      // relative drawing commands or adding any stroke between contours.
+      part = [printPathCommand(absolute[i]!)];
+    } else {
+      part.push(printPathCommand(command));
+    }
+  }
+  if (part.length) result.push(part.join(" "));
+  return result;
+}
+
+export function reversePath(path: string): string {
+  const { commands } = new SVGPathData(readPath(path).map(drawingCommand)).toAbs().normalizeST();
+  requireFiniteCommands(commands);
+  const result: PathCommand[] = [];
+  let buffered: PathCommand[] = [];
+  let x = 0, y = 0, startX = 0, startY = 0;
+  let active = false;
+  const flush = (closed: boolean) => {
+    result.push({ type: SVGPathData.MOVE_TO, x, y, relative: false });
+    for (let i = buffered.length - 1; i >= 0; i--) result.push(buffered[i]!);
+    if (closed) result.push({ type: SVGPathData.CLOSE_PATH });
+    buffered = [];
+    active = false;
+  };
+  for (const command of commands) {
+    if (command.type === SVGPathData.MOVE_TO) {
+      if (active) flush(false);
+      ({ x, y } = command);
+      startX = x;
+      startY = y;
+      active = true;
+      continue;
+    }
+    if (command.type === SVGPathData.CLOSE_PATH) {
+      flush(true);
+      x = startX;
+      y = startY;
+      continue;
+    }
+    // A drawing command immediately after a close starts at that contour's
+    // initial point. Buffer it as a fresh contour, not a zero-length join.
+    active = true;
+    switch (command.type) {
+      case SVGPathData.HORIZ_LINE_TO:
+      case SVGPathData.VERT_LINE_TO:
+      case SVGPathData.LINE_TO:
+        buffered.push({ type: SVGPathData.LINE_TO, x, y, relative: false });
+        break;
+      case SVGPathData.QUAD_TO:
+        buffered.push({ ...command, x, y });
+        break;
+      case SVGPathData.CURVE_TO:
+        buffered.push({ ...command, x1: command.x2, y1: command.y2, x2: command.x1, y2: command.y1, x, y });
+        break;
+      case SVGPathData.ARC:
+        // Same endpoints make an SVG arc a no-op. Keep the contour rather
+        // than passing this degenerate arc through a cubic approximation.
+        if (command.x !== x || command.y !== y) {
+          buffered.push({ ...command, sweepFlag: command.sweepFlag ? 0 : 1, x, y });
+        }
+        break;
+      default:
+        throw new Error("Could not expand a smooth SVG path command");
+    }
+    if ("x" in command) x = command.x;
+    if ("y" in command) y = command.y;
+  }
+  if (active) flush(false);
+  requireFiniteCommands(result);
+  return result.map(printPathCommand).join(" ");
+}
