@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createElement as h, Fragment } from "react";
+import { createElement as h, Fragment, type ReactNode } from "react";
 import * as native from "rendrix";
 import { referenceFrame, remotion } from "./reference-remotion-ssr";
 
@@ -38,11 +38,11 @@ test("visual Sequence speeds match Remotion on fractional, trimmed, nested and l
 });
 
 test("A/V inside a retimed Sequence fails explicitly while sibling audio remains on the original clock", () => {
-  const make = (Component: typeof native.VideoClip | typeof native.AudioClip) => () =>
-    h(native.Sequence, { playbackRate: .5 }, h(native.Sequence, null,
-      h(Component, { src: "/unused.fixture", durationInFrames: 8 })));
-  expect(() => native.frameHtml(make(native.VideoClip), config, 1)).toThrow("playbackRate on the video clip");
-  expect(() => native.frameData(make(native.AudioClip), config, 1)).toThrow("playbackRate on the audio clip");
+  const make = (child: ReactNode) => () =>
+    h(native.Sequence, { playbackRate: .5 }, h(native.Sequence, null, child));
+  const clip = { src: "/unused.fixture", durationInFrames: 8 };
+  expect(() => native.frameHtml(make(h(native.VideoClip, clip)), config, 1)).toThrow("playbackRate on the video clip");
+  expect(() => native.frameData(make(h(native.AudioClip, clip)), config, 1)).toThrow("playbackRate on the audio clip");
   const scene = () => h(Fragment, null, h(native.Sequence, { playbackRate: .5 }, "visual"),
     h(native.AudioClip, { src: "/unused.fixture", durationInFrames: 8 }));
   expect(native.frameData(scene, config, 3).audio.map(a => a.frame)).toEqual([3]);
