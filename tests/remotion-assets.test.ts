@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -85,3 +85,79 @@ if (process.env.RENDRIX_ENGINE) test("Remotion Img decodes the Unicode public as
     expect([...bytes.subarray(offset, offset + 4)]).toEqual([0, 255, 0, 255]);
   });
 }, 25000);
+
+const bundledGif = Buffer.from("R0lGODlhUAAoAIEAAAAAAP8AAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQFCgAAACwAAAAAUAAoAAAIewABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkxgDqFzJMgDKji1jvuQYs+XMjTVZ3tSYc+XOjD1V/kwZdOjFoC6NVkSqdGnRphOZQp1KtarVq1izat3KtavXr2DDih1LtqzZs2jTqhUZEAAh+QQJFAAAACwEAAoAHQALAIEAAAAA/wAAAAAAAAAIOQABCBxIsODAAAgTKgxgsGHBhRAdSgQAceFEhxUVXmyYMeFGgx0RfnwYciTBkAxNCkSpcmXJligDAgAh+QQNDwAAACwoAAoACwALAIEAAAAAAP8AAAAAAAAIFQADCBxIsKDBgwgTKlzIsKHDhwECAgAh+QQFGQAAACwoAAoAHQALAIEAAAD//wAAAAAAAAAIOQABCBxIsODAAAgTKgxgsGHBhRAdSgQAceFEhxUVXmyYMeFGgx0RfnwYciTBkAxNCkSpcmXJligDAgA7", "base64");
+const bundledApng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAYAAABpYH0BAAAACGFjVEwAAAAEAAAAAHzNZtAAAAAaZmNUTAAAAAAAAABQAAAAKAAAAAAAAAAAAAEACgAALWBOWwAAAExJREFUeJzt0DEKwDAMBEHF//+z0tuVOUgwnikFB2KrAAAAvvbMh67qjfGyv834+4HTCRgSMCRgSMCQgCEBQwKGBAwJCAAAAAAA3OAF2VsCFtJwpOEAAAAaZmNUTAAAAAEAAAAdAAAACwAAAAQAAAAKAAEABQEBJGHmWQAAACZmZEFUAAAAAnicY2SgFvjP8J9YpUxUs5QEMGrpqKWjlo5aihUAAKtjAhQeKEvGAAAAGmZjVEwAAAADAAAACwAAAAsAAAAoAAAACgADABQCAYfm0V0AAAAcZmRBVAAAAAR4nGNkYPj/n4FIwESswlHFg1QxAOqKAhTP/5IuAAAAGmZjVEwAAAAFAAAALwAAAAsAAAAWAAAACgABAAQAAPwLGs8AAAAxZmRBVAAAAAZ4nGNkGGTg/3+G/8SqZaKlQ2gNRh0/UGDU8QMFRh0/UGDU8QMFhrTjAfIYAxPCpdbiAAAAAElFTkSuQmCC", "base64");
+const font = fileURLToPath(new URL("../assets/Roboto.ttf", import.meta.url));
+
+async function builtAssets(use: (input: string, root: string) => Promise<void>, unicode: boolean) {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-bundled-"));
+  try {
+    const paths = unicode
+      ? ["緑の絵 #%.png", "同じ緑 🟢.png", "短い🎞️ #%.gif", "透過 ❤.apng", "字幕 #%.ttf", "背景 緑.png"]
+      : ["green.png", "same-green.png", "short.gif", "transparent.apng", "title.ttf", "background.png"];
+    const [a,b,gif,apng,typeface,bg] = paths;
+    await Promise.all([
+      writeFile(join(root,a!), green), writeFile(join(root,b!), green), writeFile(join(root,gif!), bundledGif),
+      writeFile(join(root,apng!), bundledApng), copyFile(font, join(root,typeface!)), writeFile(join(root,bg!), green),
+      writeFile(join(root, "scene.css"), `.bg {width:20px;height:20px;background-image:url("./${bg}");background-size:20px 20px}`),
+    ]);
+    const input = join(root, "entry.jsx");
+    const imports = ["a","b","gif","apng","typeface"].map((name,i) =>
+      `import ${name} from ${JSON.stringify("./" + paths[i])};`).join("\n");
+    await writeFile(input, imports + `
+import {readFileSync} from "node:fs";
+import {Composition,AbsoluteFill,Img,AnimatedImage,registerRoot} from "remotion";
+import {Gif,getGifDurationInSeconds} from "@remotion/gif";
+import {loadFont} from "@remotion/fonts";
+import "./scene.css";
+for (const asset of [a,b]) {
+  if (!readFileSync(new URL(asset)).subarray(1,4).equals(Buffer.from("PNG"))) {
+    throw Error("Bundled asset alias does not point to a real PNG");
+  }
+}
+if (a!==b) throw Error("Identical bundled assets should share the temporary file");
+if (readFileSync(new URL(apng)).toString("ascii",12,16)!=="IHDR" || await getGifDurationInSeconds(gif)!==.7) {
+  throw Error("Bundled animation formats did not resolve");
+}
+await loadFont({family:"Bundled Test",url:typeface});
+function Scene(){
+  return <AbsoluteFill style={{background:"#fff"}}>
+    <div style={{position:"absolute",top:0,left:0}}><Img src={a} width={20} height={20}/></div>
+    <div className="bg" style={{position:"absolute",top:0,left:24}} />
+    <div style={{position:"absolute",top:0,left:48}}><Gif src={gif} width={80} height={40}/></div>
+    <div style={{position:"absolute",top:0,left:132}}><AnimatedImage src={apng} width={80} height={40}/></div>
+    <div style={{position:"absolute",top:42,left:0,fontFamily:'"Bundled Test",monospace',fontSize:20,color:"#000"}}>Title</div>
+  </AbsoluteFill>;
+}
+registerRoot(()=><Composition id="Bundled" component={Scene} width={212} height={72} fps={20} durationInFrames={1}/>);
+`);
+    await use(input, root);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}
+
+test("scoped bundler uses real file URLs for Japanese, emoji and URL punctuation in file imports", async () => {
+  await builtAssets(async input => {
+    expect((await listCompositions(input, { remotionEntry: true })).map(x=>x.id)).toEqual(["Bundled"]);
+  }, true);
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("Unicode PNG, CSS URL, GIF, APNG and font imports match ASCII assets in CPU output", async () => {
+  const image = async (unicode: boolean) => {
+    let pixels = Buffer.alloc(0);
+    await builtAssets(async (input, root) => {
+      const raw = join(root, "render.rgba");
+      await render({ input, remotionEntry: true, renderer: "cpu", out: join(root, "render.mp4"), rawFrames: raw });
+      pixels = await readFile(raw);
+    }, unicode);
+    return pixels;
+  };
+  const unicode = await image(true), ascii = await image(false);
+  expect(unicode.length).toBe(212 * 72 * 4);
+  expect(unicode.equals(ascii)).toBe(true);
+  for (const [x,y,r,g,b] of [[6,6,0,255,0],[30,6,0,255,0],[57,15,255,0,0],[141,15,255,0,0]]) {
+    const off = (y! * 212 + x!) * 4;
+    expect([...unicode.subarray(off, off + 4)]).toEqual([r,g,b,255]);
+  }
+  expect(unicode.subarray(42 * 212 * 4).some((value,i) => i%4===0 && value<40)).toBe(true);
+},30_000);

@@ -49,6 +49,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
       format: "esm",
       outdir: join(dir, "bundle"),
       publicPath: pathToFileURL(join(dir, "bundle") + sep).href,
+      // Keep author-supplied characters out of generated file URL literals.
+      // Bun's file loader may emit a Unicode basename incorrectly in JS.
+      naming: { asset: "asset-[hash].[ext]" },
       loader: {
         ".svg": "file", ".png": "file", ".apng": "file", ".jpg": "file", ".jpeg": "file",
         ".webp": "file", ".gif": "file", ".mp4": "file", ".mov": "file",
