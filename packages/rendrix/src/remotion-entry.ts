@@ -92,6 +92,16 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
             loader: "ts",
             contents: `export { loadFont } from ${JSON.stringify(facade)};`,
           }));
+          build.onResolve({ filter: /^rendrix-shared-remotion-layout-utils$/ }, () => ({
+            path: import.meta.resolve("./remotion-layout-utils.ts"), external: true,
+          }));
+          build.onResolve({ filter: /^@remotion\/layout-utils$/ }, () => ({
+            path: "layout-utils", namespace: "rendrix-remotion-layout-utils",
+          }));
+          build.onLoad({ filter: /.*/, namespace: "rendrix-remotion-layout-utils" }, () => ({
+            loader: "ts",
+            contents: `export { measureText } from ${JSON.stringify(facade)};`,
+          }));
           build.onResolve({ filter: /^rendrix-shared-remotion-gif$/ }, () => ({
             path: import.meta.resolve("./remotion-gif.tsx"), external: true,
           }));
@@ -202,6 +212,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               import { createLocalFontRegistry } from "rendrix-shared-remotion-fonts";
               const fontFaces = createLocalFontRegistry(${JSON.stringify(dirname(entry))}, resolveSource);
               export const loadFont = fontFaces.loadFont;
+              import { createLocalTextMeasurer } from "rendrix-shared-remotion-layout-utils";
+              export const { measureText } = createLocalTextMeasurer(fontFaces.measureFace,
+                ${JSON.stringify(options.engine)});
               export function finishFontRegistration() {
                 const rules = fontFaces.seal();
                 if (rules) stylesheets = rules + "\\n" + stylesheets;

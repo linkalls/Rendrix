@@ -1,6 +1,7 @@
 mod animated_webp;
 mod audio_mux;
 mod gif_animation;
+mod text_metrics;
 
 use audio_mux::{MuxAudio, VideoFormat};
 
@@ -782,6 +783,9 @@ fn static_html_eligible(html: &str) -> bool {
 }
 
 fn run() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("measure-text") {
+        return text_metrics::run();
+    }
     if std::env::args().nth(1).as_deref() == Some("decode-animated-webp") {
         let budget = std::env::args()
             .nth(2)

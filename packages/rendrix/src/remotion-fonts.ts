@@ -47,7 +47,7 @@ function checkedFormat(file: string) {
 }
 
 export function createLocalFontRegistry(directory: string, resolveSource: (src: string) => string) {
-  const rules = new Map<string, string>();
+  const rules = new Map<string, { css: string; file: string }>();
   let sealed = false;
   function loadFont(input: unknown): Promise<void> {
     if (sealed) throw new Error("loadFont must run while importing the Remotion entry, before registerRoot's component renders");
@@ -74,15 +74,18 @@ export function createLocalFontRegistry(directory: string, resolveSource: (src: 
     if (format !== undefined && format !== actualFormat) throw new Error("loadFont: format does not match the font signature");
     const key = JSON.stringify([family.toLowerCase(), style, normalizedWeight]);
     const css = `@font-face{font-family:${cssString(family)};src:url(${cssString(pathToFileURL(file).href)}) format("${actualFormat}");font-style:${style};font-weight:${normalizedWeight};}`;
-    if (rules.get(key) === css) return Promise.resolve();
+    if (rules.get(key)?.css === css) return Promise.resolve();
     if (rules.has(key)) throw new Error("loadFont: a different face already uses that family, style and weight");
     if (rules.size >= maxFaces) throw new Error("loadFont: maximum of 32 faces per scoped entry");
-    rules.set(key, css);
+    rules.set(key, { css, file });
     return Promise.resolve();
   }
   function seal() {
     sealed = true;
-    return [...rules.values()].join("\n");
+    return [...rules.values()].map(rule => rule.css).join("\n");
   }
-  return { loadFont, seal };
+  function measureFace(family: string, weight: number) {
+    return rules.get(JSON.stringify([family.toLowerCase(), "normal", String(weight)]))?.file;
+  }
+  return { loadFont, seal, measureFace };
 }

@@ -99,6 +99,8 @@ bun run rendrix compositions tests/fixtures/remotion-scope/entry.jsx --remotion-
 bun run render tests/fixtures/remotion-scope/entry.jsx --remotion-entry --composition Intro --out artifacts/migrated.mp4 --renderer cpu
 ```
 
+Migrated entries can import `measureText` from `@remotion/layout-utils` to size native captions or metadata using bundled Roboto or a registered local TTF/OTF. The [compatibility matrix](docs/compatibility-matrix.md) lists the supported CSS options and browser differences.
+
 Video, audio, and still exports also accept the Remotion argument order: `INPUT COMPOSITION OUTPUT`. Keep `--remotion-entry` for a Remotion project. Use `--out` or `--output` in place of the output argument, or keep the existing `INPUT OUTPUT --composition ID` form. A single argument after INPUT with no output flag is still an output path; Rendrix does not prompt for an output path.
 
 ```bash
