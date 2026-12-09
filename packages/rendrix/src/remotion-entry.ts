@@ -100,7 +100,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           }));
           build.onLoad({ filter: /.*/, namespace: "rendrix-remotion-layout-utils" }, () => ({
             loader: "ts",
-            contents: `export { measureText, fitText } from ${JSON.stringify(facade)};`,
+            contents: `export { measureText, fitText, fillTextBox } from ${JSON.stringify(facade)};`,
           }));
           build.onResolve({ filter: /^rendrix-shared-remotion-gif$/ }, () => ({
             path: import.meta.resolve("./remotion-gif.tsx"), external: true,
@@ -213,7 +213,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               const fontFaces = createLocalFontRegistry(${JSON.stringify(dirname(entry))}, resolveSource);
               export const loadFont = fontFaces.loadFont;
               import { createLocalTextMeasurer } from "rendrix-shared-remotion-layout-utils";
-              export const { measureText, fitText } = createLocalTextMeasurer(fontFaces.measureFace,
+              export const { measureText, fitText, fillTextBox } = createLocalTextMeasurer(fontFaces.measureFace,
                 ${JSON.stringify(options.engine)});
               export function finishFontRegistration() {
                 const rules = fontFaces.seal();

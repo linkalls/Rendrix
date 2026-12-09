@@ -109,5 +109,46 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
     const { width } = measureText({ ...metricsOptions, fontSize: referenceSize });
     return { fontSize: withinWidth / (width / referenceSize) };
   }
-  return { measureText, fitText };
+  function fillTextBox(input: unknown) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new TypeError("fillTextBox expects an options object");
+    }
+    const { maxBoxWidth, maxLines } = input as Record<string, unknown>;
+    if (typeof maxBoxWidth !== "number" || !Number.isFinite(maxBoxWidth) || maxBoxWidth < 0) {
+      throw new Error("fillTextBox: maxBoxWidth must be a finite nonnegative number in CSS pixels");
+    }
+    if (typeof maxLines !== "number" || !Number.isSafeInteger(maxLines) || maxLines < 1) {
+      throw new Error("fillTextBox: maxLines must be a positive integer");
+    }
+    let lineWidth = 0;
+    let lines = 1;
+    return {
+      add(options: unknown): { exceedsBox: boolean; newLine: boolean } {
+        const { width } = measureText(options);
+        const nextWidth = lineWidth + width;
+        // The raw span decides whether it fits on this line. When a span
+        // becomes the first ink on a line, indentation doesn't accumulate.
+        const startWidth = () => {
+          const args = options as Record<string, unknown> & { text: string };
+          const text = args.text.trimStart();
+          return text === args.text ? width : measureText({ ...args, text }).width;
+        };
+        if (Math.ceil(nextWidth) <= maxBoxWidth) {
+          lineWidth = lineWidth === 0 ? startWidth() : nextWidth;
+          return { exceedsBox: false, newLine: false };
+        }
+        if (lines >= maxLines) return { exceedsBox: true, newLine: false };
+        const wrappedWidth = startWidth();
+        if (Math.ceil(wrappedWidth) > maxBoxWidth) {
+          return { exceedsBox: true, newLine: false };
+        }
+        // Keep fractional widths; only round the comparisons. Overflow
+        // leaves the current width and line count unchanged.
+        lines++;
+        lineWidth = wrappedWidth;
+        return { exceedsBox: false, newLine: true };
+      },
+    };
+  }
+  return { measureText, fitText, fillTextBox };
 }
