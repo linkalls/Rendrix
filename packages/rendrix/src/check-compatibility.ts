@@ -1,6 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import ts from "typescript";
+import { wholeSeriesSpan } from "./sequence-clock";
 
 const transitions = new Set(["fade", "slide", "wipe", "none", "iris", "clock-wipe"]);
 const exportsByModule = new Map<string, Set<string>>([
@@ -234,13 +235,19 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
         const value = literalNumber(initializer.expression);
         if (value === undefined) continue;
         if (prop === "playbackRate") {
-          if (component === "Sequence" || component === "Loop") {
-            if (!Number.isFinite(value) || value <= 0) {
-              add(attr.name, "remotion:" + component + "." + prop, component + " playbackRate must be finite and positive.");
+          if (!Number.isFinite(value) || value <= 0) {
+            add(attr.name, "remotion:" + component + "." + prop, component + " playbackRate must be finite and positive.");
+          } else if (component === "Series.Sequence" && value !== 1) {
+            const durationArg = effective.get("durationInFrames")?.initializer;
+            const duration = durationArg && ts.isJsxExpression(durationArg) ? literalNumber(durationArg.expression) : undefined;
+            if (duration !== undefined && Number.isSafeInteger(duration) && duration > 0) {
+              try {
+                wholeSeriesSpan(duration, value);
+              } catch {
+                add(attr.name, "remotion:Series.Sequence.playbackRate",
+                  "Choose a duration and rate with a safe whole durationInFrames / playbackRate span in the parent timeline.");
+              }
             }
-          } else if (value !== 1) {
-            add(attr.name, "remotion:" + component + "." + prop,
-              "Native " + component + " only accepts 1×. Retiming a whole scene requires adapting its frame math or rendering it separately.");
           }
         } else if (value > 0) {
           add(attr.name, "remotion:" + component + "." + prop,

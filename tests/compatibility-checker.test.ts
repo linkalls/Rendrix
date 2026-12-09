@@ -219,7 +219,7 @@ test("CLI diagnoses unsupported Series timing and wrapper styles before renderin
       'import { Series as Timeline } from "remotion";',
       'import * as R from "remotion";',
       'const M = await import("remotion");',
-      'const outer = <Timeline playbackRate={2} />;',
+      'const outer = <Timeline playbackRate={-2} />;',
       'const item = <Timeline.Sequence playbackRate={0.5} layout="none" style={{ opacity: 0.5 }} />;',
       'const namespace = <R.Series.Sequence layout={"none"} className="clip" />;',
       'const dynamicNamespace = <M.Series.Sequence playbackRate={(-2)} />;',
@@ -230,6 +230,9 @@ test("CLI diagnoses unsupported Series timing and wrapper styles before renderin
       'const afterSpread = <R.Series.Sequence {...props} layout="none" style={{}} />;',
       'function shadow(Timeline: any) { return <Timeline.Sequence playbackRate={2} />; }',
       'const override = <Timeline.Sequence layout="none" layout="absolute-fill" style={{}} />;',
+      'const validRate = <R.Series playbackRate={2}><R.Series.Sequence durationInFrames={8} playbackRate={2} /></R.Series>;',
+      'const fraction = <R.Series.Sequence durationInFrames={5} playbackRate={2} />;',
+      'const exactDecimal = <R.Series.Sequence durationInFrames={14} playbackRate={.14} />;',
       'throw new Error("must never be executed");',
     ].join("\n"));
     const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", scene],
@@ -237,11 +240,11 @@ test("CLI diagnoses unsupported Series timing and wrapper styles before renderin
     const report = await new Response(cli.stdout).json() as Awaited<ReturnType<typeof checkCompatibility>>;
     expect(report.issues.map(({ line, api }) => [line, api])).toEqual([
       [4, "remotion:Series.playbackRate"],
-      [5, "remotion:Series.Sequence.playbackRate"],
       [5, "remotion:Series.Sequence.style"],
       [6, "remotion:Series.Sequence.className"],
       [7, "remotion:Series.Sequence.playbackRate"],
       [12, "remotion:Series.Sequence.style"],
+      [16, "remotion:Series.Sequence.playbackRate"],
     ]);
     expect(report.issues.every(issue => issue.file === "series.tsx" && issue.column > 1 && issue.migration)).toBe(true);
     expect(await cli.exited).toBe(1);

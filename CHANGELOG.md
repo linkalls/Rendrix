@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Retime a whole Series or a Series.Sequence with a whole parent-frame span, including native audio.
+
 - Support retimed Loop iterations on the pinned Remotion clock, including native video and frame-aligned audio.
 
 - Apply a composition's calculated default audio sample rate unless the export explicitly overrides it.
