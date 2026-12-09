@@ -320,6 +320,69 @@ void (async () => {
 
   flushSync(() => mediaRoot.unmount());
   mediaHost.remove();
+
+  const snapshot = document.createElement("iframe");
+  const loaded = new Promise(resolve => snapshot.addEventListener("load", resolve, {once: true}));
+  snapshot.src = "/snapshot";
+  document.body.append(snapshot);
+  await loaded;
+  const doc = snapshot.contentDocument;
+  const movie = doc.querySelector("video");
+  const jumpForm = doc.querySelector("#jump");
+  const frameField = jumpForm.querySelector("input");
+  const speedPicker = doc.querySelector("#speed");
+  const framePosition = doc.querySelector("#frame-position");
+  const spin = async (predicate, label) => {
+    const until = performance.now() + 3000;
+    do {
+      if (movie.error) throw new Error(label + ": " + movie.error.message);
+      if (predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 15));
+    } while (performance.now() < until);
+    throw new Error(label + " at " + movie.currentTime + " (" + framePosition.textContent + ")");
+  };
+  const pixel = () => {
+    if (movie.readyState < 2 || movie.seeking) return [];
+    decoder.drawImage(movie, 0, 0);
+    return [...decoder.getImageData(16, 16, 1, 1).data].slice(0, 3);
+  };
+  const visibly = channels => {
+    const color = pixel();
+    return color.length === 3 && color.every((value, i) => channels.includes(i) ? value > 235 : value < 20);
+  };
+  const jumpTo = index => {
+    frameField.value = String(index);
+    jumpForm.requestSubmit();
+  };
+  const choose = rate => {
+    speedPicker.value = String(rate);
+    speedPicker.dispatchEvent(new Event("change"));
+  };
+  movie.muted = true;
+  await spin(() => !frameField.disabled && visibly([0]), "source 10 begins at movie time zero");
+  good(frameField.min === "10" && frameField.max === "99", "trimmed preview shows authored zero-based range");
+  jumpTo(12);
+  await spin(() => visibly([2]) && framePosition.textContent.startsWith("Source frame 12 "), "source 12 jumps to blue");
+  const pausedAt = movie.currentTime;
+  const location = movie.currentSrc;
+  choose(0.5);
+  good(movie.playbackRate === 0.5 && movie.paused && movie.currentTime === pausedAt, "slow motion preserves paused position");
+  jumpTo(100);
+  good(movie.currentTime === pausedAt, "invalid source frame does not move");
+  jumpTo(99);
+  await spin(() => visibly([0, 1]) && framePosition.textContent.startsWith("Source frame 99 "), "last source frame seeks inside the track");
+  jumpTo(10);
+  await spin(() => visibly([0]) && movie.currentTime === 0, "first source frame seeks to exact media start");
+  await movie.play();
+  const before = movie.currentTime;
+  choose(2);
+  good(movie.playbackRate === 2 && !movie.paused && movie.currentTime >= before && movie.currentSrc === location, "live speed change does not reload, seek back or pause");
+  await spin(() => movie.currentTime > before + 0.15, "playback progresses after changing speed");
+  movie.pause();
+  movie.playbackRate = 0.9;
+  await spin(() => speedPicker.value === "0.9", "selector tracks the native playback rate");
+  snapshot.remove();
+
   document.body.dataset.result="PASS";
   document.querySelector("#status").textContent="PASS";
   } catch(e) {document.body.dataset.result="FAIL";document.querySelector("#status").textContent=String(e)}

@@ -67,6 +67,11 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
         });
         try {
           const url = new URL(await firstLine(processHandle.stdout));
+          const page = await (await fetch(url)).text();
+          const first = range === "10-14" ? 10 : 15;
+          expect(page).toContain(`<input type="number" min="${first}" max="${first + 4}" step="1"`);
+          expect(page).toContain(`const fps = 10, first = ${first}, last = ${first + 4};`);
+          expect(page).toContain("Playback speed");
           const mp4 = join(dir, range + ".mp4");
           const response = await fetch(new URL("preview.mp4", url));
           expect(response.status).toBe(200);

@@ -274,6 +274,10 @@ bun run rendrix preview examples/intro.tsx --renderer cpu --audio --frames 30-89
 This generates a seekable loopback MP4 for source frames 30–89 inclusive,
 including composition audio when present. The clip starts at playback time zero.
 Omit the end (`--frames 30-`) to preview through the composition end.
+In the preview page, enter a zero-based source frame and press **Go** to jump
+directly to it. For the example above, frame 30 is the first frame, not frame 0.
+The **Playback speed** picker changes audio and video together from 0.25× to 2×
+without rebuilding the snapshot or changing export timing.
 
 ## Preview one frame
 

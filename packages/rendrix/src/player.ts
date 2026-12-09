@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PlayerProps } from "./preview-player";
 import { createPreviewController } from "./preview-controller";
+import { snapshotPageBody } from "./preview-snapshot-page";
 import { render, renderLoadedComponent, withPreviewSession, type PreviewSessionOptions, type RenderOptions } from "./render";
 
 export { createPreviewController, type PreviewOutcome, type PreviewSnapshot } from "./preview-controller";
@@ -102,19 +103,24 @@ function serveMp4(file: Bun.BunFile, request: Request) {
 }
 
 async function withPreviewSnapshot<T>(
-  build: (out: string) => Promise<unknown>,
+  build: (out: string) => Promise<{ frames: number; probe: { streams: { r_frame_rate: string }[] } }>,
   use: (preview: PreviewSite) => Promise<T>,
+  firstFrame: number,
   signal?: AbortSignal,
 ): Promise<T> {
   const scratch = await mkdtemp(join(tmpdir(), "rendrix-audio-preview-"));
   try {
     const out = join(scratch, "preview.mp4");
-    await build(out);
+    const result = await build(out);
     signal?.throwIfAborted();
+    // The native MP4 path already verifies an integer frame rate and actual
+    // frame count with FFprobe. Use that result, without opening the file again.
+    const fps = Number(/^(\d+)\/1$/.exec(result.probe?.streams?.[0]?.r_frame_rate ?? "")?.[1]);
+    const body = snapshotPageBody(fps, firstFrame, result.frames);
     const file = Bun.file(out);
     return await withLoopbackSite((route, request) => {
       if (!route && request.method === "GET") {
-        return previewPage('<video controls playsinline preload="metadata" src="./preview.mp4" style="max-width:100%"></video>');
+        return previewPage(body);
       }
       if (route === "preview.mp4" && (request.method === "GET" || request.method === "HEAD")) return serveMp4(file, request);
       return new Response(null, { status: 404 });
@@ -147,6 +153,7 @@ export function withComponentPreview<Props extends object, Result>(
     out => renderLoadedComponent({ ...renderOptions, out }, Scene, config),
     ({ url }) => use({ url, playerProps: { src: new URL("preview.mp4", url).href, fps, durationInFrames: clipFrames,
       compositionWidth, compositionHeight } }),
+    renderOptions.startFrame ?? 0,
     renderOptions.signal,
   );
 }
@@ -156,7 +163,7 @@ export async function withPreviewServer<T>(
   options: PreviewServerOptions,
   use: (preview: PreviewSite) => Promise<T>,
 ): Promise<T> {
-  if (options.audio) return withPreviewSnapshot(out => render({ ...options, out }), use, options.signal);
+  if (options.audio) return withPreviewSnapshot(out => render({ ...options, out }), use, options.startFrame ?? 0, options.signal);
   if (options.audioWav !== undefined || options.audioTracks !== undefined)
     throw new Error("Audio tracks require preview audio mode");
   if (options.startFrame !== undefined || options.endFrame !== undefined)

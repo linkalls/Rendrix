@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { snapshotPageBody } from "../../packages/rendrix/src/preview-snapshot-page";
 
 const out = await mkdtemp(join(tmpdir(), "rendrix-browser-player-"));
 try {
@@ -25,6 +26,8 @@ try {
   ], { stdin: rgb });
   if (encoded.exitCode !== 0) throw new Error(encoded.stderr.toString());
   const mp4 = (await readFile(movie)).toString("base64");
+  const snapshotPage = '<!doctype html><meta charset="utf-8">' +
+    snapshotPageBody(30, 10, colors.length).replace("./preview.mp4", "data:video/mp4;base64," + mp4);
   const html = '<!doctype html><body><div id="a"><i>host</i></div><div id="b"></div>'
     + '<output id="status" data-media="' + mp4 + '">Fixture did not start.</output>'
     + '<script defer src="/fixture.js"></script><img hidden src="/wait-for-tests">';
@@ -34,6 +37,7 @@ try {
     async fetch(request) {
       switch (new URL(request.url).pathname) {
         case "/": return new Response(html, { headers: { "Content-Type": "text/html" } });
+        case "/snapshot": return new Response(snapshotPage, { headers: { "Content-Type": "text/html; charset=utf-8" } });
         case "/fixture.js": return new Response(js, { headers: { "Content-Type": "text/javascript" } });
         // Keep load (and --dump-dom) pending until asynchronous video assertions settle.
         case "/wait-for-tests": await finished.promise; return new Response(null, { status: 204 });
@@ -66,7 +70,7 @@ try {
     finished.resolve();
     await server.stop(true);
   }
-  console.log("PASS: Chromium timeline and real H.264 frame pixels, initialFrame, seeks, and stop-and-return");
+  console.log("PASS: Chromium timeline, real H.264 pixels, trimmed snapshot source-frame jumps and playback speeds");
 } finally {
   await rm(out, { recursive: true, force: true });
 }
