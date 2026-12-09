@@ -182,6 +182,12 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native fitting matches scoped public A
     {"text":"A\nB C","maxBoxWidth":100,"maxLines":3,"maxFontSize":80,"fontSize":80,"lines":["A\nB","C"]},
     {"text":"WWWWW W W WWW","maxBoxWidth":100,"maxLines":2,"maxFontSize":80,"fontSize":20.28,"lines":["WWWWW","W W WWW"]},
     {"text":"A B","maxBoxWidth":100,"maxLines":2,"maxFontSize":1,"fontSize":1,"lines":["A B"]},
+    {"text":"narrow caption with TRACKING","maxBoxWidth":116,"maxLines":2,"maxFontSize":72,"letterSpacing":"1.5px","fontSize":13.98,"lines":["narrow caption","with TRACKING"]},
+    {"text":"narrow caption with TRACKING","maxBoxWidth":119,"maxLines":3,"maxFontSize":72,"letterSpacing":"-0.5px","fontSize":22.98,"lines":["narrow","caption with","TRACKING"]},
+    {"text":"fi O'Neil straße and text","maxBoxWidth":98,"maxLines":2,"maxFontSize":60,"textTransform":"uppercase","fontSize":11.54,"lines":["fi O'Neil straße","and text"]},
+    {"text":"A mix of Case and Flags","maxBoxWidth":90,"maxLines":3,"maxFontSize":65,"textTransform":"capitalize","letterSpacing":"0.75px","fontSize":19.74,"lines":["A mix of","Case and","Flags"]},
+    {"text":"& <br> B and a\nline","maxBoxWidth":110,"maxLines":3,"maxFontSize":50,"additionalStyles":{"lineHeight":"35px"},"fontSize":39.29,"lines":["& <br>","B and","a\nline"]},
+    {"text":"  A B  \r\n  C  ","maxBoxWidth":75,"maxLines":2,"maxFontSize":53,"textTransform":"lowercase","letterSpacing":"1.25px","additionalStyles":{"lineHeight":"32px"},"fontSize":37.2,"lines":["  A B"," \r\n  C"]},
   ];
   for (const { fontSize, lines, ...args } of reference) {
     const fit = fitTextOnNLines({ ...args, fontFamily: "Roboto" });

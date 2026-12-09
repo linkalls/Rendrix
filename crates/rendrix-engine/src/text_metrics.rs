@@ -1,6 +1,6 @@
 //! Bounded local CSS text measurement, independent of rasterization.
 use anyhow::{Context, Result, ensure};
-use blitz_dom::{BaseDocument, DocumentConfig};
+use blitz_dom::{BaseDocument, DocumentConfig, NodeId};
 use blitz_html::DocumentHtmlParser;
 use blitz_traits::shell::{ColorScheme, Viewport};
 use parley::{FontContext, fontique::FontInfoOverride};
@@ -191,6 +191,13 @@ fn measure_span(
     let rectangle = doc
         .get_client_bounding_rect(id)
         .context("No text measurement layout box")?;
+    let width = inline_span_width(&doc, id)?;
+    let height = rectangle.height;
+    ensure!(height.is_finite() && height >= 0.0, "Invalid text height");
+    Ok(Measurement { width, height })
+}
+
+fn inline_span_width(doc: &BaseDocument, id: NodeId) -> Result<f64> {
     let text_layout = doc
         .get_node(id)
         .and_then(|node| node.element_data())
@@ -199,12 +206,8 @@ fn measure_span(
     // The block's shrink-to-fit width is rounded up to a whole pixel.
     // Use the glyph advances instead, including preserved trailing spaces.
     let width = (f64::from(text_layout.layout.full_width()) * 64.0).round() / 64.0;
-    let height = rectangle.height;
-    ensure!(
-        width.is_finite() && width >= 0.0 && height.is_finite() && height >= 0.0,
-        "Invalid text measurement"
-    );
-    Ok(Measurement { width, height })
+    ensure!(width.is_finite() && width >= 0.0, "Invalid text width");
+    Ok(width)
 }
 
 pub(crate) fn run() -> Result<()> {
@@ -267,6 +270,56 @@ fn font_units(size: f64) -> u32 {
     }
 }
 
+fn measure_fit_spans<'a>(
+    words: &'a [String],
+    style: &Request,
+    font: &FontContext,
+    size: f64,
+) -> Result<std::collections::HashMap<&'a str, f64>> {
+    use std::fmt::Write as _;
+    let mut widths = std::collections::HashMap::<&str, f64>::new();
+    widths.insert("", 0.0);
+    let mut parts = Vec::new();
+    for word in words {
+        for token in [word.as_str(), word.trim_start_matches(js_trim_space)] {
+            if let std::collections::hash_map::Entry::Vacant(entry) = widths.entry(token) {
+                entry.insert(0.0);
+                parts.push(token);
+            }
+        }
+    }
+    if parts.is_empty() {
+        return Ok(widths);
+    }
+    let mut html = format!(
+        "<!doctype html><head><style>span{{position:absolute;display:inline-block;white-space:pre;font-family:RendrixMeasurementFont;font-size:{size}px;letter-spacing:{}px;line-height:{};text-transform:{}}}</style></head><body>",
+        style.letter_spacing,
+        style
+            .line_height
+            .map_or_else(|| "normal".into(), |h| format!("{h}px")),
+        style.text_transform.css(),
+    );
+    for (i, token) in parts.iter().enumerate() {
+        write!(html, "<span id='m{i}'>{}</span>", escape_text(token))?;
+    }
+    let mut doc = BaseDocument::new(DocumentConfig {
+        viewport: Some(Viewport::new(4096, 4096, 1.0, ColorScheme::Light)),
+        font_ctx: Some(font.clone()),
+        ..Default::default()
+    });
+    DocumentHtmlParser::parse_into_mutator(&mut doc.mutate(), &html);
+    doc.resolve(0.0);
+    doc.resolve(0.0);
+    for (i, token) in parts.into_iter().enumerate() {
+        let id = doc
+            .get_element_by_id(&format!("m{i}"))
+            .context("No fit measurement node")?;
+        let width = inline_span_width(&doc, id)?;
+        widths.insert(token, width);
+    }
+    Ok(widths)
+}
+
 fn layout_lines(
     words: &[String],
     style: &Request,
@@ -275,28 +328,22 @@ fn layout_lines(
     max_width: f64,
     max_lines: usize,
 ) -> Result<Option<Vec<String>>> {
-    fn width<'a>(
-        token: &'a str,
-        widths: &mut std::collections::HashMap<&'a str, f64>,
-        size: f64,
-        style: &Request,
-        font: &FontContext,
-    ) -> Result<f64> {
-        if let Some(&measured) = widths.get(token) {
-            return Ok(measured);
-        }
-        let measured = measure_span(token, size, style, font)?.width;
-        widths.insert(token, measured);
-        Ok(measured)
-    }
-    // Each trial has a separate width cache but shares the prepared font.
-    let mut widths = std::collections::HashMap::new();
+    // Isolate tokens as absolutely positioned spans in one native document
+    // per candidate size. This preserves separate advances and amortizes
+    // styling and font/layout setup without joining neighboring words.
+    let widths = measure_fit_spans(words, style, font, size)?;
+    let width = |token| {
+        widths
+            .get(token)
+            .copied()
+            .context("Missing fit token width")
+    };
     let mut lines = Vec::new();
     let mut line = String::new();
     let mut advance = 0.0;
     for token in words {
         let token = token.as_str();
-        let current = width(token, &mut widths, size, style, font)?;
+        let current = width(token)?;
         if (advance + current).ceil() <= max_width {
             line.push_str(token);
             advance += current;
@@ -306,7 +353,7 @@ fn layout_lines(
             return Ok(None);
         }
         let trimmed = token.trim_start_matches(js_trim_space);
-        let measured = width(trimmed, &mut widths, size, style, font)?;
+        let measured = width(trimmed)?;
         if measured.ceil() > max_width {
             return Ok(None);
         }
