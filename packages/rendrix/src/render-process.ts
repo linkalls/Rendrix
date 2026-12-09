@@ -18,7 +18,7 @@ async function stopLinuxGroupChildren(group: number): Promise<void> {
   }
 }
 
-export async function stopRenderWorker(child: Worker, out: string, rawFrames?: string, separateAudioTo?: string, stillFormat?: string): Promise<void> {
+export async function stopRenderWorker(child: Worker, out: string | null, rawFrames?: string, separateAudioTo?: string, stillFormat?: string): Promise<void> {
   const exited = child.exited.then(() => true);
   if (!await within(exited, graceMs, () => false)) {
     if (process.platform === "linux") {
@@ -40,6 +40,7 @@ export async function stopRenderWorker(child: Worker, out: string, rawFrames?: s
     if (!await within(exited, graceMs, () => false)) throw new Error("Render worker could not be stopped");
   }
 
+  if (out === null) return;
   const removeStage = (path: string, suffix: string) => {
     const stem = path.slice(0, path.length - extname(path).length);
     return rm(`${stem}.${child.pid}.partial.${suffix}`, { force: true });

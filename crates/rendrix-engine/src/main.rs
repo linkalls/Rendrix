@@ -395,6 +395,23 @@ fn emit(value: serde_json::Value) -> Result<()> {
     stdout.flush()?;
     Ok(())
 }
+// Bound the encoded frame on both sides of the local protocol.
+const MAX_IMAGE_BYTES: usize = 272 * 1024 * 1024;
+
+fn emit_image(mut reply: serde_json::Value, bytes: &[u8]) -> Result<()> {
+    ensure!(
+        !bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES,
+        "Invalid encoded image length"
+    );
+    reply["byte_length"] = json!(bytes.len());
+    let mut stdout = io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &reply)?;
+    writeln!(stdout)?;
+    stdout.write_all(bytes)?;
+    stdout.flush()?;
+    Ok(())
+}
+
 fn main() {
     if let Err(error) = run() {
         // The parent already owns the cancellation or render failure diagnostic.
@@ -470,7 +487,7 @@ struct StillRequest {
     frame: u32,
     html: String,
     renderer: Mode,
-    out: PathBuf,
+    out: Option<PathBuf>,
     #[serde(default)]
     no_overwrite: bool,
     base_url: String,
@@ -484,7 +501,7 @@ struct StillRequest {
     transparent: bool,
 }
 
-fn run_still() -> Result<()> {
+fn run_still(buffered: bool) -> Result<()> {
     let mut lines = io::stdin().lock().lines();
     let request: StillRequest = serde_json::from_str(
         &lines
@@ -494,9 +511,15 @@ fn run_still() -> Result<()> {
     ensure!(lines.next().is_none(), "Expected exactly one still request");
     ensure!((1..=240).contains(&request.fps), "fps must be 1..240");
     let format = request.image_format;
-    format.check_extension(&request.out)?;
-    if request.no_overwrite {
-        ensure_absent(&request.out)?;
+    ensure!(
+        buffered == request.out.is_none(),
+        "Still request requires a file only in file output mode"
+    );
+    if let Some(out) = &request.out {
+        format.check_extension(out)?;
+        if request.no_overwrite {
+            ensure_absent(out)?;
+        }
     }
     let jpeg_quality = format.jpeg_quality(request.jpeg_quality, request.transparent)?;
     let mut layout = Layout::with_scale(
@@ -524,19 +547,33 @@ fn run_still() -> Result<()> {
     if request.transparent && backend.pixels_are_premultiplied() {
         straighten_image_alpha(&mut pixels);
     }
-    write_still_image(
-        &request.out,
-        format,
-        request.no_overwrite,
-        jpeg_quality,
-        &pixels,
-        (width, height),
-        &mut Vec::new(),
-    )?;
-    emit(json!({
+    let reply = json!({
         "complete": true, "frame": request.frame, "format": format.name(),
         "width": width, "height": height, "backend": backend.name()
-    }))
+    });
+    if let Some(out) = &request.out {
+        write_still_image(
+            out,
+            format,
+            request.no_overwrite,
+            jpeg_quality,
+            &pixels,
+            (width, height),
+            &mut Vec::new(),
+        )?;
+        emit(reply)
+    } else {
+        let mut bytes = Vec::new();
+        encode_still(
+            &mut bytes,
+            format,
+            jpeg_quality,
+            &pixels,
+            (width, height),
+            &mut Vec::new(),
+        )?;
+        emit_image(reply, &bytes)
+    }
 }
 
 /// CPU and hybrid buffers use premultiplied RGBA8; PNG and WebP store unassociated color.
@@ -679,9 +716,6 @@ struct PreviewSeek {
     out: Option<PathBuf>,
 }
 
-// Bound the encoded frame on both sides of the local protocol.
-const MAX_PREVIEW_IMAGE_BYTES: usize = 272 * 1024 * 1024;
-
 fn run_preview() -> Result<()> {
     let mut lines = io::stdin().lock().lines();
     let header = lines.next().context("Expected preview configuration")??;
@@ -762,7 +796,7 @@ fn run_preview() -> Result<()> {
                     &mut rgb,
                 )?;
                 ensure!(
-                    image_bytes.len() <= MAX_PREVIEW_IMAGE_BYTES,
+                    image_bytes.len() <= MAX_IMAGE_BYTES,
                     "Encoded preview image exceeds size limit"
                 );
                 Ok(())
@@ -770,15 +804,10 @@ fn run_preview() -> Result<()> {
         })();
         match rendered {
             Ok(()) => {
-                let mut reply =
+                let reply =
                     json!({"complete":true, "id":req.id,"frame":req.frame,"format":format.name()});
                 if config.binary_images {
-                    reply["byte_length"] = json!(image_bytes.len());
-                    let mut stdout = io::stdout().lock();
-                    serde_json::to_writer(&mut stdout, &reply)?;
-                    writeln!(stdout)?;
-                    stdout.write_all(&image_bytes)?;
-                    stdout.flush()?;
+                    emit_image(reply, &image_bytes)?;
                 } else {
                     emit(reply)?;
                 }
@@ -848,8 +877,11 @@ fn run() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("preview") {
         return run_preview();
     }
+    if std::env::args().nth(1).as_deref() == Some("still-buffer") {
+        return run_still(true);
+    }
     if std::env::args().nth(1).as_deref() == Some("still") {
-        return run_still();
+        return run_still(false);
     }
     if std::env::args().nth(1).as_deref() == Some("doctor") {
         check_tool("ffmpeg")?;

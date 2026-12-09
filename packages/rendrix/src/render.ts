@@ -2,6 +2,7 @@ import { stopRenderWorker } from "./render-process.ts";
 import { waitForRenderOperation } from "./render-wait.ts";
 import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
 import { withPreviewProtocol, type PreviewSeek } from "./preview-session-core.ts";
+import { makePreviewReplyReader } from "./preview-reply-reader.ts";
 import { launchPreviewTransport } from "./preview-transport.ts";
 import { lstat, mkdir, mkdtemp, opendir, readFile, rm, rmdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -881,17 +882,18 @@ export async function renderStill(options: RenderStillOptions | RenderStillCompo
     await renderNativeStill({ ...args, out: output }, true);
     return { buffer: null, contentType };
   }
-  const dir = await mkdtemp(join(tmpdir(), "rendrix-still-buffer-"));
-  try {
-    const out = join(dir, `still.${imageFormat}`);
-    await renderNativeStill({ ...args, out }, true);
-    return { buffer: await readFile(out, { signal }), contentType };
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  const { buffer } = await renderStillWorker({ ...args, out: null }, true);
+  return { buffer, contentType };
 }
 
+type StillWorkerOptions = Omit<RenderStillOptions, "out"> & { out: string | null };
+
 async function renderNativeStill(options: RenderStillOptions, opaqueBlack = false) {
+  const { report } = await renderStillWorker(options, opaqueBlack);
+  return { ...report, out: resolve(options.out) };
+}
+
+async function renderStillWorker(options: StillWorkerOptions, opaqueBlack: boolean) {
   const timeout = options.timeoutMs;
   if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2_147_483_647)) {
     throw new Error("Invalid still timeoutMs");
@@ -906,7 +908,7 @@ async function renderNativeStill(options: RenderStillOptions, opaqueBlack = fals
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   return renderStillInput(options, input, await import(pathToFileURL(input).href), opaqueBlack);
 }
-async function renderStillInput(options: RenderStillOptions, input: string, module: InputModule, opaqueBlack: boolean) {
+async function renderStillInput(options: StillWorkerOptions, input: string, module: InputModule, opaqueBlack: boolean) {
   const { Component, config: authored, props } = await selectRenderScene(options, module);
   const config = exportConfig(authored, options.configOverrides);
   const scale = options.scale ?? 1;
@@ -919,12 +921,12 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
   }
   const fonts = renderFonts(options, input, module);
   const format = options.imageFormat ?? "png";
-  const out = await resolveStillDestination(options.out, [input, ...fonts], format);
+  const out = options.out === null ? null : await resolveStillDestination(options.out, [input, ...fonts], format);
   const renderer = previewRenderer(options.renderer);
   const request = {
     width: config.width, height: config.height, fps: config.fps, frame,
     html: frameHtml(Component, config, frame, props, { transparent: options.transparent, opaqueBlack }), renderer, fonts, out,
-    ...(options.overwrite === false ? { no_overwrite: true } : {}),
+    ...(out !== null && options.overwrite === false ? { no_overwrite: true } : {}),
     ...(scale !== 1 ? { scale } : {}),
     ...(options.transparent ? { transparent: true } : {}),
     ...(format !== "png" ? { image_format: format, jpeg_quality: options.jpegQuality } : {}),
@@ -932,14 +934,36 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
   };
   const engine = await resolveEngine(options.engine);
   options.signal?.throwIfAborted();
-  const child = Bun.spawn([engine, "still"], {
+  const child = Bun.spawn([engine, out === null ? "still-buffer" : "still"], {
     detached: process.platform !== "win32", env: { ...process.env }, stdin: "pipe",
     stdout: "pipe", stderr: "inherit",
   });
-  let content: string, exitCode: number;
+  function checkResult(result: unknown) {
+    if (typeof result !== "object" || result === null) throw new Error("Invalid still-render acknowledgement");
+    const data = result as Record<string, unknown>;
+    if (data.complete !== true || data.format !== format || data.frame !== frame || data.width !== width || data.height !== height) {
+      throw new Error("Invalid still-render acknowledgement");
+    }
+    return { ...data, complete: true as const, frame, format, width, height };
+  }
+  type StillOutput = { raw: string } | { data: ReturnType<typeof checkResult>; buffer: Buffer };
+  async function readOutput(): Promise<StillOutput> {
+    if (out !== null) return { raw: await new Response(child.stdout).text() };
+    const reader = makePreviewReplyReader(child.stdout);
+    try {
+      const reply = await reader.read();
+      const data = checkResult(reply);
+      if (typeof reply.byte_length !== "number") throw new Error("Missing still image byte length");
+      const buffer = await reader.readBytes(reply.byte_length);
+      return { data, buffer };
+    } finally {
+      await reader.dispose();
+    }
+  }
+  let content: StillOutput | { error: unknown }, exitCode: number;
   try {
     [content, exitCode] = await waitForRenderOperation(() => {
-      const read = new Response(child.stdout).text();
+      const read = readOutput().catch((error: unknown) => ({ error }));
       const write = (async () => {
         try {
           child.stdin.write(JSON.stringify(request) + "\n");
@@ -959,11 +983,9 @@ async function renderStillInput(options: RenderStillOptions, input: string, modu
     throw error;
   }
   if (exitCode !== 0) throw new Error(`Still render failed (exit ${exitCode}); see diagnostics above`);
-  const result = JSON.parse(content);
-  if (!result?.complete || result.format !== format || result.frame !== frame || result.width !== width || result.height !== height) {
-    throw new Error("Invalid still-render acknowledgement");
-  }
-  return { ...result, out };
+  if ("error" in content) throw content.error;
+  const data = "raw" in content ? checkResult(JSON.parse(content.raw)) : content.data;
+  return { report: { ...data, out }, buffer: "buffer" in content ? content.buffer : null };
 }
 
 /** Composition frame selection with an exclusive optional end. */

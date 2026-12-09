@@ -1,5 +1,5 @@
 import {expect, test} from "bun:test";
-import {mkdtemp, readFile, rm, writeFile} from "node:fs/promises";
+import {chmod, mkdtemp, readFile, rm, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -34,12 +34,19 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("composition still adapter returns PNG,
     const out = join(dir, "still.png");
     expect(await renderStill({...args, output: out})).toEqual({buffer: null, contentType: "image/png"});
     expect((await readFile(out)).equals(png.buffer!)).toBe(true);
-    const jpeg = await renderStill({...args, imageFormat: "jpeg", output: null});
+    const jpeg = await renderStill({...args, imageFormat: "jpeg", jpegQuality: 72, output: null});
     expect(jpeg.contentType).toBe("image/jpeg");
     expect([...jpeg.buffer!.subarray(0, 3)]).toEqual([255, 216, 255]);
+    const jpegPath = join(dir, "still.jpg");
+    await renderStill({...args, imageFormat: "jpeg", jpegQuality: 72, output: jpegPath});
+    expect(jpeg.buffer).toEqual(await readFile(jpegPath));
     const webp = await renderStill({...args, imageFormat: "webp"});
     expect(webp.contentType).toBe("image/webp");
     expect(webp.buffer!.subarray(8, 12).toString()).toBe("WEBP");
+    const webpPath = join(dir, "still.webp");
+    await renderStill({...args, imageFormat: "webp", output: webpPath});
+    expect(webp.buffer).toEqual(await readFile(webpPath));
+    await expect(renderStill({...args, frame: -5})).rejects.toThrow("Still frame must be");
     await writeFile(out, "keep");
     await expect(renderStill({...args, output: out, overwrite: false})).rejects.toThrow();
     expect(await readFile(out, "utf8")).toBe("keep");
@@ -47,3 +54,29 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("composition still adapter returns PNG,
     expect(oldApi).toMatchObject({complete: true, width: 36, height: 20, frame: 0});
   } finally { await rm(dir, {recursive: true, force: true}); }
 }, 30000);
+
+test.skipIf(process.platform !== "linux")("buffered stills reject a short payload and stop stalled native output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-still-pipe-"));
+  const engine = join(dir, "worker");
+  const pidFile = join(dir, "pid");
+  const args = { input, composition: {id: "Thumbnail"}, renderer: "cpu", inputProps, engine } as const;
+  const stub = `#!/bin/sh
+[ "$1" = "still-buffer" ] || exit 2
+IFS= read -r request
+case "$request" in *'"out":null'*) ;; *) exit 3 ;; esac
+printf '%s\n' '{"complete":true,"frame":0,"width":36,"height":20,"format":"png","byte_length":4}'
+printf "abc"
+`;
+  try {
+    await writeFile(engine, stub);
+    await chmod(engine, 0o755);
+    await expect(renderStill(args)).rejects.toThrow("Truncated preview image");
+    await writeFile(engine, stub + `printf '%s\n' "$$" > "${pidFile}"\nexec sleep 90\n`);
+    await expect(renderStill({...args, timeoutMs: 750})).rejects.toThrow("timed out waiting for still engine completion");
+    const pid = Number((await readFile(pidFile, "utf8")).trim());
+    expect(pid).toBeGreaterThan(1);
+    expect(() => process.kill(pid, 0)).toThrow();
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
+}, 10000);
