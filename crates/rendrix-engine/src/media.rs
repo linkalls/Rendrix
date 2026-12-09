@@ -64,6 +64,8 @@ impl Rational {
 pub struct VideoRequest {
     pub src: String,
     pub frame: u32,
+    #[serde(default)]
+    pub frame_fraction: Option<Rational>,
     pub fps: u32,
     pub speed: Rational,
     pub trim: Rational,
@@ -94,13 +96,25 @@ pub fn frame_index(
         request.fps > 0 && request.fps <= 240,
         "Invalid media output FPS"
     );
+    let (fraction, frame_scale) = if let Some(frac) = request.frame_fraction {
+        frac.validate(true)?;
+        ensure!(
+            frac.numerator < frac.denominator,
+            "Expected a fraction of one video frame"
+        );
+        (i128::from(frac.numerator), i128::from(frac.denominator))
+    } else {
+        (0, 1)
+    };
     let mut denominator = i128::from(request.trim.denominator)
         * i128::from(request.fps)
-        * i128::from(request.speed.denominator);
+        * i128::from(request.speed.denominator)
+        * frame_scale;
     let trim_start = i128::from(request.trim.numerator)
         * i128::from(request.fps)
-        * i128::from(request.speed.denominator);
-    let elapsed = i128::from(request.frame)
+        * i128::from(request.speed.denominator)
+        * frame_scale;
+    let elapsed = (i128::from(request.frame) * frame_scale + fraction)
         * i128::from(request.speed.numerator)
         * i128::from(request.trim.denominator);
     let mut numerator = trim_start + elapsed;
@@ -114,18 +128,22 @@ pub fn frame_index(
         } else {
             // The same decoded endpoint is available to the PCM mixer.
             (
-                i128::from(end) * i128::from(time_base.0) * denominator,
+                (i128::from(end) * i128::from(time_base.0))
+                    .checked_mul(denominator)
+                    .context("Retimed video loop exceeds the timestamp range")?,
                 i128::from(time_base.1),
             )
         };
         let lower = trim_start * scale;
         denominator *= scale;
         ensure!(upper > lower, "Video loop trim end must exceed trim start");
-        ensure!(
-            upper * i128::from(time_base.1)
-                <= i128::from(end) * i128::from(time_base.0) * denominator,
-            "Video loop trim end exceeds source duration"
-        );
+        if let Some(trim_end) = request.end {
+            ensure!(
+                i128::from(trim_end.numerator) * i128::from(time_base.1)
+                    <= i128::from(end) * i128::from(time_base.0) * i128::from(trim_end.denominator),
+                "Video loop trim end exceeds source duration"
+            );
+        }
         numerator = lower + (elapsed * scale) % (upper - lower);
     } else if let Some(trim_end) = request.end {
         trim_end.validate(false)?;
@@ -135,14 +153,18 @@ pub fn frame_index(
             "Video request exceeds trim end"
         );
     }
-    let tick = |pts: i64| i128::from(pts) * i128::from(time_base.0) * denominator;
-    let target = numerator * i128::from(time_base.1);
+    let target = numerator
+        .checked_mul(i128::from(time_base.1))
+        .context("Retimed video exceeds the timestamp range")?
+        / (i128::from(time_base.0) * denominator);
     ensure!(
-        !pts.is_empty() && target >= tick(0) && target < tick(end),
+        !pts.is_empty() && target >= 0 && target < i128::from(end),
         "Video timestamp outside source duration"
     );
+    // PTS ticks are integers; flooring an exact nonnegative target gives
+    // the same comparison as cross-multiplying each candidate timestamp.
     Ok(pts
-        .partition_point(|&pts| tick(pts) <= target)
+        .partition_point(|&pts| i128::from(pts) <= target)
         .saturating_sub(1))
 }
 
@@ -684,6 +706,7 @@ mod tests {
         let mut request = VideoRequest {
             src: String::new(),
             frame: 0,
+            frame_fraction: None,
             fps: 30,
             speed: Rational {
                 numerator: 3,
@@ -704,10 +727,46 @@ mod tests {
     }
 
     #[test]
+    fn fractional_clock_selects_exact_vfr_tick_and_rejects_whole_frame_fraction() {
+        let mut request = VideoRequest {
+            src: String::new(),
+            frame: 0,
+            fps: 25,
+            frame_fraction: Some(Rational {
+                numerator: 1,
+                denominator: 2,
+            }),
+            speed: Rational {
+                numerator: 1,
+                denominator: 1,
+            },
+            trim: Rational {
+                numerator: 0,
+                denominator: 1,
+            },
+            end: None,
+            repeat_trim: false,
+        };
+        let pts = [0, 20, 55, 130];
+        assert_eq!(frame_index(&pts, (1, 1000), &request, 250).unwrap(), 1);
+        request.frame_fraction = Some(Rational {
+            numerator: 1,
+            denominator: 3,
+        });
+        assert_eq!(frame_index(&pts, (1, 1000), &request, 250).unwrap(), 0);
+        request.frame_fraction = Some(Rational {
+            numerator: 2,
+            denominator: 2,
+        });
+        assert!(frame_index(&pts, (1, 1000), &request, 250).is_err());
+    }
+
+    #[test]
     fn exact_vfr_speed_trim_and_boundaries() {
         let mut request = VideoRequest {
             src: String::new(),
             frame: 0,
+            frame_fraction: None,
             fps: 30,
             speed: Rational {
                 numerator: 1,

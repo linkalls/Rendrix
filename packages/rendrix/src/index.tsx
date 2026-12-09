@@ -2,7 +2,7 @@ import { createContext, useContext, type ComponentType, type ReactNode, type CSS
 import { renderToStaticMarkup } from "react-dom/server";
 import { AudioDeclarations, type AudioRequest } from "./media";
 import { LoopIterationProvider, LoopVolumeOffset } from "./loop-clock";
-import { RetimedSequenceContext } from "./sequence-clock";
+import { deriveSequenceClock, frozenSequenceClock, RetimedSequenceContext } from "./sequence-clock";
 
 export type VideoConfig = { width: number; height: number; fps: number; durationInFrames: number };
 export type Renderer = "auto" | "cpu" | "gpu" | "hybrid";
@@ -62,14 +62,17 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
   if (loop && durationInFrames === undefined) throw new Error("Sequence loop requires a finite durationInFrames");
   const relativeFrame = (context.frame - from) * playbackRate;
   if (relativeFrame < 0 || (!loop && relativeFrame >= duration)) return null;
-  const retimed = parentRetimed || playbackRate !== 1;
+  const retimed = parentRetimed !== null || playbackRate !== 1;
   if (!validSequenceFrame(relativeFrame, retimed)) throw new Error("Sequence elapsed frame exceeds the safe range");
   const cycleFrame = loop ? relativeFrame % duration : relativeFrame;
   const frame = cycleFrame + trimBefore;
   if (!validSequenceFrame(frame, retimed)) throw new Error("Sequence child frame exceeds the safe range");
   const body = freeze == null ? children : <Freeze frame={freeze}>{children}</Freeze>;
+  const clock = retimed
+    ? deriveSequenceClock(parentRetimed, context.frame, from, playbackRate, loop ? duration : null, trimBefore)
+    : null;
   const child = <Context.Provider value={{ ...context, frame, width: width ?? context.width, height: height ?? context.height }}>
-    {playbackRate === 1 ? body : <RetimedSequenceContext.Provider value>{body}</RetimedSequenceContext.Provider>}
+    {clock === null ? body : <RetimedSequenceContext.Provider value={clock}>{body}</RetimedSequenceContext.Provider>}
   </Context.Provider>;
   const content = loop
     ? <LoopIterationProvider value={{ durationInFrames: duration, iteration: Math.floor(relativeFrame / duration) }}>
@@ -90,6 +93,7 @@ export function Freeze({ frame, active = true, children }: {
   frame: number; active?: boolean | ((currentFrame: number) => boolean); children?: ReactNode;
 }) {
   const context = useFrameContext();
+  const clock = useContext(RetimedSequenceContext);
   if (!Number.isSafeInteger(frame) || frame < 0) {
     throw new Error("Freeze frame requires a nonnegative safe integer");
   }
@@ -102,7 +106,9 @@ export function Freeze({ frame, active = true, children }: {
   // Native audio is declared per output frame. Sampling one frozen source
   // slice over and over would produce repeated sound instead of a pause.
   return <Context.Provider value={{ ...context, frame }}>
-    <AudioDeclarations.Provider value={null}>{children}</AudioDeclarations.Provider>
+    <AudioDeclarations.Provider value={null}>{clock === null ? children :
+      <RetimedSequenceContext.Provider value={frozenSequenceClock(frame)}>{children}</RetimedSequenceContext.Provider>}
+    </AudioDeclarations.Provider>
   </Context.Provider>;
 }
 
