@@ -34,13 +34,13 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
     plugins.push(tailwind);
   }
   const dir = await mkdtemp(join(tmpdir(), "rendrix-remotion-entry-"));
-  let releaseAudioData: (() => void) | undefined;
+  let releaseEntryMedia: (() => void) | undefined;
   try {
     const wrapper = join(dir, "entry.ts");
     // Bun's disk resolver handles absolute local paths natively, including
     // Windows drive letters. The generated import is escaped as a JS string.
     await Bun.write(wrapper, `
-      export { requireRoot, configure, clearAudioData, finishFontRegistration } from ${JSON.stringify(facade)};
+      export { requireRoot, configure, clearEntryMedia, finishFontRegistration } from ${JSON.stringify(facade)};
       export async function loadEntry() { await import(${JSON.stringify(entry)}); }
     `);
     const bundle = await Bun.build({
@@ -88,6 +88,16 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onLoad({ filter: /.*/, namespace: "rendrix-remotion-fonts" }, () => ({
             loader: "ts",
             contents: `export { loadFont } from ${JSON.stringify(facade)};`,
+          }));
+          build.onResolve({ filter: /^rendrix-shared-remotion-gif$/ }, () => ({
+            path: import.meta.resolve("./remotion-gif.tsx"), external: true,
+          }));
+          build.onResolve({ filter: /^@remotion\/gif$/ }, () => ({
+            path: "gif", namespace: "rendrix-remotion-gif",
+          }));
+          build.onLoad({ filter: /.*/, namespace: "rendrix-remotion-gif" }, () => ({
+            loader: "ts",
+            contents: `export { Gif, getGifDurationInSeconds } from ${JSON.stringify(facade)};`,
           }));
           build.onResolve({ filter: /^rendrix-shared-remotion-audio$/ }, () => ({
             path: import.meta.resolve("./remotion-audio.tsx"), external: true,
@@ -195,7 +205,10 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               }
               import { createLocalAudioDataReader } from "rendrix-shared-audio-data";
               const audioData = createLocalAudioDataReader(${JSON.stringify(dirname(entry))});
-              export const clearAudioData = audioData.clear;
+              import { createLocalGifAdapter } from "rendrix-shared-remotion-gif";
+              const gifs = createLocalGifAdapter(${JSON.stringify(dirname(entry))}, ${JSON.stringify(dir)}, resolveSource);
+              export const { Gif, getGifDurationInSeconds } = gifs;
+              export function clearEntryMedia() { audioData.clear(); gifs.clear(); }
               export { getWaveformPortion, visualizeAudioWaveform, createSmoothSvgPath, visualizeAudio } from "rendrix-shared-audio-data";
               export function useAudioData(src, options) {
                 return audioData.read(resolveSource(src), options, typeof src === "string" && /^https?:/i.test(src));
@@ -300,19 +313,19 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
     }
     const scoped = await import(pathToFileURL(script.path).href) as {
       requireRoot(): ComponentType;
-      clearAudioData(): void;
+      clearEntryMedia(): void;
       configure(css: string, sources: Record<string, string>, inputProps: InputProps, isRendering: boolean): void;
       loadEntry(): Promise<void>;
       finishFontRegistration(): void;
     };
     // Configure the isolated facade before authored top-level code runs.
-    releaseAudioData = scoped.clearAudioData;
+    releaseEntryMedia = scoped.clearEntryMedia;
     scoped.configure(stylesheets, assetMap, initialProps, options.isRendering === true);
     await scoped.loadEntry();
     scoped.finishFontRegistration();
     return await use(scoped.requireRoot());
   } finally {
-    releaseAudioData?.();
+    releaseEntryMedia?.();
     await rm(dir, { recursive: true, force: true });
   }
 }

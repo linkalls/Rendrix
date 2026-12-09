@@ -131,6 +131,8 @@ Scoped entries can keep `getLength`, `getPointAtLength`, `getTangentAtLength`, `
 
 Keep top-level `loadFont({ family: "Title", url: staticFile("title.ttf") })` from `@remotion/fonts` in a scoped entry, then use `fontFamily: "Title"` in the scene. Local TTF and OTF work with no browser or network; bundled asset imports and explicit local asset mappings also work. Register faces before rendering, with an optional single weight and normal or italic style. WOFF/WOFF2, automatic Google Fonts downloads and fonts loaded via browser effects are not supported.
 
+Scoped entries can also keep `Gif` and `getGifDurationInSeconds` from `@remotion/gif`. Use a local GIF through `staticFile()` or a bundled asset import. Duration discovery needs no decoder; the first rendered frame decodes the asset once with local FFmpeg and reuses its composed transparent frames on seeks and loops. This is the legacy GIF API, not `AnimatedImage` or a browser canvas.
+
 Scoped Remotion entries can import `Circle`, `Ellipse`, and `Rect` from
 `@remotion/shapes` for basic native SVG shapes. Position them with `style`,
 set a plain fill or stroke, or round a rectangle with `cornerRadius`.
