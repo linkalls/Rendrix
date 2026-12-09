@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import type { CSSProperties } from "react";
 import { Sequence, useCurrentFrame, useVideoConfig } from "./index";
 import { localProbePathSync } from "./remotion-local-asset";
+import { resolveEngineSync } from "./engine-path";
 import { animatedFrameIndex, apngTimeline, pngSignature, maxAnimatedDecodedBytes as maxDecoded,
   maxAnimatedDimension as maxDimension, maxAnimatedFrames as maxFrames,
   type AnimatedLoopBehavior, type AnimatedTimeline } from "./remotion-apng";
@@ -112,8 +113,46 @@ export function gifFrameIndex(ends: readonly number[], frame: number, fps: numbe
   return low;
 }
 
-type ImageFormat = "gif" | "apng";
-function extractPngFrames(bytes: Buffer, frames: number, tempDir: string, format: ImageFormat, label: string) {
+type FfmpegImageFormat = "gif" | "apng";
+type ImageFormat = FfmpegImageFormat | "webp";
+
+function frameUrls(dir: string, frames: number, label: string) {
+  const files = readdirSync(dir).sort();
+  if (files.length !== frames || files.some((name, i) => name !== "frame-" + String(i + 1).padStart(4, "0") + ".png")) {
+    throw new Error(label + ": decoded frame count did not match the timeline");
+  }
+  return files.map(file => pathToFileURL(join(dir, file)).href);
+}
+
+function decodeWebp(bytes: Buffer, tempDir: string, budget: number, enginePath?: string) {
+  const label = "AnimatedImage: WebP";
+  if (budget < 1) throw new Error(label + " decoded-pixel budget exhausted");
+  const engine = resolveEngineSync(enginePath);
+  const dir = mkdtempSync(join(tempDir, "animated-webp-"));
+  try {
+    const result = Bun.spawnSync([engine, "decode-animated-webp", String(budget)], {
+      cwd: dir, stdin: bytes, stdout: "pipe", stderr: "pipe",
+      timeout: 20_000, killSignal: "SIGKILL", maxBuffer: 65_536,
+    });
+    if (!result.success) {
+      const detail = result.stderr.toString().trim().slice(0, 512);
+      throw new Error(label + " decode failed" + (detail ? ": " + detail : " (timeout or unavailable decoder)"));
+    }
+    const { width, height, ends } = JSON.parse(result.stdout.toString()) as Partial<AnimatedTimeline>;
+    if (!width || width > maxDimension || !Number.isSafeInteger(width) ||
+        !height || height > maxDimension || !Number.isSafeInteger(height) || width < 1 || height < 1 ||
+        !Array.isArray(ends) || !ends.length || ends.length > maxFrames ||
+        ends.some((value, i) => !Number.isSafeInteger(value) || value <= (ends[i - 1] ?? 0)) ||
+        width * height * ends.length * 4 > budget) {
+      throw new Error(label + " worker returned an invalid timeline");
+    }
+    return { timeline: { width, height, ends, fileBytes: bytes.length }, images: frameUrls(dir, ends.length, label) };
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+function extractPngFrames(bytes: Buffer, frames: number, tempDir: string, format: FfmpegImageFormat, label: string) {
   const binary = process.env.RENDRIX_FFMPEG || "ffmpeg";
   const ffmpeg = Bun.which(binary) ?? binary;
   const dir = mkdtempSync(join(tempDir, "animated-"));
@@ -135,11 +174,7 @@ function extractPngFrames(bytes: Buffer, frames: number, tempDir: string, format
     }
     if (!result.success) throw new Error(label + ": FFmpeg " + format.toUpperCase() + " decode failed (damaged file or timeout)");
     if (format === "apng") unlinkSync(join(dir, input));
-    const files = readdirSync(dir).sort();
-    if (files.length !== frames || files.some((name, i) => name !== "frame-" + String(i + 1).padStart(4, "0") + ".png")) {
-      throw new Error(label + ": FFmpeg frame count did not match the timeline");
-    }
-    return files.map(file => pathToFileURL(join(dir, file)).href);
+    return frameUrls(dir, frames, label);
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
@@ -185,7 +220,8 @@ function rejectExtra(label: string, rest: Record<string, unknown>) {
   if (keys.length) throw new Error(label + ": unsupported props " + keys.join(", "));
 }
 
-export function createLocalGifAdapter(directory: string, tempDir: string, resolveSource: (src: string) => string) {
+export function createLocalGifAdapter(directory: string, tempDir: string, resolveSource: (src: string) => string,
+  enginePath?: string) {
   const sources = new Map<string, Source>(), aliases = new Map<string, Source>();
   let inputBytes = 0, decodedBytes = 0;
   function getSource(src: string, label: string): Source {
@@ -201,12 +237,22 @@ export function createLocalGifAdapter(directory: string, tempDir: string, resolv
     if (sources.size >= maxSources) throw new Error(label + ": maximum of 16 animated image sources per scoped entry");
     const bytes = readAnimatedFile(file);
     if (inputBytes + bytes.length > maxInput) throw new Error(label + ": animated image source cache exceeds 32 MiB");
-    const format = bytes.subarray(0, 8).equals(pngSignature) ? "apng" : "gif";
-    if (label === "AnimatedImage" && format === "gif" && !/^GIF8[79]a$/.test(bytes.toString("latin1", 0, 6))) {
-      throw new Error(label + ": only local GIF and APNG are supported");
+    const webp = bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP";
+    let value: Source;
+    if (webp) {
+      if (label !== "AnimatedImage") throw new Error(operation + ": use a GIF source");
+      const result = decodeWebp(bytes, tempDir, Math.min(maxDecoded, 2 * maxDecoded - decodedBytes), enginePath);
+      value = { bytes, format: "webp", ...result };
+      const { width, height, ends } = result.timeline;
+      decodedBytes += width * height * ends.length * 4;
+    } else {
+      const format = bytes.subarray(0, 8).equals(pngSignature) ? "apng" : "gif";
+      if (label === "AnimatedImage" && format === "gif" && !/^GIF8[79]a$/.test(bytes.toString("latin1", 0, 6))) {
+        throw new Error(label + ": only local GIF, APNG and animated WebP are supported");
+      }
+      const timeline = format === "apng" ? apngTimeline(bytes) : gifTimeline(bytes);
+      value = { bytes: bytes.subarray(0, timeline.fileBytes), timeline, format };
     }
-    const timeline = format === "apng" ? apngTimeline(bytes) : gifTimeline(bytes);
-    const value: Source = { bytes: bytes.subarray(0, timeline.fileBytes), timeline, format };
     inputBytes += bytes.length;
     sources.set(file, value);
     if (aliases.size < 64) aliases.set(source, value);
@@ -223,6 +269,7 @@ export function createLocalGifAdapter(directory: string, tempDir: string, resolv
       const t = source.timeline;
       const cost = t.width * t.height * t.ends.length * 4;
       if (decodedBytes + cost > 2 * maxDecoded) throw new Error(label + ": scoped animated image decoded-pixel budget exceeds 128 MiB");
+      if (source.format === "webp") throw new Error(label + ": decoded WebP frames are unavailable");
       source.images = extractPngFrames(source.bytes, t.ends.length, tempDir, source.format, label);
       decodedBytes += cost;
     }
