@@ -147,7 +147,7 @@ try {
     "-ac", "2", "-c:a", "pcm_s16le", tone], { stderr: "inherit" });
   assert.equal(generate.exitCode, 0);
   await withPreviewServer({ input: "tests/preview-range-fixture.tsx", renderer: "cpu",
-    audioWav: tone, startFrame: 8, endFrame: 17 }, ({ url }) => checkSnapshot(url.href, join(dir, "chrome")));
+    audio: true, audioWav: tone, startFrame: 8, endFrame: 17 }, ({ url }) => checkSnapshot(url.href, join(dir, "chrome")));
   console.log("PASS: native A/V preview steps and paints authored frames 8–16 in Chrome; input focus and bounds preserved");
 } finally {
   await rm(dir, { recursive: true, force: true });
