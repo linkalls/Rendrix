@@ -1,6 +1,6 @@
 import { Children, isValidElement, type ReactNode, type CSSProperties } from "react";
 import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from "./index";
-import { LoopVolumeOffset } from "./loop-clock";
+import { LoopIterationProvider, LoopVolumeOffset, useLoopIteration } from "./loop-clock";
 
 type TimelineLayout = "absolute-fill" | "none";
 type SeriesItemProps = {
@@ -46,19 +46,27 @@ function SeriesItem({ children }: SeriesItemProps) { return <>{children}</>; }
 Series.Item = SeriesItem;
 Series.Sequence = SeriesItem;
 
-export function Loop({ durationInFrames, times = Infinity, layout, children }: {
-  durationInFrames: number; times?: number; layout?: TimelineLayout; children?: ReactNode;
+export function Loop({ durationInFrames, times = Infinity, layout, style, className, playbackRate = 1, children }: {
+  durationInFrames: number; times?: number; layout?: TimelineLayout; style?: CSSProperties; className?: string;
+  playbackRate?: number; name?: string; showInTimeline?: boolean; children?: ReactNode;
 }) {
   const frame = useCurrentFrame();
+  if (playbackRate !== 1) throw new Error("Loop playbackRate other than 1 is not supported");
+  if (layout === "none" && (style !== undefined || className !== undefined)) {
+    throw new Error('Loop style and className require layout="absolute-fill"');
+  }
   if (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0 || (times !== Infinity && (!Number.isSafeInteger(times) || times <= 0)))
     throw new Error("Loop requires a positive integer duration and positive times");
   const iteration = Math.floor(frame / durationInFrames);
   if (iteration < 0 || iteration >= times) return null;
   const iterationStart = iteration * durationInFrames;
-  return <Sequence from={iterationStart} durationInFrames={durationInFrames} layout={layout}>
-    <LoopVolumeOffset.Provider value={iterationStart}>{children}</LoopVolumeOffset.Provider>
+  return <Sequence from={iterationStart} durationInFrames={durationInFrames} layout={layout} style={style} className={className}>
+    <LoopIterationProvider value={{ durationInFrames, iteration }}>
+      <LoopVolumeOffset.Provider value={iterationStart}>{children}</LoopVolumeOffset.Provider>
+    </LoopIterationProvider>
   </Sequence>;
 }
+Loop.useLoop = useLoopIteration;
 
 /** Wrap overlapping Sequences for crossfade; no implicit duration changes. */
 export function Transition({ children, durationInFrames, inFrames = 0, outFrames = 0, effect = "fade", style }: {

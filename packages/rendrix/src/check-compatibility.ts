@@ -173,18 +173,18 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       expression = declaration.initializer;
     }
   }
-  function remotionTimelineTag(tag: ts.JsxTagNameExpression): "Sequence" | "Series" | "Series.Sequence" | undefined {
-    function exportName(expression: ts.Expression): "Sequence" | "Series" | undefined {
+  function remotionTimelineTag(tag: ts.JsxTagNameExpression): "Sequence" | "Series" | "Series.Sequence" | "Loop" | undefined {
+    function exportName(expression: ts.Expression): "Sequence" | "Series" | "Loop" | undefined {
       if (ts.isPropertyAccessExpression(expression)) {
         const name = expression.name.text;
-        return (name === "Sequence" || name === "Series") && namespaceModule(expression.expression) === "remotion"
+        return (name === "Sequence" || name === "Series" || name === "Loop") && namespaceModule(expression.expression) === "remotion"
           ? name : undefined;
       }
       if (!ts.isIdentifier(expression)) return undefined;
       const [declaration, ...other] = getDeclarations(expression);
       if (!declaration || other.length || !ts.isImportSpecifier(declaration) || declaration.isTypeOnly) return undefined;
       const name = (declaration.propertyName ?? declaration.name).text;
-      if (name !== "Sequence" && name !== "Series") return undefined;
+      if (name !== "Sequence" && name !== "Series" && name !== "Loop") return undefined;
       const clause = declaration.parent.parent;
       return !clause.isTypeOnly && ts.isImportDeclaration(clause.parent) &&
         ts.isStringLiteralLike(clause.parent.moduleSpecifier) && clause.parent.moduleSpecifier.text === "remotion"
@@ -229,7 +229,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     const layout = valueOf(effective.get("layout"));
     for (const [prop, attr] of effective) {
       const initializer = attr.initializer;
-      if (prop === "playbackRate" || (component === "Sequence" && (prop === "premountFor" || prop === "postmountFor"))) {
+      if (prop === "playbackRate" || ((component === "Sequence" || component === "Loop") && (prop === "premountFor" || prop === "postmountFor"))) {
         if (!initializer || !ts.isJsxExpression(initializer)) continue;
         const value = literalNumber(initializer.expression);
         if (value === undefined) continue;
@@ -237,18 +237,18 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
           add(attr.name, "remotion:" + component + "." + prop,
             "Native " + component + " only accepts 1×. Retiming a whole scene requires adapting its frame math or rendering it separately.");
         } else if (prop !== "playbackRate" && value > 0) {
-          add(attr.name, "remotion:Sequence." + prop,
+          add(attr.name, "remotion:" + component + "." + prop,
             "This browser mounting hint is ignored by native rendering; load required data in calculateMetadata and use explicit frame ranges for visibility.");
         }
       }
-      if (component === "Series.Sequence" && (prop === "style" || prop === "className") && layout &&
+      if ((component === "Series.Sequence" || component === "Loop") && (prop === "style" || prop === "className") && layout &&
           ts.isStringLiteralLike(layout) && layout.text === "none") {
         const value = valueOf(attr);
         // Report only a definitely defined attribute, not an arbitrary dynamic expression.
         if (!initializer || (value && (ts.isStringLiteralLike(value) || ts.isObjectLiteralExpression(value) ||
             value.kind === ts.SyntaxKind.NullKeyword))) {
-          add(attr.name, "remotion:Series.Sequence." + prop,
-            'Use layout="absolute-fill" to style the Series wrapper, or style a child instead.');
+          add(attr.name, "remotion:" + component + "." + prop,
+            'Use layout="absolute-fill" to style the wrapper, or style a child instead.');
         }
       }
     }

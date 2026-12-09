@@ -1,7 +1,7 @@
 import { createContext, useContext, type ComponentType, type ReactNode, type CSSProperties, type HTMLAttributes } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AudioDeclarations, type AudioRequest } from "./media";
-import { LoopVolumeOffset } from "./loop-clock";
+import { LoopIterationProvider, LoopVolumeOffset } from "./loop-clock";
 
 export type VideoConfig = { width: number; height: number; fps: number; durationInFrames: number };
 export type Renderer = "auto" | "cpu" | "gpu" | "hybrid";
@@ -63,7 +63,9 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
     {freeze == null ? children : <Freeze frame={freeze}>{children}</Freeze>}
   </Context.Provider>;
   const content = loop
-    ? <LoopVolumeOffset.Provider value={relativeFrame - cycleFrame}>{child}</LoopVolumeOffset.Provider>
+    ? <LoopIterationProvider value={{ durationInFrames: duration, iteration: Math.floor(relativeFrame / duration) }}>
+      <LoopVolumeOffset.Provider value={relativeFrame - cycleFrame}>{child}</LoopVolumeOffset.Provider>
+    </LoopIterationProvider>
     : child;
   if (layout === "none") return content;
   const dimensions = width === undefined && height === undefined ? undefined : {
