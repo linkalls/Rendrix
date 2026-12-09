@@ -47,6 +47,30 @@ jobs:
           VK_DRIVER_FILES: /nonexistent/no-gpu.json
       - run: cargo build --release --locked
       - run: bun run render examples/intro.tsx --renderer cpu --out artifacts/intro.mp4
+      - name: Paired 44.1 kHz WAV export benchmark
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/audio-wav441-')
+        timeout-minutes: 8
+        shell: bash
+        env:
+          RENDRIX_ENGINE: target/release/rendrix-engine
+          RENDRIX_AUDIO_BENCH_DIR: artifacts/wav441-bench
+          RENDRIX_AUDIO_BENCH_SAMPLE_RATE: '44100'
+          RENDRIX_AUDIO_BENCH_FORMAT: wav
+          VK_DRIVER_FILES: /nonexistent/no-gpu.json
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bun benchmarks/audio-only.ts | tee artifacts/wav441-benchmark.log
+          cat artifacts/wav441-bench/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/audio-wav441-')
+        with:
+          name: paired-wav441-benchmark
+          path: |
+            artifacts/wav441-benchmark.log
+            artifacts/wav441-bench/audio-results.json
+            artifacts/wav441-bench/summary.md
+          retention-days: 14
       - name: Paired AV1 speed/quality benchmark
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/av1-speed-')
         timeout-minutes: 8

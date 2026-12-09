@@ -1259,16 +1259,16 @@ fn run() -> Result<()> {
         "Sample rate must be 44100 or 48000 Hz and is not available for GIF"
     );
     if sample_rate != SAMPLE_RATE {
-        let supported = if let Some(format) = separate_format.or(config.audio_format) {
-            format.compressed()
-        } else {
-            (matches!(
+        let supported = separate_format.or(config.audio_format).is_some()
+            || (matches!(
                 video_format,
                 VideoFormat::Mp4 | VideoFormat::Hevc | VideoFormat::Av1Mp4
             ) && config.audio_codec != Some(audio_mux::VideoAudioCodec::Pcm16))
-                || (mov && config.audio_codec == Some(audio_mux::VideoAudioCodec::Aac))
-        };
-        ensure!(supported, "44100 Hz requires AAC or MP3 output");
+            || (mov && config.audio_codec == Some(audio_mux::VideoAudioCodec::Aac));
+        ensure!(
+            supported,
+            "44100 Hz requires AAC or MP3 output, or a standalone WAV"
+        );
     }
     let mux_audio = MuxAudio::new(
         video_format,
@@ -1430,7 +1430,7 @@ fn run() -> Result<()> {
     let init_ms = start.elapsed().as_secs_f64() * 1000.0;
     let tools_start = Instant::now();
     let selected_encoder = if let Some(format) = config.audio_format {
-        if format.compressed() {
+        if format.needs_final_encode(sample_rate) {
             check_tool("ffmpeg")?;
             check_tool("ffprobe")?;
         }
@@ -1871,7 +1871,7 @@ fn run() -> Result<()> {
                 fs::metadata(&temporary)?.len() == expected_size,
                 "Incorrect WAV sample count"
             );
-            let probe = if format.compressed() {
+            let probe = if format.needs_final_encode(sample_rate) {
                 let path = config
                     .out
                     .with_extension(format!("{}.partial.audio", std::process::id()));
@@ -2175,7 +2175,7 @@ fn run() -> Result<()> {
                 "Incorrect WAV sample count"
             );
             let mut encoded = None;
-            if format.compressed() {
+            if format.needs_final_encode(sample_rate) {
                 let path = destination
                     .with_extension(format!("{}.partial.sidecar.audio", std::process::id()));
                 drop(fs::File::create_new(&path)?);

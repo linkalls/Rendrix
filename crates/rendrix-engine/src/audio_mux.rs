@@ -35,6 +35,10 @@ impl AudioFormat {
         !matches!(self, Self::Wav)
     }
 
+    pub(crate) fn needs_final_encode(self, sample_rate: u32) -> bool {
+        self.compressed() || sample_rate != SAMPLE_RATE
+    }
+
     pub(crate) fn encode(
         self,
         source_wav: &Path,
@@ -47,7 +51,7 @@ impl AudioFormat {
             Self::Mp3 => ("mp3", "mp3"),
             Self::Aac => ("adts", "aac"),
             Self::M4a => ("ipod", "aac"),
-            Self::Wav => anyhow::bail!("WAV does not need a second encoding pass"),
+            Self::Wav => ("wav", "pcm_s16le"),
         };
         let mut command = Command::new(executable("ffmpeg"));
         command
@@ -60,11 +64,24 @@ impl AudioFormat {
                 "-1",
                 "-c:a",
                 self.encoder(),
-            ])
-            .arg("-b:a")
-            .arg(bitrate.map_or_else(|| "192k".to_owned(), |bps| bps.to_string()));
-        if sample_rate != SAMPLE_RATE {
-            command.args(["-ar", &sample_rate.to_string()]);
+            ]);
+        let output_samples = (samples * u64::from(sample_rate)).div_ceil(u64::from(SAMPLE_RATE));
+        if self.compressed() {
+            command
+                .arg("-b:a")
+                .arg(bitrate.map_or_else(|| "192k".to_owned(), |bps| bps.to_string()));
+            if sample_rate != SAMPLE_RATE {
+                command.args(["-ar", &sample_rate.to_string()]);
+            }
+        } else {
+            // Resample the complete mixed timeline, never individual frame chunks.
+            // A final sample can differ by backend rounding; make WAV's length exact.
+            command.args([
+                "-af",
+                &format!(
+                    "aresample={sample_rate},apad=whole_len={output_samples},atrim=end_sample={output_samples}"
+                ),
+            ]);
         }
         if matches!(self, Self::M4a) {
             command.args(["-movflags", "+faststart"]);
@@ -85,7 +102,11 @@ impl AudioFormat {
                     "-v",
                     "error",
                     "-show_entries",
-                    "stream=codec_name,codec_type,sample_rate,channels,duration",
+                    if matches!(self, Self::Wav) {
+                        "stream=codec_name,codec_type,sample_rate,channels,duration_ts,time_base"
+                    } else {
+                        "stream=codec_name,codec_type,sample_rate,channels,duration"
+                    },
                     "-of",
                     "json",
                 ])
@@ -113,7 +134,13 @@ impl AudioFormat {
         );
         // ADTS has no container duration; ffprobe estimates it from the bit rate.
         // Other containers report a duration including at most a little priming/padding.
-        if !matches!(self, Self::Aac) {
+        if matches!(self, Self::Wav) {
+            ensure!(
+                stream["time_base"].as_str() == Some(format!("1/{sample_rate}").as_str())
+                    && stream["duration_ts"].as_u64() == Some(output_samples),
+                "Incorrect resampled WAV length: expected {output_samples} samples"
+            );
+        } else if !matches!(self, Self::Aac) {
             let expected = samples as f64 / f64::from(SAMPLE_RATE);
             let duration = stream["duration"]
                 .as_str()

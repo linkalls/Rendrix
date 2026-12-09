@@ -284,10 +284,10 @@ function validateEncoderOptions(options: RenderOptions) {
     }
     if (options.muted || gif) throw new Error("--sample-rate cannot be used with --muted or GIF");
     const separateOrAudioOnly = audioFormatForOutput(options.separateAudioTo ?? options.out);
-    if (options.sampleRate === 44100 && !(separateOrAudioOnly === "aac" || separateOrAudioOnly === "m4a"
-        || separateOrAudioOnly === "mp3" || (isMp4Output(options.out) || transport) && options.audioCodec !== "pcm-16" && separateOrAudioOnly === undefined
-        || isMovOutput(options.out) && options.audioCodec === "aac" && separateOrAudioOnly === undefined)) {
-      throw new Error("44100 Hz requires AAC or MP3 output; native WAV, embedded PCM and Opus stay at 48000 Hz");
+    if (options.sampleRate === 44100 && separateOrAudioOnly === undefined
+        && !((isMp4Output(options.out) || transport) && options.audioCodec !== "pcm-16"
+            || isMovOutput(options.out) && options.audioCodec === "aac")) {
+      throw new Error("44100 Hz requires AAC or MP3 output, or a standalone WAV; embedded PCM and Opus stay at 48000 Hz");
     }
   }
   if (options.enforceAudioTrack !== undefined && typeof options.enforceAudioTrack !== "boolean") {
@@ -425,7 +425,7 @@ export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOp
   onNativeProgress?: (progress: RenderProgress) => void;
   frameRange?: number | InclusiveFrameRange | readonly InclusiveFrameRange[] | null;
 } & (
-  | (({ codec: "wav"; audioBitrate?: never; sampleRate?: 48000 }
+  | (({ codec: "wav"; audioBitrate?: never; sampleRate?: AudioOutputRate }
       | { codec: "mp3" | "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate })
       & NoVideoRateOptions & { imageFormat?: "none"; scale?: never; metadata?: never; gopSize?: never; audioCodec?: never; separateAudioTo?: never;
         pixelFormat?: never; x264Preset?: never; crf?: never; enforceAudioTrack?: never;

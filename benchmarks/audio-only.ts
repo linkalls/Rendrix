@@ -13,7 +13,9 @@ const root = resolve(process.env.RENDRIX_AUDIO_BENCH_DIR ?? "artifacts/audio-ben
 const publicDir = resolve(root, "public");
 const runs = Number(process.env.RENDRIX_BENCH_RUNS ?? 5);
 const concurrency = 2;
-const sampleRate = 48000;
+const sampleRate = Number(process.env.RENDRIX_AUDIO_BENCH_SAMPLE_RATE ?? 48000);
+if (sampleRate !== 44100 && sampleRate !== 48000) throw new Error("Benchmark sample rate must be 44100 or 48000 Hz");
+const sourceSampleRate = 48000;
 const audioBitrate = "192k";
 if (!Number.isInteger(runs) || runs < 1 || runs > 20) throw new Error("Invalid number of paired runs");
 const totalSeconds = audioComposition.durationInFrames / audioComposition.fps;
@@ -29,7 +31,7 @@ function command(executable: string, args: string[]) {
 }
 for (const cue of cues) {
   const t = cue.duration / audioComposition.fps;
-  command(ffmpeg, ["-v","error","-y","-f","lavfi","-i",`sine=frequency=${cue.frequency}:sample_rate=${sampleRate}:duration=${t}`,
+  command(ffmpeg, ["-v","error","-y","-f","lavfi","-i",`sine=frequency=${cue.frequency}:sample_rate=${sourceSampleRate}:duration=${t}`,
     "-ac","2","-c:a","pcm_s16le",resolve(publicDir, cue.name)]);
 }
 const input = resolve("benchmarks/audio-workload.tsx");
@@ -52,7 +54,11 @@ if (composition.fps !== audioComposition.fps || composition.durationInFrames !==
 
 type Engine = "Rendrix" | "Remotion";
 type Format = "wav" | "mp3" | "m4a";
-const formats: readonly Format[] = ["wav", "mp3", "m4a"];
+const requestedFormat = process.env.RENDRIX_AUDIO_BENCH_FORMAT;
+if (requestedFormat !== undefined && requestedFormat !== "wav" && requestedFormat !== "mp3" && requestedFormat !== "m4a") {
+  throw new Error("Benchmark format must be wav, mp3 or m4a");
+}
+const formats: readonly Format[] = requestedFormat ? [requestedFormat] : ["wav", "mp3", "m4a"];
 const codecFor = (format: Format) => format === "m4a" ? "aac" : format;
 type Stream = { codec_type: string; codec_name: string; sample_rate: string; channels: number; duration?: string; bit_rate?: string };
 function verify(path: string, fileFormat: Format) {
@@ -113,7 +119,7 @@ const boundary = "Prepared composition to completed on-disk export; includes wor
 const report = {
   tested_revision: process.env.GITHUB_SHA ?? command("git", ["rev-parse","HEAD"]).toString().trim(),
   remotion: "4.0.547", bun: Bun.version, cpu: cpus()[0]?.model, logical_cpus: availableParallelism(),
-  duration_seconds: totalSeconds, sample_rate: sampleRate, bitrate_requested_for_lossy: audioBitrate,
+  duration_seconds: totalSeconds, source_sample_rate: sourceSampleRate, sample_rate: sampleRate, bitrate_requested_for_lossy: audioBitrate,
   remotion_concurrency: concurrency, bundle_ms, select_ms, boundary, results,
 };
 const writeReport = () => Bun.write(resolve(root,"audio-results.json"), JSON.stringify(report, null, 2));
@@ -122,7 +128,7 @@ async function run(format: Format, engine: Engine, trial: number) {
   const file = resolve(root,`${engine.toLowerCase()}-${trial}.${format}`);
   const before = performance.now();
   if (engine === "Rendrix") {
-    await renderLoadedComponent({input,out:file,renderer:"cpu"}, NativeScene, audioComposition);
+    await renderLoadedComponent({input,out:file,renderer:"cpu",sampleRate}, NativeScene, audioComposition);
   } else {
     await renderMedia({ serveUrl, composition, codec: codecFor(format), outputLocation: file,
       sampleRate, ...(format === "wav" ? {} : {audioBitrate}),

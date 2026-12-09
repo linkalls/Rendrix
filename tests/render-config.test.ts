@@ -628,10 +628,9 @@ test("sample rate rejects invalid values and unsupported 44.1 kHz outputs", asyn
       ["render", "out.mp4", ["--sample-rate", "96000"], "requires 44100 or 48000"],
       ["render", "out.mp4", ["--sample-rate", "44100", "--muted"], "cannot be used with --muted"],
       ["render", "out.gif", ["--sample-rate", "48000"], "cannot be used with --muted or GIF"],
-      ["render", "out.wav", ["--sample-rate", "44100"], "requires AAC or MP3"],
       ["render", "out.mov", ["--sample-rate", "44100"], "requires AAC or MP3"],
       ["render", "out.webm", ["--sample-rate", "44100"], "requires AAC or MP3"],
-      ["render", "out.mp4", ["--sample-rate", "44100", "--separate-audio-to", join(dir, "side.wav")], "requires AAC or MP3"],
+      ["render", "out.wav", ["--sample-rate", "44100", "--audio-bitrate", "128k"], "compressed audio"],
       ["still", "out.png", ["--sample-rate", "44100"], "only applies"],
       ["render", "frames", ["--sample-rate", "44100", "--sequence"], "only applies"],
     ] as const) {
@@ -697,3 +696,57 @@ test.skipIf(!engine)("sample rate resamples rendered audio while leaving the cro
     await rm(dir, { recursive: true, force: true });
   }
 }, 45_000);
+
+test.skipIf(!engine)("44.1 kHz PCM WAV preserves the mixed cuts as both standalone and sidecar", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-wav-sample-rate-"));
+  try {
+    const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg", ffprobe = process.env.RENDRIX_FFPROBE ?? "ffprobe";
+    const tone = join(dir, "tones.wav");
+    expect(await Bun.spawn([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+      "sine=frequency=620:sample_rate=48000:duration=1", "-ac", "2", "-c:a", "pcm_s16le", tone],
+      { stderr: "inherit" }).exited).toBe(0);
+    const input = "tests/gop-fixture.tsx";
+    const frames = "1-6,8-19"; // 18 selected frames, fractional samples per frame.
+    const samples = Math.ceil(Math.floor(18 * 48000 / 59) * 44100 / 48000);
+    const common = ["--engine", engine!, "--renderer", "cpu", "--fps=59", `--frames=${frames}`,
+      "--sample-rate=44100", "--audio-wav", tone];
+    const go = async (name: string, ...opts: string[]) => {
+      const result = await cli(["render", input, join(dir, name), ...common, ...opts]);
+      if (result.exit !== 0) throw new Error(result.stderr);
+      return JSON.parse(result.stdout);
+    };
+
+    const only = await go("only.wav");
+    expect(only).toMatchObject({ backend: "audio", sample_rate: 44100, channels: 2, samples });
+    const side = await go("video.mp4", "--separate-audio-to", join(dir, "video.wav"));
+    expect(side.probe.streams).toHaveLength(1);
+    expect(side.probe.streams[0]).toMatchObject({ codec_name: "h264", nb_read_frames: "18" });
+    const decode = (name: string) => {
+      const path = join(dir, name);
+      const info = Bun.spawnSync([ffprobe, "-v", "error", "-show_streams", "-of", "json", path]);
+      expect(info.exitCode).toBe(0);
+      expect(JSON.parse(info.stdout.toString()).streams).toMatchObject([{
+        codec_name: "pcm_s16le", sample_rate: "44100", channels: 2, time_base: "1/44100", duration_ts: samples,
+      }]);
+      const pcm = Bun.spawnSync([ffmpeg, "-v", "error", "-i", path, "-f", "s16le", "-"]);
+      expect(pcm.exitCode).toBe(0);
+      expect(pcm.stdout.length).toBe(samples * 4);
+      // Confirm the decoded waveform remains audible across both selected cuts.
+      for (const sample of [1000, 8000, 12000]) {
+        const chunk = pcm.stdout.subarray(4 * sample, 4 * (sample + 200));
+        expect(chunk.some(byte => byte !== 0)).toBe(true);
+      }
+      return pcm.stdout;
+    };
+    expect(decode("video.wav")).toEqual(decode("only.wav"));
+
+    const buffer = await renderMedia({ input: "tests/fixtures/remotion-scope/render-media-cuts.jsx",
+      composition: { id: "Cuts" }, codec: "wav", renderer: "cpu", publicDir: dir,
+      frameRange: 0, sampleRate: 44100 });
+    expect(buffer.buffer.subarray(0, 4).toString()).toBe("RIFF");
+    expect(buffer.buffer.readUInt32LE(24)).toBe(44100);
+    expect((await readdir(dir)).sort()).toEqual(["only.wav", "tones.wav", "video.mp4", "video.wav"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
