@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as reference from "@remotion/paths";
-import { evolvePath, getLength, getPointAtLength } from "../packages/rendrix/src/remotion-paths";
+import { cutPath, evolvePath, getLength, getPointAtLength } from "../packages/rendrix/src/remotion-paths";
 import { checkCompatibility } from "../packages/rendrix/src/check-compatibility";
 
 const fixture = fileURLToPath(new URL("./fixtures/remotion-scope/paths.tsx", import.meta.url));
@@ -67,13 +67,13 @@ test("path evolution matches reference start, end and finite extrapolation", () 
   expect(() => evolvePath(Infinity, path)).toThrow("finite");
 });
 
-test("preflight accepts the two morph imports but reports unimplemented path cutting", async () => {
+test("preflight accepts path cutting and the two morph imports", async () => {
   expect((await checkCompatibility(fixture)).issues).toEqual([]);
   const dir = await mkdtemp(join(tmpdir(), "rendrix-paths-preflight-"));
   try {
     const file = join(dir, "entry.ts");
     await Bun.write(file, 'import { interpolatePath, interpolatePaths, cutPath, getLength } from "@remotion/paths";');
-    expect((await checkCompatibility(file)).issues.map(issue => issue.api)).toEqual(["@remotion/paths:cutPath"]);
+    expect((await checkCompatibility(file)).issues).toEqual([]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

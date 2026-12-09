@@ -210,6 +210,152 @@ export function normalizePath(path: string): string {
   return commands.map(printPathCommand).join(" ");
 }
 
+type CubicCommand = Extract<PathCommand, { type: typeof SVGPathData.CURVE_TO }>;
+type CutCubic = {
+  command: CubicCommand; x: number; y: number;
+  velocityX: readonly [number, number, number];
+  velocityY: readonly [number, number, number];
+  samples: Float64Array;
+};
+type CutSegment = { text: string; start: number; end: number; x: number; y: number;
+  toX: number; toY: number; curve?: CutCubic };
+const cutCache = new Map<string, { segments: readonly CutSegment[]; full: string; length: number }>();
+const cubicSlices = 32;
+
+// Five-point Gauss-Legendre integration of the Bézier speed within a small
+// interval. Each path reuses its cumulative lengths across animation frames.
+function cubicArcLength(curve: CutCubic, start: number, end: number): number {
+  const middle = (start + end) / 2, half = (end - start) / 2;
+  const [ax, bx, cx] = curve.velocityX, [ay, by, cy] = curve.velocityY;
+  const speed = (t: number) => {
+    const u = 1 - t;
+    return Math.hypot(u * u * ax + 2 * u * t * bx + t * t * cx, u * u * ay + 2 * u * t * by + t * t * cy);
+  };
+  const inner = half * 0.5384693101056831, outer = half * 0.9061798459386640;
+  return half * (0.5688888888888889 * speed(middle)
+    + 0.4786286704993665 * (speed(middle - inner) + speed(middle + inner))
+    + 0.2369268850561891 * (speed(middle - outer) + speed(middle + outer)));
+}
+
+function cutCubicProfile(command: CubicCommand, x: number, y: number): CutCubic {
+  const curve: CutCubic = {
+    command, x, y,
+    velocityX: [3 * (command.x1 - x), 3 * (command.x2 - command.x1), 3 * (command.x - command.x2)],
+    velocityY: [3 * (command.y1 - y), 3 * (command.y2 - command.y1), 3 * (command.y - command.y2)],
+    samples: new Float64Array(cubicSlices + 1),
+  };
+  for (let i = 0; i < cubicSlices; i++) {
+    curve.samples[i + 1] = curve.samples[i]! + cubicArcLength(curve, i / cubicSlices, (i + 1) / cubicSlices);
+  }
+  return curve;
+}
+
+function cutGeometry(path: string) {
+  const cached = cutCache.get(path);
+  if (cached) return cached;
+  if (typeof path === "string" && path.length > 262_144) throw new Error("SVG path is too large to cut");
+  const parser = new SVGPathData(readPath(path).map(drawingCommand)).toAbs().normalizeST()
+    .transform(SVGPathDataTransformer.NORMALIZE_HVZ(false, true, true, false)).qtToC();
+  // Same-endpoint elliptical arcs are no-ops, not closed ellipses.
+  let px = 0, py = 0, originX = 0, originY = 0;
+  parser.transform(command => {
+    if (command.type === SVGPathData.CLOSE_PATH) { px = originX; py = originY; return command; }
+    if (command.type === SVGPathData.ARC && command.x === px && command.y === py) return [];
+    if ("x" in command) px = command.x;
+    if ("y" in command) py = command.y;
+    if (command.type === SVGPathData.MOVE_TO) { originX = px; originY = py; }
+    return command;
+  }).aToC();
+  if (parser.commands.length > 4096) throw new Error("Too many segments to cut an SVG path");
+  requireFiniteCommands(parser.commands);
+
+  let x = 0, y = 0, moveX = 0, moveY = 0, length = 0;
+  const segments = parser.commands.map((command): CutSegment => {
+    let toX: number, toY: number, segmentLength: number, curve: CutCubic | undefined;
+    if (command.type === SVGPathData.CLOSE_PATH) {
+      toX = moveX; toY = moveY;
+      segmentLength = Math.hypot(toX - x, toY - y);
+    } else if (command.type === SVGPathData.MOVE_TO) {
+      moveX = toX = command.x;
+      moveY = toY = command.y;
+      segmentLength = 0;
+    } else if (command.type === SVGPathData.LINE_TO || command.type === SVGPathData.CURVE_TO) {
+      toX = command.x; toY = command.y;
+      curve = command.type === SVGPathData.CURVE_TO ? cutCubicProfile(command, x, y) : undefined;
+      segmentLength = curve ? curve.samples[cubicSlices]! : Math.hypot(toX - x, toY - y);
+    } else {
+      throw new Error("Could not normalize SVG path for cutting");
+    }
+    const start = length;
+    length += segmentLength;
+    if (!Number.isFinite(length)) throw new Error("Could not measure a finite SVG cut length");
+    const segment = { text: printPathCommand(command), start, end: length, x, y, toX, toY, curve };
+    x = toX; y = toY;
+    return segment;
+  });
+  const geometry = { segments, length, full: segments.map(segment => segment.text).join(" ") };
+  if (path.length <= maxCachedPathLength) {
+    if (cutCache.size === cacheSize) cutCache.delete(cutCache.keys().next().value!);
+    cutCache.set(path, geometry);
+  }
+  return geometry;
+}
+
+function cutLeftCubic(curve: CutCubic, length: number): CubicCommand {
+  let low = 0, high = cubicSlices;
+  while (low + 1 < high) {
+    const middle = (low + high) >>> 1;
+    if (curve.samples[middle]! <= length) low = middle;
+    else high = middle;
+  }
+  const base = low / cubicSlices, target = length - curve.samples[low]!;
+  let left = base, right = high / cubicSlices;
+  for (let i = 0; i < 17; i++) {
+    const middle = (left + right) / 2;
+    if (cubicArcLength(curve, base, middle) <= target) left = middle;
+    else right = middle;
+  }
+  const t = (left + right) / 2;
+  // De Casteljau at the measured parameter keeps the source curve's initial
+  // tangent and shape. Returning a line to the endpoint would not.
+  const cut = (a: number, b: number, c: number, d: number) => {
+    const ab = a + (b - a) * t, bc = b + (c - b) * t, cd = c + (d - c) * t;
+    const abc = ab + (bc - ab) * t, bcd = bc + (cd - bc) * t;
+    return [ab, abc, abc + (bcd - abc) * t] as const;
+  };
+  const command = curve.command;
+  const [x1, x2, x] = cut(curve.x, command.x1, command.x2, command.x);
+  const [y1, y2, y] = cut(curve.y, command.y1, command.y2, command.y);
+  return { ...command, x1, y1, x2, y2, x, y };
+}
+
+/** Return the prefix of an SVG path by traveled distance, without joining separate subpaths. */
+export function cutPath(path: string, length: number): string {
+  if (typeof length !== "number" || Number.isNaN(length)) throw new Error("SVG cut length must be a number");
+  const geometry = cutGeometry(path);
+  if (length <= 0) return geometry.segments[0]!.text;
+  if (length >= geometry.length) return geometry.full;
+  const output: string[] = [];
+  for (const segment of geometry.segments) {
+    if (length <= segment.start && output.length) break;
+    if (length >= segment.end) {
+      output.push(segment.text);
+      continue;
+    }
+    const remaining = length - segment.start;
+    const t = remaining / (segment.end - segment.start);
+    const command: PathCommand = segment.curve ? cutLeftCubic(segment.curve, remaining) : {
+      type: SVGPathData.LINE_TO, relative: false,
+      x: segment.x + (segment.toX - segment.x) * t,
+      y: segment.y + (segment.toY - segment.y) * t,
+    };
+    requireFiniteCommands([command]);
+    output.push(printPathCommand(command));
+    break;
+  }
+  return output.join(" ");
+}
+
 const morphPaths = new Map<string, readonly PathCommand[]>();
 
 function morphCommands(path: string): readonly PathCommand[] {
