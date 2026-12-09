@@ -1,6 +1,6 @@
 import { useContext, type CSSProperties } from "react";
 import { LoopVolumeOffset } from "./loop-clock";
-import { RetimedSequenceContext } from "./sequence-clock";
+import { audioLoopCallbackFrame, RetimedSequenceContext } from "./sequence-clock";
 import { mediaTrimEnd } from "./remotion-media-duration";
 import { useVideoConfig } from "./index";
 import { VideoAudio, VideoClip, rationalPlaybackRate, validateAudioStreamIndex, validatePreservePitch, validateToneFrequency, type AudioClipProps } from "./media";
@@ -66,7 +66,9 @@ export function RemotionVideo({
     const sourceSpan = BigInt(end - start) * BigInt(speed.denominator);
     // Keep the local callback frame fractional for non-integral cycle lengths.
     // Use the same rational loop boundary as the media sampler.
-    nativeVolume = frame => volume(Number(BigInt(frame) * speedNumerator % sourceSpan) / speed.numerator);
+    nativeVolume = retimed
+      ? () => volume(audioLoopCallbackFrame(retimed, playbackRate, end - start))
+      : frame => volume(Number(BigInt(frame) * speedNumerator % sourceSpan) / speed.numerator);
   } else if (!muted && !loop && outerLoopOffset !== 0 && loopVolumeCurveBehavior === "extend" && typeof volume === "function") {
     nativeVolume = frame => volume(frame + outerLoopOffset);
   }
@@ -77,6 +79,6 @@ export function RemotionVideo({
       trimStart={trimStart} trimEnd={trimEnd} />
     {!muted && <VideoAudio src={src} audioStreamIndex={audioStreamIndex} durationInFrames={length} trimStart={trimStart} volume={nativeVolume}
       loop={loop ? { end: trimEnd, rate: processAudio ? speed : undefined } : undefined}
-      tempo={processAudio || (retimed && !loop) ? { rate: playbackRate, end: trimEnd, preservePitch, toneFrequency } : undefined} />}
+      tempo={processAudio || retimed ? { rate: playbackRate, end: trimEnd, preservePitch, toneFrequency } : undefined} />}
   </>;
 }

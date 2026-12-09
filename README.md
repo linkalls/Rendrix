@@ -108,7 +108,7 @@ bun run rendrix render src/index.tsx Intro artifacts/intro.mp4 --remotion-entry 
 bun run rendrix still src/index.tsx Intro --output artifacts/intro.png --remotion-entry --frame -1 --renderer cpu
 ```
 
-Use `<Sequence playbackRate={0.5}>` to slow a visual animation without changing the output FPS. Its child receives fractional frames, and nested rates multiply. Local video follows the Sequence clock, including fractional source frames. Audible clips also follow it when the combined rate is 0.5–2, the cuts land on whole output frames, and the clip has no native loop of its own. For other cases, set playbackRate on the media component instead.
+Use `<Sequence playbackRate={0.5}>` to slow a visual animation without changing the output FPS. Its child receives fractional frames, and nested rates multiply. Local video follows the Sequence clock, including fractional source frames. Audible clips and their own loops also follow it when the combined rate is 0.5–2 and the enclosing timeline cuts land on whole output frames. A repeating loop’s own audio restart is sample-accurate even when its period is fractional in output frames. For other cases, set playbackRate on the media component instead.
 
 For local scoped `Html5Video` and `@remotion/media` `Video`, `loop` without an end uses the decoded video endpoint. A shorter soundtrack does not make the loop start early. For a `volume` callback, use `loopVolumeCurveBehavior="extend"` or provide `trimAfter` / `durationInFrames` to restart the callback each cycle.
 

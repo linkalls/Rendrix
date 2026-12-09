@@ -1,6 +1,6 @@
 import { useContext } from "react";
 import { LoopVolumeOffset } from "./loop-clock";
-import { RetimedSequenceContext } from "./sequence-clock";
+import { audioLoopCallbackFrame, RetimedSequenceContext } from "./sequence-clock";
 import { mediaTrimEnd } from "./remotion-media-duration";
 import { useVideoConfig } from "./index";
 import { AudioClip, rationalPlaybackRate, validateAudioStreamIndex, validatePreservePitch, validateToneFrequency, type AudioClipProps } from "./media";
@@ -56,7 +56,9 @@ function ScopedAudio({
       throw new Error('Remotion Audio needs trimAfter or endAt (or durationInFrames) for a repeating volume callback; set loopVolumeCurveBehavior="extend" to use clip time');
     }
     const loopFrames = end - start;
-    if (loopRate) {
+    if (retimed) {
+      nativeVolume = () => volume(audioLoopCallbackFrame(retimed, playbackRate, loopFrames));
+    } else if (loopRate) {
       const speed = BigInt(loopRate.numerator);
       const scale = BigInt(loopRate.denominator);
       const cycle = BigInt(loopFrames) * scale;
@@ -71,7 +73,7 @@ function ScopedAudio({
   const length = loop || end === undefined ? durationInFrames : Math.min(durationInFrames, Math.ceil((end - start) / playbackRate));
   return <AudioClip src={src} audioStreamIndex={audioStreamIndex} durationInFrames={length} trimStart={{ numerator: start, denominator: fps }}
     loop={loop ? { end: trimEnd, rate: loopRate } : undefined}
-    tempo={processAudio || (retimed && !loop) ? { rate: playbackRate, end: trimEnd, preservePitch, toneFrequency } : undefined}
+    tempo={processAudio || retimed ? { rate: playbackRate, end: trimEnd, preservePitch, toneFrequency } : undefined}
     volume={nativeVolume} muted={muted} />;
 }
 

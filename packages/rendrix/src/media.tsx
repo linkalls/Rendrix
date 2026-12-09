@@ -1,6 +1,6 @@
 import { createContext, useContext, type CSSProperties } from "react";
 import { useCurrentFrame, useVideoConfig } from "./index";
-import { audioTrackOnClock, RetimedSequenceContext, videoFrameOnClock } from "./sequence-clock";
+import { audioTrackOnClock, combinedAudioLoopRate, RetimedSequenceContext, videoFrameOnClock } from "./sequence-clock";
 
 /** Exact rational seconds/speed; no accumulated floating-point playback clock. */
 export type Rational = { numerator: number; denominator: number };
@@ -112,7 +112,7 @@ function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero
   if (tempo) {
     validatePreservePitch(tempo.preservePitch);
     validateToneFrequency(tempo.toneFrequency);
-    if (!Number.isFinite(tempo.rate) || tempo.rate < 0.5 || tempo.rate > 2 || (loop && !loop.rate)) {
+    if (!Number.isFinite(tempo.rate) || tempo.rate < 0.5 || tempo.rate > 2 || (loop && !loop.rate && !retimed)) {
       throw new Error("AudioClip tempo requires a rate from 0.5 to 2 and a rational loop rate");
     }
     if (tempo.end) validateRational(tempo.end);
@@ -126,10 +126,16 @@ function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero
     }
   }
   if (!declarations || muted || frame < 0 || frame >= durationInFrames) return null;
-  if (retimed && loop) throw new Error("Retimed Sequence does not support a media clip's own audible loop");
+  if (retimed && loop && tempo?.end && (loop.end?.numerator !== tempo.end.numerator ||
+      loop.end?.denominator !== tempo.end.denominator)) {
+    throw new Error("AudioClip loop and tempo must share trim bounds");
+  }
   const timeline = retimed ? audioTrackOnClock(retimed, from, durationInFrames, fadeInFrames, fadeOutFrames)
-    : { frame, duration: durationInFrames, fade_in: fadeInFrames, fade_out: fadeOutFrames, rate: 1 };
-  const rate = (tempo?.rate ?? 1) * timeline.rate;
+    : { frame, duration: durationInFrames, fade_in: fadeInFrames, fade_out: fadeOutFrames, rate: null };
+  const clipRate = tempo?.rate ?? 1;
+  const combined = timeline.rate && loop ? combinedAudioLoopRate(timeline.rate, clipRate) : null;
+  const rate = combined ? combined.numerator / combined.denominator
+    : clipRate * (timeline.rate ? Number(timeline.rate.numerator) / Number(timeline.rate.denominator) : 1);
   if (!Number.isFinite(rate) || rate < .5 || rate > 2) {
     throw new Error("Combined Sequence and audio playbackRate must be between 0.5 and 2");
   }
@@ -138,11 +144,14 @@ function useAudioDeclaration({ src, from = 0, durationInFrames, trimStart = zero
   if (declarations.length >= 64) throw new Error("Too many active AudioClips");
   const pitch = tempo?.toneFrequency;
   const nativeTempo = rate !== 1 || (pitch !== undefined && pitch !== 1) || (!retimed && tempo)
-    ? { rate, end: tempo?.end,
+    ? { rate, end: combined && loop ? loop.end : tempo?.end,
       ...(tempo?.preservePitch === false && rate !== 1 ? { varispeed: true as const } : {}),
       ...(pitch !== undefined && pitch !== 1 ? { pitch } : {}) }
     : undefined;
+  const repeat = combined && loop
+    ? { end: loop.end, ...(nativeTempo ? { rate: combined } : {}) }
+    : loop;
   declarations.push({ src, frame: timeline.frame, trim: trimStart, gain, duration: timeline.duration,
-    fade_in: timeline.fade_in, fade_out: timeline.fade_out, ...(loop ? { repeat: loop } : {}), ...(videoAudio ? { video_audio: true } : {}), ...(audioStreamIndex === undefined ? {} : { stream_index: audioStreamIndex }), tempo: nativeTempo });
+    fade_in: timeline.fade_in, fade_out: timeline.fade_out, ...(repeat ? { repeat } : {}), ...(videoAudio ? { video_audio: true } : {}), ...(audioStreamIndex === undefined ? {} : { stream_index: audioStreamIndex }), tempo: nativeTempo });
   return null;
 }

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createElement as h } from "react";
 import { AudioClip, frameData, Sequence } from "rendrix";
 import { RemotionAudio } from "../packages/rendrix/src/remotion-audio";
+import { RemotionVideo } from "../packages/rendrix/src/remotion-video";
 
 const config = { width:64,height:32,fps:25,durationInFrames:10 };
 
@@ -34,7 +35,33 @@ test("frame-aligned retimed audio composes rates, trims and callback time", () =
     h(RemotionAudio,{src:"tone.wav",durationInFrames:length,loop}));
   expect(() => frameData(invalid(2,3),config,0)).toThrow("boundaries on whole output frames");
   expect(() => frameData(invalid(.25,4),config,1)).toThrow("between 0.5 and 2");
-  expect(() => frameData(invalid(.5,4,true),config,1)).toThrow("own audible loop");
+  expect(frameData(invalid(.5,4,true),config,1).audio[0]).toMatchObject({
+    tempo:{rate:.5}, repeat:{rate:{numerator:1,denominator:2}},
+  });
+});
+
+test("retimed media loops share a reduced native tempo and keep repeat/extend volume clocks", () => {
+  const volume = (frame:number) => frame / 10;
+  const props = {src:"clip.mp4",trimBefore:1,trimAfter:4,loop:true,playbackRate:1.5,volume};
+  const audio = () => h(Sequence,{playbackRate:.5},h(RemotionAudio,props));
+  const video = (behavior:"repeat"|"extend") => () => h(Sequence,{playbackRate:.5},
+    h(RemotionVideo,{...props,loopVolumeCurveBehavior:behavior}));
+  for (const scene of [audio,video("repeat")]) {
+    const result = frameData(scene,config,5).audio[0];
+    expect(result).toMatchObject({frame:5,gain:.05,tempo:{rate:.75},repeat:{rate:{numerator:3,denominator:4}}});
+    expect(frameData(scene,config,4).audio[0]?.gain).toBe(0);
+  }
+  expect(frameData(video("extend"),config,5).audio[0]?.gain).toBe(.25);
+
+  const ordinary = () => h(Sequence,{playbackRate:.8,durationInFrames:8},
+    h(RemotionAudio,{...props,volume:1}));
+  expect(frameData(ordinary,{...config,durationInFrames:12},1).audio[0]).toMatchObject({
+    tempo:{rate:1.2},repeat:{rate:{numerator:6,denominator:5}},
+  });
+  const unit = () => h(Sequence,{playbackRate:.5},h(RemotionAudio,{...props,volume:1,playbackRate:2}));
+  const normal = frameData(unit,config,3).audio[0];
+  expect(normal?.tempo).toBeUndefined();
+  expect(normal?.repeat).toEqual({end:{numerator:4,denominator:25}});
 });
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("retimed audible video matches clip-rate audio and video, including decoded MP4 pitch", async () => {
@@ -93,5 +120,64 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("retimed audible video matches clip-rat
     }
     expect(power(400)).toBeGreaterThan(1000);
     expect(power(400)).toBeGreaterThan(50*power(800));
+  } finally { await rm(dir,{recursive:true,force:true}); }
+},60_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("retimed native video and audio repeat together through fractional output-frame boundaries", async () => {
+  const dir = await mkdtemp(join(tmpdir(),"rendrix-retimed-repeat-"));
+  try {
+    const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
+    const colors = [[255,0,0],[0,255,0],[0,0,255],[255,255,0],[255,0,255],[0,255,255]];
+    const pixels = Uint8Array.from(Array.from({length:12*32*16},(_,p)=>colors[Math.floor(p/512)%6]!).flat());
+    const source = join(dir,"clip.mp4"), entry = join(dir,"entry.jsx");
+    function run(cmd:string[],stdin?:Uint8Array) {
+      const r = Bun.spawnSync(cmd,stdin ? { stdin } : {});
+      if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+      return r.stdout;
+    }
+    run([ffmpeg,"-v","error","-f","rawvideo","-pix_fmt","rgb24","-video_size","32x16","-framerate","25","-i","pipe:0",
+      "-f","lavfi","-i","sine=frequency=837:sample_rate=48000:duration=0.48","-map","0:v:0","-map","1:a:0",
+      "-c:v","libx264","-c:a","aac","-ac","2","-shortest",source],pixels);
+    await Bun.write(entry,`
+      import {AbsoluteFill,Composition,OffthreadVideo,Sequence,registerRoot,staticFile} from "remotion";
+      const src=staticFile("clip.mp4");
+      const Clip=({rate,natural=false})=><OffthreadVideo src={src} trimBefore={1} trimAfter={natural?undefined:6} playbackRate={rate} loop preservePitch={false}/>;
+      const Parent=()=><AbsoluteFill style={{background:"black"}}><Sequence from={2} durationInFrames={7} playbackRate={.5}><Clip rate={1.5}/></Sequence></AbsoluteFill>;
+      const Media=()=><AbsoluteFill style={{background:"black"}}><Sequence from={2} durationInFrames={14}><Clip rate={.75}/></Sequence></AbsoluteFill>;
+      const NaturalParent=()=><Sequence from={2} durationInFrames={12} playbackRate={.5}><Clip rate={1.5} natural/></Sequence>;
+      const NaturalMedia=()=><Sequence from={2} durationInFrames={24}><Clip rate={.75} natural/></Sequence>;
+      registerRoot(()=><><Composition id="Parent" component={Parent} width={32} height={16} fps={25} durationInFrames={16}/>
+        <Composition id="Media" component={Media} width={32} height={16} fps={25} durationInFrames={16}/>
+        <Composition id="NaturalParent" component={NaturalParent} width={32} height={16} fps={25} durationInFrames={26}/>
+        <Composition id="NaturalMedia" component={NaturalMedia} width={32} height={16} fps={25} durationInFrames={26}/></>);
+    `);
+    const render = (id:string) => {
+      const wave = join(dir,id+".wav"), video = join(dir,id+".mp4");
+      // Raw frames are incompatible with the sidecar option, so inspect decoded
+      // MP4 pixels for visual comparison and the separately rendered lossless PCM.
+      run([process.execPath,"packages/rendrix/src/cli.ts","render",entry,id,video,"--renderer","cpu",
+        "--remotion-entry","--public-dir",dir,"--separate-audio-to",wave]);
+      const frames = run([ffmpeg,"-v","error","-i",video,"-f","rawvideo","-pix_fmt","rgb24","-threads","1","-"]);
+      const pcm = run([ffmpeg,"-v","error","-i",wave,"-f","s16le","-"]);
+      return {frames,pcm};
+    };
+    const parent=render("Parent"), baseline=render("Media");
+    expect(parent.frames.length).toBe(16*32*16*3);
+    expect(parent.pcm.length).toBe(16*1920*4);
+    expect(parent.frames).toEqual(baseline.frames);
+    expect(parent.pcm).toEqual(baseline.pcm);
+    const before = ((8*16+8)*32+16)*3, after = ((9*16+8)*32+16)*3;
+    expect(parent.frames[before+2]!).toBeGreaterThan(220);
+    expect(parent.frames[after+2]!).toBeLessThan(60);
+    expect(parent.frames[after+1]!).toBeGreaterThan(220);
+    // Five source frames / 0.75 at 25 fps is 12800 samples, i.e. 6⅔ video frames.
+    // Both the first PCM cycle and the next are byte-identical around the exact restart.
+    const audioStart=2*1920*4, period=12800*4;
+    expect(parent.pcm.subarray(audioStart+period+160,audioStart+period+800))
+      .toEqual(parent.pcm.subarray(audioStart+160,audioStart+800));
+    const natural=render("NaturalParent"), naturalBaseline=render("NaturalMedia");
+    expect(natural.frames).toEqual(naturalBaseline.frames);
+    expect(natural.pcm).toEqual(naturalBaseline.pcm);
+    expect(natural.pcm.length).toBe(26*1920*4);
   } finally { await rm(dir,{recursive:true,force:true}); }
 },60_000);

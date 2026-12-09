@@ -82,5 +82,24 @@ export function audioTrackOnClock(clock: SequenceClock, from: number, duration: 
   if (length / scale > 0xffff_ffffn) throw new Error("Retimed audio exceeds the native timeline range");
   return { frame: Number(elapsed / base), duration: Number(length / scale),
     fade_in: Number(intro / scale), fade_out: Number(outro / scale),
-    rate: Number(local.rate.numerator) / Number(local.rate.denominator) };
+    rate: local.rate };
+}
+
+
+// A native repeat uses the same reduced fraction as the tempo filter.
+// Do not round a product such as 0.8 × 1.5 through a floating-point string.
+export function combinedAudioLoopRate(parent: ExactFrame, clipRate: number) {
+  const clip = exactRate(clipRate);
+  const pair = reduce(parent.numerator * clip.numerator, parent.denominator * clip.denominator);
+  if (pair.numerator > 1_000_000n || pair.denominator > 1_000_000n) {
+    throw new Error("Combined audio loop rate exceeds the native precision budget");
+  }
+  return { numerator: Number(pair.numerator), denominator: Number(pair.denominator) };
+}
+
+export function audioLoopCallbackFrame(clock: SequenceClock, clipRate: number, sourceFrames: number) {
+  const local = clock(), speed = exactRate(clipRate);
+  const scaled = local.numerator * speed.numerator;
+  const cycle = BigInt(sourceFrames) * local.denominator * speed.denominator;
+  return Number(scaled % cycle) / Number(local.denominator * speed.numerator);
 }
