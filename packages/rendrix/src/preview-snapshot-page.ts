@@ -7,40 +7,85 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   }
   const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
     .map(rate => `<option value="${rate}"${rate === 1 ? " selected" : ""}>${rate}×</option>`).join("");
-  return '<video controls playsinline preload="metadata" src="./preview.mp4" style="max-width:100%"></video>' +
+  return '<section id="snapshot" tabindex="0" aria-label="Audio and video preview" aria-describedby="snapshot-shortcuts">' +
+    '<video controls playsinline preload="metadata" src="./preview.mp4" style="max-width:100%"></video>' +
     `<p id="frame-position">Source frame ${firstFrame} (range ${firstFrame}–${lastFrame})</p>` +
+    '<p><button id="previous-frame" type="button" disabled>Previous frame</button> ' +
+    '<button id="next-frame" type="button" disabled>Next frame</button></p>' +
     `<form id="jump"><label>Jump to source frame <input type="number" min="${firstFrame}" max="${lastFrame}" step="1" required disabled></label> ` +
     '<button type="submit" disabled>Go</button></form>' +
     `<p><label>Playback speed <select id="speed">${speeds}</select></label></p>` +
+    '<p id="snapshot-shortcuts">Focus this preview: Space plays or pauses, Left/Right steps one frame, Home/End jumps to the range edges.</p></section>' +
     `<script>
 (() => {
+  const root = document.querySelector("#snapshot");
   const video = document.querySelector("video");
   const form = document.querySelector("#jump");
   const field = form.querySelector("input");
   const go = form.querySelector("button");
+  const previous = document.querySelector("#previous-frame");
+  const next = document.querySelector("#next-frame");
   const speed = document.querySelector("#speed");
   const position = document.querySelector("#frame-position");
   const fps = ${fps}, first = ${firstFrame}, last = ${lastFrame};
-  function showPosition() {
+  function currentFrame() {
     const offset = Math.floor(video.currentTime * fps + 1e-7);
-    const frame = Math.max(first, Math.min(last, first + offset));
+    return Math.max(first, Math.min(last, first + offset));
+  }
+  function showPosition() {
+    const frame = currentFrame();
     position.textContent = "Source frame " + frame + " (range " + first + "–" + last + ")";
     field.placeholder = String(frame);
   }
   function updateAvailability() {
-    field.disabled = go.disabled = video.readyState < 1 || video.error !== null;
+    field.disabled = go.disabled = previous.disabled = next.disabled = video.readyState < 1 || video.error !== null;
     showPosition();
+  }
+  function seekFrame(frame) {
+    // Seek inside the interval, not at a rounded MP4 timestamp boundary.
+    const offset = frame - first;
+    video.currentTime = offset === 0 ? 0 : (offset + 0.5) / fps;
+    showPosition();
+  }
+  function step(delta) {
+    if (field.disabled) return;
+    video.pause();
+    const frame = currentFrame();
+    const target = Math.max(first, Math.min(last, frame + delta));
+    if (frame !== target) seekFrame(target);
   }
   for (const event of ["loadedmetadata", "emptied", "error"]) video.addEventListener(event, updateAvailability);
   for (const event of ["timeupdate", "seeked", "ended"]) video.addEventListener(event, showPosition);
+  previous.addEventListener("click", () => step(-1));
+  next.addEventListener("click", () => step(1));
+  root.addEventListener("keydown", event => {
+    // Do not steal arrow keys from the number field, menu, or video controls.
+    if (field.disabled || event.target !== root || event.defaultPrevented || event.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    switch (event.key) {
+      case " ":
+        event.preventDefault();
+        if (!event.repeat) {
+          if (video.paused) void video.play().catch(() => {});
+          else video.pause();
+        }
+        break;
+      case "ArrowLeft": case "ArrowRight":
+        event.preventDefault();
+        step(event.key === "ArrowLeft" ? -1 : 1);
+        break;
+      case "Home": case "End":
+        event.preventDefault();
+        video.pause();
+        seekFrame(event.key === "Home" ? first : last);
+        break;
+    }
+  });
   form.addEventListener("submit", event => {
     event.preventDefault();
     const frame = field.valueAsNumber;
     if (field.disabled || !Number.isInteger(frame) || frame < first || frame > last) return;
-    // For a nonzero offset seek inside the frame interval, not at its rounded
-    // MP4 timestamp boundary. Preserve the current play/pause state.
-    const offset = frame - first;
-    video.currentTime = offset === 0 ? 0 : (offset + 0.5) / fps;
+    seekFrame(frame);
   });
   speed.addEventListener("change", () => {
     const selected = Number(speed.value);

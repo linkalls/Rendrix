@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { withPreviewServer } from "rendrix/player";
+
+async function until<T>(check: () => Promise<T | null>, message: string): Promise<T> {
+  const end = Date.now() + 8_000;
+  do {
+    const result = await check();
+    if (result !== null) return result;
+    await Bun.sleep(30);
+  } while (Date.now() < end);
+  throw new Error(message);
+}
+
+async function checkSnapshot(url: string, profile: string) {
+  const chrome = Bun.spawn([process.env.CHROME_BIN ?? "google-chrome", "--headless",
+    "--disable-dev-shm-usage", "--no-first-run", "--autoplay-policy=no-user-gesture-required",
+    "--user-data-dir=" + profile, "--remote-debugging-port=0", "about:blank"],
+    { stdout: "ignore", stderr: "inherit" });
+  let socket: WebSocket | undefined;
+  try {
+    const port = await until(async () => {
+      const file = Bun.file(join(profile, "DevToolsActivePort"));
+      return await file.exists() ? (await file.text()).match(/^\d+/)?.[0] ?? null : null;
+    }, "Chrome did not open its local DevTools port");
+    const response = await fetch("http://127.0.0.1:" + port + "/json/list", { signal: AbortSignal.timeout(3000) });
+    const pages = await response.json() as { type: string; webSocketDebuggerUrl?: string }[];
+    const debugUrl = pages.find(page => page.type === "page")?.webSocketDebuggerUrl;
+    assert(debugUrl, "Chrome did not expose a test page");
+    socket = new WebSocket(debugUrl);
+    const connected = Promise.withResolvers<void>();
+    socket.addEventListener("open", () => connected.resolve(), { once: true });
+    socket.addEventListener("error", () => connected.reject(new Error("Could not open Chrome DevTools")), { once: true });
+    await Promise.race([connected.promise, Bun.sleep(4000).then(() => { throw new Error("Chrome WebSocket timed out"); })]);
+
+    let id = 0;
+    const cdp = (method: string, params: object = {}) => {
+      const commandId = ++id;
+      const ws = socket!;
+      return new Promise<Record<string, unknown>>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          ws.removeEventListener("message", message);
+          reject(new Error("Chrome DevTools timed out: " + method));
+        }, 4000);
+        function message(event: MessageEvent) {
+          const data = JSON.parse(String(event.data));
+          if (data.id !== commandId) return;
+          ws.removeEventListener("message", message);
+          clearTimeout(timeout);
+          if (data.error) reject(new Error(JSON.stringify(data.error)));
+          else resolve(data.result);
+        }
+        ws.addEventListener("message", message);
+        ws.send(JSON.stringify({ id: commandId, method, params }));
+      });
+    };
+
+    async function evaluate<T>(expression: string): Promise<T> {
+      const result = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+      assert.equal(result.exceptionDetails, undefined, JSON.stringify(result.exceptionDetails));
+      return (result.result as { value: T }).value;
+    }
+
+    await cdp("Page.navigate", { url });
+    await until(async () => await evaluate(
+      "Boolean(document.querySelector('#jump input:not(:disabled)') && document.querySelector('video').readyState >= 2)",
+    ) ? true : null, "The native A/V preview did not load");
+    const key = async (key: string, code: number) => {
+      for (const type of ["keyDown", "keyUp"]) {
+        await cdp("Input.dispatchKeyEvent", { type, key, windowsVirtualKeyCode: code });
+      }
+    };
+    async function assertFrame(frame: number, rgbIndex: number) {
+      await until(async () => {
+        const sample = await evaluate<{ valid: boolean; rgb?: number[] }>(`(() => {
+          const video = document.querySelector("video");
+          if (video.seeking || !video.paused || video.readyState < 2 ||
+            !document.querySelector("#frame-position").textContent.startsWith("Source frame ${frame} (")) {
+            return {valid: false};
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = 1;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(video, 0, 0, 1, 1);
+          return {valid: true, rgb: Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3)};
+        })()`);
+        return sample.valid && sample.rgb!.every((value, channel) => channel === rgbIndex ? value >= 235 : value < 20)
+          ? true : null;
+      }, "Did not paint the expected source frame and RGB color: " + frame + "/" + rgbIndex);
+    }
+
+    await assertFrame(8, 0);
+    await evaluate("document.querySelector('#snapshot').focus()");
+    await key("ArrowLeft", 37);
+    await assertFrame(8, 0);
+    await key("ArrowRight", 39);
+    await assertFrame(9, 0);
+    await key("ArrowRight", 39);
+    await assertFrame(10, 1);
+    await key("End", 35);
+    await assertFrame(16, 2);
+    await key("ArrowRight", 39);
+    await assertFrame(16, 2);
+
+    // Clicking a control works without focusing the keyboard shortcut region.
+    await evaluate("document.querySelector('#previous-frame').click()");
+    await assertFrame(15, 2);
+    await evaluate("document.querySelector('#previous-frame').click()");
+    await assertFrame(14, 1);
+    await evaluate("document.querySelector('#next-frame').click()");
+    await assertFrame(15, 2);
+
+    await evaluate("document.querySelector('#jump input').focus()");
+    await key("Home", 36);
+    await assertFrame(15, 2);
+    await evaluate("document.querySelector('#snapshot').focus()");
+    await key("Home", 36);
+    await assertFrame(8, 0);
+    await evaluate(`(() => {
+      const speed = document.querySelector("#speed");
+      speed.value = "1.5";
+      speed.dispatchEvent(new Event("change"));
+    })()`);
+    await key(" ", 32);
+    assert.equal(await evaluate("document.querySelector('video').paused"), false);
+    await key(" ", 32);
+    assert.equal(await evaluate("document.querySelector('video').paused"), true);
+    await key(" ", 32);
+    assert.equal(await evaluate("document.querySelector('video').paused"), false);
+    await key("ArrowRight", 39);
+    assert.equal(await evaluate("document.querySelector('video').paused"), true);
+    assert.equal(await evaluate("document.querySelector('video').playbackRate"), 1.5);
+  } finally {
+    socket?.close();
+    chrome.kill();
+    await chrome.exited;
+  }
+}
+
+const dir = await mkdtemp(join(tmpdir(), "rendrix-snapshot-browser-"));
+try {
+  const tone = join(dir, "tone.wav");
+  const generate = Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error",
+    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+    "-ac", "2", "-c:a", "pcm_s16le", tone], { stderr: "inherit" });
+  assert.equal(generate.exitCode, 0);
+  await withPreviewServer({ input: "tests/preview-range-fixture.tsx", renderer: "cpu",
+    audioWav: tone, startFrame: 8, endFrame: 17 }, ({ url }) => checkSnapshot(url.href, join(dir, "chrome")));
+  console.log("PASS: native A/V preview steps and paints authored frames 8–16 in Chrome; input focus and bounds preserved");
+} finally {
+  await rm(dir, { recursive: true, force: true });
+}

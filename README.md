@@ -278,6 +278,10 @@ In the preview page, enter a zero-based source frame and press **Go** to jump
 directly to it. For the example above, frame 30 is the first frame, not frame 0.
 The **Playback speed** picker changes audio and video together from 0.25× to 2×
 without rebuilding the snapshot or changing export timing.
+**Previous frame** and **Next frame** pause the clip and move one source frame.
+Tab to the preview region for Left/Right (one frame), Home/End (first/last
+frame of the clip), or Space (play/pause). These shortcuts leave the input,
+speed picker, and native video controls alone when they have focus.
 
 ## Preview one frame
 
