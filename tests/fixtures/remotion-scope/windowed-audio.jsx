@@ -2,12 +2,12 @@ import React from "react";
 import { AbsoluteFill, Composition, registerRoot, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { useWindowedAudioData, visualizeAudio } from "@remotion/media-utils";
 
-function WindowedAudio() {
+function WindowedAudio({ filename }) {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const sourceFrame = 3600 * fps + frame + .5;
   const { audioData, dataOffsetInSeconds } = useWindowedAudioData({
-    src: staticFile("long.wav"), frame: sourceFrame, fps, windowInSeconds: .5, channelIndex: 1,
+    src: staticFile(filename), frame: sourceFrame, fps, windowInSeconds: .5, channelIndex: 1,
   });
   if (!audioData) return null;
   const bins = visualizeAudio({ audioData, fps, frame: sourceFrame, numberOfSamples: 16, smoothing: false, dataOffsetInSeconds });
@@ -19,5 +19,9 @@ function WindowedAudio() {
   </AbsoluteFill>;
 }
 
-registerRoot(() => <Composition id="WindowedAudio" component={WindowedAudio} width={128} height={56}
-  fps={4} durationInFrames={4} />);
+registerRoot(() => <>
+  <Composition id="WindowedAudio" component={WindowedAudio} width={128} height={56}
+    fps={4} durationInFrames={4} defaultProps={{ filename: "long.wav" }} />
+  <Composition id="WindowedFlac" component={WindowedAudio} width={128} height={56}
+    fps={4} durationInFrames={4} defaultProps={{ filename: "long.flac" }} />
+</>);

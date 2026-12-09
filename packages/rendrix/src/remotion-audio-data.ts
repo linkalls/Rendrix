@@ -83,6 +83,7 @@ type WindowedAudioOptions = {
 
 const windowedAudio = "useWindowedAudioData";
 const maxWindowSeconds = 600;
+const flacPrerollSeconds = 2;
 const pcmWavCodecs = new Set(["pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_u8", "pcm_f32le", "pcm_f64le"]);
 // Round only values indistinguishable from an integer after a few float operations.
 function floorAudioBoundary(value: number) {
@@ -91,10 +92,10 @@ function floorAudioBoundary(value: number) {
     ? rounded : Math.floor(value);
 }
 
-type WindowedTrack = { file: string; sampleRate: number; channels: number; samples: number };
+type WindowedTrack = { file: string; container: "wav" | "flac"; sampleRate: number; channels: number; samples: number };
 type WindowedResult = { audioData: MediaUtilsAudioData | null; dataOffsetInSeconds: number };
 
-function probeWindowedWav(src: string, directory: string): WindowedTrack {
+function probeWindowedTrack(src: string, directory: string): WindowedTrack {
   const file = localProbePathSync(src, directory, windowedAudio, "audio");
   const metadata = audioCommand("ffprobe", ["-v", "error", ...inputFlags, "-select_streams", "a:0",
     "-show_entries", "stream=codec_name,channels,sample_rate,duration_ts,time_base:format=format_name",
@@ -103,28 +104,33 @@ function probeWindowedWav(src: string, directory: string): WindowedTrack {
     streams?: { codec_name?: string; channels?: number; sample_rate?: string; duration_ts?: number; time_base?: string }[];
     format?: { format_name?: string };
   };
-  const stream = streams?.[0];
-  if (format?.format_name !== "wav" || !stream?.codec_name || !pcmWavCodecs.has(stream.codec_name)) {
-    throw new Error(`${windowedAudio} currently requires an uncompressed local PCM WAV file`);
+  const stream = streams?.[0], container = format?.format_name;
+  const codec = stream?.codec_name;
+  if (!stream || !codec || !((container === "wav" && pcmWavCodecs.has(codec)) || (container === "flac" && codec === "flac"))) {
+    throw new Error(`${windowedAudio} currently requires a local PCM WAV or FLAC file`);
   }
   const sampleRate = Number(stream.sample_rate), channels = stream.channels ?? 0, samples = stream.duration_ts ?? 0;
   if (!Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 96_000 ||
       !Number.isInteger(channels) || channels < 1 || channels > 8 ||
       !Number.isSafeInteger(samples) || samples < 1 || stream.time_base !== `1/${sampleRate}`) {
-    throw new Error(`${windowedAudio} requires PCM WAV at 8–96 kHz, 1–8 channels, and a valid sample count`);
+    throw new Error(`${windowedAudio} requires PCM WAV or FLAC at 8–96 kHz, 1–8 channels, and a valid sample count`);
   }
-  return { file, sampleRate, channels, samples };
+  return { file, container, sampleRate, channels, samples };
 }
 
-function decodeWavWindow(track: WindowedTrack, first: number, count: number, channel: number,
+function decodeWindow(track: WindowedTrack, first: number, count: number, channel: number,
   isRemote: boolean): MediaUtilsAudioData {
-  const { file, sampleRate, samples } = track;
-  // Input seek avoids decoding the prefix; end_sample and the byte limit bound
-  // work by window size, not track length. Select (rather than downmix) a channel.
+  const { file, container, sampleRate, samples } = track;
+  // Some FLAC files fail to seek right at the final block. Seek slightly
+  // earlier and discard the bounded lead-in by sample count, not timestamps.
+  const seek = container === "flac" ? Math.max(0, first - flacPrerollSeconds * sampleRate) : first;
+  const skip = first - seek;
+  // Input seek avoids decoding the prefix; atrim limits the output and pan
+  // selects a channel without averaging it with other channels.
   const pcm = audioCommand("ffmpeg", ["-nostdin", "-hide_banner", "-v", "error", "-xerror",
-    "-protocol_whitelist", "file", "-format_whitelist", "wav", "-threads", "1",
-    "-ss", (first / sampleRate).toFixed(9), "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn",
-    "-af", `pan=mono|c0=c${channel},atrim=end_sample=${count}`,
+    "-protocol_whitelist", "file", "-format_whitelist", container, "-threads", "1",
+    "-ss", (seek / sampleRate).toFixed(9), "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn",
+    "-af", `pan=mono|c0=c${channel},atrim=start_sample=${skip}:end_sample=${skip + count}`,
     "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"], 30_000, windowedAudio, count * 4 + 65_536);
   if (pcm.length !== count * 4) throw new Error(`${windowedAudio} received an incomplete PCM window`);
   const floats = new Float32Array(count), source = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
@@ -177,7 +183,7 @@ export function createLocalAudioDataReader(directory: string) {
     let track = tracks.get(src);
     if (track) tracks.delete(src);
     else {
-      track = probeWindowedWav(src, directory);
+      track = probeWindowedTrack(src, directory);
       if (tracks.size >= maxCacheEntries) tracks.delete(tracks.keys().next().value!);
     }
     tracks.set(src, track);
@@ -194,7 +200,7 @@ export function createLocalAudioDataReader(directory: string) {
     }
     return {
       audioData: cachedData(JSON.stringify(["window", src, first, last, channelIndex, isRemote]),
-        () => decodeWavWindow(track, first, count, channelIndex, isRemote)),
+        () => decodeWindow(track, first, count, channelIndex, isRemote)),
       dataOffsetInSeconds: first / sampleRate,
     };
   }

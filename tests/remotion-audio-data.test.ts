@@ -296,11 +296,48 @@ test.skipIf(!ffmpeg || !ffprobe)("windowed reader selects exact source-clock sam
     expect(readWindow({ ...base, frame: 7 }).audioData).toBeNull();
     expect(() => readWindow({ ...base, frame: 1, channelIndex: 2 })).toThrow("existing channelIndex");
     expect(() => readWindow({ ...base, frame: 1, windowInSeconds: 1e-8 })).toThrow("at least one sample");
-    const notWav = join(dir, "converted.flac");
-    run([ffmpeg!, "-v", "error", "-i", join(dir, src), "-c:a", "flac", notWav]);
-    expect(() => readWindow({ ...base, src: notWav, frame: 1 })).toThrow("uncompressed local PCM WAV");
+    const compressed = join(dir, "converted.m4a");
+    run([ffmpeg!, "-v", "error", "-i", join(dir, src), "-c:a", "aac", compressed]);
+    expect(() => readWindow({ ...base, src: compressed, frame: 1 })).toThrow("local PCM WAV or FLAC");
     clear();
     expect(readWindow({ ...base, frame: 2 }).audioData?.resultId).not.toBe(same.audioData?.resultId);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test.skipIf(!ffmpeg || !ffprobe)("windowed FLAC preserves 24-bit source samples at packet boundaries and EOF", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-flac-window-"));
+  try {
+    for (const [sampleRate, size, bucketSize] of [[8000, 24_997, 8], [48_000, 152_397, 4801]] as const) {
+      const src = join(dir, `stereo ${sampleRate}.flac`);
+      const original = join(dir, `stereo ${sampleRate}.s32`);
+      const bytes = Buffer.alloc(size * 8);
+      let entropy = 30571;
+      for (let i = 0; i < size * 2; i++) {
+        entropy = Math.imul(entropy, 1664525) + 1013904223 | 0;
+        bytes.writeInt32LE(entropy & -256, i * 4);
+      }
+      await writeFile(original, bytes);
+      run([ffmpeg!, "-v", "error", "-f", "s32le", "-ar", String(sampleRate), "-ac", "2", "-i", original,
+        "-c:a", "flac", "-sample_fmt", "s32", "-bits_per_raw_sample", "24", src]);
+      const probe = JSON.parse(run([ffprobe!, "-v", "error", "-show_streams", "-of", "json", src]).toString());
+      expect(probe.streams[0]).toMatchObject({ codec_name: "flac", bits_per_raw_sample: "24" });
+      const { readWindow } = createLocalAudioDataReader(dir);
+      const opts = { src, fps: sampleRate, windowInSeconds: bucketSize / sampleRate };
+      for (const frame of [0, bucketSize, 1023, 4097, 12_345, size - bucketSize, size - 1]) {
+        const bucket = Math.floor(frame / bucketSize);
+        const first = Math.max(0, bucket - 1) * bucketSize;
+        const last = Math.min(size, (bucket + 2) * bucketSize);
+        for (const channelIndex of [0, 1]) {
+          const { audioData, dataOffsetInSeconds } = readWindow({ ...opts, frame, channelIndex });
+          expect(dataOffsetInSeconds).toBe(first / sampleRate);
+          expect(audioData).toMatchObject({ sampleRate, durationInSeconds: size / sampleRate, numberOfChannels: 1 });
+          const exact = Float32Array.from({ length: last - first }, (_, i) =>
+            bytes.readInt32LE(((i + first) * 2 + channelIndex) * 4) / 2 ** 31);
+          expect(audioData?.channelWaveforms[0]).toEqual(exact);
+        }
+      }
+      expect(readWindow({ ...opts, frame: size }).audioData).toBeNull();
+    }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
@@ -336,23 +373,29 @@ test.skipIf(!ffmpeg || !ffprobe)("windowed audio seeks one hour into WAV without
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
-test.skipIf(!process.env.RENDRIX_ENGINE || !ffmpeg || !ffprobe)("windowed WAV drives native spectral video via the scoped CLI", async () => {
+test.skipIf(!process.env.RENDRIX_ENGINE || !ffmpeg || !ffprobe)("windowed WAV and FLAC drive identical native spectral video via the scoped CLI", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-window-video-"));
   try {
     const entry = fileURLToPath(new URL("./fixtures/remotion-scope/windowed-audio.jsx", import.meta.url));
     await writeLongWindowFixture(join(dir, "long.wav"));
     expect((await checkCompatibility(entry)).issues).toEqual([]);
-    const out = join(dir, "window.mp4");
-    run([process.execPath, cli, "render", entry, "WindowedAudio", out, "--remotion-entry", "--renderer", "cpu",
-      "--public-dir", dir, "--crf", "0", "--muted"]);
-    const probe = JSON.parse(run([ffprobe!, "-v", "error", "-show_streams", "-of", "json", out]).toString());
-    expect(probe.streams).toMatchObject([{ codec_name: "h264", width: 128, height: 56, nb_frames: "4", duration: "1.000000" }]);
-    const gray = run([ffmpeg!, "-v", "error", "-i", out, "-map", "0:v:0", "-pix_fmt", "gray",
-      "-threads", "1", "-f", "rawvideo", "pipe:1"]);
-    expect(gray.length).toBe(4 * 128 * 56);
-    const height = (frame: number, bin: number) => Array.from({ length: 56 }, (_, y) =>
-      gray[(frame * 56 + y) * 128 + bin * 8 + 3]! > 200).filter(Boolean).length;
-    expect([0, 1, 2, 3].map(frame => [height(frame, 2), height(frame, 9)]))
-      .toEqual([[36, 0], [0, 40], [36, 0], [0, 40]]);
+    run([ffmpeg!, "-v", "error", "-i", join(dir, "long.wav"), "-c:a", "flac", join(dir, "long.flac")]);
+    let wav: ReturnType<typeof run> | undefined;
+    for (const id of ["WindowedAudio", "WindowedFlac"]) {
+      const out = join(dir, `${id}.mp4`);
+      run([process.execPath, cli, "render", entry, id, out, "--remotion-entry", "--renderer", "cpu",
+        "--public-dir", dir, "--crf", "0", "--muted"]);
+      const probe = JSON.parse(run([ffprobe!, "-v", "error", "-show_streams", "-of", "json", out]).toString());
+      expect(probe.streams).toMatchObject([{ codec_name: "h264", width: 128, height: 56, nb_frames: "4", duration: "1.000000" }]);
+      const gray = run([ffmpeg!, "-v", "error", "-i", out, "-map", "0:v:0", "-pix_fmt", "gray",
+        "-threads", "1", "-f", "rawvideo", "pipe:1"]);
+      expect(gray.length).toBe(4 * 128 * 56);
+      const height = (frame: number, bin: number) => Array.from({ length: 56 }, (_, y) =>
+        gray[(frame * 56 + y) * 128 + bin * 8 + 3]! > 200).filter(Boolean).length;
+      expect([0, 1, 2, 3].map(frame => [height(frame, 2), height(frame, 9)]))
+        .toEqual([[36, 0], [0, 40], [36, 0], [0, 40]]);
+      if (wav) expect(gray).toEqual(wav);
+      else wav = gray;
+    }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
