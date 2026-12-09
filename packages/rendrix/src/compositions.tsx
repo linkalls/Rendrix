@@ -4,8 +4,8 @@ import { waitForRenderOperation } from "./render-wait.ts";
 import { validateConfig, type VideoConfig } from "./index";
 
 export type InputProps = Record<string, unknown>;
-export type CompositionInfo = VideoConfig & { id: string; folder: string[] };
-type MetadataResult<P extends object> = Partial<VideoConfig> & { props?: P };
+export type CompositionInfo = VideoConfig & { id: string; folder: string[]; defaultSampleRate?: 44100 | 48000 };
+type MetadataResult<P extends object> = Partial<VideoConfig> & { props?: P; defaultSampleRate?: number | null };
 export type CalculateMetadata<P extends object = InputProps> = (args: {
   defaultProps: P;
   props: P;
@@ -68,6 +68,7 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
   signal?.throwIfAborted();
   let props = { ...entry.defaults, ...propsObject(inputProps, "inputProps") };
   let { id, folder, width, height, fps, durationInFrames } = entry.info;
+  let defaultSampleRate: CompositionInfo["defaultSampleRate"];
   const calculate = entry.calculateMetadata;
   if (calculate) {
     const abortSignal = signal ?? new AbortController().signal;
@@ -76,7 +77,7 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
     signal?.throwIfAborted();
     if (result === undefined) throw new Error("calculateMetadata result must be a plain object");
     const raw = propsObject(result, "calculateMetadata result");
-    const { width: w, height: h, fps: f, durationInFrames: d, props: newProps, ...unsupported } = raw;
+    const { width: w, height: h, fps: f, durationInFrames: d, props: newProps, defaultSampleRate: rate, ...unsupported } = raw;
     if (Object.keys(unsupported).length) throw new Error("Unsupported calculateMetadata fields: " + Object.keys(unsupported).join(", "));
     // Only undefined defers to the declaration. Null or wrong types fail in validateConfig.
     if (w !== undefined) width = w as number;
@@ -84,10 +85,15 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
     if (f !== undefined) fps = f as number;
     if (d !== undefined) durationInFrames = d as number;
     if (newProps !== undefined) props = propsObject(newProps, "calculateMetadata props");
+    if (rate != null) {
+      if (rate !== 44100 && rate !== 48000) throw new Error("calculateMetadata defaultSampleRate requires 44100 or 48000 Hz");
+      defaultSampleRate = rate;
+    }
   }
   const config = { width, height, fps, durationInFrames } as VideoConfig;
   validateConfig(config, false);
-  const info: CompositionInfo = { id, folder, ...config };
+  const info: CompositionInfo = { id, folder, ...config,
+    ...(defaultSampleRate === undefined ? {} : { defaultSampleRate }) };
   return { info, component: entry.component, props };
 }
 

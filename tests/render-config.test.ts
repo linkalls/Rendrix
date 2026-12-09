@@ -13,6 +13,60 @@ async function cli(args: string[]) {
   return { exit, stdout, stderr };
 }
 
+test.skipIf(!engine)("metadata sample rate reaches real CLI and renderMedia exports, with explicit override", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-config-rate-meta-"));
+  try {
+    const input = join(dir, "entry.jsx");
+    await Bun.write(input, `
+      import {AbsoluteFill,Audio,Composition,registerRoot,staticFile} from "remotion";
+      const Scene=()=><AbsoluteFill style={{background:"blue"}}><Audio src={staticFile("tone.wav")}/></AbsoluteFill>;
+      registerRoot(()=><Composition id="Sound" component={Scene} width={64} height={48} fps={25}
+        durationInFrames={10} calculateMetadata={async ()=>({defaultSampleRate:44100})}/>);
+    `);
+    const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
+    const ffprobe = process.env.RENDRIX_FFPROBE ?? "ffprobe";
+    function run(cmd: string[]) {
+      const result = Bun.spawnSync(cmd);
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      return result.stdout;
+    }
+    run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=620:sample_rate=48000:duration=0.4",
+      "-ac", "2", "-c:a", "pcm_s16le", join(dir, "tone.wav")]);
+    const mp4 = join(dir, "metadata.mp4");
+    const flags = ["--renderer", "cpu", "--remotion-entry", "--public-dir", dir];
+    const cliExport = await cli(["render", input, "Sound", mp4, ...flags]);
+    expect(cliExport.exit, cliExport.stderr).toBe(0);
+    const probe = (path: string) => JSON.parse(run([ffprobe, "-v", "error", "-select_streams", "a",
+      "-show_entries", "stream=codec_name,sample_rate,channels", "-of", "json", path]).toString()).streams;
+    expect(probe(mp4)).toEqual([{ codec_name: "aac", sample_rate: "44100", channels: 2 }]);
+    const pcm = run([ffmpeg, "-v", "error", "-i", mp4, "-map", "0:a:0", "-f", "s16le", "-"]);
+    expect(pcm.length).toBeGreaterThanOrEqual(17640 * 4);
+    expect(pcm.some(byte => byte !== 0)).toBe(true);
+
+    const args = { input, composition: { id: "Sound" }, publicDir: dir, renderer: "cpu" } as const;
+    const wav = await renderMedia({ ...args, codec: "wav", sampleRate: null });
+    const wavFile = join(dir, "metadata.wav");
+    await Bun.write(wavFile, wav.buffer);
+    expect(probe(wavFile)).toEqual([{ codec_name: "pcm_s16le", sample_rate: "44100", channels: 2 }]);
+    expect(run([ffmpeg, "-v", "error", "-i", wavFile, "-f", "s16le", "-"]).length).toBe(17640 * 4);
+    const pinned = join(dir, "override.mp4");
+    await renderMedia({ ...args, codec: "h264", outputLocation: pinned, sampleRate: 48000 });
+    expect(probe(pinned)).toEqual([{ codec_name: "aac", sample_rate: "48000", channels: 2 }]);
+    const muted = join(dir, "muted.mp4");
+    const mutedExport = await cli(["render", input, "Sound", muted, ...flags, "--muted"]);
+    expect(mutedExport.exit, mutedExport.stderr).toBe(0);
+    expect(probe(muted)).toEqual([]);
+    const gif = join(dir, "silent.gif");
+    const gifExport = await cli(["render", input, "Sound", gif, ...flags]);
+    expect(gifExport.exit, gifExport.stderr).toBe(0);
+    expect(probe(gif)).toEqual([]);
+    const rejected = join(dir, "incompatible.webm");
+    await expect(renderMedia({ ...args, codec: "vp9", outputLocation: rejected }))
+      .rejects.toThrow("from calculateMetadata defaultSampleRate; explicitly use 48000");
+    expect(await Bun.file(rejected).exists()).toBe(false);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 45_000);
+
 test("invalid render overrides are rejected before creating output", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-config-invalid-"));
   try {

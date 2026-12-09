@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Apply a composition's calculated default audio sample rate unless the export explicitly overrides it.
+
 - Expose AV1 encoder speed in the CLI and local render APIs without changing its default.
 
 - Export opaque AV1 MP4 with optional AAC through the CLI and Remotion-style API.

@@ -1,12 +1,47 @@
 import { expect, test } from "bun:test";
+import { createRequire } from "node:module";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getCompositions, listCompositions, render, selectComposition } from "../packages/rendrix/src/render";
 
 const input = fileURLToPath(new URL("./fixtures/remotion-scope/metadata.jsx", import.meta.url));
 const remotionEntry = true;
+
+test("calculated output sample rate matches pinned Remotion metadata for valid values", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-meta-rate-"));
+  try {
+    const entry = join(dir, "entry.jsx");
+    await Bun.write(entry, `
+      import {Composition,registerRoot} from "remotion";
+      const Scene=()=>null;
+      registerRoot(()=><Composition id="Sound" width={64} height={48} fps={25} durationInFrames={10}
+        component={Scene} defaultProps={{rate:44100}} calculateMetadata={async ({props})=>({defaultSampleRate:props.rate})}/>);
+    `);
+    const require = createRequire(import.meta.url);
+    const { resolveVideoConfig } = require(join(dirname(require.resolve("remotion")), "resolve-video-config.js"));
+    const options = { input: entry, id: "Sound", remotionEntry };
+    for (const rate of [44100, 48000, null]) {
+      const inputProps = { rate };
+      const reference = await resolveVideoConfig({
+        inputProps, defaultProps: { rate: 44100 }, calculateMetadata: async () => ({ defaultSampleRate: rate }),
+        signal: new AbortController().signal, compositionId: "Sound",
+        compositionWidth: 64, compositionHeight: 48, compositionFps: 25, compositionDurationInFrames: 10,
+      });
+      const [all, selected] = await Promise.all([
+        getCompositions({ ...options, inputProps }), selectComposition({ ...options, inputProps }),
+      ]);
+      expect(selected.defaultSampleRate ?? null).toBe(reference.defaultSampleRate);
+      expect(all[0]?.defaultSampleRate ?? null).toBe(reference.defaultSampleRate);
+    }
+    expect((await listCompositions(entry, { remotionEntry }))[0]?.defaultSampleRate).toBe(44100);
+    for (const rate of ["44100", 96000, false, {}]) {
+      await expect(selectComposition({ ...options, inputProps: { rate } }))
+        .rejects.toThrow("calculateMetadata defaultSampleRate requires 44100 or 48000 Hz");
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
 
 test("an async metadata callback supplies missing values in the default catalog", async () => {
   expect(await listCompositions(input, { remotionEntry })).toEqual([

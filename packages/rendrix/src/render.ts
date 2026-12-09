@@ -278,18 +278,7 @@ function validateEncoderOptions(options: RenderOptions) {
         : "--audio-codec only selects audio embedded in MP4, MKV, WebM or ProRes MOV; use --codec for audio-only output");
     }
   }
-  if (options.sampleRate !== undefined) {
-    if (options.sampleRate !== 44100 && options.sampleRate !== 48000) {
-      throw new Error("--sample-rate requires 44100 or 48000 Hz");
-    }
-    if (options.muted || gif) throw new Error("--sample-rate cannot be used with --muted or GIF");
-    const separateOrAudioOnly = audioFormatForOutput(options.separateAudioTo ?? options.out);
-    if (options.sampleRate === 44100 && separateOrAudioOnly === undefined
-        && !((isMp4Output(options.out) || transport) && options.audioCodec !== "pcm-16"
-            || isMovOutput(options.out) && options.audioCodec === "aac")) {
-      throw new Error("44100 Hz requires AAC or MP3 output, or a standalone WAV; embedded PCM and Opus stay at 48000 Hz");
-    }
-  }
+  validateOutputSampleRate(options, options.sampleRate);
   if (options.enforceAudioTrack !== undefined && typeof options.enforceAudioTrack !== "boolean") {
     throw new Error("enforceAudioTrack must be a boolean");
   }
@@ -374,6 +363,20 @@ function validateEncoderOptions(options: RenderOptions) {
     }
   }
 }
+
+function validateOutputSampleRate(options: RenderOptions, rate: number | undefined, inherited = false) {
+  if (rate === undefined) return;
+  if (rate !== 44100 && rate !== 48000) throw new Error("--sample-rate requires 44100 or 48000 Hz");
+  if (options.muted || isGifOutput(options.out)) throw new Error("--sample-rate cannot be used with --muted or GIF");
+  const separateOrAudioOnly = audioFormatForOutput(options.separateAudioTo ?? options.out);
+  if (rate === 44100 && separateOrAudioOnly === undefined
+      && !((isMp4Output(options.out) || isTsOutput(options.out)) && options.audioCodec !== "pcm-16"
+          || isMovOutput(options.out) && options.audioCodec === "aac")) {
+    const guidance = inherited ? " (from calculateMetadata defaultSampleRate; explicitly use 48000 for this output)" : "";
+    throw new Error("44100 Hz requires AAC or MP3 output, or a standalone WAV; embedded PCM and Opus stay at 48000 Hz" + guidance);
+  }
+}
+
 export async function render(options: RenderOptions) {
   validateEncoderOptions(options);
   if (options.onStart !== undefined && typeof options.onStart !== "function") throw new Error("onStart must be a function");
@@ -407,7 +410,7 @@ export type OnStartData = Readonly<{ frameCount: number; parallelEncoding: boole
 /** The subset of Remotion progress that the native worker can measure. */
 export type RenderMediaProgress = Readonly<{ progress: number; renderedFrames: number }>;
 type NullableMediaEncodingKey = "crf" | "videoBitrate" | "encodingMaxRate" | "encodingBufferSize"
-  | "audioBitrate" | "metadata" | "gopSize" | "x264Preset" | "colorSpace";
+  | "audioBitrate" | "metadata" | "gopSize" | "x264Preset" | "colorSpace" | "sampleRate";
 // Preserve the codec discriminants: null can mean unset, but non-null values
 // still have to be legal for the selected codec and audio destination.
 type WithNullableMediaEncodingDefaults<T> = {
@@ -517,14 +520,14 @@ export async function renderMedia(options: RenderMediaOptions) {
   }
   const { codec, composition, outputLocation, frameRange, pixelFormat, av1Preset, numberOfGifLoops,
     everyNthFrame, transparent, proResProfile, proResBitsPerMacroblock, imageFormat, onProgress, onNativeProgress, cancelSignal,
-    crf, videoBitrate, encodingMaxRate, encodingBufferSize, audioBitrate, metadata, gopSize, x264Preset, colorSpace, ...rest
+    crf, videoBitrate, encodingMaxRate, encodingBufferSize, audioBitrate, metadata, gopSize, x264Preset, colorSpace, sampleRate, ...rest
   } = options as RenderMediaOptions & { av1Preset?: Av1Preset };
   // The Remotion-style adapter accepts explicit unset encoding defaults.
   // Normalize before any validation, without changing the stricter render API.
   const native = { ...rest, crf: crf ?? undefined, videoBitrate: videoBitrate ?? undefined,
     encodingMaxRate: encodingMaxRate ?? undefined, encodingBufferSize: encodingBufferSize ?? undefined,
     audioBitrate: audioBitrate ?? undefined, metadata: metadata ?? undefined, gopSize: gopSize ?? undefined,
-    x264Preset: x264Preset ?? undefined, colorSpace: colorSpace ?? undefined };
+    x264Preset: x264Preset ?? undefined, colorSpace: colorSpace ?? undefined, sampleRate: sampleRate ?? undefined };
   const signal = adapterSignal(native.signal, cancelSignal);
   if (onProgress !== undefined && typeof onProgress !== "function") {
     throw new Error("onProgress must be a function");
@@ -666,10 +669,12 @@ type SceneOptions = Pick<RenderOptions, "composition" | "inputProps" | "signal">
 async function selectRenderScene(options: SceneOptions, module: InputModule) {
   options.signal?.throwIfAborted();
   let Component: ComponentType<InputProps>, config: VideoConfig, props: InputProps = {};
+  let defaultSampleRate: number | undefined;
   if (module.root !== undefined) {
     if (typeof module.root !== "function") throw new Error("Input root export must be a React component");
     const entry = await selectRoot(module.root as ComponentType, options.composition, options.inputProps, options.signal);
     const { width, height, fps, durationInFrames } = entry.info;
+    defaultSampleRate = entry.info.defaultSampleRate;
     config = { width, height, fps, durationInFrames };
     Component = entry.component;
     props = entry.props;
@@ -685,7 +690,7 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
     }
     validateConfig(config, false);
   }
-  return { Component, config, props };
+  return { Component, config, props, defaultSampleRate };
 }
 // Apply per-export overrides after calculateMetadata, without altering the catalog.
 function exportConfig(authored: VideoConfig, overrides?: Partial<VideoConfig>): VideoConfig {
@@ -1232,12 +1237,16 @@ async function renderFrameSequence(options: Omit<RenderFramesOptions, "out"> & {
 }
 
 async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number, audioBitrate: number | undefined, { videoBitrate, maxRate, bufferSize }: ReturnType<typeof resolveVideoRateControl>) {
-  const { Component, config: authored, props } = await selectRenderScene(options, module);
+  const { Component, config: authored, props, defaultSampleRate } = await selectRenderScene(options, module);
   // Resolve authored metadata first; overrides affect this export, not the catalog.
   const audioFormat = audioFormatForOutput(options.out);
   const audioOnly = audioFormat !== undefined;
   const webm = isWebmOutput(options.out);
   const gif = isGifOutput(options.out);
+  // Metadata participates only when the destination can carry sound. Explicit
+  // options are already validated before loading the project and override it.
+  const sampleRate = options.sampleRate ?? (options.muted || gif ? undefined : defaultSampleRate);
+  if (options.sampleRate === undefined) validateOutputSampleRate(options, sampleRate, true);
   const prores = isMovOutput(options.out) ? proResSettings(options.proResProfile, options.transparent ?? false) : undefined;
   if (audioOnly && options.scale !== undefined) throw new Error("Audio-only output does not accept scale");
   if (audioOnly && (options.stills !== undefined || options.rawFrames !== undefined ||
@@ -1381,7 +1390,7 @@ async function renderInput(options: RenderOptions, input: string, module: InputM
         ...(audioFormat ? { audio_format: audioFormat } : {}),
         ...(separateAudioTo === undefined ? {} : { separate_audio_to: separateAudioTo }),
         ...(audioBitrate !== undefined ? { audio_bitrate: audioBitrate } : {}),
-        ...(options.sampleRate === undefined ? {} : { sample_rate: options.sampleRate }),
+        ...(sampleRate === undefined ? {} : { sample_rate: sampleRate }),
         ...(options.audioCodec !== undefined ? { audio_codec: options.audioCodec } : {}),
         ...(options.enforceAudioTrack && !options.muted && !audioOnly ? { enforce_audio_track: true } : {}),
         ...(options.crf === undefined ? {} : { crf: options.crf }),
