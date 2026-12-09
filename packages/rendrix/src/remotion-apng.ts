@@ -1,3 +1,4 @@
+export const maxAnimatedSourceBytes = 16 * 1024 * 1024;
 export const maxAnimatedFrames = 1024;
 export const maxAnimatedDimension = 2048;
 export const maxAnimatedDecodedBytes = 64 * 1024 * 1024;

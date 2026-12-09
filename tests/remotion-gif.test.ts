@@ -1,15 +1,20 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkCompatibility } from "../packages/rendrix/src/check-compatibility";
 import { createLocalGifAdapter, gifFrameIndex, gifTimeline } from "../packages/rendrix/src/remotion-gif";
+import { probeLocalImageDimensions } from "../packages/rendrix/src/remotion-image-metadata";
 import { withPreviewSession } from "../packages/rendrix/src/render";
 
 // Original four-color fixture: variable delays, transparent subrectangles, and
 // keep, restore-to-background and restore-to-previous disposal methods.
 const gif = Buffer.from("R0lGODlhUAAoAIEAAAAAAP8AAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQFCgAAACwAAAAAUAAoAAAIewABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkxgDqFzJMgDKji1jvuQYs+XMjTVZ3tSYc+XOjD1V/kwZdOjFoC6NVkSqdGnRphOZQp1KtarVq1izat3KtavXr2DDih1LtqzZs2jTqhUZEAAh+QQJFAAAACwEAAoAHQALAIEAAAAA/wAAAAAAAAAIOQABCBxIsODAAAgTKgxgsGHBhRAdSgQAceFEhxUVXmyYMeFGgx0RfnwYciTBkAxNCkSpcmXJligDAgAh+QQNDwAAACwoAAoACwALAIEAAAAAAP8AAAAAAAAIFQADCBxIsKDBgwgTKlzIsKHDhwECAgAh+QQFGQAAACwoAAoAHQALAIEAAAD//wAAAAAAAAAIOQABCBxIsODAAAgTKgxgsGHBhRAdSgQAceFEhxUVXmyYMeFGgx0RfnwYciTBkAxNCkSpcmXJligDAgA7", "base64");
+// Widen the logical screen without changing any encoded frame rectangles.
+const wideGif = Buffer.from(gif);
+wideGif.writeUInt16LE(96, 6);
+wideGif.writeUInt16LE(48, 8);
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const shortDelays = Buffer.from(gif);
 let offset = 0;
@@ -55,6 +60,81 @@ test("GIF metadata is local, bounded, and rejects broken data without starting a
       ...Array(1025).fill(frame), Buffer.from([0x3b])]))).toThrow("1024 frames");
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("getImageDimensions measures the GIF logical canvas independent of filename and validates container bounds", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-gif-dimensions-"));
+  try {
+    const file = join(dir, "GIFシート%03d.bin");
+    await writeFile(file, wideGif);
+    expect(await probeLocalImageDimensions(file, dir)).toEqual({ width: 96, height: 48 });
+    await writeFile(file, gif);
+    expect(await probeLocalImageDimensions(file, dir)).toEqual({ width: 80, height: 40 });
+    const gif87 = Buffer.from("R0lGODdhAQABAIAAAAAAAAAAACwAAAAAAQABAAACAkQBADs=", "base64");
+    await writeFile(file, gif87);
+    expect(await probeLocalImageDimensions(file, dir)).toEqual({ width: 1, height: 1 });
+    for (const clip of [wideGif.subarray(0, 12), wideGif.subarray(0, -1)]) {
+      await writeFile(file, clip);
+      await expect(probeLocalImageDimensions(file, dir)).rejects.toThrow("malformed");
+    }
+    const bad = Buffer.from(wideGif);
+    bad.writeUInt16LE(2049, 6);
+    await writeFile(file, bad);
+    await expect(probeLocalImageDimensions(file, dir)).rejects.toThrow("GIF dimensions");
+    await writeFile(file, wideGif);
+    await truncate(file, 16 * 1024 * 1024 + 1);
+    await expect(probeLocalImageDimensions(file, dir)).rejects.toThrow("exceeds 16 MiB");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("GIF metadata selects native MP4 dimensions before decoding the actual animation", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-gif-meta-export-"));
+  try {
+    const assets = join(dir, "media"), entry = join(dir, "scene.jsx"), mapping = join(dir, "asset-map.json");
+    const file = join(assets, "透 過.gif");
+    const out = join(dir, "crop.mp4"), raw = join(dir, "frames.rgba");
+    await mkdir(assets);
+    await Promise.all([writeFile(file, wideGif),
+      writeFile(mapping, JSON.stringify({ "https://example.invalid/fixture.gif": file })),
+      writeFile(entry, `
+import {AbsoluteFill, AnimatedImage, Composition, registerRoot, staticFile} from "remotion";
+import {getImageDimensions} from "@remotion/media-utils";
+const local = staticFile("透 過.gif"), mapped = "https://example.invalid/fixture.gif";
+function Video() {
+  return <AbsoluteFill style={{backgroundColor:"#113355"}}>
+    <AnimatedImage src={local}/>
+  </AbsoluteFill>;
+}
+registerRoot(() => <Composition id="GifCanvas" component={Video} width={8} height={8}
+  fps={20} durationInFrames={3} calculateMetadata={async () => {
+    const pair = await Promise.all([getImageDimensions(local), getImageDimensions(mapped)]);
+    if (pair[0].width !== pair[1].width || pair[0].height !== pair[1].height) throw Error("GIF mapping disagrees");
+    return pair[0];
+  }} />);`)]);
+    const environment = { ...process.env, RENDRIX_ASSET_MAP: mapping };
+    const launch = (args: string[], env: NodeJS.ProcessEnv = environment) => {
+      const child = Bun.spawnSync([process.execPath, cli, ...args, "--remotion-entry", "--public-dir", assets],
+        { env, stdout: "pipe", stderr: "pipe" });
+      if (child.exitCode !== 0) throw new Error(child.stderr.toString());
+      return JSON.parse(child.stdout.toString());
+    };
+    // Enforce that geometry is available without either tool.
+    expect(launch(["compositions", entry], { ...environment,
+      RENDRIX_FFPROBE: join(dir, "no-ffprobe"), RENDRIX_FFMPEG: join(dir, "no-ffmpeg"),
+    })).toEqual([{ id: "GifCanvas", folder: [], width: 96, height: 48, fps: 20, durationInFrames: 3 }]);
+    const result = launch(["render", entry, "GifCanvas", out, "--renderer", "cpu", "--muted", "--raw-frames", raw]);
+    expect(result.probe.streams).toMatchObject([{ codec_name: "h264", width: 96, height: 48, nb_read_frames: "3" }]);
+    const pixels = await readFile(raw);
+    expect(pixels.length).toBe(96 * 48 * 3 * 4);
+    const pixel = (frame: number, x: number, y: number) => {
+      const at = ((frame * 48 + y) * 96 + x) * 4;
+      return [...pixels.subarray(at, at + 4)];
+    };
+    expect(pixel(0, 9, 15)).toEqual([255, 0, 0, 255]);
+    expect(pixel(0, 27, 15)).toEqual([17, 51, 85, 255]);
+    expect(pixel(2, 27, 15)).toEqual([0, 255, 0, 255]);
+    expect(pixel(2, 92, 45)).toEqual([17, 51, 85, 255]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
 
 const fixture = `
 import {AbsoluteFill, Composition, Sequence, registerRoot, staticFile} from "remotion";
