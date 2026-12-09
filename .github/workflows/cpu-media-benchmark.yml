@@ -31,11 +31,11 @@ jobs:
           - name: 4k-cuts
             size: 3840x2160@30
             repeat: "0"
-            compare_raw: "1"
+            compare_raw: "0"
           - name: 1080p-reuse
             size: 1920x1080@30
             repeat: "1"
-            compare_raw: "1"
+            compare_raw: "0"
     name: ${{ matrix.name }}
     env:
       RENDRIX_ENGINE: ${{ github.workspace }}/target/release/rendrix-engine
@@ -44,16 +44,20 @@ jobs:
       RENDRIX_BENCH_SIZE: ${{ matrix.size }}
       RENDRIX_BENCH_MEDIA_REPEAT: ${{ matrix.repeat }}
       RENDRIX_COMPARE_RAW_VIDEO: ${{ matrix.compare_raw }}
-      RENDRIX_BENCH_RUNS: '3'
+      RENDRIX_BENCH_RUNS: '5'
       RENDRIX_BENCH_DIR: artifacts/ci-media
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@stable
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
+      - name: Record pinned renderer revision
+        run: |
+          git log -1 --format="Renderer revision: %H" HEAD^
       - name: Install and build
         run: |
           sudo apt-get update

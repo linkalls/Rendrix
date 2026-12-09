@@ -67,7 +67,7 @@ if (!legacyIntro && !media) {
     }`);
 }
 const runs = Number(process.env.RENDRIX_BENCH_RUNS ?? 3);
-if (!Number.isSafeInteger(runs) || runs < 1) throw new Error("Invalid RENDRIX_BENCH_RUNS");
+if (!Number.isSafeInteger(runs) || runs < 1 || runs > 20) throw new Error("Invalid RENDRIX_BENCH_RUNS");
 const browser = await ensureBrowser({browserExecutable:process.env.REMOTION_BROWSER}); // download/setup excluded from timings
 if (!("path" in browser)) throw new Error("Remotion browser unavailable");
 const bundleStart = performance.now();
@@ -94,7 +94,7 @@ await renderMedia({serveUrl,composition,codec:"h264",outputLocation:`${output}/r
 if(warmupErrors.length) throw new Error(`Remotion warmup errors: ${warmupErrors.join("; ")}`);
 const report = {date:new Date().toISOString(),bun:Bun.version,remotion:"4.0.547",browser:browser.path,
   hardware:{cpu:cpus()[0]?.model,logical_cpus:cpus().length,available_parallelism:availableParallelism(),mem_bytes:totalmem(),cpu_quota:await Bun.file("/sys/fs/cgroup/cpu.max").text().catch(()=>"unknown"),platform:platform(),arch:arch()},
-  config:{workload,width,height,fps,frames,media_segments:media ? mediaSegments : undefined,media_repeat:mediaRepeat,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency,encoder_threads:encoderThreads},
+  config:{workload,width,height,fps,frames,runs,media_segments:media ? mediaSegments : undefined,media_repeat:mediaRepeat,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency,encoder_threads:encoderThreads},
   memory_boundary:"Linux sampled sum of RSS for the Bun benchmark process and its live descendants. Shared pages may be counted more than once and short-lived peaks can fall between samples.",
   bundle_ms:bundleMs,warmups:{...warmupMetrics, remotion:"one full export excluded"},results};
 const saveReport = () => Bun.write(`${output}/results.json`,JSON.stringify(report,null,2));

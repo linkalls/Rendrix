@@ -62,7 +62,10 @@ if __name__ == "__main__":
     segments = config.get("media_segments", 2)
     inset_x = config["width"] * 3 // 4 + 4 if config.get("media_repeat") else None
     comparison = any(e["name"] == "rendrix-rgba" for e in results)
-    if len(results) != (9 if comparison else 6):
+    runs = config.get("runs", 3)
+    if not isinstance(runs, int) or not 1 <= runs <= 20:
+        raise ValueError("Invalid benchmark run count")
+    if len(results) != runs * (3 if comparison else 2):
         raise ValueError("Wrong number of timed outputs")
     baseline = None
     verified = []

@@ -34,8 +34,11 @@ def summarize(root: Path) -> str:
         if abs(float(video["duration"]) - frames / fps) >= 0.001:
             raise ValueError(f"{path}: unexpected duration")
         runs[name].append(entry["wall_ms"])
-    if any(len(values) != 3 for values in runs.values()):
-        raise ValueError("Expected three verified runs per renderer")
+    expected_runs = config.get("runs", 3)
+    if not isinstance(expected_runs, int) or not 1 <= expected_runs <= 20:
+        raise ValueError("Invalid benchmark run count")
+    if any(len(values) != expected_runs for values in runs.values()):
+        raise ValueError(f"Expected {expected_runs} verified runs per renderer")
 
     rnd, rem = (statistics.median(runs[name]) for name in ("rendrix", "remotion"))
     png_comparison = "rendrix-rgba" in runs
@@ -44,19 +47,20 @@ def summarize(root: Path) -> str:
         f"### {config['width']}×{config['height']} @ {fps} fps, {frames} frames",
         f"- Commit: `{os.environ.get('GITHUB_SHA', 'local')}`",
         f"- CPU: {data['hardware']['cpu']}; Bun {data['bun']}; Remotion {data['remotion']}",
-        "- Median of three exports per renderer; one warmup each, rotating order.",
+        f"- Median of {expected_runs} exports per renderer; one warmup each, rotating order.",
         f"- {rendrix_label}: **{rnd / 1000:.3f} s**; Remotion: **{rem / 1000:.3f} s**.",
         f"- Remotion / {rendrix_label} elapsed ratio: **{rem / rnd:.2f}×**.",
         "- All timed videos passed ffprobe. Build, setup and warmup excluded.",
         "- Compare within this run; independent sizes can land on different machines.",
     ]
+    for variant, times in runs.items():
+        summary.append(f"- {variant} range: {min(times) / 1000:.3f} to {max(times) / 1000:.3f} s.")
+        rss = [entry["process_tree_memory"]["peak_rss_bytes"] for entry in data["results"] if entry["name"] == variant]
+        if all(value is not None for value in rss):
+            summary.append(f"- {variant} sampled process-tree peak RSS: {statistics.median(rss) / (2 ** 20):.0f} MiB (median).")
     if "rendrix-rgba" in runs:
         raw = statistics.median(runs["rendrix-rgba"])
         summary.append(f"- Rendrix CPU (direct RGBA): **{raw / 1000:.3f} s**; PNG / raw **{rnd / raw:.2f}×**; Remotion / raw **{rem / raw:.2f}×**.")
-        for variant in runs:
-            rss = [entry["process_tree_memory"]["peak_rss_bytes"] for entry in data["results"] if entry["name"] == variant]
-            if all(value is not None for value in rss):
-                summary.append(f"- {variant} sampled process-tree peak RSS: {statistics.median(rss) / (2 ** 20):.0f} MiB (median).")
     if config.get("workload") == "media":
         for variant in (name for name in runs if name.startswith("rendrix")):
             names = ("source_index", "decoder_start", "frame_read", "png_encode")
