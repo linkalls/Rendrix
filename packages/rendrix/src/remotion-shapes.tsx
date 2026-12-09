@@ -97,3 +97,57 @@ export function Triangle({ length, direction = "up", cornerRadius = 0, edgeRound
   return <SvgShape {...props} width={horizontal ? altitude : side} height={horizontal ? side : altitude}
     draw={paint => <polygon points={points} {...paint} />} />;
 }
+
+type Corners = { cornerRadius?: number; edgeRoundness?: number | null };
+type PolygonGeometry = Corners & { points: number; radius: number };
+type StarGeometry = Corners & { points: number; innerRadius: number; outerRadius: number };
+type Instruction = { type: "M" | "L"; x: number; y: number } | { type: "Z" };
+
+function radialPath(name: "Polygon" | "Star", points: number, radius: number, inner: number | undefined,
+  { cornerRadius = 0, edgeRoundness }: Corners) {
+  if (!Number.isInteger(points) || points < 3 || points > 256) {
+    throw new Error(name + " points must be an integer from 3 to 256");
+  }
+  if (cornerRadius !== 0 || edgeRoundness != null) {
+    throw new Error("Native " + name + " supports sharp corners only");
+  }
+
+  // Build clockwise in screen coordinates from the twelve o'clock vertex,
+  // then move the actual bounds (not the circumscribed circle) to the origin.
+  const count = inner === undefined ? points : points * 2;
+  const vertices = Array.from({ length: count }, (_, i) => {
+    const angle = i / count * 2 * Math.PI;
+    const r = i % 2 === 0 ? radius : (inner ?? radius);
+    return { x: r * Math.sin(angle), y: -r * Math.cos(angle) };
+  });
+  const minX = Math.min(...vertices.map(v => v.x));
+  const minY = Math.min(...vertices.map(v => v.y));
+  const width = Math.max(...vertices.map(v => v.x)) - minX;
+  const height = Math.max(...vertices.map(v => v.y)) - minY;
+  const instructions: Instruction[] = vertices.map(({ x, y }, i) => ({
+    type: i === 0 ? "M" : "L", x: x - minX, y: y - minY,
+  }));
+  instructions.push({ type: "L", x: vertices[0]!.x - minX, y: vertices[0]!.y - minY });
+  if (inner !== undefined) instructions.push({ type: "Z" });
+  const path = instructions.map(i => i.type === "Z" ? "Z" : i.type + " " + i.x + " " + i.y).join(" ");
+  return { path, width, height, transformOrigin: String(-minX) + " " + String(-minY), instructions };
+}
+
+export function makePolygon({ radius, points, cornerRadius, edgeRoundness }: PolygonGeometry) {
+  return radialPath("Polygon", points, dimension(radius, "Polygon radius"), undefined, { cornerRadius, edgeRoundness });
+}
+
+export function makeStar({ innerRadius, outerRadius, points, cornerRadius, edgeRoundness }: StarGeometry) {
+  return radialPath("Star", points, dimension(outerRadius, "Star outerRadius"),
+    dimension(innerRadius, "Star innerRadius"), { cornerRadius, edgeRoundness });
+}
+
+export function Polygon({ radius, points, cornerRadius, edgeRoundness, ...props }: ShapeProps & PolygonGeometry) {
+  const { path, width, height } = makePolygon({ radius, points, cornerRadius, edgeRoundness });
+  return <SvgShape {...props} width={width} height={height} draw={paint => <path d={path} {...paint} />} />;
+}
+
+export function Star({ innerRadius, outerRadius, points, cornerRadius, edgeRoundness, ...props }: ShapeProps & StarGeometry) {
+  const { path, width, height } = makeStar({ innerRadius, outerRadius, points, cornerRadius, edgeRoundness });
+  return <SvgShape {...props} width={width} height={height} draw={paint => <path d={path} {...paint} />} />;
+}

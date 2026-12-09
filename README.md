@@ -139,7 +139,8 @@ Keep `AnimatedImage` imports from `remotion` for local GIFs, APNGs, animated Web
 
 Scoped Remotion entries can import `Circle`, `Ellipse`, and `Rect` from
 `@remotion/shapes` for basic native SVG shapes. Position them with `style`,
-set a plain fill or stroke, or round a rectangle with `cornerRadius`.
+set a plain fill or stroke, or round a rectangle with `cornerRadius`. Sharp
+`Polygon` and `Star` shapes also expose `makePolygon()` and `makeStar()` geometry.
 Canvas effects and path animation are not included.
 
 ## Export animated GIF
