@@ -42,6 +42,41 @@ function pngDimensions(header: Buffer, bytesRead: number) {
   return { width, height };
 }
 
+// RFC 9649: the first chunk is VP8, VP8L or VP8X. VP8X gives the
+// whole canvas, even when the first animation frame uses only a subrectangle.
+// This reads dimensions, not the validity of later chunks or encoded pixels.
+function webpDimensions(header: Buffer, bytesRead: number, fileSize: number) {
+  const invalid = () => new Error("getImageDimensions: invalid WebP header");
+  if (bytesRead < 20) throw invalid();
+  const riffEnd = 8 + header.readUInt32LE(4);
+  const size = header.readUInt32LE(16);
+  const chunkEnd = 20 + size + (size % 2);
+  if (riffEnd % 2 !== 0 || riffEnd > fileSize || chunkEnd > riffEnd) throw invalid();
+  const type = header.toString("latin1", 12, 16);
+  if (type === "VP8 ") {
+    if (size <= 10 || bytesRead < 30 || (header[20]! & 1) !== 0 ||
+        header.readUIntLE(23, 3) !== 0x2a019d) throw invalid();
+    const width = header.readUInt16LE(26) & 0x3fff;
+    const height = header.readUInt16LE(28) & 0x3fff;
+    if (!width || !height) throw invalid();
+    return { width, height };
+  }
+  if (type === "VP8L") {
+    if (size <= 5 || bytesRead < 25 || header[20] !== 0x2f) throw invalid();
+    const bits = header.readUInt32LE(21);
+    if (bits >>> 29) throw invalid();
+    return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
+  }
+  if (type === "VP8X") {
+    if (size !== 10 || bytesRead < 30 || riffEnd - chunkEnd < 8) throw invalid();
+    const width = header.readUIntLE(24, 3) + 1;
+    const height = header.readUIntLE(27, 3) + 1;
+    if (width * height > 0xffffffff) throw invalid();
+    return { width, height };
+  }
+  throw invalid();
+}
+
 /** Choose only single-image demuxers; never interpret the path as a sequence. */
 async function imageMetadataInput(path: string): Promise<string | { width: number; height: number }> {
   const handle = await open(path, "r");
@@ -57,7 +92,9 @@ async function imageMetadataInput(path: string): Promise<string | { width: numbe
       return pngDimensions(head, bytesRead);
     }
     if (bytesRead >= 3 && head[0] === 255 && head[1] === 216 && head[2] === 255) return "jpeg_pipe";
-    if (bytesRead >= 12 && head.toString("ascii", 0, 4) === "RIFF" && head.toString("ascii", 8, 12) === "WEBP") return "webp_pipe";
+    if (bytesRead >= 12 && head.toString("latin1", 0, 4) === "RIFF" && head.toString("latin1", 8, 12) === "WEBP") {
+      return webpDimensions(head, bytesRead, (await handle.stat()).size);
+    }
     if (bytesRead >= 6 && looksLikeGif(head)) {
       // Respect the logical screen, even when the first frame is a subrect.
       // Reuse the same structure and budget checks as the GIF renderer.
@@ -73,7 +110,7 @@ async function imageMetadataInput(path: string): Promise<string | { width: numbe
   } finally {
     await handle.close();
   }
-  throw new Error("getImageDimensions supports local PNG, JPEG, still WebP, GIF and explicitly sized SVG images");
+  throw new Error("getImageDimensions supports local PNG, JPEG, WebP, GIF and explicitly sized SVG images");
 }
 
 export async function probeLocalImageDimensions(source: string, directory: string): Promise<{ width: number; height: number }> {

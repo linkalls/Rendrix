@@ -10,6 +10,11 @@ const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABIAAAAMCAIAAADgcHrrAAAAGElEQVR4nGPkqrjDQDpgIkPPqLZRbUQBAKR7AXaT66rEAAAAAElFTkSuQmCC", "base64");
 const jpeg = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAOABQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCEAvUOAA//2Q==", "base64");
 const webp = Buffer.from("UklGRkYAAABXRUJQVlA4IDoAAABQAwCdASoYABAAPm0skkWkIqGYBABABsSgB2APwA/AABEQAAD+7CZf//qC0NfL8aL//6MG/yi+WMAA", "base64");
+// Libwebp-encoded fixtures: simple lossless, extended with alpha, and
+// animated with a 7×8 first frame on a 30×18 canvas.
+const losslessWebp = Buffer.from("UklGRiwAAABXRUJQVlA4TB8AAAAvEgADAA+w//Mf8x8VyKRt8s2/06kYkxDR/wkwNy8AAA==", "base64");
+const alphaWebp = Buffer.from("UklGRsAAAABXRUJQVlA4WAoAAAAQAAAAFgAAEgAAQUxQSBgAAAABDzD/ERGCTNqmX/07nYpRCRH9nwDuWcVWUDggggAAALAFAJ0BKhcAEwA+bS6SRqQioaEoDVCADYlAF2OYC5AN4Auf/0AP8BvKv/A/wHwgeQABNFxMAAD+8JtDITT6eNL04WvftzdNxjHHhSYDu8/+PheLWO/Tnxo/On2oMFOuJCNv7XXM92rh+MKxvB9ol8XsusZD/nqosp/+erQ1AAAAAAA=", "base64");
+const animatedWebp = Buffer.from("UklGRoQAAABXRUJQVlA4WAoAAAACAAAAHQAAEQAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAIAAAIAAAYAAAcAACgAAAJWUDhMDwAAAC8GwAEABxD9j/4HIqL/AQBBTk1GKAAAAAcAAAMAAAUAAAUAAFAAAABWUDhMDwAAAC8FQAEABxDR//4HIqL/AQA=", "base64");
 
 test("dimensions reject remote and non-file inputs before starting FFprobe", async () => {
   for (const src of ["https://localhost/image.png", "pipe:0", "//server/image.png", "file:///tmp/image.png?x=1"]) {
@@ -47,6 +52,45 @@ test("PNG dimensions validate the canvas header without FFprobe", async () => {
     ]) {
       await writeFile(p, invalid);
       await expect(probeLocalImageDimensions(p, dir)).rejects.toThrow("invalid PNG IHDR");
+    }
+  } finally {
+    if (old === undefined) delete process.env.RENDRIX_FFPROBE;
+    else process.env.RENDRIX_FFPROBE = old;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("local WebP dimensions are read without FFprobe, including subrectangle animations", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-webp-header-"));
+  const file = join(dir, "画 像%03d.bin");
+  const old = process.env.RENDRIX_FFPROBE;
+  process.env.RENDRIX_FFPROBE = join(dir, "unavailable-ffprobe");
+  try {
+    for (const [bytes, width, height] of [
+      [webp, 24, 16], [losslessWebp, 19, 13], [alphaWebp, 23, 19], [animatedWebp, 30, 18],
+    ] as const) {
+      await writeFile(file, bytes);
+      expect(await probeLocalImageDimensions(file, dir)).toEqual({ width, height });
+    }
+    const update = (original: Buffer, fn: (bytes: Buffer) => void) => {
+      const copy = Buffer.from(original);
+      fn(copy);
+      return copy;
+    };
+    for (const invalid of [
+      webp.subarray(0, 19), webp.subarray(0, webp.length - 1),
+      update(webp, b => b.writeUInt32LE(0xffffffff, 4)),
+      update(webp, b => b.writeUInt32LE(0xffffffff, 16)),
+      update(webp, b => { b[20] = b[20]! | 1; }),
+      update(webp, b => { b[23] = 0; }),
+      update(webp, b => b.writeUInt16LE(0, 26)),
+      update(losslessWebp, b => { b[20] = 0; }),
+      update(losslessWebp, b => { b[24] = b[24]! | 0x20; }),
+      update(alphaWebp, b => b.writeUInt32LE(9, 16)),
+      update(alphaWebp, b => b.fill(255, 24, 30)),
+    ]) {
+      await writeFile(file, invalid);
+      await expect(probeLocalImageDimensions(file, dir)).rejects.toThrow("invalid WebP header");
     }
   } finally {
     if (old === undefined) delete process.env.RENDRIX_FFPROBE;
@@ -144,6 +188,38 @@ registerRoot(() => <Composition id="Png" component={Scene}
     if (render.exitCode !== 0) throw new Error(render.stderr.toString());
     const bytes = await readFile(out);
     expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([18, 12]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test("an animated WebP canvas sets composition dimensions without FFprobe", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-webp-layout-"));
+  try {
+    const input = join(dir, "entry.jsx");
+    const out = join(dir, "still.png");
+    await writeFile(join(dir, "animated.webp"), animatedWebp);
+    await writeFile(input, `
+import React from "react";
+import { AbsoluteFill, Composition, registerRoot, staticFile } from "remotion";
+import { getImageDimensions } from "@remotion/media-utils";
+registerRoot(() => <Composition id="Webp" component={() => <AbsoluteFill style={{backgroundColor:"blue"}}/>}
+  width={32} height={32} fps={20} durationInFrames={2}
+  calculateMetadata={() => getImageDimensions(staticFile("animated.webp"))} />);
+`);
+    const common = [input, "--remotion-entry", "--public-dir", dir];
+    const env = { ...process.env, RENDRIX_FFPROBE: join(dir, "unavailable-ffprobe-for-webp") };
+    const run = (args: string[]) => {
+      const result = Bun.spawnSync([process.execPath, cli, ...args], { env });
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      return result.stdout;
+    };
+    expect(JSON.parse(run(["compositions", ...common]).toString())).toEqual([
+      { id: "Webp", folder: [], width: 30, height: 18, fps: 20, durationInFrames: 2 },
+    ]);
+    if (process.env.RENDRIX_ENGINE) {
+      run(["still", ...common, "--renderer", "cpu", "--composition", "Webp", "--out", out]);
+      const png = await readFile(out);
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([30, 18]);
+    }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
