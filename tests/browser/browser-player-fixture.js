@@ -452,6 +452,70 @@ void (async () => {
   renderMedia({src: "/missing-preview.mp4"}, "fullscreen");
   await waitForAlert();
   good(observedErrors.length === 3, "a previously failed URL can be used again, and removal stays in effect");
+  const untilMedia = async (predicate, label) => {
+    const deadline = performance.now() + 3000;
+    do {
+      if (predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 15));
+    } while (performance.now() < deadline);
+    throw new Error(label);
+  };
+  const release = async name => {
+    good((await fetch("/release/" + name, {method: "POST"})).ok, "HTTP gate released " + name);
+  };
+  const startWaiting = async name => {
+    await phase("real network wait: " + name);
+    renderMedia({src: "/delayed/" + name, muted: true}, name);
+    const player = mediaRef.current;
+    const video = mediaHost.querySelector("video");
+    const edges = [];
+    for (const type of ["waiting", "resume", "bufferingchange"]) {
+      player.addEventListener(type, event => edges.push([type, event.detail.isBuffering]));
+    }
+    good(!player.isBuffering(), "preload without a play request is not buffering");
+    // Attach the handler now: pause, replacement and failure reject a pending play().
+    const playResult = player.play().then(() => "played", error => error.name);
+    await untilMedia(() => player.isBuffering(), "never entered network wait: " + name);
+    good(player.isPlaying() && video.currentTime === 0 && JSON.stringify(edges) ===
+      '[["waiting",true],["bufferingchange",true]]', "one buffering entry before MP4 bytes arrive");
+    return {player, video, edges, playResult};
+  };
+  const resumed = await startWaiting("ready");
+  await release("ready");
+  await untilMedia(() => resumed.edges.length >= 4, "no recovery events from HTTP playback");
+  good(await resumed.playResult === "played" && !resumed.player.isBuffering() &&
+    JSON.stringify(resumed.edges.slice(2)) === '[["resume",false],["bufferingchange",false]]',
+    "real browser playback clears waiting exactly once");
+  await untilMedia(() => resumed.video.currentTime > 0.1, "media time did not advance after HTTP resumed");
+  resumed.player.pause();
+
+  const paused = await startWaiting("paused");
+  paused.player.pause();
+  await untilMedia(() => paused.edges.length >= 3, "pause did not cancel network wait");
+  good(await paused.playResult === "AbortError" && !paused.player.isBuffering() &&
+    !paused.player.isPlaying(), "pause cancels a pending play");
+  await release("paused");
+  await untilMedia(() => paused.video.readyState >= 2, "paused MP4 should still decode after release");
+  paused.player.seekTo(2);
+  await checkDecoded(2, 2, "paused seek does not start playback");
+  good(JSON.stringify(paused.edges.slice(2)) === '[["bufferingchange",false]]',
+    "pausing, preload completion and paused seek do not emit resume");
+
+  const replaced = await startWaiting("replaced");
+  renderMedia({}, "replaced");
+  good(!replaced.player.isBuffering() && mediaHost.querySelector("video") === replaced.video,
+    "source change clears buffering without remounting");
+  await release("replaced");
+  await checkDecoded(0, 0, "replacement renders a valid frame");
+  good(await replaced.playResult === "AbortError" && JSON.stringify(replaced.edges.slice(2)) ===
+    '[["bufferingchange",false]]', "replacement does not emit resume for the old source");
+
+  const failed = await startWaiting("failed");
+  await release("failed");
+  await waitForAlert();
+  good(await failed.playResult === "NotSupportedError" && !failed.player.isBuffering() &&
+    JSON.stringify(failed.edges.slice(2)) === '[["bufferingchange",false]]',
+    "HTTP failure clears buffering and uses the error UI, not resume");
   flushSync(() => mediaRoot.unmount());
   mediaHost.remove();
 

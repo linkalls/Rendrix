@@ -1,10 +1,12 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 
-export type PlayerEvent = "play" | "pause" | "ended" | "frameupdate" | "seeked" | "mutechange" | "volumechange" | "ratechange" | "fullscreenchange" | "error";
+export type PlayerEvent = "play" | "pause" | "ended" | "frameupdate" | "seeked" | "mutechange" | "volumechange" | "ratechange" | "fullscreenchange" | "error" | "waiting" | "resume" | "bufferingchange";
+type BufferingEvent = "waiting" | "resume" | "bufferingchange";
 type PlayerDetail = { frame: number; muted: boolean; volume: number; playbackRate: number };
 type PlayerListener<K extends PlayerEvent> = (event: CustomEvent<
   K extends "fullscreenchange" ? PlayerDetail & { isFullscreen: boolean } :
-  K extends "error" ? PlayerDetail & { error: PreviewMediaError } : PlayerDetail
+  K extends "error" ? PlayerDetail & { error: PreviewMediaError } :
+  K extends BufferingEvent ? PlayerDetail & { isBuffering: boolean } : PlayerDetail
 >) => void;
 
 export class PreviewMediaError extends Error {
@@ -30,6 +32,8 @@ export interface PlayerRef {
   seekTo(frame: number): void;
   getCurrentFrame(): number;
   isPlaying(): boolean;
+  /** True while active playback is waiting for the MP4. */
+  isBuffering(): boolean;
   mute(): void;
   unmute(): void;
   isMuted(): boolean;
@@ -105,25 +109,12 @@ export function Player({
     return { muted: initiallyMuted, volume: initialVolume };
   });
   const video = useRef<HTMLVideoElement>(null);
+  const buffering = useRef(false);
   const initializedSource = useRef<string | undefined>(undefined);
   const playStart = useRef<{ frame: number } | null>(null);
   const failedSource = useRef<{ src: string; error: PreviewMediaError } | null>(null);
   const [failure, setFailure] = useState<{ src: string; error: PreviewMediaError } | null>(null);
   const mediaError = failure?.src === src ? failure.error : null;
-  useLayoutEffect(() => {
-    const element = video.current;
-    if (!element || initializedSource.current === src) return;
-    initializedSource.current = src;
-    playStart.current = null;
-    if (failedSource.current && failedSource.current.src !== src) {
-      failedSource.current = null;
-      setFailure(null);
-    }
-    // Before metadata this sets the media element's default playback start position.
-    // Do it before exposing the ref so an immediate seekTo() can override it.
-    const frame = Math.min(startFrame, durationInFrames - 1);
-    if (frame !== 0) element.currentTime = mediaTimeForFrame(frame, fps);
-  }, [src, fps, durationInFrames, startFrame]);
   useLayoutEffect(() => {
     const element = video.current;
     if (!element) return;
@@ -149,11 +140,35 @@ export function Player({
   const eventDetail = (element: HTMLVideoElement, frame = frameAt(element)): PlayerDetail => ({
     frame, muted: element.muted, volume: element.volume, playbackRate: element.playbackRate,
   });
-  const notify = (name: Exclude<PlayerEvent, "fullscreenchange" | "error">, element: HTMLVideoElement, frame = frameAt(element)) => {
+  const notify = (name: Exclude<PlayerEvent, "fullscreenchange" | "error" | BufferingEvent>, element: HTMLVideoElement, frame = frameAt(element)) => {
     events.dispatchEvent(new CustomEvent<PlayerDetail>(name, {
       detail: eventDetail(element, frame),
     }));
   };
+  const setBuffering = (element: HTMLVideoElement, next: boolean, resumed = false) => {
+    if (buffering.current === next) return;
+    buffering.current = next;
+    const detail = { ...eventDetail(element), isBuffering: next };
+    if (next || resumed) events.dispatchEvent(new CustomEvent(next ? "waiting" : "resume", { detail }));
+    events.dispatchEvent(new CustomEvent("bufferingchange", { detail }));
+  };
+  const wantsPlayback = (element: HTMLVideoElement | null) =>
+    !!element && !element.error && !element.paused && !element.ended;
+  useLayoutEffect(() => {
+    const element = video.current;
+    if (!element || initializedSource.current === src) return;
+    initializedSource.current = src;
+    setBuffering(element, false);
+    playStart.current = null;
+    if (failedSource.current && failedSource.current.src !== src) {
+      failedSource.current = null;
+      setFailure(null);
+    }
+    // Before metadata this sets the media element's default playback start position.
+    // Do it before exposing the ref so an immediate seekTo() can override it.
+    const frame = Math.min(startFrame, durationInFrames - 1);
+    if (frame !== 0) element.currentTime = mediaTimeForFrame(frame, fps);
+  }, [src, fps, durationInFrames, startFrame]);
   const fullscreenState = useRef(false);
   useLayoutEffect(() => {
     const element = video.current;
@@ -239,7 +254,8 @@ export function Player({
       if (video.current) video.current.currentTime = mediaTimeForFrame(frame, fps);
     },
     getCurrentFrame: () => frameAt(video.current),
-    isPlaying: () => !!video.current && !video.current.error && !video.current.paused && !video.current.ended,
+    isPlaying: () => wantsPlayback(video.current),
+    isBuffering: () => buffering.current && wantsPlayback(video.current),
     mute: () => { if (video.current) video.current.muted = true; },
     unmute: () => { if (video.current) video.current.muted = false; },
     isMuted: () => video.current?.muted ?? false,
@@ -270,6 +286,19 @@ export function Player({
     autoPlay={autoPlay} loop={loop} muted={muted ?? initialAudio.muted}
     style={mediaError ? { ...style, display: "none" } : style} playsInline preload="metadata"
     onLoadStart={() => { lastFrame.current = -1; }}
+    onEmptied={event => setBuffering(event.currentTarget, false)}
+    onAbort={event => setBuffering(event.currentTarget, false)}
+    onWaiting={event => {
+      const element = event.currentTarget;
+      // Do not treat paused seeking or an already recovered, queued event as a stall.
+      if (wantsPlayback(element) && element.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)
+        setBuffering(element, true);
+    }}
+    onPlaying={event => {
+      const element = event.currentTarget;
+      if (wantsPlayback(element) && element.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA)
+        setBuffering(element, false, true);
+    }}
     onError={event => {
       const element = event.currentTarget;
       if (!element.error || failedSource.current?.src === src) return;
@@ -278,6 +307,7 @@ export function Player({
       const result = { src, error };
       failedSource.current = result;
       setFailure(result);
+      setBuffering(element, false);
       if (isVideoFullscreen(element)) void element.ownerDocument.exitFullscreen().catch(() => {});
       events.dispatchEvent(new CustomEvent("error", { detail: { ...eventDetail(element), error } }));
     }}
@@ -295,13 +325,17 @@ export function Player({
     }}
     onPause={event => {
       const element = event.currentTarget;
-      if (element.paused || element.ended) playStart.current = null;
+      if (element.paused || element.ended) {
+        playStart.current = null;
+        setBuffering(element, false);
+      }
       notify("pause", element);
     }}
     onEnded={event => {
       const element = event.currentTarget;
       const last = frameAt(element);
       if (element.ended) {
+        setBuffering(element, false);
         playStart.current = null;
         if (moveToBeginningWhenEnded && !element.loop) element.currentTime = 0;
       }

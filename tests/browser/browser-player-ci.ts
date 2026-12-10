@@ -28,7 +28,8 @@ try {
     "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", movie,
   ], { stdin: rgb });
   if (encoded.exitCode !== 0) throw new Error(encoded.stderr.toString());
-  const mp4 = (await readFile(movie)).toString("base64");
+  const movieBytes = await readFile(movie);
+  const mp4 = movieBytes.toString("base64");
   const snapshotPage = '<!doctype html><meta charset="utf-8">' +
     snapshotPageBody(30, 10, colors.length).replace("./preview.mp4", "data:video/mp4;base64," + mp4);
   const html = '<!doctype html><body><div id="a"><i>host</i></div><div id="b"></div>'
@@ -37,11 +38,47 @@ try {
   const profile = join(out, "profile");
   const finished = Promise.withResolvers<void>();
   const fullscreenReady = Promise.withResolvers<void>();
+  // Hold the actual HTTP response until the browser has observed a pending play.
+  const gates = new Map(["ready", "paused", "replaced", "failed"].map(
+    name => [name, Promise.withResolvers<void>()],
+  ));
   let lastPhase = "initializing";
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     async fetch(request) {
-      switch (new URL(request.url).pathname) {
+      const path = new URL(request.url).pathname;
+      const gate = /^\/(delayed|release)\/([a-z]+)$/.exec(path);
+      const latch = gate && gates.get(gate[2]!);
+      if (gate && latch) {
+        if (gate[1] === "release" && request.method === "POST") {
+          latch.resolve();
+          return new Response(null, { status: 204 });
+        }
+        if (gate[1] === "delayed" && request.method === "GET") {
+          await latch.promise;
+          if (gate[2] === "failed") return new Response(null, { status: 404 });
+          const headers = new Headers({
+            "Content-Type": "video/mp4", "Cache-Control": "no-store", "Accept-Ranges": "bytes",
+          });
+          const range = request.headers.get("range");
+          if (!range) {
+            headers.set("Content-Length", String(movieBytes.length));
+            return new Response(new Uint8Array(movieBytes), { headers });
+          }
+          const match = /^bytes=(\d+)-(\d*)$/.exec(range);
+          const start = match ? Number(match[1]) : NaN;
+          const end = match?.[2] ? Math.min(Number(match[2]), movieBytes.length - 1) : movieBytes.length - 1;
+          if (!Number.isSafeInteger(start) || start > end) {
+            headers.set("Content-Range", `bytes */${movieBytes.length}`);
+            return new Response(null, { headers, status: 416 });
+          }
+          headers.set("Content-Range", `bytes ${start}-${end}/${movieBytes.length}`);
+          headers.set("Content-Length", String(end - start + 1));
+          return new Response(new Uint8Array(movieBytes.subarray(start, end + 1)), { headers, status: 206 });
+        }
+        return new Response(null, { status: 405 });
+      }
+      switch (path) {
         case "/": return new Response(html, { headers: { "Content-Type": "text/html" } });
         case "/snapshot": return new Response(snapshotPage, { headers: { "Content-Type": "text/html; charset=utf-8" } });
         case "/fixture.js": return new Response(js, { headers: { "Content-Type": "text/javascript" } });
@@ -88,9 +125,10 @@ try {
     }
   } finally {
     finished.resolve();
+    for (const latch of gates.values()) latch.resolve();
     await server.stop(true);
   }
-  console.log("PASS: Chromium timeline, real H.264 pixels, fullscreen, failed MP4 recovery, trimmed snapshot jumps, speed, pitch, audio, and rewind");
+  console.log("PASS: Chromium timeline, real H.264 pixels, fullscreen, controlled HTTP buffering, failed MP4 recovery, trimmed snapshot jumps, speed, pitch, audio, and rewind");
 } finally {
   await rm(out, { recursive: true, force: true });
 }
