@@ -34,7 +34,9 @@ try {
   const html = '<!doctype html><body><div id="a"><i>host</i></div><div id="b"></div>'
     + '<output id="status" data-media="' + mp4 + '">Fixture did not start.</output>'
     + '<script defer src="/fixture.js"></script><img hidden src="/wait-for-tests">';
+  const profile = join(out, "profile");
   const finished = Promise.withResolvers<void>();
+  const fullscreenReady = Promise.withResolvers<void>();
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     async fetch(request) {
@@ -44,6 +46,10 @@ try {
         case "/fixture.js": return new Response(js, { headers: { "Content-Type": "text/javascript" } });
         // Keep load (and --dump-dom) pending until asynchronous video assertions settle.
         case "/wait-for-tests": await finished.promise; return new Response(null, { status: 204 });
+        case "/fullscreen-ready":
+          if (request.method !== "POST") return new Response(null, { status: 405 });
+          fullscreenReady.resolve();
+          return new Response(null, { status: 204 });
         case "/finished":
           if (request.method !== "POST") return new Response(null, { status: 405 });
           finished.resolve();
@@ -55,12 +61,17 @@ try {
   try {
     const chrome = Bun.spawn([process.env.CHROME_BIN ?? "google-chrome",
       "--headless", "--disable-dev-shm-usage", "--no-first-run",
-      "--user-data-dir=" + join(out, "profile"), "--dump-dom", server.url.href,
+      "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
+      "--user-data-dir=" + profile, "--dump-dom", server.url.href,
     ], { stdout: "pipe", stderr: "pipe" });
     const deadline = setTimeout(() => chrome.kill(), 20_000);
     try {
       const [status, stdout, stderr] = await Promise.all([
         chrome.exited, new Response(chrome.stdout).text(), new Response(chrome.stderr).text(),
+        Promise.race([fullscreenReady.promise.then(() => true), finished.promise.then(() => false),
+          chrome.exited.then(() => false)]).then(async ready => {
+          if (ready) await runFullscreenGesture(profile, server.url.href);
+        }),
       ]);
       if (status !== 0 || !stdout.includes('data-result="PASS"')) {
         const outcome = stdout.match(/<output[^>]*>(.*?)<\/output>/s)?.[1] ?? "no result";
@@ -68,12 +79,47 @@ try {
       }
     } finally {
       clearTimeout(deadline);
+      if (chrome.exitCode === null) chrome.kill();
     }
   } finally {
     finished.resolve();
     await server.stop(true);
   }
-  console.log("PASS: Chromium timeline, real H.264 pixels, trimmed snapshot jumps, playback speed and pitch, initial audio, and end rewind");
+  console.log("PASS: Chromium timeline, real H.264 pixels, fullscreen, trimmed snapshot jumps, speed, pitch, audio, and rewind");
 } finally {
   await rm(out, { recursive: true, force: true });
+}
+
+// The real browser requires user activation for fullscreen. Give it only to the
+// local test page via CDP instead of mocking the Fullscreen API in the fixture.
+async function runFullscreenGesture(profile: string, pageUrl: string) {
+  const port = (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]!.trim();
+  if (!/^\d{1,5}$/.test(port)) throw new Error("No Chromium debug port");
+  const listing = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) });
+  const tabs = await listing.json() as { url: string; webSocketDebuggerUrl: string }[];
+  const tab = tabs.find(target => target.url === pageUrl);
+  if (!tab) throw new Error("Fullscreen test page not found");
+  const websocket = new WebSocket(tab.webSocketDebuggerUrl);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("Fullscreen trigger timed out")), 4000);
+      const settle = (error?: Error) => { clearTimeout(timeout); error ? reject(error) : resolve(); };
+      websocket.addEventListener("open", () => websocket.send(JSON.stringify({
+        id: 1,
+        method: "Runtime.evaluate",
+        params: { expression: "window.rendrixFullscreenGesture()", userGesture: true },
+      })), { once: true });
+      websocket.addEventListener("message", event => {
+        const response = JSON.parse(String(event.data));
+        if (response.id !== 1) return;
+        if (response.error || response.result?.exceptionDetails)
+          settle(new Error("Browser could not invoke fullscreen test: " + JSON.stringify(response)));
+        else settle();
+      });
+      websocket.addEventListener("error", () => settle(new Error("Chromium debug connection failed")), { once: true });
+      websocket.addEventListener("close", () => settle(new Error("Chromium debug connection closed")), { once: true });
+    });
+  } finally {
+    websocket.close();
+  }
 }

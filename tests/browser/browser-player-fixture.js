@@ -357,6 +357,57 @@ void (async () => {
   await checkDecoded(0, 0, "rewind displays the first frame after ending");
   await playTail(undefined, "default-hold-end");
   good(mediaRef.current.getCurrentFrame() === 89, "default ending keeps the final frame");
+
+  renderMedia({ initialFrame: 2 }, "fullscreen");
+  await checkDecoded(2, 2, "fullscreen test starts on blue");
+  const full = mediaRef.current;
+  const fullscreenVideo = mediaHost.querySelector("video");
+  const otherHost = document.body.appendChild(document.createElement("div"));
+  const otherRoot = createRoot(otherHost);
+  const otherRef = createRef();
+  flushSync(() => otherRoot.render(createElement(Player, {...mediaProps, ref: otherRef, allowFullscreen: false})));
+  let disabledError;
+  try { await otherRef.current.requestFullscreen(); } catch (error) { disabledError = error; }
+  good(disabledError?.message.includes("disabled") &&
+    otherHost.querySelector("video").getAttribute("controlslist") === "nofullscreen",
+    "disabled player rejects the ref call and hides the native button in Chromium");
+  const fullscreenEvents = [];
+  const otherEvents = [];
+  full.addEventListener("fullscreenchange", event => fullscreenEvents.push([event.detail.isFullscreen, event.detail.frame]));
+  otherRef.current.addEventListener("fullscreenchange", event => otherEvents.push(event.detail.isFullscreen));
+  const waitForChange = expected => new Promise((resolve, reject) => {
+    const done = event => {
+      if (event.detail.isFullscreen !== expected) return;
+      clearTimeout(timer);
+      full.removeEventListener("fullscreenchange", done);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      full.removeEventListener("fullscreenchange", done);
+      reject(new Error("Fullscreen event missing: " + expected));
+    }, 3000);
+    full.addEventListener("fullscreenchange", done);
+  });
+  const entered = waitForChange(true);
+  await Promise.all([entered, new Promise((resolve, reject) => {
+    window.rendrixFullscreenGesture = () => {
+      delete window.rendrixFullscreenGesture;
+      void full.requestFullscreen().then(resolve, reject);
+    };
+    void fetch("/fullscreen-ready", { method: "POST" }).catch(reject);
+  })]);
+  good(full.isFullscreen() && document.fullscreenElement === fullscreenVideo && !otherRef.current.isFullscreen(),
+    "a real user activation puts only the requested player in fullscreen");
+  await full.requestFullscreen();
+  await otherRef.current.exitFullscreen();
+  good(full.isFullscreen() && fullscreenEvents.length === 1, "another player cannot exit our fullscreen");
+  const exited = waitForChange(false);
+  await Promise.all([full.exitFullscreen(), exited]);
+  good(!full.isFullscreen() && document.fullscreenElement === null && otherEvents.length === 0 &&
+    JSON.stringify(fullscreenEvents) === "[[true,2],[false,2]]", "enter and exit notify only the owning player, without changing its frame");
+  await checkDecoded(2, 2, "exit leaves the decoded frame unchanged");
+  flushSync(() => otherRoot.unmount());
+  otherHost.remove();
   flushSync(() => mediaRoot.unmount());
   mediaHost.remove();
 

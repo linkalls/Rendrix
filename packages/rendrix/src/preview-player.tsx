@@ -1,8 +1,10 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 
-export type PlayerEvent = "play" | "pause" | "ended" | "frameupdate" | "seeked" | "mutechange" | "volumechange" | "ratechange";
+export type PlayerEvent = "play" | "pause" | "ended" | "frameupdate" | "seeked" | "mutechange" | "volumechange" | "ratechange" | "fullscreenchange";
 type PlayerDetail = { frame: number; muted: boolean; volume: number; playbackRate: number };
-type PlayerListener = (event: CustomEvent<PlayerDetail>) => void;
+type PlayerListener<K extends PlayerEvent> = (event: CustomEvent<
+  K extends "fullscreenchange" ? PlayerDetail & { isFullscreen: boolean } : PlayerDetail
+>) => void;
 
 export interface PlayerRef {
   play(): Promise<void>;
@@ -17,8 +19,11 @@ export interface PlayerRef {
   isMuted(): boolean;
   getVolume(): number;
   setVolume(volume: number): void;
-  addEventListener(name: PlayerEvent, listener: PlayerListener): void;
-  removeEventListener(name: PlayerEvent, listener: PlayerListener): void;
+  isFullscreen(): boolean;
+  requestFullscreen(): Promise<void>;
+  exitFullscreen(): Promise<void>;
+  addEventListener<K extends PlayerEvent>(name: K, listener: PlayerListener<K>): void;
+  removeEventListener<K extends PlayerEvent>(name: K, listener: PlayerListener<K>): void;
 }
 
 export type PlayerProps = {
@@ -28,6 +33,8 @@ export type PlayerProps = {
   compositionWidth?: number;
   compositionHeight?: number;
   controls?: boolean;
+  /** Enable the browser's fullscreen affordance and ref method. On by default. */
+  allowFullscreen?: boolean;
   autoPlay?: boolean;
   loop?: boolean;
   muted?: boolean;
@@ -51,10 +58,17 @@ export type PlayerProps = {
 const mediaTimeForFrame = (frame: number, fps: number) =>
   frame === 0 ? 0 : frame / fps + Math.min(1e-6, 0.25 / fps);
 
+function isVideoFullscreen(element: HTMLVideoElement | null) {
+  if (!element) return false;
+  // For a player inside a shadow root, the document may report the host.
+  const root = element.getRootNode() as Document | ShadowRoot;
+  return root.fullscreenElement === element;
+}
+
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight,
-  controls = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, playbackRate = 1,
+  controls = true, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
@@ -107,11 +121,31 @@ export function Player({
   const clampFrame = (frame: number) => Math.max(0, Math.min(durationInFrames - 1, frame));
   const frameAt = (element: HTMLVideoElement | null) =>
     clampFrame(Math.floor((element?.currentTime ?? 0) * fps + 1e-7));
-  const notify = (name: PlayerEvent, element: HTMLVideoElement, frame = frameAt(element)) => {
+  const eventDetail = (element: HTMLVideoElement, frame = frameAt(element)): PlayerDetail => ({
+    frame, muted: element.muted, volume: element.volume, playbackRate: element.playbackRate,
+  });
+  const notify = (name: Exclude<PlayerEvent, "fullscreenchange">, element: HTMLVideoElement, frame = frameAt(element)) => {
     events.dispatchEvent(new CustomEvent<PlayerDetail>(name, {
-      detail: { frame, muted: element.muted, volume: element.volume, playbackRate: element.playbackRate },
+      detail: eventDetail(element, frame),
     }));
   };
+  const fullscreenState = useRef(false);
+  useLayoutEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const document = element.ownerDocument;
+    fullscreenState.current = isVideoFullscreen(element);
+    const onFullscreenChange = () => {
+      const isFullscreen = isVideoFullscreen(element);
+      if (fullscreenState.current === isFullscreen) return;
+      fullscreenState.current = isFullscreen;
+      events.dispatchEvent(new CustomEvent("fullscreenchange", {
+        detail: { ...eventDetail(element), isFullscreen },
+      }));
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, [durationInFrames, events, fps]);
   const updateFrame = (element: HTMLVideoElement, frame = frameAt(element)) => {
     if (frame === lastFrame.current) return;
     lastFrame.current = frame;
@@ -187,11 +221,25 @@ export function Player({
       if (!Number.isFinite(volume) || volume < 0 || volume > 1) throw new RangeError("Player volume must be between 0 and 1");
       if (video.current) video.current.volume = volume;
     },
+    isFullscreen: () => isVideoFullscreen(video.current),
+    async requestFullscreen() {
+      if (!allowFullscreen) throw new Error("Preview Player fullscreen is disabled");
+      const element = video.current;
+      if (!element?.requestFullscreen || !element.ownerDocument.fullscreenEnabled)
+        throw new Error("Preview Player fullscreen is unavailable in this browser or document");
+      if (!isVideoFullscreen(element)) await element.requestFullscreen();
+    },
+    async exitFullscreen() {
+      const element = video.current;
+      // Never exit fullscreen belonging to another player or the host page.
+      if (element && isVideoFullscreen(element)) await element.ownerDocument.exitFullscreen();
+    },
     addEventListener: (name, listener) => events.addEventListener(name, listener as EventListener),
     removeEventListener: (name, listener) => events.removeEventListener(name, listener as EventListener),
-  }), [durationInFrames, events, fps]);
+  }), [allowFullscreen, durationInFrames, events, fps]);
 
   return <video ref={video} src={src} width={compositionWidth} height={compositionHeight} controls={controls}
+    controlsList={allowFullscreen ? undefined : "nofullscreen"}
     autoPlay={autoPlay} loop={loop} muted={muted ?? initialAudio.muted} style={style} playsInline preload="metadata"
     onLoadStart={() => { lastFrame.current = -1; }}
     onPlay={event => {
