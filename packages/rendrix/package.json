@@ -2,5 +2,5 @@
   "name": "rendrix", "version": "0.1.7", "private": true, "type": "module",
   "exports": { ".": "./src/index.tsx", "./render": "./src/render.ts", "./player": "./src/player.ts", "./preview": "./src/preview.ts", "./browser-player": "./src/browser-player.ts", "./preview-player": "./src/preview-player.tsx" },
   "bin": { "rendrix": "./src/cli.ts" },
-  "dependencies": { "react": "19.2.4", "react-dom": "19.2.4", "svg-path-properties": "2.0.2", "svg-pathdata": "8.0.0", "typescript": "^5.9.3" }
+  "dependencies": { "react": "19.2.4", "react-dom": "19.2.4", "simplex-noise": "4.0.1", "svg-path-properties": "2.0.2", "svg-pathdata": "8.0.0", "typescript": "^5.9.3" }
 }

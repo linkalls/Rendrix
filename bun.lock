@@ -11,6 +11,7 @@
       },
       "devDependencies": {
         "@remotion/bundler": "4.0.547",
+        "@remotion/noise": "4.0.547",
         "@remotion/paths": "4.0.547",
         "@remotion/renderer": "4.0.547",
         "@types/bun": "latest",
@@ -31,6 +32,7 @@
       "dependencies": {
         "react": "19.2.4",
         "react-dom": "19.2.4",
+        "simplex-noise": "4.0.1",
         "svg-path-properties": "2.0.2",
         "svg-pathdata": "8.0.0",
         "typescript": "^5.9.3",
@@ -151,6 +153,8 @@
     "@remotion/media": ["@remotion/media@4.0.547", "", { "dependencies": { "mediabunny": "1.66.0", "remotion": "4.0.547", "zod": "4.6.7" }, "peerDependencies": { "react": ">=16.8.0", "react-dom": ">=16.8.0" } }, "sha512-sSju9IKs/J3rz0A4g0t5zC5yM0RxwAdlhVh+xNVAWl/SkhOGqkXhOGx0w4YAK288ITYkuyl92Zv68mp03A1skA=="],
 
     "@remotion/media-utils": ["@remotion/media-utils@4.0.547", "", { "dependencies": { "mediabunny": "1.66.0", "remotion": "4.0.547" }, "peerDependencies": { "react": ">=16.8.0", "react-dom": ">=16.8.0" } }, "sha512-c2vp8D9eoLh9i1wpV1qpWHx8jkHYHrZH3gvjup4XjCz+sc+AqZ/Y9II2+EdKZpPB0yvtxXCIZOzTZrQrzOxomw=="],
+
+    "@remotion/noise": ["@remotion/noise@4.0.547", "", { "dependencies": { "remotion": "4.0.547", "simplex-noise": "4.0.1" } }, "sha512-g17+6fZC6GUvgqyeJxaq5M2dNd0T06y09ich2zjM0aQ7P/ngCWROBn3ChLvQiS3c3xNlOIlytyQjwtrr+18OZA=="],
 
     "@remotion/openai-whisper": ["@remotion/openai-whisper@4.0.547", "", { "dependencies": { "@remotion/captions": "4.0.547", "zod": "4.6.7" } }, "sha512-nlN2CwG4GxEZAeubx2t3A84uCX4H5OVyDOMqFIphRhm8aGncAvvU1eR/i/BWpGKMhqHqeFPjY9Qbytv9rewKAg=="],
 
@@ -437,6 +441,8 @@
     "shebang-regex": ["shebang-regex@3.0.0", "", {}, "sha512-7++dFhtcx3353uBaq8DDR4NuxBetBzC7ZQOhmTQInHEd6bSrXdiEyzCvG07Z44UYdLShWUyXt5M/yhz8ekcb1A=="],
 
     "signal-exit": ["signal-exit@3.0.7", "", {}, "sha512-wnD2ZE+l+SPC/uoS0vXeE9L1+0wuaMqKlfz9AMUo38JsyLSBWSFcHR1Rri62LZc12vLr1gb3jl7iwQhgwpAbGQ=="],
+
+    "simplex-noise": ["simplex-noise@4.0.1", "", {}, "sha512-zl/+bdSqW7HJOQ0oDbxrNYaF4F5ik0i7M6YOYmEoIJNtg16NpvWaTTM1Y7oV/7T0jFljawLgYPS81Uu2rsfo1A=="],
 
     "source-map": ["source-map@0.8.0", "", {}, "sha512-d8EqvL+k/SOXCreS/SUzg2ciyHqBBLcN/yuRjFsbvVhHTE2pgei7oAhmPM7kWFbkX6OSMQfUq4KbkF3au9lhYQ=="],
 

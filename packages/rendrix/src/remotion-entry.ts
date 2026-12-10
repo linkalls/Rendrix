@@ -146,6 +146,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^@remotion\/paths$/ }, () => ({
             path: import.meta.resolve("./remotion-paths.ts"), external: true,
           }));
+          build.onResolve({ filter: /^@remotion\/noise$/ }, () => ({
+            path: import.meta.resolve("./remotion-noise.ts"), external: true,
+          }));
           build.onResolve({ filter: /^@remotion\/rounded-text-box$/ }, () => ({
             path: import.meta.resolve("./remotion-rounded-text-box.ts"), external: true,
           }));
