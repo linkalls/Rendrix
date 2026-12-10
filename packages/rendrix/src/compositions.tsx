@@ -4,8 +4,19 @@ import { waitForRenderOperation } from "./render-wait.ts";
 import { validateConfig, type VideoConfig } from "./index";
 
 export type InputProps = Record<string, unknown>;
-export type CompositionInfo = VideoConfig & { id: string; folder: string[]; defaultSampleRate?: 44100 | 48000 };
-type MetadataResult<P extends object> = Partial<VideoConfig> & { props?: P; defaultSampleRate?: number | null };
+const nativeDefaultCodecs = [
+  "h264", "h264-mkv", "h264-ts", "h265", "av1", "vp8", "vp9", "prores", "gif", "wav", "mp3", "aac",
+] as const;
+export type NativeDefaultCodec = typeof nativeDefaultCodecs[number];
+function isNativeDefaultCodec(value: unknown): value is NativeDefaultCodec {
+  return nativeDefaultCodecs.some(codec => codec === value);
+}
+export type CompositionInfo = VideoConfig & {
+  id: string; folder: string[]; defaultSampleRate?: 44100 | 48000; defaultCodec?: NativeDefaultCodec;
+};
+type MetadataResult<P extends object> = Partial<VideoConfig> & {
+  props?: P; defaultSampleRate?: number | null; defaultCodec?: NativeDefaultCodec;
+};
 export type CalculateMetadata<P extends object = InputProps> = (args: {
   defaultProps: P;
   props: P;
@@ -69,6 +80,7 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
   let props = { ...entry.defaults, ...propsObject(inputProps, "inputProps") };
   let { id, folder, width, height, fps, durationInFrames } = entry.info;
   let defaultSampleRate: CompositionInfo["defaultSampleRate"];
+  let defaultCodec: NativeDefaultCodec | undefined;
   const calculate = entry.calculateMetadata;
   if (calculate) {
     const abortSignal = signal ?? new AbortController().signal;
@@ -77,7 +89,7 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
     signal?.throwIfAborted();
     if (result === undefined) throw new Error("calculateMetadata result must be a plain object");
     const raw = propsObject(result, "calculateMetadata result");
-    const { width: w, height: h, fps: f, durationInFrames: d, props: newProps, defaultSampleRate: rate, ...unsupported } = raw;
+    const { width: w, height: h, fps: f, durationInFrames: d, props: newProps, defaultSampleRate: rate, defaultCodec: codec, ...unsupported } = raw;
     if (Object.keys(unsupported).length) throw new Error("Unsupported calculateMetadata fields: " + Object.keys(unsupported).join(", "));
     // Only undefined defers to the declaration. Null or wrong types fail in validateConfig.
     if (w !== undefined) width = w as number;
@@ -89,11 +101,18 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
       if (rate !== 44100 && rate !== 48000) throw new Error("calculateMetadata defaultSampleRate requires 44100 or 48000 Hz");
       defaultSampleRate = rate;
     }
+    if (codec !== undefined) {
+      if (!isNativeDefaultCodec(codec)) {
+        throw new Error("calculateMetadata defaultCodec must be one of " + nativeDefaultCodecs.join(", "));
+      }
+      defaultCodec = codec;
+    }
   }
   const config = { width, height, fps, durationInFrames } as VideoConfig;
   validateConfig(config, false);
   const info: CompositionInfo = { id, folder, ...config,
-    ...(defaultSampleRate === undefined ? {} : { defaultSampleRate }) };
+    ...(defaultSampleRate === undefined ? {} : { defaultSampleRate }),
+    ...(defaultCodec === undefined ? {} : { defaultCodec }) };
   return { info, component: entry.component, props };
 }
 

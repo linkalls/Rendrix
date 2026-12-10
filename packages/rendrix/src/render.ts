@@ -11,7 +11,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { withRemotionRoot } from "./remotion-entry";
 import { resolveEngine } from "./engine-path";
-import { listRoot, listResolvedRoot, selectRoot, type InputProps } from "./compositions";
+import { listRoot, listResolvedRoot, selectRoot, type InputProps, type NativeDefaultCodec } from "./compositions";
 import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx" | "libvpx-vp9" | "prores_ks" | "libx265" | "libaom-av1";
@@ -377,19 +377,48 @@ function validateOutputSampleRate(options: RenderOptions, rate: number | undefin
   }
 }
 
-export async function render(options: RenderOptions) {
+// Metadata may fill an unspecified encoder, never change the output
+// container or override an encoder explicitly selected by the caller.
+function compositionEncoder(codec: NativeDefaultCodec | undefined, out: string): Encoder | undefined {
+  if (codec === undefined) return;
+  if (isMp4Output(out)) {
+    if (codec === "h264") return "libx264";
+    if (codec === "h265") return "libx265";
+    if (codec === "av1") return "libaom-av1";
+  }
+  if (isMkvOutput(out)) {
+    if (codec === "h264-mkv") return "libx264";
+    if (codec === "h265") return "libx265";
+  }
+  if (isWebmOutput(out)) {
+    if (codec === "vp8") return "libvpx";
+    if (codec === "vp9") return "libvpx-vp9";
+  }
+  // MOV, TS, GIF and the audio-only suffixes already select their only native
+  // codec. Their container-derived options require no encoder override.
+}
+function resolveRenderEncoding(options: RenderOptions) {
   validateEncoderOptions(options);
+  const audioBitrate = resolveAudioBitrate(options);
+  return { ...resolveVideoRateControl(options), audioBitrate };
+}
+type RenderEncoding = ReturnType<typeof resolveRenderEncoding>;
+
+export async function render(options: RenderOptions) {
+  // Remotion codecs with no explicit encoder must be validated after the
+  // composition metadata is resolved. All other requests still preflight.
+  const canInherit = options.remotionEntry && options.encoder === undefined &&
+    (isMp4Output(options.out) || isMkvOutput(options.out) || isWebmOutput(options.out));
+  const encoding = canInherit ? undefined : resolveRenderEncoding(options);
   if (options.onStart !== undefined && typeof options.onStart !== "function") throw new Error("onStart must be a function");
   options.signal?.throwIfAborted();
   const input = inputPath(options.input);
   const started = performance.now();
-  const audioBitrate = resolveAudioBitrate(options);
-  const rateControl = resolveVideoRateControl(options);
   if (options.remotionEntry) {
-    return withRemotionRoot(input, root => renderInput(options, input, { root }, started, audioBitrate, rateControl), { ...options, isRendering: true });
+    return withRemotionRoot(input, root => renderInput(options, input, { root }, started, encoding), { ...options, isRendering: true });
   }
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
-  return renderInput(options, input, await import(pathToFileURL(input).href), started, audioBitrate, rateControl);
+  return renderInput(options, input, await import(pathToFileURL(input).href), started, encoding);
 }
 type InclusiveFrameRange = readonly [number, number | null];
 type VideoRateOptions = Pick<RenderOptions, "videoBitrate" | "encodingMaxRate" | "encodingBufferSize">;
@@ -661,8 +690,8 @@ export async function renderLoadedComponent(
   config: VideoConfig,
 ) {
   options.signal?.throwIfAborted();
-  validateEncoderOptions(options);
-  return renderInput(options, inputPath(options.input), { default: component, config }, performance.now(), resolveAudioBitrate(options), resolveVideoRateControl(options));
+  const encoding = resolveRenderEncoding(options);
+  return renderInput(options, inputPath(options.input), { default: component, config }, performance.now(), encoding);
 }
 
 type SceneOptions = Pick<RenderOptions, "composition" | "inputProps" | "signal">;
@@ -670,11 +699,13 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
   options.signal?.throwIfAborted();
   let Component: ComponentType<InputProps>, config: VideoConfig, props: InputProps = {};
   let defaultSampleRate: number | undefined;
+  let defaultCodec: NativeDefaultCodec | undefined;
   if (module.root !== undefined) {
     if (typeof module.root !== "function") throw new Error("Input root export must be a React component");
     const entry = await selectRoot(module.root as ComponentType, options.composition, options.inputProps, options.signal);
     const { width, height, fps, durationInFrames } = entry.info;
     defaultSampleRate = entry.info.defaultSampleRate;
+    defaultCodec = entry.info.defaultCodec;
     config = { width, height, fps, durationInFrames };
     Component = entry.component;
     props = entry.props;
@@ -690,7 +721,7 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
     }
     validateConfig(config, false);
   }
-  return { Component, config, props, defaultSampleRate };
+  return { Component, config, props, defaultSampleRate, defaultCodec };
 }
 // Apply per-export overrides after calculateMetadata, without altering the catalog.
 function exportConfig(authored: VideoConfig, overrides?: Partial<VideoConfig>): VideoConfig {
@@ -1236,8 +1267,12 @@ async function renderFrameSequence(options: Omit<RenderFramesOptions, "out"> & {
   });
 }
 
-async function renderInput(options: RenderOptions, input: string, module: InputModule, started: number, audioBitrate: number | undefined, { videoBitrate, maxRate, bufferSize }: ReturnType<typeof resolveVideoRateControl>) {
-  const { Component, config: authored, props, defaultSampleRate } = await selectRenderScene(options, module);
+async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding) {
+  const { Component, config: authored, props, defaultSampleRate, defaultCodec } = await selectRenderScene(requested, module);
+  const encoder = requested.encoder ?? compositionEncoder(defaultCodec, requested.out);
+  const options = encoder === requested.encoder ? requested : { ...requested, encoder };
+  const { audioBitrate, videoBitrate, maxRate, bufferSize } =
+    options === requested && encoding !== undefined ? encoding : resolveRenderEncoding(options);
   // Resolve authored metadata first; overrides affect this export, not the catalog.
   const audioFormat = audioFormatForOutput(options.out);
   const audioOnly = audioFormat !== undefined;

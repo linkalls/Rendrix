@@ -425,7 +425,7 @@ try {
     }
   }
   if (values.codec !== undefined && !["wav", "mp3", "aac", "gif", "vp8", "vp9", "prores", "h264", "h264-mkv", "h264-ts", "h265", "av1"].includes(values.codec)) {
-    throw new Error("--codec accepts wav, mp3, aac, gif, vp8, vp9, prores, h264, h264-mkv, h264-ts, h265 or av1; omit --codec to use the output suffix");
+    throw new Error("--codec accepts wav, mp3, aac, gif, vp8, vp9, prores, h264, h264-mkv, h264-ts, h265 or av1; omit --codec to use the composition default when compatible with the output suffix");
   }
   let encoder = values.encoder as Encoder | undefined;
   if ((values.codec === "vp8" || values.codec === "vp9") && renderOut) {
@@ -436,6 +436,7 @@ try {
   } else if (values.codec === "h264" && renderOut) {
     if (!isMp4Output(renderOut)) throw new Error("--codec h264 requires a .mp4 output filename");
     if (encoder !== undefined && !["auto", "libx264", "h264_amf", "h264_nvenc", "h264_qsv"].includes(encoder)) throw new Error(`--codec h264 conflicts with --encoder ${encoder}`);
+    encoder ??= "libx264";
   } else if (values.codec === "h264-mkv" && renderOut) {
     if (!isMkvOutput(renderOut)) throw new Error("--codec h264-mkv requires a .mkv output filename");
     if (encoder !== undefined && encoder !== "libx264") throw new Error(`--codec h264-mkv conflicts with --encoder ${encoder}`);
