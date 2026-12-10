@@ -10,7 +10,7 @@ import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
 import { withPreviewProtocol, type PreviewSeek } from "./preview-session-core.ts";
 import { makePreviewReplyReader } from "./preview-reply-reader.ts";
 import { launchPreviewTransport } from "./preview-transport.ts";
-import { lstat, mkdir, mkdtemp, opendir, readFile, rm, rmdir, stat } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, opendir, readFile, rename, rm, rmdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve, dirname, extname, isAbsolute, join, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -1001,7 +1001,7 @@ function validateImageOptions(format: StillFormat, jpegQuality: number | undefin
 }
 
 type ImageOptions = { imageFormat?: StillFormat; jpegQuality?: number };
-export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir" | "overwrite" | "timeoutMs" | "signal" | "configOverrides"> & ImageOptions & { frame?: number; scale?: number; transparent?: boolean };
+export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir" | "overwrite" | "timeoutMs" | "signal" | "configOverrides" | "onArtifact"> & ImageOptions & { frame?: number; scale?: number; transparent?: boolean };
 /** Local-entry counterpart of the Remotion server-side still API. */
 export type RenderStillCompositionOptions = Omit<RenderStillOptions, "composition" | "out" | "remotionEntry"> & CancelOptions & {
   composition: { id: string };
@@ -1010,7 +1010,7 @@ export type RenderStillCompositionOptions = Omit<RenderStillOptions, "compositio
 
 const stillCompositionKeys = new Set([
   "input", "composition", "output", "renderer", "engine", "fonts", "inputProps", "publicDir",
-  "overwrite", "timeoutMs", "signal", "cancelSignal", "configOverrides", "imageFormat", "jpegQuality", "frame", "scale", "transparent",
+  "overwrite", "timeoutMs", "signal", "cancelSignal", "configOverrides", "imageFormat", "jpegQuality", "frame", "scale", "transparent", "onArtifact",
 ]);
 const stillContentType = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp" } as const;
 type StillBufferResult = { buffer: Buffer | null; contentType: typeof stillContentType[StillFormat] };
@@ -1066,6 +1066,7 @@ async function renderStillWorker(options: StillWorkerOptions, opaqueBlack: boole
   options.signal?.throwIfAborted();
   validateScale(options.scale ?? 1);
   validateImageOptions(options.imageFormat ?? "png", options.jpegQuality, options.transparent);
+  if (options.onArtifact !== undefined && typeof options.onArtifact !== "function") throw new Error("onArtifact must be a function");
   const input = inputPath(options.input);
   if (options.remotionEntry) {
     return withRemotionRoot(input, root => renderStillInput(options, input, { root }, opaqueBlack), { ...options, isRendering: true });
@@ -1087,16 +1088,60 @@ async function renderStillInput(options: StillWorkerOptions, input: string, modu
   const fonts = renderFonts(options, input, module);
   const format = options.imageFormat ?? "png";
   const out = options.out === null ? null : await resolveStillDestination(options.out, [input, ...fonts], format);
+  const onArtifact = options.onArtifact;
+  const emittedNames = onArtifact ? new Set<string>() : undefined;
+  const artifacts: ArtifactProps[] = [];
+  const html = frameHtml(Component, config, frame, props, {
+    transparent: options.transparent, opaqueBlack,
+    collectArtifact: emittedNames && ((artifact: ArtifactProps) => {
+      if (emittedNames.has(artifact.filename)) throw new Error(`Artifact filename was already emitted: ${artifact.filename}`);
+      emittedNames.add(artifact.filename);
+      artifacts.push(artifact);
+    }),
+  });
   const renderer = previewRenderer(options.renderer);
   const request = {
-    width: config.width, height: config.height, fps: config.fps, frame,
-    html: frameHtml(Component, config, frame, props, { transparent: options.transparent, opaqueBlack }), renderer, fonts, out,
+    width: config.width, height: config.height, fps: config.fps, frame, html, renderer, fonts, out,
     ...(out !== null && options.overwrite === false ? { no_overwrite: true } : {}),
     ...(scale !== 1 ? { scale } : {}),
     ...(options.transparent ? { transparent: true } : {}),
     ...(format !== "png" ? { image_format: format, jpeg_quality: options.jpegQuality } : {}),
     base_url: pathToFileURL(dirname(input) + sep).href,
   };
+  if (!onArtifact || artifacts.length === 0) return renderStillFrame(options, request, format, width, height);
+
+  // Keep existing images intact if a callback fails. Stage the new image on the
+  // destination filesystem so publishing remains atomic and no-overwrite stays race-safe.
+  if (out !== null && options.overwrite === false) {
+    const exists = await lstat(out).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (exists) throw new Error(`Still output already exists: ${out}`);
+  }
+  if (out !== null) await mkdir(dirname(out), { recursive: true });
+  const staging = out === null ? null : await mkdtemp(join(dirname(out), ".rendrix-still-"));
+  const stagedOut = staging === null ? null : join(staging, `image.${format}`);
+  try {
+    const result = await renderStillFrame(options, { ...request, out: stagedOut }, format, width, height);
+    for (const artifact of artifacts) {
+      await waitForRenderOperation(async () => { await onArtifact({ ...artifact, frame }); },
+        options.timeoutMs, `still frame ${frame} artifact callback`, options.signal);
+    }
+    options.signal?.throwIfAborted();
+    if (out !== null && stagedOut !== null) {
+      if (options.overwrite === false) await link(stagedOut, out);
+      else await rename(stagedOut, out);
+    }
+    return { ...result, report: { ...result.report, out } };
+  } finally {
+    if (staging !== null) await rm(staging, { recursive: true, force: true });
+  }
+}
+
+async function renderStillFrame(options: StillWorkerOptions, request: { out: string | null; frame: number },
+  format: StillFormat, width: number, height: number) {
+  const { out, frame } = request;
   const engine = await resolveEngine(options.engine);
   options.signal?.throwIfAborted();
   const child = Bun.spawn([engine, out === null ? "still-buffer" : "still"], {
