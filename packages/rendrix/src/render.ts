@@ -522,6 +522,8 @@ export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOp
   "overwrite" | "signal" | "timeoutMs" | "onStart" | "colorSpace"> & CancelOptions & {
   composition: { id: string };
   outputLocation?: string | null;
+  /** Prefer embedded PCM16 when supported; an explicit audioCodec wins. */
+  preferLossless?: boolean | null;
   /** Reports native frame progress; 1 means the requested artifact is ready. */
   onProgress?: (progress: RenderMediaProgress) => void;
   /** Reports native frame acknowledgements. The render promise signals file completion. */
@@ -574,7 +576,7 @@ const renderMediaKeys = new Set<string>([
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onStart", "onProgress", "onNativeProgress",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "proResBitsPerMacroblock", "imageFormat",
   "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize",
-  "metadata", "gopSize", "av1Preset", "colorSpace",
+  "metadata", "gopSize", "av1Preset", "colorSpace", "preferLossless",
 ]);
 
 function nativeRenderMediaRange(tuple: unknown): FrameRange {
@@ -633,7 +635,7 @@ export async function renderMedia(options: RenderMediaOptions) {
   for (const key of Object.keys(options)) {
     if (!renderMediaKeys.has(key)) throw new Error(`Unsupported native renderMedia option: ${key}`);
   }
-  const { codec, composition, outputLocation, frameRange, pixelFormat, av1Preset, numberOfGifLoops,
+  const { codec, composition, outputLocation, frameRange, pixelFormat, av1Preset, numberOfGifLoops, preferLossless,
     everyNthFrame, transparent, proResProfile, proResBitsPerMacroblock, imageFormat, onProgress, onNativeProgress, cancelSignal,
     crf, videoBitrate, encodingMaxRate, encodingBufferSize, audioBitrate, metadata, gopSize, x264Preset, colorSpace, sampleRate, ...rest
   } = options as RenderMediaOptions & { av1Preset?: Av1Preset };
@@ -644,6 +646,9 @@ export async function renderMedia(options: RenderMediaOptions) {
     audioBitrate: audioBitrate ?? undefined, metadata: metadata ?? undefined, gopSize: gopSize ?? undefined,
     x264Preset: x264Preset ?? undefined, colorSpace: colorSpace ?? undefined, sampleRate: sampleRate ?? undefined };
   const signal = adapterSignal(native.signal, cancelSignal);
+  if (preferLossless != null && typeof preferLossless !== "boolean") {
+    throw new Error("Native renderMedia preferLossless must be a boolean or null");
+  }
   if (onProgress !== undefined && typeof onProgress !== "function") {
     throw new Error("onProgress must be a function");
   }
@@ -712,6 +717,18 @@ export async function renderMedia(options: RenderMediaOptions) {
   if (typeof composition?.id !== "string" || !composition.id) {
     throw new Error("Native renderMedia requires a composition id");
   }
+  let selectedAudioCodec = native.audioCodec;
+  if (preferLossless === true && selectedAudioCodec === undefined && !native.muted && !gif) {
+    if (native.separateAudioTo !== undefined) {
+      if (audioFormatForOutput(native.separateAudioTo) !== "wav") {
+        throw new Error("Native renderMedia preferLossless requires a WAV sidecar for separateAudioTo");
+      }
+    } else if (codec === "h264" || codec === "h264-mkv" || hevc || mov) {
+      selectedAudioCodec = "pcm-16";
+    } else if (codec !== "wav") {
+      throw new Error("Native renderMedia cannot prefer lossless audio for this output format; use WAV or a supported PCM16 video format");
+    }
+  }
   // Resolve from the actual container, not merely the selected codec: AAC
   // from memory is ADTS, but an explicit .m4a file wraps AAC in MP4.
   const contentType = mediaContentTypes[codec === "aac" && typeof outputLocation === "string" &&
@@ -726,7 +743,7 @@ export async function renderMedia(options: RenderMediaOptions) {
       onProgress({ renderedFrames, progress: 0.95 * renderedFrames / event.totalFrames });
     }
     : onNativeProgress;
-  const common = { ...native, imageFormat, signal, remotionEntry: true, composition: composition.id,
+  const common = { ...native, audioCodec: selectedAudioCodec, imageFormat, signal, remotionEntry: true, composition: composition.id,
     ...nativeRenderMediaRanges(frameRange), onProgress: acknowledge };
   let args: Omit<RenderOptions, "out"> = common;
   if (gif) args = { ...common, numberOfGifLoops: numberOfGifLoops ?? undefined, everyNthFrame, transparent };

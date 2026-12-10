@@ -121,7 +121,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           bun test tests/gif-animation.test.ts tests/prores-mov.test.ts tests/hevc-mp4.test.ts tests/h264-chroma.test.ts tests/av1-mp4.test.ts tests/video-color-space.test.ts tests/mpeg-transport.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          bun test tests/remotion-render-media.test.ts --test-name-pattern "nullable encoding|bitrate and buffer|media capture format|finalized MP4 and WAV buffers|audio-only renderMedia cuts"
+          bun test tests/remotion-render-media.test.ts --test-name-pattern "nullable encoding|bitrate and buffer|media capture format|finalized MP4 and WAV buffers|audio-only renderMedia cuts|disjoint renderMedia preserves spans"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           bun test tests/render-range.test.ts --test-name-pattern "Remotion-style|CLI rejects"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

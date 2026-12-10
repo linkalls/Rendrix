@@ -141,6 +141,13 @@ The adapter returns the actual `contentType` for both destinations, such as
 File renders keep the native report and return `buffer: null`. Audio-only AAC
 buffers use ADTS (`audio/aac`); a `.m4a` output wraps AAC in MP4 (`audio/mp4`).
 
+Set `preferLossless: true` to select 48 kHz stereo PCM16 in supported H.264,
+H.265 and ProRes video outputs. MKV and ProRes already use PCM16 by default. An
+explicit `audioCodec` overrides the preference. For a separate soundtrack use
+a WAV sidecar. Rendrix rejects a lossless request for an unsupported container
+rather than changing the filename or writing a lossy track. PCM16 preserves
+the native 16-bit mix, not the source's original bit depth or encoding.
+
 This adapter takes the trusted local entry in place of `serveUrl`. Remotion-style encoding options `crf`, `videoBitrate`, `encodingMaxRate`, `encodingBufferSize`, `audioBitrate`, `metadata`, `gopSize` and `x264Preset` treat `null` as omitted. Non-null settings are still validated against the selected codec. The native encoder finalizes a temporary file, which is cleaned up after the call; for outputs over 256 MiB or paired `separateAudioTo` exports, specify a file path. Use `h264`, `h265` or `av1` with `.mp4`, or `vp8`/`vp9` with `.webm`. H.265 uses software HEVC encoding (FFmpeg with `libx265`) and defaults to AAC when audio is present. Omit `pixelFormat` for 8-bit or pass `"yuv420p10le"` for 10-bit SDR. Use even dimensions of at least 64×64; H.265 alpha and HDR are not supported. For transparent WebM, pass `pixelFormat: "yuva420p"`; there is no browser screenshot step. Frame ranges are inclusive; pass ordered, non-overlapping ranges (e.g. `[[0, 29], [90, null]]`) to join clips with their audio. Only the final range can be open-ended. For animated GIF use `codec: "gif"` and a `.gif` destination. GIF uses one contiguous range, has no audio, and supports `everyNthFrame`, `numberOfGifLoops` (omitted or null repeats forever, 0 plays once), and native binary alpha with `transparent: true`. Browser-only options are not silently ignored; use `render` directly for other native formats.
 
 

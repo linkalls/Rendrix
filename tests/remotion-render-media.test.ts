@@ -28,6 +28,17 @@ test("native renderMedia rejects unsupported migration options before evaluating
   await expect(renderMedia({ ...options, composition: { id: "Missing" } })).rejects.toThrow("Unknown composition");
 });
 
+test("native renderMedia validates the lossless preference without changing the requested container", async () => {
+  const base = { ...options, input: "missing.jsx", preferLossless: true } as const;
+  await expect(renderMedia({ ...base, ...({ preferLossless: "true" } as object) })).rejects.toThrow("must be a boolean");
+  await expect(renderMedia({ ...base, codec: "vp9", outputLocation: "test.webm" })).rejects.toThrow("cannot prefer lossless");
+  await expect(renderMedia({ ...base, codec: "h264-ts", outputLocation: "test.ts" })).rejects.toThrow("cannot prefer lossless");
+  await expect(renderMedia({ ...base, codec: "aac", outputLocation: "test.m4a" })).rejects.toThrow("cannot prefer lossless");
+  await expect(renderMedia({ ...base, separateAudioTo: "test.aac" })).rejects.toThrow("requires a WAV sidecar");
+  await expect(renderMedia({ ...base, audioBitrate: "96k" })).rejects.toThrow("requires compressed audio");
+  await expect(renderMedia({ ...base, sampleRate: 44100 })).rejects.toThrow("embedded PCM and Opus stay at 48000 Hz");
+});
+
 test("native renderMedia validates in-memory output without creating a paired file", async () => {
   const { outputLocation: _file, ...memory } = options;
   const controller = new AbortController();
@@ -73,7 +84,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia returns finalized M
     expect(aac.contentType).toBe("audio/aac");
     expect(await probe("buffer.aac", aac.buffer)).toMatchObject([{ codec_name: "aac" }]);
     progress.length = 0;
-    const { buffer: wav, contentType: wavType } = await renderMedia({ ...memory, codec: "wav",
+    const { buffer: wav, contentType: wavType } = await renderMedia({ ...memory, codec: "wav", preferLossless: true,
       outputLocation: null, frameRange: [0, 1], onProgress: event => progress.push(event) });
     expect(progress).toEqual([{ progress: 1, renderedFrames: 0 }]);
     expect(wavType).toBe("audio/wav");
@@ -288,7 +299,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia applies bitrate and
   }
 }, 30_000);
 
-test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia keeps matching source spans in MP4 and MKV with sidecar audio", async () => {
+test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia preserves spans and prefers PCM when requested, including WAV sidecar audio", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-render-media-cuts-"));
   const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
   function run(...args: string[]) {
@@ -312,7 +323,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia keeps matching so
       "-map", "[a]", "-ac", "2", join(dir, "tones.wav"));
     const acknowledgements: number[][] = [];
     const result = await renderMedia({ input: cutEntry, composition: { id: "Cuts" }, codec: "h264",
-      outputLocation, publicDir: dir, frameRange: [[2, 5], [12, null]], renderer: "cpu",
+      outputLocation, publicDir: dir, frameRange: [[2, 5], [12, null]], renderer: "cpu", preferLossless: true, audioCodec: "aac",
       onNativeProgress: ({ completedFrames, totalFrames, compositionFrame }) => {
         acknowledgements.push([completedFrames, totalFrames, compositionFrame]);
       } });
@@ -332,7 +343,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia keeps matching so
     const silentVideo = join(dir, "picture.mp4"), separateAudioTo = join(dir, "sound.wav");
     const split = { input: cutEntry, composition: { id: "Cuts" }, codec: "h264", publicDir: dir,
       frameRange: [[2, 5], [12, null]], renderer: "cpu", separateAudioTo } as const;
-    const separated = await renderMedia({ ...split, outputLocation: silentVideo });
+    const separated = await renderMedia({ ...split, outputLocation: silentVideo, preferLossless: true });
     expect(separated.probe.streams.map((stream: { codec_type: string }) => stream.codec_type)).toEqual(["video"]);
     expect(run("-i", silentVideo, "-an", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1")).toEqual(pixels);
 
@@ -342,7 +353,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia keeps matching so
     expect(audio).toEqual(Buffer.concat([source.subarray(2 * stride, 6 * stride), source.subarray(12 * stride, 18 * stride)]));
     const pcmVideo = join(dir, "embedded-pcm.mp4");
     const embedded = await renderMedia({ input: cutEntry, composition: { id: "Cuts" }, codec: "h264",
-      outputLocation: pcmVideo, publicDir: dir, frameRange: [[2, 5], [12, null]], renderer: "cpu", audioCodec: "pcm-16" });
+      outputLocation: pcmVideo, publicDir: dir, frameRange: [[2, 5], [12, null]], renderer: "cpu", preferLossless: true });
     expect(embedded.probe.streams[1]).toMatchObject({ codec_name: "pcm_s16le", sample_rate: "48000", channels: 2, start_time: "0.000000" });
     expect(run("-i", pcmVideo, "-map", "0:a:0", "-f", "s16le", "pipe:1")).toEqual(audio);
     expect(run("-i", pcmVideo, "-an", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1")).toEqual(pixels);
@@ -553,7 +564,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia emits editable ProR
   try {
     const input = fileURLToPath(new URL("./fixtures/remotion-scope/transparent.tsx", import.meta.url));
     const base = { input, composition: { id: "Overlay" }, codec: "prores",
-      frameRange: [0, 1], renderer: "cpu" } as const;
+      frameRange: [0, 1], renderer: "cpu", preferLossless: true } as const;
     const outputLocation = join(dir, "alpha.MOV");
     const alpha = await renderMedia({ ...base, outputLocation, imageFormat: "png",
       proResProfile: "4444", pixelFormat: "yuva444p10le", enforceAudioTrack: true });
@@ -591,11 +602,11 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia writes decodable 8-
     for (const [bitDepth, pixelFormat] of [[8, undefined], [10, "yuv420p10le"]] as const) {
       const outputLocation = join(dir, `hevc-${bitDepth}.mp4`);
       const result = await renderMedia({ ...options, codec: "h265", outputLocation, pixelFormat,
-        scale: 2, frameRange: [[0, 0], [3, 3]], enforceAudioTrack: true, crf: 18 });
+        scale: 2, frameRange: [[0, 0], [3, 3]], enforceAudioTrack: true, crf: 18, preferLossless: bitDepth === 10 });
       expect(result.encoder).toBe("libx265");
       expect(result.probe.streams[0]).toMatchObject({ codec_name: "hevc", codec_tag_string: "hvc1",
         pix_fmt: pixelFormat ?? "yuv420p", width: 128, height: 96, nb_read_frames: "2", start_time: "0.000000" });
-      expect(result.probe.streams[1]).toMatchObject({ codec_name: "aac", sample_rate: "48000", channels: 2 });
+      expect(result.probe.streams[1]).toMatchObject({ codec_name: bitDepth === 10 ? "pcm_s16le" : "aac", sample_rate: "48000", channels: 2 });
       const decoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error",
         "-i", outputLocation, "-an", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
       if (decoded.exitCode) throw new Error(decoded.stderr.toString());
