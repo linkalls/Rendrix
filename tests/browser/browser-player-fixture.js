@@ -333,6 +333,60 @@ void (async () => {
   renderMedia({initiallyMuted: true, muted: false, initialVolume: 0}, "explicit-mute-precedence");
   good(!mediaRef.current.isMuted() && mediaRef.current.getVolume() === 0, "explicit muted wins and zero initial volume is valid");
 
+  const storageKey = "rendrix.fixture.volume";
+  const anotherKey = "rendrix.fixture.other-volume";
+  const stored = value => localStorage.getItem(storageKey) === value;
+  localStorage.setItem(storageKey, "0.4");
+  localStorage.setItem(anotherKey, "0.8");
+  const audioWait = async (predicate, message) => {
+    const end = performance.now() + 1200;
+    while (!predicate() && performance.now() < end) await new Promise(resolve => setTimeout(resolve, 10));
+    good(predicate(), message);
+  };
+  renderMedia({volumePersistenceKey: storageKey}, "volume-store");
+  await checkDecoded(0, 0, "a saved volume does not affect decoded pixels");
+  good(mediaRef.current.getVolume() === 0.4, "read opt-in volume on mount");
+  mediaRef.current.setVolume(0.65);
+  await audioWait(() => stored("0.65"), "ref volume changes persist");
+  renderMedia({volumePersistenceKey: storageKey, src: mediaProps.src + "#same-volume"}, "volume-store");
+  await checkDecoded(0, 0, "changing sources preserves playback readiness");
+  mediaRef.current.mute();
+  await audioWait(() => mediaRef.current.isMuted(), "volume storage does not block mute");
+  good(stored("0.65") && localStorage.getItem(anotherKey) === "0.8", "mute is not stored, and keys are isolated");
+  renderMedia({volumePersistenceKey: storageKey}, "volume-remount");
+  good(mediaRef.current.getVolume() === 0.65 && !mediaRef.current.isMuted(), "restore volume only on remount");
+  const volumeVideo = mediaHost.querySelector("video");
+  volumeVideo.volume = 0;
+  await audioWait(() => stored("0"), "native zero volume persists");
+  renderMedia({volumePersistenceKey: storageKey}, "volume-zero");
+  good(mediaRef.current.getVolume() === 0, "zero is a valid stored volume");
+  renderMedia({volumePersistenceKey: storageKey, initialVolume: 0.35}, "volume-opt-out");
+  good(mediaRef.current.getVolume() === 0.35, "explicit initialVolume wins over storage");
+  mediaRef.current.setVolume(0.5);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  good(stored("0"), "explicit initialVolume disables writes too");
+  localStorage.setItem(storageKey, "null");
+  renderMedia({volumePersistenceKey: storageKey}, "volume-invalid");
+  good(mediaRef.current.getVolume() === 1 && stored("null"), "malformed preference leaves the native default alone");
+  renderMedia({}, "volume-default");
+  good(mediaRef.current.getVolume() === 1, "default player does not load storage");
+  localStorage.removeItem(storageKey);
+  localStorage.removeItem(anotherKey);
+  const storageDescriptor = Object.getOwnPropertyDescriptor(window, "localStorage");
+  Object.defineProperty(window, "localStorage", {configurable: true, get() {
+    throw new DOMException("Storage disabled", "SecurityError");
+  }});
+  try {
+    renderMedia({volumePersistenceKey: storageKey}, "volume-blocked");
+    good(mediaRef.current.getVolume() === 1, "opaque/blocked store falls back to normal volume");
+    mediaRef.current.setVolume(0.5);
+    await new Promise(resolve => setTimeout(resolve, 40));
+    good(mediaRef.current.getVolume() === 0.5, "blocked store never prevents changing volume");
+  } finally {
+    Object.defineProperty(window, "localStorage", storageDescriptor);
+  }
+
+
   const playTail = async (rewind, key) => {
     renderMedia({muted: true, playbackRate: 2, moveToBeginningWhenEnded: rewind}, key);
     await checkDecoded(0, 0, "ready to play the ending");

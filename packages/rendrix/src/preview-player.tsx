@@ -61,8 +61,10 @@ export type PlayerProps = {
   muted?: boolean;
   /** Default mute state, read on mount. An explicit muted prop takes precedence. */
   initiallyMuted?: boolean;
-  /** Initial volume, read on mount (0 to 1, not persisted). */
+  /** Initial volume, read on mount (0 to 1, disables volume persistence). */
   initialVolume?: number;
+  /** Optional localStorage key for volume alone, read on mount. */
+  volumePersistenceKey?: string;
   playbackRate?: number;
   /** Keep the pitch of the rendered MP4 when adjusting its playback rate. */
   preservePitch?: boolean;
@@ -94,7 +96,7 @@ function isVideoFullscreen(element: HTMLVideoElement | null) {
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight,
-  controls = true, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, playbackRate = 1,
+  controls = true, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
@@ -120,9 +122,10 @@ export function Player({
   const [initialAudio] = useState(() => {
     if (initialVolume !== undefined && (!Number.isFinite(initialVolume) || initialVolume < 0 || initialVolume > 1))
       throw new RangeError("Preview Player initialVolume must be between 0 and 1");
-    return { muted: initiallyMuted, volume: initialVolume };
+    return { muted: initiallyMuted, volume: initialVolume, volumeKey: initialVolume === undefined ? volumePersistenceKey : undefined };
   });
   const video = useRef<HTMLVideoElement>(null);
+  const lastVolume = useRef<number>(1);
   const buffering = useRef(false);
   const initializedSource = useRef<string | undefined>(undefined);
   const playStart = useRef<{ frame: number } | null>(null);
@@ -138,7 +141,20 @@ export function Player({
   }, [playbackRate, src]);
   useLayoutEffect(() => {
     const element = video.current;
-    if (element && initialAudio.volume !== undefined) element.volume = initialAudio.volume;
+    if (!element) return;
+    let volume = initialAudio.volume;
+    if (initialAudio.volumeKey) {
+      try {
+        const value = element.ownerDocument.defaultView?.localStorage.getItem(initialAudio.volumeKey);
+        const saved: unknown = value == null ? null : JSON.parse(value);
+        if (typeof saved === "number" && Number.isFinite(saved) && saved >= 0 && saved <= 1)
+          volume = saved;
+      } catch {
+        // Storage can be denied (for example, in an opaque-origin embed).
+      }
+    }
+    if (volume !== undefined) element.volume = volume;
+    lastVolume.current = element.volume;
   }, [initialAudio]);
   useLayoutEffect(() => {
     const element = video.current;
@@ -452,6 +468,16 @@ export function Player({
         events.dispatchEvent(new CustomEvent("mutechange", {
           detail: { ...eventDetail(element), isMuted: element.muted },
         }));
+      }
+      if (element.volume !== lastVolume.current) {
+        lastVolume.current = element.volume;
+        if (initialAudio.volumeKey) {
+          try {
+            element.ownerDocument.defaultView?.localStorage.setItem(initialAudio.volumeKey, String(element.volume));
+          } catch {
+            // A denied or full store must not interfere with player controls.
+          }
+        }
       }
       notify("volumechange", element);
     }} />
