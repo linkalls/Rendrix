@@ -3,10 +3,11 @@ name: CPU chunk export benchmark (Rendrix / Remotion)
 on:
   workflow_dispatch:
   push:
-    branches: ['bench/cpu-chunks-*']
+    branches: ['bench/cpu-chunks-*', 'bench/cpu-join-verify-*']
     paths:
       - '.github/workflows/cpu-chunk-benchmark.yml'
       - 'benchmarks/**'
+      - 'packages/rendrix/src/combine-chunks.ts'
 
 permissions:
   contents: read
@@ -27,6 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@stable
       - uses: oven-sh/setup-bun@v2
         with:
@@ -42,15 +44,27 @@ jobs:
           cargo build --release --locked
           bun run typecheck
       - name: Run four variants, verify timed files, report medians
+        shell: bash
         run: |
           export REMOTION_BROWSER="$(command -v google-chrome || true)"
           if [ -z "$REMOTION_BROWSER" ]; then unset REMOTION_BROWSER; else "$REMOTION_BROWSER" --version; fi
           bun benchmarks/run.ts
           python3 benchmarks/report-cpu-ci.py "$RENDRIX_BENCH_DIR" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Paired baseline comparison for verifier changes
+        if: startsWith(github.ref_name, 'bench/cpu-join-verify-')
+        shell: bash
+        run: |
+          export RENDRIX_JOIN_BASE_COMMIT="$(git rev-parse HEAD^)"
+          export RENDRIX_JOIN_BASE_MODULE="$(mktemp --suffix=.ts "$PWD/packages/rendrix/src/.baseline-combine-XXXXXX")"
+          trap 'rm -f "$RENDRIX_JOIN_BASE_MODULE"' EXIT
+          git show "$RENDRIX_JOIN_BASE_COMMIT:packages/rendrix/src/combine-chunks.ts" > "$RENDRIX_JOIN_BASE_MODULE"
+          bun benchmarks/join-validation.ts | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: cpu-chunk-export-results
-          path: artifacts/ci-chunks/results.json
+          path: |
+            artifacts/ci-chunks/results.json
+            artifacts/ci-chunks/join-results.json
           retention-days: 7
           if-no-files-found: ignore

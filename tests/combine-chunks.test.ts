@@ -104,6 +104,9 @@ test("combineChunks rejects wrong frame counts, audio, mismatches and cancellati
     await expect(combineChunks({ ...options, force: true })).rejects.toThrow("mismatched encoding parameters");
     await expect(combineChunks({ ...options, videoFiles: [first, audio], force: true })).rejects.toThrow("audio-free MP4");
     await expect(combineChunks({ ...options, videoFiles: [wide, first], force: true })).rejects.toThrow("Expected 6 video packets but found 4");
+    const rotated = join(dir, "rotated.mp4");
+    run(ffmpeg, ["-display_rotation", "90", "-i", first, "-map", "0:v:0", "-c:v", "copy", rotated]);
+    await expect(combineChunks({ ...options, videoFiles: [rotated, wide], force: true })).rejects.toThrow("display rotation");
     const nonCfr = join(dir, "nonconstant.mp4");
     // Keep frame count and overall duration but move one presentation timestamp
     // off the frame grid. Stream rate hints can still report 30 fps.

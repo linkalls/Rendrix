@@ -27,6 +27,8 @@ const keys = new Set(["videoFiles", "outputLocation", "codec", "fps", "framesPer
 const codecFields = ["codec_name", "codec_tag_string", "profile", "level", "width", "height", "pix_fmt", "sample_aspect_ratio",
   "field_order", "color_range", "color_space", "color_transfer", "color_primaries", "chroma_location", "extradata_hash"] as const;
 const audioHz = 48_000;
+const streamEntries = `stream=index,codec_type,${codecFields.join(",")},start_pts,duration_ts,time_base,sample_rate,channels,nb_frames:stream_side_data=rotation:stream_disposition=:stream_tags=`;
+const packetEntries = "packet=stream_index,pts,dts,duration,flags,data_hash:packet_side_data=";
 const fixedFormat = ["-protocol_whitelist", "file", "-f", "mov"] as const;
 type Digest = InstanceType<typeof Bun.CryptoHasher>;
 
@@ -52,13 +54,7 @@ function selectedFrameCount(total: number, range: CombineChunksOptions["frameRan
   return last - start + 1;
 }
 
-async function metadata(path: string, fps: number, timeoutMs: number, signal?: AbortSignal, outputFrames?: number, audioSamples?: number) {
-  const { stdout } = await runMediaCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
-    "-v", "error", ...fixedFormat, "-show_entries",
-    `stream=codec_type,${codecFields.join(",")},start_pts,duration_ts,time_base,sample_rate,channels,nb_frames:stream_side_data=rotation`,
-    "-show_data_hash", "sha256", "-of", "json", path,
-  ], "MP4 chunk metadata verification", timeoutMs, signal, textOutput);
-  const { streams = [] } = JSON.parse(stdout) as { streams?: Record<string, unknown>[] };
+function validateMetadata(streams: Record<string, unknown>[], fps: number, outputFrames?: number, audioSamples?: number) {
   const stream = streams[0];
   if (streams.length !== (audioSamples === undefined ? 1 : 2) || stream.codec_type !== "video" || stream.codec_name !== "h264" ||
       stream.codec_tag_string !== "avc1" || stream.pix_fmt !== "yuv420p" ||
@@ -93,18 +89,53 @@ async function metadata(path: string, fps: number, timeoutMs: number, signal?: A
   return { scale, signature: JSON.stringify([scale, ...codecFields.map(key => stream[key] ?? null)]) };
 }
 
-async function verifyPackets(path: string, frames: number, tick: number, digest: Digest, timeoutMs: number, signal?: AbortSignal) {
-  const { stdout: reorderDelay } = await runMediaCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
-    "-v", "error", ...fixedFormat, "-select_streams", "v:0", "-show_packets", "-show_data_hash", "sha256",
-    "-show_entries", "packet=pts,dts,duration,flags,data_hash:packet_side_data=", "-of", "compact=p=0", path,
-  ], "MP4 video packet verification", timeoutMs, signal, async output => {
+async function outputMetadata(path: string, fps: number, frames: number, audioSamples: number, timeoutMs: number,
+  signal?: AbortSignal) {
+  const { stdout } = await runMediaCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
+    "-v", "error", ...fixedFormat, "-show_entries", streamEntries,
+    "-show_data_hash", "sha256", "-show_optional_fields", "always", "-of", "json", path,
+  ], "MP4 output metadata verification", timeoutMs, signal, textOutput);
+  const { streams = [] } = JSON.parse(stdout) as { streams?: Record<string, unknown>[] };
+  return validateMetadata(streams, fps, frames, audioSamples);
+}
+
+async function probePackets(path: string, fps: number, frames: number, offset: number, digest: Digest,
+  timeoutMs: number, signal?: AbortSignal, verifyOutput?: { tick?: number }) {
+  const combinedMetadata = verifyOutput?.tick === undefined;
+  const { stdout } = await runMediaCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
+    "-v", "error", ...fixedFormat, ...(combinedMetadata ? ["-show_streams"] : ["-select_streams", "v:0"]),
+    "-show_packets", "-show_data_hash", "sha256", "-show_entries",
+    combinedMetadata ? packetEntries + ":" + streamEntries : packetEntries, "-show_optional_fields", "always", "-of", "compact", path,
+  ], "MP4 video verification", timeoutMs, signal, async output => {
     const decoder = new TextDecoder(), present = new Uint8Array(frames);
-    let pending = "", count = 0, previousDts = -Infinity, reorderDelay = 0;
-    function packet(line: string) {
-      const fields = Object.fromEntries(line.trim().split("|").map(field => field.split("=", 2)));
-      const pts = Number(fields.pts), dts = Number(fields.dts), duration = Number(fields.duration), local = pts / tick;
-      if (!integer(local, 0, frames - 1) || present[local] || !Number.isSafeInteger(dts) || dts <= previousDts ||
-          duration !== tick || (count === 0 && (local !== 0 || fields.flags?.[0] !== "K")) ||
+    const streams: Record<string, unknown>[] = [];
+    let pending = "", count = 0, previousDts = -Infinity, reorderDelay = 0, tick = verifyOutput?.tick;
+    function record(line: string) {
+      if (line.length > 1024) throw new Error("Unexpected MP4 probe metadata");
+      const [kind, ...parts] = line.trim().split("|");
+      const fields = Object.fromEntries(parts.filter(part => part.includes("=")).map(part => part.split("=", 2)));
+      if (kind === "stream" && combinedMetadata) {
+        // ffprobe prints streams after packets in the compact writer. Numeric
+        // fields are strings here, unlike the JSON writer.
+        if (streams.length) throw new Error("Expected an audio-free MP4 chunk containing only one H.264 AVC1 yuv420p video track");
+        const sideData = parts.filter(part => part.startsWith("side_datum") || part === "side_data");
+        if (sideData.length && (sideData.length !== 1 || !/(?:^|:)rotation=0$/u.test(sideData[0]!))) {
+          throw new Error("Video chunks must not use display rotation or other display transforms");
+        }
+        streams.push({ ...fields, width: Number(fields.width), height: Number(fields.height), level: Number(fields.level),
+          start_pts: Number(fields.start_pts), duration_ts: Number(fields.duration_ts) });
+        return;
+      }
+      if (kind !== "packet") throw new Error("Unexpected MP4 probe record");
+      if (fields.stream_index !== "0") throw new Error("Expected an audio-free MP4 chunk containing only one H.264 AVC1 yuv420p video track");
+      const pts = Number(fields.pts), dts = Number(fields.dts), duration = Number(fields.duration);
+      // The first packet's duration gives a provisional tick. The actual
+      // MP4 time base is required to confirm it below.
+      tick ??= duration;
+      const local = pts / tick;
+      if (!integer(tick, 1, 1_000_000) || !integer(local, 0, frames - 1) || present[local] ||
+          !Number.isSafeInteger(dts) || dts <= previousDts || duration !== tick ||
+          (count === 0 && (local !== 0 || fields.flags?.[0] !== "K")) ||
           !/^SHA256:[\da-f]{64}$/iu.test(fields.data_hash ?? "")) {
         throw new Error(`MP4 chunk has a nonconstant timeline, missing initial keyframe, or invalid video packets at packet ${count + 1} (PTS ${pts}, DTS ${dts}, duration ${duration}, expected tick ${tick})`);
       }
@@ -112,20 +143,23 @@ async function verifyPackets(path: string, frames: number, tick: number, digest:
       reorderDelay = Math.max(reorderDelay, count - local);
       count++;
       previousDts = dts;
-      digest.update(fields.data_hash!);
+      // Pair each packet hash with its exact destination frame position.
+      digest.update(`${offset + local}:${fields.data_hash}\n`);
     }
     for await (const chunk of output) {
       const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n");
       pending = lines.pop()!;
-      for (const line of lines) packet(line);
-      if (pending.length > 512) throw new Error("Unexpected MP4 packet metadata");
+      for (const line of lines) record(line);
+      if (pending.length > 1024) throw new Error("Unexpected MP4 probe metadata");
     }
     pending += decoder.decode();
-    if (pending) packet(pending);
+    if (pending) record(pending);
     if (count !== frames) throw new Error(`Expected ${frames} video packets but found ${count}`);
-    return reorderDelay;
+    const meta = combinedMetadata ? validateMetadata(streams, fps, verifyOutput ? frames : undefined) : undefined;
+    if (meta && meta.scale / fps !== tick) throw new Error("MP4 packet duration does not match the video time base");
+    return { meta, reorderDelay };
   });
-  return reorderDelay;
+  return stdout;
 }
 
 function concatPath(path: string) {
@@ -186,7 +220,7 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
   if (soundtrack !== undefined) await validateSoundtrack(soundtrack, timeoutMs, signal);
   const audioSamples = soundtrack === undefined ? undefined : Math.round(frames * audioHz / fps);
   const inputs = new Bun.CryptoHasher("sha256");
-  let expected: Awaited<ReturnType<typeof metadata>> | undefined;
+  let expected: Awaited<ReturnType<typeof validateMetadata>> | undefined;
   let reorderDelay = 0;
   let list = "ffconcat version 1.0\n";
   for (const [i, path] of sources.entries()) {
@@ -194,10 +228,12 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
     if (!info.isFile()) throw new Error("Video chunks must be regular local files");
     if (path === output || (target && info.dev === target.dev && info.ino === target.ino)) throw new Error("Video output must differ from chunks");
     const begin = i * framesPerChunk, end = Math.min(begin + framesPerChunk, frames);
-    const head = await metadata(path, fps, timeoutMs, signal);
+    const scanned = await probePackets(path, fps, end - begin, begin, inputs, timeoutMs, signal);
+    const head = scanned.meta;
+    if (!head) throw new Error("No video chunk metadata found");
     if (expected && expected.signature !== head.signature) throw new Error("Video chunks have mismatched encoding parameters");
     expected ??= head;
-    reorderDelay = Math.max(reorderDelay, await verifyPackets(path, end - begin, head.scale / fps, inputs, timeoutMs, signal));
+    reorderDelay = Math.max(reorderDelay, scanned.reorderDelay);
     // Round boundaries, not each chunk length independently, so the concat
     // demuxer's microsecond clock does not accumulate error across cuts.
     const micros = Math.round(end * 1_000_000 / fps) - Math.round(begin * 1_000_000 / fps);
@@ -231,10 +267,13 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
       "-bsf:v", timestamps, "-avoid_negative_ts", "disabled",
       "-video_track_timescale", String(expected.scale), "-movie_timescale", String(movieScale), "-movflags", "+faststart", staged,
     ], "MP4 chunk joining", timeoutMs, signal, textOutput);
-    const result = await metadata(staged, fps, timeoutMs, signal, frames, audioSamples);
-    if (result.signature !== expected.signature) throw new Error("Combined MP4 encoding parameters changed");
     const digest = new Bun.CryptoHasher("sha256");
-    await verifyPackets(staged, frames, result.scale / fps, digest, timeoutMs, signal);
+    const withSound = audioSamples === undefined ? undefined : await outputMetadata(staged, fps, frames, audioSamples, timeoutMs, signal);
+    // When there is audio, retain the dedicated video-only scan to avoid
+    // reading or hashing every soundtrack packet during verification.
+    const scanned = await probePackets(staged, fps, frames, 0, digest, timeoutMs, signal, { tick: withSound ? withSound.scale / fps : undefined });
+    const result = withSound ?? scanned.meta;
+    if (result?.signature !== expected.signature) throw new Error("Combined MP4 encoding parameters changed");
     if (inputs.digest("hex") !== digest.digest("hex")) throw new Error("Combined MP4 changed the encoded video packets");
     signal?.throwIfAborted();
     if (force) await rename(staged, output);

@@ -130,3 +130,9 @@ its verification; browser setup, bundling, warmups, and post-run FFprobe/SSIM
 checks are outside the elapsed times. Extra workers may raise peak memory or
 make an export slower. This is a comparison of existing CLI workflows, not a
 new automatic render mode. [Standard-runner workflow](../.github/workflows/cpu-chunk-benchmark.yml)
+
+For a verifier-only change, the workflow on `bench/cpu-join-verify-*` also
+times the parent and candidate on the same pre-encoded input files. The
+3- and 12-clip tests alternate the two implementations over seven timed
+pairs after a warmup and require byte-identical MP4 files. No rendering is
+included in those join-only timings.
