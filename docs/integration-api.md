@@ -231,3 +231,21 @@ actual start and duration are verified. For a two-stage render of a composition,
 `renderMedia({codec: "wav", ...})` for the same frame selection and pass that file here. This does not
 take Remotion's `assetsInfo` or mix multiple sources. Use `renderMedia` to render and mix a composition
 in one step.
+
+## Extract audio without re-encoding
+
+```ts
+import { extractAudio } from "rendrix/render";
+
+await extractAudio({
+  videoSource: "/projects/edit/interview.mp4",
+  audioOutput: "/projects/edit/interview.m4a",
+  audioStreamIndex: 0, // zero-based audio track; optional
+});
+```
+
+Both paths must be absolute and local. The source can be MP4/MOV, Matroska/WebM or MPEG-TS. Match the output suffix to the existing codec: AAC to `.aac` or `.m4a`, ALAC to `.m4a`, MP3 to `.mp3`, Opus to `.opus` or `.ogg`, Vorbis to `.ogg`, FLAC to `.flac`, and 16/24/32-bit little-endian PCM (or 32-bit float PCM) to `.wav`. The adapter stream-copies through FFmpeg, checks the output using FFprobe, and never transcodes to fit a different extension. The container can rewrite headers, timing and padding metadata, especially for raw AAC. No video, metadata or chapters are intentionally copied.
+
+Output is protected unless `force: true`. A failed or canceled copy leaves the previous file untouched. Use `signal` or `cancelSignal` for cancellation and `timeoutMs` to bound each copy or probe (default 120 seconds). Rendrix uses its configured FFmpeg and FFprobe, not Remotion's `binariesDirectory` or `logLevel` options.
+
+On FFmpeg versions with the [Opus end-of-stream parser diagnostic](https://github.com/FFmpeg/FFmpeg/commit/618fc15e65), Rendrix only accepts a clean exit with that single diagnostic if the selected input and output packet fingerprints match and the output decodes without errors.

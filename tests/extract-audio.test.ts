@@ -1,0 +1,146 @@
+import { expect, test } from "bun:test";
+import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { extractAudio as referenceExtractAudio } from "@remotion/renderer";
+import { extractAudio, makeCancelSignal } from "../packages/rendrix/src/render";
+
+const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
+function run(binary: string, args: string[]) {
+  const result = Bun.spawnSync([binary, "-v", "error", ...args]);
+  if (result.exitCode !== 0) throw new Error(`${binary} ${args.join(" ")}: ${result.stderr.toString()}`);
+  return result.stdout;
+}
+function packets(path: string, track = 0) {
+  const json = run(ffprobe, ["-select_streams", `a:${track}`, "-show_packets", "-show_data_hash", "sha256",
+    "-show_entries", "packet=data_hash", "-of", "json", path]);
+  return (JSON.parse(json.toString()).packets as { data_hash: string }[]).map(p => p.data_hash);
+}
+
+test("extractAudio selects either AAC track without changing compressed packets", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-extract-test-"));
+  try {
+    const videoSource = join(dir, "二重音声 clip.mp4");
+    const audioOutput = join(dir, "音声 output.M4A");
+    run(ffmpeg, ["-f", "lavfi", "-i", "color=c=red:s=32x32:r=10:d=0.6",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.6",
+      "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000:duration=0.6",
+      "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "mpeg4", "-c:a", "aac", videoSource]);
+    const first = packets(videoSource, 0);
+    const second = packets(videoSource, 1);
+    expect(first.length).toBeGreaterThan(0);
+    expect(second).not.toEqual(first);
+    await extractAudio({ videoSource, audioOutput });
+    expect(packets(audioOutput)).toEqual(first);
+    const aac = join(dir, "rendrix.aac"), reference = join(dir, "remotion.aac");
+    await extractAudio({ videoSource, audioOutput: aac });
+    // The reference may select a different track in a multitrack source.
+    // Give both renderers the same single-track fixture for the byte comparison.
+    const single = join(dir, "single.mp4");
+    run(ffmpeg, ["-i", videoSource, "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", single]);
+    await referenceExtractAudio({ videoSource: single, audioOutput: reference });
+    expect((await readFile(aac)).equals(await readFile(reference))).toBe(true);
+    await expect(extractAudio({ videoSource, audioOutput, audioStreamIndex: 1 })).rejects.toThrow("already exists");
+    expect(packets(audioOutput)).toEqual(first);
+    await extractAudio({ videoSource, audioOutput, audioStreamIndex: 1, force: true });
+    expect(packets(audioOutput)).toEqual(second);
+    const streams = JSON.parse(run(ffprobe, ["-show_entries", "stream=codec_type,codec_name,sample_rate", "-of", "json", audioOutput]).toString()).streams;
+    expect(streams).toEqual([{ codec_name: "aac", codec_type: "audio", sample_rate: "48000" }]);
+    await expect(extractAudio({ videoSource, audioOutput, audioStreamIndex: 2, force: true })).rejects.toThrow("No audio stream");
+    const badOutput = join(dir, "keep.mp3");
+    await writeFile(badOutput, "previous file");
+    await expect(extractAudio({ videoSource, audioOutput: badOutput, force: true })).rejects.toThrow("without transcoding");
+    expect((await readFile(badOutput)).toString()).toBe("previous file");
+    expect(packets(audioOutput)).toEqual(second);
+    expect((await readdir(dir)).some(name => name.startsWith(".rendrix-extract-"))).toBe(false);
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, 30_000);
+
+test("local non-AAC audio is copied into the matching format, not transcoded", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-extract-formats-"));
+  try {
+    const cases = [
+      { container: "webm", codec: "libopus", out: "opus" },
+      { container: "mkv", codec: "libvorbis", out: "ogg" },
+      { container: "mkv", codec: "flac", out: "flac" },
+      { container: "mkv", codec: "libmp3lame", out: "mp3" },
+      { container: "mov", codec: "pcm_s24le", out: "wav" },
+      { container: "mov", codec: "alac", out: "m4a" },
+      { container: "ts", codec: "aac", out: "aac" },
+    ];
+    for (const [i, {container, codec, out}] of cases.entries()) {
+      const videoSource = join(dir, `source-${i}.${container}`);
+      const audioOutput = join(dir, `audio-${i}.${out}`);
+      run(ffmpeg, ["-f", "lavfi", "-i", "color=c=blue:s=32x32:r=10:d=0.4",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.4",
+        "-map", "0:v", "-map", "1:a", "-c:v", container === "webm" ? "libvpx" : container === "ts" ? "mpeg2video" : "mpeg4",
+        "-threads", "1", "-c:a", codec, videoSource]);
+      await extractAudio({ videoSource, audioOutput });
+      if (out === "wav") {
+        const decoded = (path: string) => run(ffmpeg, ["-i", path, "-map", "0:a:0", "-c:a", "pcm_s24le", "-f", "s24le", "pipe:1"]);
+        expect(decoded(audioOutput).equals(decoded(videoSource))).toBe(true);
+      } else {
+        const expected = packets(videoSource);
+        expect(expected.length).toBeGreaterThan(0);
+        expect(packets(audioOutput)).toEqual(expected);
+      }
+    }
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, 30_000);
+
+test("absent audio, non-local paths and cancellation cannot create output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-extract-errors-"));
+  try {
+    const videoSource = join(dir, "no-audio.mp4");
+    const audioOutput = join(dir, "output.m4a");
+    run(ffmpeg, ["-f", "lavfi", "-i", "color=c=red:s=32x32:r=10:d=0.2", "-c:v", "mpeg4", videoSource]);
+    await expect(extractAudio({ videoSource, audioOutput })).rejects.toThrow("No audio stream");
+    await expect(extractAudio({ videoSource: "https://example.invalid/video.mp4", audioOutput })).rejects.toThrow("absolute local");
+    await expect(extractAudio({ videoSource: "relative.mp4", audioOutput })).rejects.toThrow("absolute local");
+    const { cancelSignal, cancel } = makeCancelSignal();
+    cancel();
+    await expect(extractAudio({ videoSource, audioOutput, cancelSignal })).rejects.toThrow();
+    expect(await readdir(dir)).toEqual(["no-audio.mp4"]);
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, 30_000);
+
+test.skipIf(process.platform === "win32")("a spurious Opus diagnostic cannot publish a truncated copy", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-extract-opus-guard-"));
+  const previous = process.env.RENDRIX_FFMPEG;
+  const previousReal = process.env.RENDRIX_TEST_REAL_FFMPEG;
+  try {
+    const videoSource = join(dir, "video.webm");
+    const audioOutput = join(dir, "keep.opus");
+    const shim = join(dir, "short-ffmpeg");
+    run(ffmpeg, ["-f", "lavfi", "-i", "color=c=blue:s=32x32:r=10:d=0.4",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.4",
+      "-c:v", "libvpx", "-threads", "1", "-c:a", "libopus", videoSource]);
+    await writeFile(audioOutput, "previous file");
+    await writeFile(shim, [
+      "#!/bin/sh",
+      "case \"$*\" in",
+      "  *' -c:a copy '*)",
+      "    log=$(mktemp); trap 'rm -f \"$log\"' EXIT",
+      "    \"$RENDRIX_TEST_REAL_FFMPEG\" -t 0.2 \"$@\" 2>\"$log\" || { cat \"$log\" >&2; exit 1; }",
+      "    cat \"$log\" >&2",
+      "    if ! grep -q 'Error parsing Opus packet header' \"$log\"; then",
+      "      echo '[opus @ 0xab12cd] Error parsing Opus packet header.' >&2",
+      "    fi;;",
+      "  *) exec \"$RENDRIX_TEST_REAL_FFMPEG\" \"$@\";;",
+      "esac",
+    ].join("\n") + "\n");
+    await chmod(shim, 0o700);
+    process.env.RENDRIX_TEST_REAL_FFMPEG = ffmpeg;
+    process.env.RENDRIX_FFMPEG = shim;
+    await expect(extractAudio({ videoSource, audioOutput, force: true })).rejects.toThrow("failed Opus packet verification");
+    expect((await readFile(audioOutput)).toString()).toBe("previous file");
+    expect((await readdir(dir)).some(name => name.startsWith(".rendrix-extract-"))).toBe(false);
+  } finally {
+    if (previous === undefined) delete process.env.RENDRIX_FFMPEG;
+    else process.env.RENDRIX_FFMPEG = previous;
+    if (previousReal === undefined) delete process.env.RENDRIX_TEST_REAL_FFMPEG;
+    else process.env.RENDRIX_TEST_REAL_FFMPEG = previousReal;
+    await rm(dir, { force: true, recursive: true });
+  }
+}, 30_000);
