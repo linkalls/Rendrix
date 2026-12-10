@@ -113,6 +113,8 @@ Call `await player.requestFullscreen()` from a click or other user gesture to en
 
 If a snapshot URL is unavailable or the browser cannot decode the MP4, the Player hides the failed video and announces a default error. Supply `errorFallback: ({error}) => …` to render your recovery instructions. The ref’s `error` listener receives `detail.error` (a `PreviewMediaError` with the browser media error code). A new `src` clears the failure; remount to retry the same URL directly. This handles browser media failures, not errors in the component used to create the snapshot, which still reject the native export call. Autoplay blocking is not a media error.
 
+While playback is active, `isBuffering()` and `waiting` report the browser waiting for the MP4. `resume` reports actual playback resuming after a wait. To drive a loading indicator, subscribe to `bufferingchange` and read `detail.isBuffering`: it also clears on pause, source replacement or failure, which do not emit `resume`. All three events include the current frame. Loading metadata and scrubbing while paused do not show an active playback wait. This does not track React component asset loading or expose Remotion's buffering delay and poster props.
+
 On a Bun host, call `withComponentPreview` from `rendrix/player` with a React component, its `inputProps`, `compositionWidth`, `compositionHeight`, `durationInFrames`, `fps`, and an `input` path to anchor relative assets. The callback receives a loopback URL and serializable `playerProps` to pass to the browser adapter. Keep the callback open for the browser session. Changing component props requires a new snapshot. Import the browser adapter from `rendrix/preview-player`.
 
 ## Transition series
