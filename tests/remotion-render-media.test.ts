@@ -43,10 +43,14 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia returns finalized M
   const progress: RenderMediaProgress[] = [];
   const dir = await mkdtemp(join(tmpdir(), "rendrix-buffer-probe-"));
   try {
-    const { buffer } = await renderMedia({ ...memory, frameRange: [[0, 0], [3, 3]],
+    const { buffer, contentType } = await renderMedia({ ...memory, frameRange: [[0, 0], [3, 3]],
       onNativeProgress: progress => frames.push(progress.compositionFrame),
       onProgress: event => progress.push(event) });
     expect(Buffer.isBuffer(buffer)).toBe(true);
+    expect(contentType).toBe("video/mp4");
+    const response = new Response(Uint8Array.from(buffer), { headers: { "Content-Type": contentType } });
+    expect(response.headers.get("content-type")).toBe("video/mp4");
+    expect(Buffer.from(await response.arrayBuffer()).equals(buffer)).toBe(true);
     expect(buffer.toString("ascii", 4, 8)).toBe("ftyp");
     expect(frames).toEqual([0, 3]);
     expect(progress).toEqual([
@@ -65,10 +69,14 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia returns finalized M
     expect(await probe("buffer.mp4", buffer)).toMatchObject([
       { codec_name: "h264", width: 64, height: 48, nb_frames: "2" },
     ]);
+    const aac = await renderMedia({ ...memory, codec: "aac", frameRange: [0, 1] });
+    expect(aac.contentType).toBe("audio/aac");
+    expect(await probe("buffer.aac", aac.buffer)).toMatchObject([{ codec_name: "aac" }]);
     progress.length = 0;
-    const { buffer: wav } = await renderMedia({ ...memory, codec: "wav",
+    const { buffer: wav, contentType: wavType } = await renderMedia({ ...memory, codec: "wav",
       outputLocation: null, frameRange: [0, 1], onProgress: event => progress.push(event) });
     expect(progress).toEqual([{ progress: 1, renderedFrames: 0 }]);
+    expect(wavType).toBe("audio/wav");
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     expect(await probe("buffer.wav", wav)).toMatchObject([
       { codec_name: "pcm_s16le", channels: 2, sample_rate: "48000" },
@@ -95,10 +103,11 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia progress only compl
     expect(await Bun.file(outputLocation).exists()).toBe(false);
 
     events.length = 0;
-    await renderMedia({ ...options, outputLocation, frameRange: 0,
+    const result = await renderMedia({ ...options, outputLocation, frameRange: 0,
       onProgress: event => events.push(event),
     });
     expect(await Bun.file(outputLocation).exists()).toBe(true);
+    expect(result).toMatchObject({ buffer: null, contentType: "video/mp4" });
     expect(events).toEqual([{ progress: 0.95, renderedFrames: 1 }, { progress: 1, renderedFrames: 1 }]);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -340,6 +349,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia keeps matching so
 
     const mkvVideo = join(dir, "picture.mkv"), mkvAudio = join(dir, "mkv.wav");
     const mkvResult = await renderMedia({ ...split, codec: "h264-mkv", outputLocation: mkvVideo, separateAudioTo: mkvAudio });
+    expect(mkvResult).toMatchObject({ contentType: "video/x-matroska", buffer: null });
     expect(mkvResult.probe.streams).toHaveLength(1);
     expect(mkvResult.probe.streams[0]).toMatchObject({ codec_name: "h264", codec_type: "video", nb_read_frames: "10" });
     expect(run("-i", mkvVideo, "-an", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1")).toEqual(pixels);
@@ -382,19 +392,20 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("audio-only renderMedia cuts the source
     ]);
     run(ffmpeg, ...tones, "-filter_complex", "[0:a][1:a][2:a]concat=n=3:v=0:a=1[a]",
       "-map", "[a]", "-ac", "2", join(dir, "tones.wav"));
-    for (const [ext, codec, probeCodec] of [
-      ["wav", "wav", "pcm_s16le"], ["mp3", "mp3", "mp3"], ["aac", "aac", "aac"], ["m4a", "aac", "aac"],
+    for (const [ext, codec, probeCodec, contentType] of [
+      ["wav", "wav", "pcm_s16le", "audio/wav"], ["mp3", "mp3", "mp3", "audio/mpeg"],
+      ["aac", "aac", "aac", "audio/aac"], ["M4A", "aac", "aac", "audio/mp4"],
     ] as const) {
       const outputLocation = join(dir, `cut.${ext}`);
       const audioOptions = { input, composition: { id: "Cuts" }, outputLocation, imageFormat: "none",
         publicDir: dir, frameRange: [[2, 5], [12, null]], renderer: "cpu" } as const;
       const result = await renderMedia(codec === "mp3" ? { ...audioOptions, codec, audioBitrate: "64k" }
         : { ...audioOptions, codec });
-      expect(result).toMatchObject({ backend: "audio", samples: 48000 });
+      expect(result).toMatchObject({ backend: "audio", samples: 48000, buffer: null, contentType });
       const probe = JSON.parse(run(ffprobe, "-show_streams", "-show_format", "-of", "json", outputLocation).toString());
       expect(probe.streams).toHaveLength(1);
       expect(probe.streams[0]).toMatchObject({ codec_type: "audio", codec_name: probeCodec, sample_rate: "48000", channels: 2 });
-      expect(probe.format.format_name.split(",")).toContain(ext);
+      expect(probe.format.format_name.split(",")).toContain(ext.toLowerCase());
       if (codec === "mp3") expect(Number(probe.streams[0].bit_rate)).toBe(64000);
       const pcm = run(ffmpeg, "-i", outputLocation, "-map", "0:a:0", "-f", "s16le", "pipe:1");
       const samples = pcm.length / 4;
@@ -431,6 +442,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia muxes selected 44.1
     ] as const) {
       const result = await renderMedia({ ...base, ...spec });
       expect(result.probe.streams).toHaveLength(2);
+      expect(result.contentType).toBe(spec.codec === "prores" ? "video/quicktime" : "video/mp4");
       expect(result.probe.streams[0]).toMatchObject({ codec_name: spec.codec, nb_read_frames: "10" });
       expect(result.probe.streams[1]).toMatchObject({ codec_name: spec.audioCodec, sample_rate: "44100", channels: 2 });
       expect(Number(result.probe.streams[1].duration)).toBeCloseTo(1, 1);
@@ -469,6 +481,7 @@ for (const [codec, decoder] of [["vp8", "libvpx"], ["vp9", "libvpx-vp9"]] as con
         const outputLocation = join(dir, transparent ? "overlay.WEBM" : "opaque.webm");
         const result = await renderMedia({ input, composition: { id: "Overlay" }, codec, outputLocation,
           frameRange: [0, 1], renderer: "cpu", muted: true, pixelFormat: transparent ? "yuva420p" : "yuv420p" });
+        expect(result.contentType).toBe("video/webm");
         const [video] = result.probe.streams;
         expect(result.probe.streams).toHaveLength(1);
         expect(video).toMatchObject({ codec_name: codec, width: 48, height: 24, nb_read_frames: "2" });
@@ -503,6 +516,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia exports sampled GIF
       const outputLocation = join(dir, `gif-${numberOfGifLoops}.GIF`);
       const result = await renderMedia({ ...options, codec: "gif", outputLocation, frameRange: [1, null],
         everyNthFrame: 2, numberOfGifLoops });
+      expect(result.contentType).toBe("image/gif");
       expect(result.probe.streams).toEqual([{ codec_name: "gif", codec_type: "video", width: 64, height: 48,
         nb_read_frames: "2", duration: "0.4" }]);
       const bytes = await readFile(outputLocation);

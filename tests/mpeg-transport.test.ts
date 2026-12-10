@@ -58,6 +58,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("MPEG-TS CLI, buffers and short muted r
     const pts = frameTimestamps(native);
     expect(pts.map((p: number) => p - pts[0])).toEqual([0, 9000, 18000]);
     const marker = await renderMedia({ ...base, codec: "h264-ts", muted: true, crf: 8, colorSpace: "bt709" });
+    expect(marker.contentType).toBe("video/mp2t");
     const copy = join(dir, "buffer.ts");
     await Bun.write(copy, marker.buffer);
     expect(pixels(copy).equals(pixels(native))).toBe(true);

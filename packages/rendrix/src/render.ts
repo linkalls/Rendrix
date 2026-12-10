@@ -607,8 +607,22 @@ function nativeRenderMediaRanges(frameRange: RenderMediaOptions["frameRange"]): 
   return ranges.length === 1 ? ranges[0]! : { frameRanges: ranges };
 }
 
-type RenderMediaFileResult = Awaited<ReturnType<typeof render>>;
-type RenderMediaBufferResult = { buffer: Buffer };
+const mediaContentTypes = {
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mkv": "video/x-matroska",
+  ".ts": "video/mp2t",
+  ".mov": "video/quicktime",
+  ".gif": "image/gif",
+  ".wav": "audio/wav",
+  ".mp3": "audio/mpeg",
+  ".aac": "audio/aac",
+  ".m4a": "audio/mp4",
+} as const;
+
+export type RenderMediaContentType = typeof mediaContentTypes[keyof typeof mediaContentTypes];
+type RenderMediaFileResult = Awaited<ReturnType<typeof render>> & { buffer: null; contentType: RenderMediaContentType };
+type RenderMediaBufferResult = { buffer: Buffer; contentType: RenderMediaContentType };
 const maxMediaBufferBytes = 256 * 1024 * 1024;
 
 /** Migrate a local video or audio server export without a browser bundle. */
@@ -651,7 +665,7 @@ export async function renderMedia(options: RenderMediaOptions) {
     throw new Error("Native renderMedia H.265 with Opus requires a local .mkv outputLocation");
   }
   const transport = codec === "h264-ts";
-  const extension = audioOnly ? `.${codec}` : gif ? ".gif" : webm ? ".webm" : mov ? ".mov" : mkv ? ".mkv" : transport ? ".ts" : ".mp4";
+  const extension: keyof typeof mediaContentTypes = audioOnly ? `.${codec}` : gif ? ".gif" : webm ? ".webm" : mov ? ".mov" : mkv ? ".mkv" : transport ? ".ts" : ".mp4";
   if (outputLocation != null && (typeof outputLocation !== "string" || outputLocation.includes("://") ||
       (extname(outputLocation).toLowerCase() !== extension && !(codec === "aac" && audioFormatForOutput(outputLocation) === "m4a")))) {
     throw new Error(`Native renderMedia requires a local ${codec === "aac" ? ".aac or .m4a" : hevc ? ".mp4 or .mkv" : extension} outputLocation`);
@@ -698,6 +712,10 @@ export async function renderMedia(options: RenderMediaOptions) {
   if (typeof composition?.id !== "string" || !composition.id) {
     throw new Error("Native renderMedia requires a composition id");
   }
+  // Resolve from the actual container, not merely the selected codec: AAC
+  // from memory is ADTS, but an explicit .m4a file wraps AAC in MP4.
+  const contentType = mediaContentTypes[codec === "aac" && typeof outputLocation === "string" &&
+    audioFormatForOutput(outputLocation) === "m4a" ? ".m4a" : extension];
   // Route both destinations through exactly the same codec and range pipeline.
   let renderedFrames = 0;
   const acknowledge = onProgress && !audioOnly
@@ -735,7 +753,7 @@ export async function renderMedia(options: RenderMediaOptions) {
   if (outputLocation != null) {
     const result = await renderWithProfileFallback({ ...args, out: outputLocation }, proResFallback);
     onProgress?.({ renderedFrames, progress: 1 });
-    return result;
+    return { ...result, buffer: null, contentType };
   }
 
   // Separate audio is a paired file export, not an in-memory artifact.
@@ -754,7 +772,7 @@ export async function renderMedia(options: RenderMediaOptions) {
     }
     const buffer = await readFile(out, { signal });
     onProgress?.({ renderedFrames, progress: 1 });
-    return { buffer };
+    return { buffer, contentType };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
