@@ -1,6 +1,6 @@
 import { link, lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
-import { dirname, extname, isAbsolute, join, resolve } from "node:path";
-import { waitForRenderOperation } from "./render-wait";
+import { dirname, extname, join } from "node:path";
+import { localAudioPath, runAudioCommand as run, textOutput } from "./audio-command";
 
 export type ExtractAudioOptions = {
   videoSource: string;
@@ -26,40 +26,6 @@ const outputFormats = new Map<string, { format: string; codecs: readonly string[
   [".wav", { format: "wav", codecs: ["pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le"] }],
 ]);
 type Track = { codec_type?: string; codec_name?: string; sample_rate?: string; channels?: number; nb_read_packets?: string };
-
-function localAbsolutePath(value: unknown, name: string) {
-  if (typeof value !== "string" || !isAbsolute(value) || value.includes("://") || value.includes("\0") ||
-      value.startsWith("//") || value.startsWith("\\\\")) {
-    throw new TypeError(`extractAudio requires an absolute local ${name} path`);
-  }
-  return resolve(value);
-}
-
-const textOutput = (stdout: ReadableStream<Uint8Array>) => new Response(stdout).text();
-const opusEofDiagnostic = /^\[opus @ 0x[\da-f]+\] Error parsing Opus packet header\.$/iu;
-
-async function run<T>(binary: string, args: string[], description: string, timeoutMs: number, signal: AbortSignal | undefined,
-  output: (stdout: ReadableStream<Uint8Array>) => Promise<T>, allowOpusEof = false) {
-  signal?.throwIfAborted();
-  let child: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
-  try {
-    child = Bun.spawn([binary, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...process.env } });
-  } catch (cause) {
-    throw new Error(`Could not launch ${binary}; install FFmpeg and FFprobe or set RENDRIX_FFMPEG and RENDRIX_FFPROBE`, { cause });
-  }
-  const done = Promise.all([child.exited, output(child.stdout), new Response(child.stderr).text()]);
-  try {
-    const [code, stdout, stderr] = await waitForRenderOperation(() => done, timeoutMs, description, signal);
-    const diagnostic = stderr.trim();
-    const opusEof = allowOpusEof && opusEofDiagnostic.test(diagnostic);
-    if (code !== 0 || (diagnostic && !opusEof)) throw new Error(`${description} failed: ${diagnostic || code}`);
-    return { stdout, opusEof };
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    await child.exited;
-    await done.catch(() => undefined);
-  }
-}
 
 async function probe(path: string, options: { select?: number; verify?: boolean; timeoutMs: number; signal?: AbortSignal }) {
   const { select, verify, timeoutMs, signal } = options;
@@ -118,8 +84,8 @@ async function compareOpusPackets(source: string, stage: string, index: number, 
 export async function extractAudio(options: ExtractAudioOptions): Promise<void> {
   for (const key of Object.keys(options)) if (!keys.has(key)) throw new Error(`Unsupported native extractAudio option: ${key}`);
   const { videoSource, audioOutput, audioStreamIndex = 0, force = false, timeoutMs = 120_000, cancelSignal } = options;
-  const source = localAbsolutePath(videoSource, "videoSource");
-  const output = localAbsolutePath(audioOutput, "audioOutput");
+  const source = localAudioPath(videoSource, "videoSource", "extractAudio");
+  const output = localAudioPath(audioOutput, "audioOutput", "extractAudio");
   const extension = extname(output).toLowerCase();
   const muxer = outputFormats.get(extension);
   if (!muxer) throw new Error("extractAudio output must be .m4a, .aac, .mp3, .opus, .ogg, .flac, or .wav");

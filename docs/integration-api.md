@@ -249,3 +249,17 @@ Both paths must be absolute and local. The source can be MP4/MOV, Matroska/WebM 
 Output is protected unless `force: true`. A failed or canceled copy leaves the previous file untouched. Use `signal` or `cancelSignal` for cancellation and `timeoutMs` to bound each copy or probe (default 120 seconds). Rendrix uses its configured FFmpeg and FFprobe, not Remotion's `binariesDirectory` or `logLevel` options.
 
 On FFmpeg versions with the [Opus end-of-stream parser diagnostic](https://github.com/FFmpeg/FFmpeg/commit/618fc15e65), Rendrix only accepts a clean exit with that single diagnostic if the selected input and output packet fingerprints match and the output decodes without errors.
+
+## Find silent intervals
+
+```ts
+import { getSilentParts } from "rendrix/render";
+
+const { silentParts, audibleParts, durationInSeconds } = await getSilentParts({
+  src: "/projects/edit/interview.mp4",
+  noiseThresholdInDecibels: -35,
+  minDurationInSeconds: 0.3,
+});
+```
+
+This scans one local audio stream with FFmpeg; it does not modify the input or create output. Each interval has `startInSeconds` and `endInSeconds`. Defaults are −20 dBFS, one second, and the first audio stream. Set `audioStreamIndex` to select another audio track. The API requires an absolute local path and a known container duration. It uses the audio timestamps within the file; if observed trailing silence already reached the minimum duration, the last silent interval extends to the end of the container. It does not invent silence in regions with no audio samples. Use `signal` or `cancelSignal` to cancel the scan. The native adapter uses the configured system FFmpeg/FFprobe and does not accept Remotion's compositor binary location or logging options.
