@@ -2,7 +2,7 @@ name: Paired CPU regression benchmark
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [bench/paired-october-dec10]
     paths:
       - '.github/workflows/cpu-regression.yml'
       - 'benchmarks/paired-revision-ci.py'
@@ -28,6 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: current
+          ref: b668627bb63805fa838750a61ca5553f858b3988
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -46,7 +47,7 @@ jobs:
           ffmpeg -version
           rustc --version
           for tree in october current; do
-            if [[ "$tree" == october ]]; then expected="$OCTOBER_SHA"; else expected="$GITHUB_SHA"; fi
+            if [[ "$tree" == october ]]; then expected="$OCTOBER_SHA"; else expected="b668627bb63805fa838750a61ca5553f858b3988"; fi
             test "$(git -C "$tree" rev-parse HEAD)" = "$expected"
             (
               cd "$tree"
