@@ -1,3 +1,4 @@
+export { stitchFramesToVideo, type StitchFramesOptions } from "./stitch-frames";
 import { stopRenderWorker } from "./render-process.ts";
 import { waitForRenderOperation } from "./render-wait.ts";
 import { preparePlugins, type RendrixPlugin } from "./plugins.ts";

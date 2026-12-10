@@ -125,7 +125,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           bun test tests/render-range.test.ts --test-name-pattern "Remotion-style|CLI rejects"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          bun test tests/preview-range.test.ts tests/component-preview.test.tsx
+          bun test tests/preview-range.test.ts tests/component-preview.test.tsx tests/stitch-frames.test.ts
   browser-player:
     runs-on: ubuntu-latest
     timeout-minutes: 4

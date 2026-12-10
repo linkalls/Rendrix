@@ -197,3 +197,28 @@ The original `renderStill({input, out, ...})` signature and result are unchanged
 For overlays, use `transparent: true` with `renderStill` (PNG) or `renderFrames` to remove
 the default white canvas and keep the scene's alpha. PNG pixels use straight alpha so external
 compositors can place the overlay over another image. Authored CSS backgrounds remain visible.
+
+## Stitch existing frames
+
+If the images already exist, `stitchFramesToVideo` does not rerender the composition:
+
+```ts
+import { stitchFramesToVideo } from "rendrix/render";
+
+await stitchFramesToVideo({
+  frames: ["frames/element-0.png", "frames/element-1.png", "frames/element-2.png"],
+  imageFormat: "png",
+  width: 1920,
+  height: 1080,
+  fps: 30,
+  outputLocation: "out.mp4",
+});
+```
+
+List the paths in playback order. It accepts static local PNG or JPEG files (one format per call),
+with the same even dimensions. PNG transparency is composited onto black. The only output is silent
+software H.264 MP4, at integer fps from 1 to 240. It verifies size, frame count and duration before
+publishing. An existing output is protected unless `force: true`; cancellation or failure leaves it
+untouched. Pass `signal` or Rendrix's `cancelSignal`. Omit `outputLocation` for a finalized buffer
+(up to 256 MiB). It does not take Remotion's `assetsInfo` or reconstruct audio. To render and mix
+a composition in one step, use `renderMedia` instead.
