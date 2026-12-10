@@ -1,0 +1,24 @@
+import { expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Player, type PlayerProps } from "../packages/rendrix/src/preview-player";
+
+const render = (props: Partial<PlayerProps>) =>
+  renderToStaticMarkup(<Player src="clip.mp4" fps={30} durationInFrames={90} {...props} />);
+
+test("MP4 playback range accepts nullable defaults and inclusive endpoints", () => {
+  expect(render({ inFrame: null, outFrame: null, loop: true })).toContain('loop=""');
+  expect(render({ inFrame: 10, outFrame: 89, loop: true })).not.toContain('loop=""');
+  expect(render({ inFrame: 89 })).toContain("<video");
+  expect(render({ durationInFrames: 1 })).toContain("<video");
+});
+
+test("MP4 playback range rejects invalid indices and reversed explicit bounds", () => {
+  for (const inFrame of [-1, 90, 1.5, NaN, Infinity]) {
+    expect(() => render({ inFrame })).toThrow("inFrame");
+  }
+  for (const outFrame of [0, 90, 1.5, NaN, Infinity]) {
+    expect(() => render({ outFrame })).toThrow("outFrame");
+  }
+  expect(() => render({ inFrame: 3, outFrame: 2 })).toThrow("outFrame");
+  expect(() => render({ inFrame: 2, outFrame: 2 })).toThrow("outFrame");
+});

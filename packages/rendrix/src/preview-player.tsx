@@ -69,6 +69,9 @@ export type PlayerProps = {
   moveToBeginningWhenEnded?: boolean;
   /** Zero-based starting frame, read on mount. Use seekTo() to move after mounting. */
   initialFrame?: number;
+  /** Optional inclusive playback bounds, relative to this MP4 snapshot. */
+  inFrame?: number | null;
+  outFrame?: number | null;
   /** Render a message for a browser failure to load or decode the native MP4. */
   errorFallback?: ErrorFallback;
   style?: CSSProperties;
@@ -91,12 +94,22 @@ function isVideoFullscreen(element: HTMLVideoElement | null) {
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight,
   controls = true, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, playbackRate = 1,
-  preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, errorFallback, style, ref,
+  preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
     throw new Error("Preview Player requires a positive FPS and frame count");
   if (!Number.isFinite(playbackRate) || playbackRate < 0.25 || playbackRate > 2)
     throw new RangeError("Preview Player playbackRate must be between 0.25 and 2");
+
+  const first = inFrame ?? 0;
+  const last = outFrame ?? durationInFrames - 1;
+  if (!Number.isSafeInteger(first) || first < 0 || first >= durationInFrames)
+    throw new RangeError("Preview Player inFrame is outside the composition");
+  if (!Number.isSafeInteger(last) || last >= durationInFrames ||
+    (outFrame != null && last <= first) || last < first)
+    throw new RangeError("Preview Player outFrame must be after inFrame and inside the composition");
+  const restricted = first !== 0 || last !== durationInFrames - 1;
+  const clampRange = (frame: number) => Math.max(first, Math.min(last, frame));
 
   const [startFrame] = useState(() => {
     if (!Number.isSafeInteger(initialFrame) || initialFrame < 0 || initialFrame >= durationInFrames)
@@ -135,8 +148,15 @@ export function Player({
   const lastMuted = useRef<boolean>(muted ?? initialAudio.muted);
   const [events] = useState(() => new EventTarget());
   const clampFrame = (frame: number) => Math.max(0, Math.min(durationInFrames - 1, frame));
-  const frameAt = (element: HTMLVideoElement | null) =>
+  const rawFrame = (element: HTMLVideoElement | null) =>
     clampFrame(Math.floor((element?.currentTime ?? 0) * fps + 1e-7));
+  const frameAt = (element: HTMLVideoElement | null) => clampRange(rawFrame(element));
+  const seekWithinRange = (element: HTMLVideoElement) => {
+    if (!restricted) return;
+    const frame = rawFrame(element);
+    const target = clampRange(frame);
+    if (target !== frame) element.currentTime = mediaTimeForFrame(target, fps);
+  };
   const eventDetail = (element: HTMLVideoElement, frame = frameAt(element)): PlayerDetail => ({
     frame, muted: element.muted, volume: element.volume, playbackRate: element.playbackRate,
   });
@@ -156,7 +176,11 @@ export function Player({
     !!element && !element.error && !element.paused && !element.ended;
   useLayoutEffect(() => {
     const element = video.current;
-    if (!element || initializedSource.current === src) return;
+    if (!element) return;
+    if (initializedSource.current === src) {
+      seekWithinRange(element);
+      return;
+    }
     initializedSource.current = src;
     setBuffering(element, false);
     playStart.current = null;
@@ -166,9 +190,9 @@ export function Player({
     }
     // Before metadata this sets the media element's default playback start position.
     // Do it before exposing the ref so an immediate seekTo() can override it.
-    const frame = Math.min(startFrame, durationInFrames - 1);
+    const frame = clampRange(startFrame);
     if (frame !== 0) element.currentTime = mediaTimeForFrame(frame, fps);
-  }, [src, fps, durationInFrames, startFrame]);
+  }, [src, fps, durationInFrames, startFrame, first, last]);
   const fullscreenState = useRef(false);
   useLayoutEffect(() => {
     const element = video.current;
@@ -204,7 +228,8 @@ export function Player({
       // Use the presented frame timestamp, not the independently sampled playhead.
       if (!element.seeking && Number.isFinite(metadata.mediaTime)) {
         // A native snapshot is CFR; round its PTS to absorb browser timestamp quantization.
-        updateFrame(element, clampFrame(Math.round(metadata.mediaTime * fps)));
+        const presented = clampFrame(Math.round(metadata.mediaTime * fps));
+        if (presented >= first && presented <= last) updateFrame(element, presented);
       }
       if (active) pending = element.requestVideoFrameCallback(onFrame);
     };
@@ -213,8 +238,57 @@ export function Player({
       active = false;
       element.cancelVideoFrameCallback(pending);
     };
-  }, [src, fps, durationInFrames, events, mediaError]);
+  }, [src, fps, durationInFrames, first, last, events, mediaError]);
 
+  const finishRange = (element: HTMLVideoElement, frame = last) => {
+    if (loop) {
+      element.currentTime = mediaTimeForFrame(first, fps);
+      if (element.paused) void element.play().catch(() => {});
+      return;
+    }
+    element.pause();
+    setBuffering(element, false);
+    playStart.current = null;
+    element.currentTime = mediaTimeForFrame(moveToBeginningWhenEnded ? first : frame, fps);
+    notify("ended", element, frame);
+  };
+
+  useLayoutEffect(() => {
+    const element = video.current;
+    if (!element || !restricted || mediaError) return;
+    // Native timeupdate can be spaced hundreds of milliseconds apart. Recheck
+    // the media clock at the boundary, without a render per polling tick.
+    const endTime = (last + 1) / fps;
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    const cancel = () => { if (pending !== undefined) clearTimeout(pending); pending = undefined; };
+    const schedule = () => {
+      cancel();
+      if (!wantsPlayback(element) || element.seeking || element.readyState < 2) return;
+      if (element.currentTime + 0.0005 >= endTime) {
+        finishRange(element);
+        return;
+      }
+      const millisecondsLeft = 1000 * (endTime - element.currentTime) / element.playbackRate;
+      pending = setTimeout(schedule, Math.min(1000, Math.max(4, millisecondsLeft)));
+    };
+    const run = ["playing", "seeked", "ratechange", "timeupdate"] as const;
+    const stop = ["pause", "seeking", "waiting", "ended", "emptied", "error"] as const;
+    for (const name of run) element.addEventListener(name, schedule);
+    for (const name of stop) element.addEventListener(name, cancel);
+    schedule();
+    return () => {
+      cancel();
+      for (const name of run) element.removeEventListener(name, schedule);
+      for (const name of stop) element.removeEventListener(name, cancel);
+    };
+  }, [src, first, last, restricted, fps, loop, moveToBeginningWhenEnded, mediaError, events]);
+
+  const preparePlay = (element: HTMLVideoElement) => {
+    if (!restricted) return;
+    const frame = rawFrame(element);
+    if (element.ended || frame < first || frame >= last)
+      element.currentTime = mediaTimeForFrame(first, fps);
+  };
   const requestPlay = async (element: HTMLVideoElement) => {
     // Read the currently mounted source, including from a previously held ref.
     if (failedSource.current) throw failedSource.current.error;
@@ -223,7 +297,8 @@ export function Player({
       return;
     }
     // Capture before the asynchronous play event: the caller may seek immediately.
-    const start = { frame: element.ended ? 0 : frameAt(element) };
+    preparePlay(element);
+    const start = { frame: element.ended ? first : frameAt(element) };
     playStart.current = start;
     try {
       await element.play();
@@ -241,7 +316,7 @@ export function Player({
       if (!element || element.paused || element.ended) return;
       const start = playStart.current?.frame ?? frameAt(element);
       element.pause();
-      element.currentTime = mediaTimeForFrame(clampFrame(start), fps);
+      element.currentTime = mediaTimeForFrame(clampRange(start), fps);
     },
     async toggle() {
       const element = video.current;
@@ -251,7 +326,7 @@ export function Player({
     seekTo(frame) {
       if (!Number.isSafeInteger(frame) || frame < 0 || frame >= durationInFrames)
         throw new RangeError("Player frame is outside the composition");
-      if (video.current) video.current.currentTime = mediaTimeForFrame(frame, fps);
+      if (video.current) video.current.currentTime = mediaTimeForFrame(clampRange(frame), fps);
     },
     getCurrentFrame: () => frameAt(video.current),
     isPlaying: () => wantsPlayback(video.current),
@@ -279,11 +354,11 @@ export function Player({
     },
     addEventListener: (name, listener) => events.addEventListener(name, listener as EventListener),
     removeEventListener: (name, listener) => events.removeEventListener(name, listener as EventListener),
-  }), [allowFullscreen, durationInFrames, events, fps]);
+  }), [allowFullscreen, durationInFrames, events, fps, first, last]);
 
   return <><video ref={video} src={src} width={compositionWidth} height={compositionHeight} controls={controls}
     controlsList={allowFullscreen ? undefined : "nofullscreen"}
-    autoPlay={autoPlay} loop={loop} muted={muted ?? initialAudio.muted}
+    autoPlay={autoPlay} loop={loop && !restricted} muted={muted ?? initialAudio.muted}
     style={mediaError ? { ...style, display: "none" } : style} playsInline preload="metadata"
     onLoadStart={() => { lastFrame.current = -1; }}
     onEmptied={event => setBuffering(event.currentTarget, false)}
@@ -314,7 +389,10 @@ export function Player({
     onPlay={event => {
       const element = event.currentTarget;
       // Native controls and autoplay enter here without going through the ref.
-      if (!element.paused && !element.ended) playStart.current ??= { frame: frameAt(element) };
+      if (!element.paused && !element.ended && !playStart.current) {
+        preparePlay(element);
+        playStart.current = { frame: frameAt(element) };
+      }
       notify("play", element);
     }}
     onRateChange={event => {
@@ -337,6 +415,10 @@ export function Player({
       if (element.ended) {
         setBuffering(element, false);
         playStart.current = null;
+        if (restricted) {
+          finishRange(element, last);
+          return;
+        }
         if (moveToBeginningWhenEnded && !element.loop) element.currentTime = 0;
       }
       // The event describes the frame that finished, even if already rewound.
@@ -346,7 +428,9 @@ export function Player({
       const element = event.currentTarget;
       if (!hasPresentedFrameCallback(element)) updateFrame(element);
     }}
+    onSeeking={event => seekWithinRange(event.currentTarget)}
     onSeeked={event => {
+      if (event.currentTarget.seeking) return;
       updateFrame(event.currentTarget);
       notify("seeked", event.currentTarget);
     }}

@@ -358,6 +358,58 @@ void (async () => {
   await playTail(undefined, "default-hold-end");
   good(mediaRef.current.getCurrentFrame() === 89, "default ending keeps the final frame");
 
+  const waitFor = async (predicate, label) => {
+    const deadline = performance.now() + 3200;
+    while (!predicate() && performance.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    good(predicate(), label);
+  };
+  const bounds = {inFrame: 1, outFrame: 2, muted: true, playbackRate: 0.25};
+  renderMedia(bounds, "clip-hold");
+  await checkDecoded(1, 1, "bounded playback initially decodes In");
+  const ranged = mediaRef.current;
+  const rangeVideo = mediaHost.querySelector("video");
+  ranged.seekTo(0);
+  await checkDecoded(1, 1, "imperative seek before In clamps to In");
+  rangeVideo.currentTime = 1;
+  await checkDecoded(2, 2, "native scrub beyond Out clamps to Out");
+  const seenEnds = [];
+  const shown = [];
+  ranged.addEventListener("ended", event => seenEnds.push(event.detail.frame));
+  ranged.addEventListener("frameupdate", event => shown.push(event.detail.frame));
+  await ranged.play();
+  await waitFor(() => seenEnds.length === 1, "bounded playback emits exactly one end");
+  await checkDecoded(2, 2, "non-looping bounded playback holds the decoded Out frame");
+  good(!ranged.isPlaying() && seenEnds[0] === 2 && shown.includes(1)
+    && shown.every(frame => frame === 1 || frame === 2), "beginning, end and reported frames stay inside the range");
+
+  renderMedia({...bounds, moveToBeginningWhenEnded: true}, "clip-rewind");
+  await checkDecoded(1, 1, "rewind clip starts from In");
+  const rewinding = mediaRef.current;
+  let rewound = false;
+  rewinding.addEventListener("ended", () => {rewound = true;});
+  await rewinding.play();
+  await waitFor(() => rewound, "bounded rewind ends");
+  await checkDecoded(1, 1, "bounded rewind returns to In rather than zero");
+
+  renderMedia({...bounds, loop: true}, "clip-loop");
+  await checkDecoded(1, 1, "loop clip starts from In");
+  const looping = mediaRef.current;
+  const loopFrames = [];
+  let loopEnds = 0;
+  looping.addEventListener("frameupdate", event => loopFrames.push(event.detail.frame));
+  looping.addEventListener("ended", () => loopEnds++);
+  await looping.play();
+  await waitFor(() => loopFrames.join(",").includes("2,1,2,1"), "bounded loop decodes Out and In for two laps");
+  good(looping.isPlaying() && loopEnds === 0 && loopFrames.every(frame => frame === 1 || frame === 2),
+    "bounded loop stays playing with only selected frames");
+  looping.pause();
+  renderMedia({inFrame: 0, outFrame: 1, muted: true}, "clip-loop");
+  await checkDecoded(1, 1, "updating range does not reset an in-range paused frame");
+  renderMedia({inFrame: 2, outFrame: 8, muted: true}, "clip-loop");
+  await checkDecoded(2, 2, "updated range clamps without changing the source");
+
   renderMedia({ initialFrame: 2 }, "fullscreen");
   await checkDecoded(2, 2, "fullscreen test starts on blue");
   const full = mediaRef.current;
