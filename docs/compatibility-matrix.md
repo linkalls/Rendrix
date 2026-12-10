@@ -117,3 +117,16 @@ encoder threads. Both exports carry AAC; audio bitrates and pixel output
 are not required to match byte-for-byte. The
 [media workflow](../.github/workflows/cpu-media-benchmark.yml) verifies video
 metadata, sampled cut colors and distinct audio tones and keeps raw timings.
+
+## Paired chunk export benchmark
+
+Run `RENDRIX_BENCH_SPLIT=1 bun benchmarks/run.ts` from the repository with a
+release CPU engine, FFmpeg, FFprobe, and a compatible Chrome. The default Intro
+workload compares one-pass native CPU, three native chunks rendered serially or
+with two workers, and the pinned Remotion renderer. All four export silent
+software H.264 with the same frame count, dimensions, preset, CRF and encoder
+threads per process. A split run includes the complete CLI packet-copy join and
+its verification; browser setup, bundling, warmups, and post-run FFprobe/SSIM
+checks are outside the elapsed times. Extra workers may raise peak memory or
+make an export slower. This is a comparison of existing CLI workflows, not a
+new automatic render mode. [Standard-runner workflow](../.github/workflows/cpu-chunk-benchmark.yml)

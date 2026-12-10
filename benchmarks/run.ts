@@ -6,6 +6,7 @@ import { bundle } from "@remotion/bundler";
 import { ensureBrowser, renderMedia, renderStill, selectComposition } from "@remotion/renderer";
 import { generateAssets } from "./generate-assets";
 import { generateMediaWorkload } from "./generate-media-workload";
+import { chunkExport, chunkSsim, chunkVariants } from "./chunk-export";
 import { sampleProcessTreeMemory } from "./process-tree-memory";
 const encoderThreads = 2;
 const ffmpegOverride: Parameters<typeof renderMedia>[0]["ffmpegOverride"] = ({ args }) =>
@@ -19,6 +20,7 @@ if (!match) throw new Error("Use RENDRIX_BENCH_SIZE=1280x720@30, 1920x1080@60, e
 const [width, height] = match[1].split("x").map(Number);
 const fps = Number(match[2]);
 const media = workload === "media";
+const split = process.env.RENDRIX_BENCH_SPLIT === "1";
 const compareRaw = media && process.env.RENDRIX_COMPARE_RAW_VIDEO === "1";
 // Ordinary exports measure the configured renderer, not the legacy PNG opt-out.
 const nativeEnv = (raw: boolean) => compareRaw
@@ -31,6 +33,9 @@ const frames = Number(process.env.RENDRIX_BENCH_FRAMES ?? defaultFrames);
 if (!Number.isSafeInteger(frames) || frames < 1) throw new Error("Invalid RENDRIX_BENCH_FRAMES");
 if (media && (fps !== 30 || frames !== defaultFrames)) {
   throw new Error("Media workload requires 30 fps and its fixed cut count");
+}
+if (split && (media || frames < 6 || frames > 1800)) {
+  throw new Error("Split benchmark requires a non-media workload and 6 to 1800 frames");
 }
 const legacyIntro = workload === "Intro" && size === "1280x720@30" && frames === defaultFrames;
 const output = resolve(process.env.RENDRIX_BENCH_DIR ?? (legacyIntro
@@ -51,7 +56,7 @@ if (media) {
 const nativeFlags = media
   ? ["--remotion-entry", "--composition", "media", "--public-dir", `${output}/public`,
     "--crf", "18", "--x264-preset", "veryfast"]
-  : [];
+  : split ? ["--muted", "--crf", "18", "--x264-preset", "veryfast"] : [];
 if (!legacyIntro && !media) {
   const importPath = (path: string) => JSON.stringify(resolve(path));
   const importLine = workload === "Intro"
@@ -87,21 +92,24 @@ for (const name of compareRaw ? ["rendrix", "rendrix-rgba"] : ["rendrix"]) {
   warmupMetrics[name] = JSON.parse(await new Response(warmupChild.stdout).text());
   if (await warmupChild.exited !== 0) throw new Error(`${name} warmup failed`);
 }
+if (split) for (const kind of chunkVariants) {
+  warmupMetrics[kind] = await chunkExport(kind, nativeEntry, `${output}/${kind}-warmup.mp4`, fps, frames, nativeFlags);
+}
 const warmupErrors: string[] = [];
 await renderMedia({serveUrl,composition,codec:"h264",outputLocation:`${output}/remotion-warmup.mp4`,
   browserExecutable:browser.path,chromiumOptions,concurrency,imageFormat:"png",crf:18,x264Preset:"veryfast",pixelFormat:"yuv420p",
-  ffmpegOverride, ...(media ? {audioCodec: "aac" as const, sampleRate: 48000} : {}), onBrowserLog:log => { if(log.type === "error") warmupErrors.push(log.text); }});
+  ffmpegOverride, ...(split ? { muted: true } : {}), ...(media ? {audioCodec: "aac" as const, sampleRate: 48000} : {}), onBrowserLog:log => { if(log.type === "error") warmupErrors.push(log.text); }});
 if(warmupErrors.length) throw new Error(`Remotion warmup errors: ${warmupErrors.join("; ")}`);
 const report = {date:new Date().toISOString(),bun:Bun.version,remotion:"4.0.547",browser:browser.path,
   hardware:{cpu:cpus()[0]?.model,logical_cpus:cpus().length,available_parallelism:availableParallelism(),mem_bytes:totalmem(),cpu_quota:await Bun.file("/sys/fs/cgroup/cpu.max").text().catch(()=>"unknown"),platform:platform(),arch:arch()},
-  config:{workload,width,height,fps,frames,media_segments:media ? mediaSegments : undefined,media_repeat:mediaRepeat,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency,encoder_threads:encoderThreads},
+  config:{workload,width,height,fps,frames,split_workers:split ? [1, 2] : undefined,media_segments:media ? mediaSegments : undefined,media_repeat:mediaRepeat,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency,encoder_threads:encoderThreads},
   memory_boundary:"Linux sampled sum of RSS for the Bun benchmark process and its live descendants. Shared pages may be counted more than once and short-lived peaks can fall between samples.",
   bundle_ms:bundleMs,warmups:{...warmupMetrics, remotion:"one full export excluded"},results};
 const saveReport = () => Bun.write(`${output}/results.json`,JSON.stringify(report,null,2));
 await saveReport();
-const variants = ["rendrix", "rendrix-rgba", "remotion"];
-const order = compareRaw
-  ? Array.from({length:runs}, (_,i) => variants.map((_, j) => variants[(i+j)%3])).flat()
+const variants = split ? ["rendrix", ...chunkVariants, "remotion"] : ["rendrix", "rendrix-rgba", "remotion"];
+const order = compareRaw || split
+  ? Array.from({length:runs}, (_,i) => variants.map((_, j) => variants[(i+j)%variants.length])).flat()
   : Array.from({length:runs}, (_,i) => i % 2 ? ["remotion","rendrix"] : ["rendrix","remotion"]).flat();
 for (const [index, name] of order.entries()) {
   const out = `${output}/${name}-${index}.mp4`;
@@ -117,13 +125,23 @@ for (const [index, name] of order.entries()) {
     if (status !== 0) throw new Error("Rendrix benchmark failed");
     results.push({name,wall_ms,output_fps:frames/(wall_ms/1000),output_bytes:Bun.file(out).size,
       process_tree_memory,metrics:JSON.parse(data)});
+  } else if (name === "rendrix-serial-chunks" || name === "rendrix-parallel-2") {
+    const metrics = await chunkExport(name, nativeEntry, out, fps, frames, nativeFlags).catch(async error => {
+      await finishMemory();
+      throw error;
+    });
+    const wall_ms = performance.now()-t;
+    const process_tree_memory = await finishMemory();
+    const ssim_to_native = await chunkSsim(`${output}/rendrix-warmup.mp4`, out, frames, true);
+    results.push({name,wall_ms,output_fps:frames/(wall_ms/1000),output_bytes:Bun.file(out).size,
+      process_tree_memory,metrics,ssim_to_native});
   } else {
     const browserErrors:string[]=[];
     const driverStart = process.cpuUsage();
     const result = await renderMedia({serveUrl,composition,codec:"h264",outputLocation:out,
       browserExecutable:browser.path,chromiumOptions,concurrency,
       imageFormat:"png",crf:18,x264Preset:"veryfast",pixelFormat:"yuv420p",
-      ffmpegOverride, ...(media ? {audioCodec: "aac" as const, sampleRate: 48000} : {}), onBrowserLog: log => { if (log.type === "error") browserErrors.push(log.text); }
+      ffmpegOverride, ...(split ? { muted: true } : {}), ...(media ? {audioCodec: "aac" as const, sampleRate: 48000} : {}), onBrowserLog: log => { if (log.type === "error") browserErrors.push(log.text); }
     }).catch(async error => {
       await finishMemory();
       throw error;
@@ -140,6 +158,7 @@ for (const [index, name] of order.entries()) {
       || Math.abs(Number(stream.duration) - frames / fps) > 0.001) throw new Error("Invalid Remotion output");
     results.push({
       name,wall_ms,output_fps:frames/(wall_ms/1000),output_bytes:Bun.file(out).size,
+      ssim_to_native:split ? await chunkSsim(`${output}/rendrix-warmup.mp4`, out, frames, false) : undefined,
       process_tree_memory,render_result:result,probe:metadata,
       driver_cpu_user_us:driverCpu.user,driver_cpu_system_us:driverCpu.system,
       driver_peak_rss_bytes:process.resourceUsage().maxRSS * 1024,

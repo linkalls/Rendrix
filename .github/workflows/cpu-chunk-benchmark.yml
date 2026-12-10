@@ -1,0 +1,56 @@
+name: CPU chunk export benchmark (Rendrix / Remotion)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['bench/cpu-chunks-*']
+    paths:
+      - '.github/workflows/cpu-chunk-benchmark.yml'
+      - 'benchmarks/**'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      RENDRIX_ENGINE: ${{ github.workspace }}/target/release/rendrix-engine
+      VK_DRIVER_FILES: /nonexistent/no-gpu.json
+      RENDRIX_WORKLOAD: Intro
+      RENDRIX_BENCH_SIZE: 1280x720@30
+      RENDRIX_BENCH_SPLIT: "1"
+      RENDRIX_BENCH_RUNS: "3"
+      RENDRIX_BENCH_DIR: artifacts/ci-chunks
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Install encoder and build exact revision
+        timeout-minutes: 12
+        run: |
+          sudo timeout --kill-after=10s 120s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 update
+          sudo timeout --kill-after=10s 165s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 install -y --no-install-recommends ffmpeg
+          ffmpeg -version | head -1
+          git rev-parse HEAD
+          bun install --frozen-lockfile
+          cargo build --release --locked
+          bun run typecheck
+      - name: Run four variants, verify timed files, report medians
+        run: |
+          export REMOTION_BROWSER="$(command -v google-chrome || true)"
+          if [ -z "$REMOTION_BROWSER" ]; then unset REMOTION_BROWSER; else "$REMOTION_BROWSER" --version; fi
+          bun benchmarks/run.ts
+          python3 benchmarks/report-cpu-ci.py "$RENDRIX_BENCH_DIR" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cpu-chunk-export-results
+          path: artifacts/ci-chunks/results.json
+          retention-days: 7
+          if-no-files-found: ignore

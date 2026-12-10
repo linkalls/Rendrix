@@ -15,6 +15,9 @@ def summarize(root: Path) -> str:
     runs: dict[str, list[float]] = {"rendrix": [], "remotion": []}
     if any(entry["name"] == "rendrix-rgba" for entry in data["results"]):
         runs["rendrix-rgba"] = []
+    split = bool(config.get("split_workers"))
+    if split:
+        runs.update({"rendrix-serial-chunks": [], "rendrix-parallel-2": []})
     for index, entry in enumerate(data["results"]):
         name = entry["name"]
         path = root / f"{name}-{index}.mp4"
@@ -33,6 +36,19 @@ def summarize(root: Path) -> str:
             raise ValueError(f"{path}: unexpected probe output: {video}")
         if abs(float(video["duration"]) - frames / fps) >= 0.001:
             raise ValueError(f"{path}: unexpected duration")
+        if split:
+            audio = subprocess.check_output([
+                "ffprobe", "-v", "error", "-select_streams", "a",
+                "-show_entries", "stream=codec_name", "-of", "csv=p=0", str(path),
+            ])
+            if audio.strip():
+                raise ValueError(f"{path}: expected no audio in the split benchmark")
+            if name in ("rendrix-serial-chunks", "rendrix-parallel-2", "remotion"):
+                ssim = entry["ssim_to_native"]
+                if ssim["frames"] != frames or not 0 <= ssim["min"] <= ssim["mean"] <= 1:
+                    raise ValueError(f"{path}: missing or invalid frame similarity check")
+                if name != "remotion" and ssim["min"] < 0.96:
+                    raise ValueError(f"{path}: chunked picture differs unexpectedly from the native one-pass export")
         runs[name].append(entry["wall_ms"])
     if any(len(values) != 3 for values in runs.values()):
         raise ValueError("Expected three verified runs per renderer")
@@ -57,6 +73,20 @@ def summarize(root: Path) -> str:
             rss = [entry["process_tree_memory"]["peak_rss_bytes"] for entry in data["results"] if entry["name"] == variant]
             if all(value is not None for value in rss):
                 summary.append(f"- {variant} sampled process-tree peak RSS: {statistics.median(rss) / (2 ** 20):.0f} MiB (median).")
+    if split:
+        summary.append("- Each split path creates three H.264 chunks and joins them through the production CLI. Timings include all three exports, packet-copy verification and temporary-file cleanup; SSIM runs after timing.")
+        for variant in ("rendrix-serial-chunks", "rendrix-parallel-2"):
+            entries = [e for e in data["results"] if e["name"] == variant]
+            m = statistics.median(runs[variant])
+            join = statistics.median(e["metrics"]["join_wall_ms"] for e in entries)
+            min_ssim = min(e["ssim_to_native"]["min"] for e in entries)
+            summary.append(f"- {variant}: **{m / 1000:.3f} s**, including {join:.0f} ms median join; {rnd / m:.2f}× versus one-pass Rendrix and {rem / m:.2f}× versus Remotion. Worst frame SSIM vs one-pass Rendrix: {min_ssim:.5f}.")
+        remotion_ssim = [e["ssim_to_native"]["mean"] for e in data["results"] if e["name"] == "remotion"]
+        summary.append(f"- Remotion mean frame SSIM vs Rendrix reference (median): {statistics.median(remotion_ssim):.5f}. Different engine pixels are not assumed identical.")
+        for variant in runs:
+            vals = [e["process_tree_memory"]["peak_rss_bytes"] for e in data["results"] if e["name"] == variant]
+            if all(v is not None for v in vals):
+                summary.append(f"- {variant} sampled aggregate peak RSS: {statistics.median(vals) / (2 ** 20):.0f} MiB (median; may count shared pages more than once).")
     if config.get("workload") == "media":
         for variant in (name for name in runs if name.startswith("rendrix")):
             names = ("source_index", "decoder_start", "frame_read", "png_encode")
