@@ -18,6 +18,43 @@ test("dimensions reject remote and non-file inputs before starting FFprobe", asy
   await expect(probeLocalImageDimensions(tmpdir(), tmpdir())).rejects.toThrow("ordinary image file");
 });
 
+test("PNG dimensions validate the canvas header without FFprobe", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-png-header-"));
+  const p = join(dir, "source%03d.bin");
+  const old = process.env.RENDRIX_FFPROBE;
+  process.env.RENDRIX_FFPROBE = join(dir, "unavailable-ffprobe");
+  try {
+    await writeFile(p, png);
+    expect(await probeLocalImageDimensions("source%03d.bin", dir)).toEqual({ width: 18, height: 12 });
+    const update = (fn: (bytes: Buffer) => void) => {
+      const copy = Buffer.from(png);
+      fn(copy);
+      copy.writeUInt32BE(Bun.hash.crc32(copy.subarray(12, 29)), 29);
+      return copy;
+    };
+    const interlaced = update(bytes => { bytes[28] = 1; });
+    await writeFile(p, interlaced);
+    expect(await probeLocalImageDimensions(p, dir)).toEqual({ width: 18, height: 12 });
+    const badCrc = Buffer.from(png);
+    badCrc[32] = badCrc[32]! ^ 1;
+    for (const invalid of [
+      png.subarray(0, 32), badCrc, update(b => b.writeUInt32BE(14, 8)),
+      update(b => { b[12] = b[12]! | 128; }),
+      update(b => b.writeUInt32BE(0, 16)), update(b => b.writeUInt32BE(0x80000000, 20)),
+      update(b => { b[24] = 4; }), update(b => { b[25] = 1; }),
+      update(b => { b[26] = 1; }), update(b => { b[27] = 1; }),
+      update(b => { b[28] = 2; }),
+    ]) {
+      await writeFile(p, invalid);
+      await expect(probeLocalImageDimensions(p, dir)).rejects.toThrow("invalid PNG IHDR");
+    }
+  } finally {
+    if (old === undefined) delete process.env.RENDRIX_FFPROBE;
+    else process.env.RENDRIX_FFPROBE = old;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 if (process.env.RENDRIX_FFPROBE || Bun.which("ffprobe")) test("scoped dimensions drive native output layout and support explicit asset mapping", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-dimensions-"));
   try {
@@ -85,6 +122,30 @@ test("ordinary local SVG dimensions are read without FFprobe and fail closed for
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("local PNG dimensions drive a native still without FFprobe", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-png-still-"));
+  try {
+    const input = join(dir, "entry.jsx");
+    const out = join(dir, "out.png");
+    await writeFile(join(dir, "badge.png"), png);
+    await writeFile(input, `
+import React from "react";
+import { AbsoluteFill, Composition, Img, registerRoot, staticFile } from "remotion";
+import { getImageDimensions } from "@remotion/media-utils";
+const Scene = () => <AbsoluteFill><Img src={staticFile("badge.png")} /></AbsoluteFill>;
+registerRoot(() => <Composition id="Png" component={Scene}
+  width={32} height={32} fps={20} durationInFrames={2}
+  calculateMetadata={() => getImageDimensions(staticFile("badge.png"))} />);
+`);
+    const render = Bun.spawnSync([process.execPath, cli, "still", input, "--remotion-entry", "--public-dir", dir,
+      "--renderer", "cpu", "--composition", "Png", "--out", out],
+    { env: { ...process.env, RENDRIX_FFPROBE: join(dir, "unavailable-ffprobe-for-png") } });
+    if (render.exitCode !== 0) throw new Error(render.stderr.toString());
+    const bytes = await readFile(out);
+    expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([18, 12]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("a local SVG drives actual native MP4 dimensions and renders as an image", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-svg-still-"));

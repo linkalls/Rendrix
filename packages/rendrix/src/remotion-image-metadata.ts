@@ -1,5 +1,5 @@
 import { open, type FileHandle } from "node:fs/promises";
-import { maxAnimatedSourceBytes } from "./remotion-apng";
+import { maxAnimatedSourceBytes, pngSignature } from "./remotion-apng";
 import { gifTimeline, looksLikeGif } from "./remotion-gif-timeline";
 import { declaredSvgDimensions } from "./remotion-svg-dimensions";
 import { localProbePath } from "./remotion-local-asset";
@@ -19,13 +19,43 @@ async function readMetadataBytes(handle: FileHandle, kind: "GIF" | "SVG", limit:
   if ((await handle.stat()).size !== metadata.size) throw new Error(`getImageDimensions ${kind} changed during metadata read`);
   return data;
 }
+// PNG-3 §11.2.1: the first chunk supplies the canvas size without
+// inflating pixels. Verify its CRC and fields, not subsequent chunks.
+const pngHeaderBytes = 33;
+const pngDepths = new Map<number, readonly number[]>([
+  [0, [1, 2, 4, 8, 16]], [2, [8, 16]], [3, [1, 2, 4, 8]], [4, [8, 16]], [6, [8, 16]],
+]);
+
+function pngDimensions(header: Buffer, bytesRead: number) {
+  if (bytesRead < pngHeaderBytes || header.readUInt32BE(8) !== 13 ||
+      header.toString("latin1", 12, 16) !== "IHDR" ||
+      Bun.hash.crc32(header.subarray(12, 29)) !== header.readUInt32BE(29)) {
+    throw new Error("getImageDimensions: invalid PNG IHDR");
+  }
+  const width = header.readUInt32BE(16);
+  const height = header.readUInt32BE(20);
+  if (width === 0 || height === 0 || width > 0x7fffffff || height > 0x7fffffff ||
+      !pngDepths.get(header[25]!)?.includes(header[24]!) ||
+      header[26] !== 0 || header[27] !== 0 || header[28]! > 1) {
+    throw new Error("getImageDimensions: invalid PNG IHDR fields");
+  }
+  return { width, height };
+}
+
 /** Choose only single-image demuxers; never interpret the path as a sequence. */
 async function imageMetadataInput(path: string): Promise<string | { width: number; height: number }> {
   const handle = await open(path, "r");
-  const head = Buffer.alloc(12);
+  const head = Buffer.alloc(pngHeaderBytes);
   try {
-    const { bytesRead } = await handle.read(head, 0, head.length, 0);
-    if (bytesRead >= 8 && head.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "png_pipe";
+    let bytesRead = 0;
+    while (bytesRead < head.length) {
+      const chunk = await handle.read(head, bytesRead, head.length - bytesRead, bytesRead);
+      if (chunk.bytesRead === 0) break;
+      bytesRead += chunk.bytesRead;
+    }
+    if (bytesRead >= pngSignature.length && head.subarray(0, pngSignature.length).equals(pngSignature)) {
+      return pngDimensions(head, bytesRead);
+    }
     if (bytesRead >= 3 && head[0] === 255 && head[1] === 216 && head[2] === 255) return "jpeg_pipe";
     if (bytesRead >= 12 && head.toString("ascii", 0, 4) === "RIFF" && head.toString("ascii", 8, 12) === "WEBP") return "webp_pipe";
     if (bytesRead >= 6 && looksLikeGif(head)) {
