@@ -1,4 +1,5 @@
 """Check timed outputs and summarize elapsed export time for a single runner."""
+from fractions import Fraction
 import json
 import math
 import os
@@ -12,18 +13,22 @@ def summarize(root: Path) -> str:
     data = json.loads((root / "results.json").read_text())
     config = data["config"]
     fps, frames = config["fps"], config["frames"]
+    check_timestamps = config.get("workload") == "media"
     runs: dict[str, list[float]] = {"rendrix": [], "remotion": []}
     if any(entry["name"] == "rendrix-rgba" for entry in data["results"]):
         runs["rendrix-rgba"] = []
     for index, entry in enumerate(data["results"]):
         name = entry["name"]
         path = root / f"{name}-{index}.mp4"
-        probe = subprocess.check_output([
+        entries = "stream=codec_name,width,height,nb_read_frames,r_frame_rate,duration,time_base"
+        if check_timestamps:
+            entries += ":frame=best_effort_timestamp"
+        probe = json.loads(subprocess.check_output([
             "ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
-            "-show_entries", "stream=codec_name,width,height,nb_read_frames,r_frame_rate,duration",
+            *(["-show_frames"] if check_timestamps else []), "-show_entries", entries,
             "-of", "json", str(path),
-        ])
-        streams = json.loads(probe)["streams"]
+        ]))
+        streams = probe["streams"]
         if len(streams) != 1:
             raise ValueError(f"{path}: expected one probed video stream")
         video = streams[0]
@@ -33,6 +38,14 @@ def summarize(root: Path) -> str:
             raise ValueError(f"{path}: unexpected probe output: {video}")
         if abs(float(video["duration"]) - frames / fps) >= 0.001:
             raise ValueError(f"{path}: unexpected duration")
+        if check_timestamps:
+            pts = probe.get("frames", [])
+            time_base = Fraction(video["time_base"])
+            if len(pts) != frames or any(
+                Fraction(int(frame["best_effort_timestamp"])) * time_base != Fraction(index, fps)
+                for index, frame in enumerate(pts)
+            ):
+                raise ValueError(f"{path}: video frame timestamps differ from index/fps")
         runs[name].append(entry["wall_ms"])
     if any(len(values) != 3 for values in runs.values()):
         raise ValueError("Expected three verified runs per renderer")
@@ -50,6 +63,13 @@ def summarize(root: Path) -> str:
         "- All timed videos passed ffprobe. Build, setup and warmup excluded.",
         "- Compare within this run; independent sizes can land on different machines.",
     ]
+    if check_timestamps:
+        summary.append("- Every decoded video frame starts at exactly index/fps.")
+    if config.get("audio"):
+        audio = config["audio"]
+        summary.append(f"- Requested AAC settings on both engines: {audio['sampleRate']} Hz, {audio['audioBitrate']}.")
+    if data.get("host_ffmpeg"):
+        summary.append(f"- Host encoder: {data['host_ffmpeg']}; Remotion uses its own configured binaries.")
     if "rendrix-rgba" in runs:
         raw = statistics.median(runs["rendrix-rgba"])
         summary.append(f"- Rendrix CPU (direct RGBA): **{raw / 1000:.3f} s**; PNG / raw **{rnd / raw:.2f}×**; Remotion / raw **{rem / raw:.2f}×**.")

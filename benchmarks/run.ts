@@ -19,6 +19,7 @@ if (!match) throw new Error("Use RENDRIX_BENCH_SIZE=1280x720@30, 1920x1080@60, e
 const [width, height] = match[1].split("x").map(Number);
 const fps = Number(match[2]);
 const media = workload === "media";
+const mediaAudio = { audioCodec: "aac", sampleRate: 48_000, audioBitrate: "192k" } as const;
 const compareRaw = media && process.env.RENDRIX_COMPARE_RAW_VIDEO === "1";
 // Ordinary exports measure the configured renderer, not the legacy PNG opt-out.
 const nativeEnv = (raw: boolean) => compareRaw
@@ -50,7 +51,8 @@ if (media) {
 }
 const nativeFlags = media
   ? ["--remotion-entry", "--composition", "media", "--public-dir", `${output}/public`,
-    "--crf", "18", "--x264-preset", "veryfast"]
+    "--crf", "18", "--x264-preset", "veryfast", "--audio-codec", mediaAudio.audioCodec,
+    "--sample-rate", String(mediaAudio.sampleRate), "--audio-bitrate", mediaAudio.audioBitrate]
   : [];
 if (!legacyIntro && !media) {
   const importPath = (path: string) => JSON.stringify(resolve(path));
@@ -90,11 +92,13 @@ for (const name of compareRaw ? ["rendrix", "rendrix-rgba"] : ["rendrix"]) {
 const warmupErrors: string[] = [];
 await renderMedia({serveUrl,composition,codec:"h264",outputLocation:`${output}/remotion-warmup.mp4`,
   browserExecutable:browser.path,chromiumOptions,concurrency,imageFormat:"png",crf:18,x264Preset:"veryfast",pixelFormat:"yuv420p",
-  ffmpegOverride, ...(media ? {audioCodec: "aac" as const, sampleRate: 48000} : {}), onBrowserLog:log => { if(log.type === "error") warmupErrors.push(log.text); }});
+  ffmpegOverride, ...(media ? mediaAudio : {}), onBrowserLog:log => { if(log.type === "error") warmupErrors.push(log.text); }});
 if(warmupErrors.length) throw new Error(`Remotion warmup errors: ${warmupErrors.join("; ")}`);
-const report = {date:new Date().toISOString(),bun:Bun.version,remotion:"4.0.547",browser:browser.path,
+const hostFfmpeg = Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-version"], { stdout: "pipe", stderr: "pipe" });
+if (hostFfmpeg.exitCode !== 0) throw new Error("Unable to read host FFmpeg version");
+const report = {host_ffmpeg: hostFfmpeg.stdout.toString().split("\n")[0], date:new Date().toISOString(),bun:Bun.version,remotion:"4.0.547",browser:browser.path,
   hardware:{cpu:cpus()[0]?.model,logical_cpus:cpus().length,available_parallelism:availableParallelism(),mem_bytes:totalmem(),cpu_quota:await Bun.file("/sys/fs/cgroup/cpu.max").text().catch(()=>"unknown"),platform:platform(),arch:arch()},
-  config:{workload,width,height,fps,frames,media_segments:media ? mediaSegments : undefined,media_repeat:mediaRepeat,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency,encoder_threads:encoderThreads},
+  config:{workload,width,height,fps,frames,media_segments:media ? mediaSegments : undefined,media_repeat:mediaRepeat,audio:media ? mediaAudio : undefined,crf:18,preset:"veryfast",pixel_format:"yuv420p",remotion_concurrency:concurrency,encoder_threads:encoderThreads},
   memory_boundary:"Linux sampled sum of RSS for the Bun benchmark process and its live descendants. Shared pages may be counted more than once and short-lived peaks can fall between samples.",
   bundle_ms:bundleMs,warmups:{...warmupMetrics, remotion:"one full export excluded"},results};
 const saveReport = () => Bun.write(`${output}/results.json`,JSON.stringify(report,null,2));
@@ -123,7 +127,7 @@ for (const [index, name] of order.entries()) {
     const result = await renderMedia({serveUrl,composition,codec:"h264",outputLocation:out,
       browserExecutable:browser.path,chromiumOptions,concurrency,
       imageFormat:"png",crf:18,x264Preset:"veryfast",pixelFormat:"yuv420p",
-      ffmpegOverride, ...(media ? {audioCodec: "aac" as const, sampleRate: 48000} : {}), onBrowserLog: log => { if (log.type === "error") browserErrors.push(log.text); }
+      ffmpegOverride, ...(media ? mediaAudio : {}), onBrowserLog: log => { if (log.type === "error") browserErrors.push(log.text); }
     }).catch(async error => {
       await finishMemory();
       throw error;
