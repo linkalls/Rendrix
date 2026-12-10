@@ -128,7 +128,7 @@ try {
     for (const latch of gates.values()) latch.resolve();
     await server.stop(true);
   }
-  console.log("PASS: Chromium timeline, real H.264 pixels, fullscreen, controlled HTTP buffering, failed MP4 recovery, trimmed snapshot jumps, speed, pitch, audio, bounded MP4 playback, and rewind");
+  console.log("PASS: Chromium timeline, real H.264 pixels, fullscreen, controlled HTTP buffering, failed MP4 recovery, trimmed snapshot jumps, speed, pitch, audio, bounded MP4 playback, throttled progress events, and rewind");
 } finally {
   await rm(out, { recursive: true, force: true });
 }

@@ -1,11 +1,12 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 
-export type PlayerEvent = "play" | "pause" | "ended" | "frameupdate" | "seeked" | "mutechange" | "volumechange" | "ratechange" | "fullscreenchange" | "error" | "waiting" | "resume" | "bufferingchange";
+export type PlayerEvent = "play" | "pause" | "ended" | "frameupdate" | "timeupdate" | "seeked" | "mutechange" | "volumechange" | "ratechange" | "fullscreenchange" | "error" | "waiting" | "resume" | "bufferingchange";
 type BufferingEvent = "waiting" | "resume" | "bufferingchange";
 type PlayerDetail = { frame: number; muted: boolean; volume: number; playbackRate: number };
 type PlayerListener<K extends PlayerEvent> = (event: CustomEvent<
   K extends "fullscreenchange" ? PlayerDetail & { isFullscreen: boolean } :
   K extends "error" ? PlayerDetail & { error: PreviewMediaError } :
+  K extends "mutechange" ? PlayerDetail & { isMuted: boolean } :
   K extends BufferingEvent ? PlayerDetail & { isBuffering: boolean } : PlayerDetail
 >) => void;
 
@@ -144,6 +145,7 @@ export function Player({
     if (element && "preservesPitch" in element) element.preservesPitch = preservePitch;
   }, [preservePitch, src]);
   const lastFrame = useRef<number>(-1);
+  const lastTimeUpdate = useRef<{ frame: number; at: number } | null>(null);
   const lastRate = useRef(1);
   const lastMuted = useRef<boolean>(muted ?? initialAudio.muted);
   const [events] = useState(() => new EventTarget());
@@ -160,7 +162,7 @@ export function Player({
   const eventDetail = (element: HTMLVideoElement, frame = frameAt(element)): PlayerDetail => ({
     frame, muted: element.muted, volume: element.volume, playbackRate: element.playbackRate,
   });
-  const notify = (name: Exclude<PlayerEvent, "fullscreenchange" | "error" | BufferingEvent>, element: HTMLVideoElement, frame = frameAt(element)) => {
+  const notify = (name: Exclude<PlayerEvent, "fullscreenchange" | "error" | "mutechange" | BufferingEvent>, element: HTMLVideoElement, frame = frameAt(element)) => {
     events.dispatchEvent(new CustomEvent<PlayerDetail>(name, {
       detail: eventDetail(element, frame),
     }));
@@ -360,7 +362,7 @@ export function Player({
     controlsList={allowFullscreen ? undefined : "nofullscreen"}
     autoPlay={autoPlay} loop={loop && !restricted} muted={muted ?? initialAudio.muted}
     style={mediaError ? { ...style, display: "none" } : style} playsInline preload="metadata"
-    onLoadStart={() => { lastFrame.current = -1; }}
+    onLoadStart={() => { lastFrame.current = -1; lastTimeUpdate.current = null; }}
     onEmptied={event => setBuffering(event.currentTarget, false)}
     onAbort={event => setBuffering(event.currentTarget, false)}
     onWaiting={event => {
@@ -427,6 +429,15 @@ export function Player({
     onTimeUpdate={event => {
       const element = event.currentTarget;
       if (!hasPresentedFrameCallback(element)) updateFrame(element);
+      // This deliberately does not piggyback on the per-frame callback. UI
+      // consumers get low-frequency progress and can subscribe to seeked separately.
+      if (!wantsPlayback(element) || element.seeking || buffering.current) return;
+      const previous = lastTimeUpdate.current;
+      const now = performance.now();
+      const frame = frameAt(element);
+      if (previous && (now - previous.at < 250 || previous.frame === frame)) return;
+      lastTimeUpdate.current = { frame, at: now };
+      notify("timeupdate", element, frame);
     }}
     onSeeking={event => seekWithinRange(event.currentTarget)}
     onSeeked={event => {
@@ -438,7 +449,9 @@ export function Player({
       const element = event.currentTarget;
       if (element.muted !== lastMuted.current) {
         lastMuted.current = element.muted;
-        notify("mutechange", element);
+        events.dispatchEvent(new CustomEvent("mutechange", {
+          detail: { ...eventDetail(element), isMuted: element.muted },
+        }));
       }
       notify("volumechange", element);
     }} />
