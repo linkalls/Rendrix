@@ -14,6 +14,8 @@ export type StitchFramesOptions = {
   codec?: "h264";
   pixelFormat?: "yuv420p";
   crf?: number;
+  /** Optional premixed mono/stereo 16-bit PCM WAV; aligned to the video from time zero. */
+  audioWav?: string;
   outputLocation?: string | null;
   /** Overwrite the output only after a complete, verified encode. Default: false. */
   force?: boolean;
@@ -25,9 +27,10 @@ export type StitchFramesOptions = {
 
 const maxFrameBytes = 64 * 1024 * 1024;
 const maxBufferBytes = 256 * 1024 * 1024;
+const audioHz = 48_000;
 const keys = new Set([
   "frames", "width", "height", "fps", "imageFormat", "codec", "pixelFormat",
-  "crf", "outputLocation", "force", "signal", "cancelSignal", "timeoutMs",
+  "crf", "audioWav", "outputLocation", "force", "signal", "cancelSignal", "timeoutMs",
 ]);
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -103,16 +106,47 @@ async function stop(child: ReturnType<typeof spawnMedia>) {
 const isPath = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && !value.includes("\0") && !value.includes("://");
 
+async function probeStreams(args: string[], description: string, timeoutMs: number, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const probe = spawnMedia(process.env.RENDRIX_FFPROBE || "ffprobe", [
+    "-v", "error", "-protocol_whitelist", "file", ...args,
+  ], "ignore");
+  const work = Promise.all([probe.exited, new Response(probe.stdout).text(), new Response(probe.stderr).text()]);
+  try {
+    const [exit, json, stderr] = await waitForRenderOperation(() => work, timeoutMs, description, signal);
+    if (exit !== 0 || stderr.trim()) throw new Error(`FFprobe failed during ${description}: ${stderr.trim() || exit}`);
+    return (JSON.parse(json) as { streams?: Record<string, unknown>[] }).streams ?? [];
+  } finally {
+    await stop(probe);
+    await work.catch(() => undefined);
+  }
+}
+
+async function validateSoundtrack(path: string, timeoutMs: number, signal?: AbortSignal) {
+  if (!(await lstat(path).catch(error => {
+    throw new Error("audioWav must be a readable local WAV file", { cause: error });
+  })).isFile()) throw new Error("audioWav must be a regular local WAV file");
+  const streams = await probeStreams([
+    "-f", "wav", "-show_entries", "stream=codec_name,codec_type,sample_rate,channels,duration_ts", "-of", "json", path,
+  ], "stitch audio input verification", timeoutMs, signal);
+  const audio = streams[0];
+  if (streams.length !== 1 || audio.codec_type !== "audio" || audio.codec_name !== "pcm_s16le" ||
+    (audio.channels !== 1 && audio.channels !== 2) || !["44100", "48000"].includes(String(audio.sample_rate)) ||
+    !(Number(audio.duration_ts) > 0)) {
+    throw new Error("audioWav requires a nonempty mono or stereo, 44.1 or 48 kHz, 16-bit PCM WAV");
+  }
+}
+
 export function stitchFramesToVideo(options: StitchFramesOptions & { outputLocation: string }): Promise<null>;
 export function stitchFramesToVideo(options: StitchFramesOptions & { outputLocation?: null }): Promise<Buffer>;
 export function stitchFramesToVideo(options: StitchFramesOptions): Promise<Buffer | null>;
-/** Turn a local list of already-rendered stills into one verified, silent MP4. */
+/** Turn a local list of already-rendered stills into one verified MP4. */
 export async function stitchFramesToVideo(options: StitchFramesOptions): Promise<Buffer | null> {
   for (const key of Object.keys(options)) {
     if (!keys.has(key)) throw new Error(`Unsupported native stitchFramesToVideo option: ${key}`);
   }
   const { frames, width, height, fps, imageFormat = "png", codec = "h264", pixelFormat = "yuv420p",
-    outputLocation, force = false, crf = 18, timeoutMs = 120_000, cancelSignal } = options;
+    audioWav, outputLocation, force = false, crf = 18, timeoutMs = 120_000, cancelSignal } = options;
   if (!Array.isArray(frames) || !frames.length || frames.length > 100_000)
     throw new Error("Provide 1 to 100,000 ordered local frame paths");
   const inputs = Array.from(frames);
@@ -136,6 +170,11 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     throw new Error("Stitching requires a local .mp4 outputLocation or null");
   const out = outputLocation == null ? null : resolve(outputLocation);
   if (out !== null && paths.includes(out)) throw new Error("Output must differ from input frame paths");
+  if (audioWav !== undefined && (!isPath(audioWav) || extname(audioWav).toLowerCase() !== ".wav"))
+    throw new Error("audioWav requires a local .wav path");
+  const soundtrack = audioWav === undefined ? undefined : resolve(audioWav);
+  const audioSamples = Math.round(paths.length * audioHz / fps);
+  if (soundtrack !== undefined) await validateSoundtrack(soundtrack, timeoutMs, signal);
   const parent = out === null ? tmpdir() : dirname(out);
   if (out !== null) {
     const exists = await lstat(out).then(info => info, error => {
@@ -155,7 +194,15 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     const encoder = spawnMedia(process.env.RENDRIX_FFMPEG || "ffmpeg", [
       "-hide_banner", "-v", "error", "-xerror", "-err_detect", "explode", "-protocol_whitelist", "pipe",
       "-f", "image2pipe", "-c:v", imageFormat === "png" ? "png" : "mjpeg",
-      "-framerate", String(fps), "-noautorotate", "-i", "pipe:0", "-map", "0:v:0", "-an",
+      "-framerate", String(fps), "-noautorotate", "-i", "pipe:0",
+      ...(soundtrack === undefined ? [] : ["-protocol_whitelist", "file", "-f", "wav", "-i", soundtrack]),
+      "-map", "0:v:0",
+      ...(soundtrack === undefined ? ["-an"] : [
+        "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-af",
+        `aformat=sample_rates=${audioHz}:channel_layouts=stereo,apad=whole_len=${audioSamples},atrim=end_sample=${audioSamples},asetpts=N/SR/TB`,
+        // The default 1 kHz movie clock would round the AAC edit list to milliseconds.
+        "-movie_timescale", String(audioHz),
+      ]),
       "-filter_threads", "1", "-vf", imageFormat === "png"
         ? "format=gbrap,premultiply=inplace=1:planes=7,format=yuv420p"
         : "scale=out_range=tv,format=yuv420p",
@@ -192,27 +239,25 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
       await stop(encoder);
       await encoding;
     }
-    signal?.throwIfAborted();
-    const probe = spawnMedia(process.env.RENDRIX_FFPROBE || "ffprobe", [
-      "-v", "error", "-protocol_whitelist", "file", "-count_frames", "-show_entries",
-      "stream=codec_name,codec_type,width,height,pix_fmt,nb_read_frames,avg_frame_rate,duration",
+    const streams = await probeStreams([
+      "-count_frames", "-show_entries",
+      "stream=codec_name,codec_type,width,height,pix_fmt,nb_read_frames,avg_frame_rate,duration,sample_rate,channels,start_pts,time_base,duration_ts",
       "-of", "json", stage,
-    ], "ignore");
-    const probing = Promise.all([probe.exited, new Response(probe.stdout).text(), new Response(probe.stderr).text()]);
-    try {
-      const [exit, json, stderr] = await waitForRenderOperation(() => probing, timeoutMs, "stitch verification", signal);
-      if (exit !== 0 || stderr.trim()) throw new Error(`FFprobe could not verify stitched MP4: ${stderr.trim() || exit}`);
-      const streams = (JSON.parse(json) as { streams?: Record<string, unknown>[] }).streams;
-      const video = streams?.[0];
-      if (streams?.length !== 1 || video?.codec_type !== "video" || video.codec_name !== "h264" ||
-        video.pix_fmt !== "yuv420p" || video.width !== width || video.height !== height ||
-        Number(video.nb_read_frames) !== paths.length || video.avg_frame_rate !== `${fps}/1` ||
-        !(Math.abs(Number(video.duration) - paths.length / fps) < 0.001)) {
-        throw new Error("Stitched MP4 does not match the requested frame count, timeline or dimensions");
+    ], "stitch verification", timeoutMs, signal);
+    const video = streams[0];
+    if (streams.length !== (soundtrack === undefined ? 1 : 2) || video?.codec_type !== "video" || video.codec_name !== "h264" ||
+      video.pix_fmt !== "yuv420p" || video.width !== width || video.height !== height ||
+      Number(video.nb_read_frames) !== paths.length || video.avg_frame_rate !== `${fps}/1` ||
+      !(Math.abs(Number(video.duration) - paths.length / fps) < 0.001)) {
+      throw new Error("Stitched MP4 does not match the requested frame count, timeline or dimensions");
+    }
+    if (soundtrack !== undefined) {
+      const audio = streams[1];
+      if (audio.codec_type !== "audio" || audio.codec_name !== "aac" || audio.channels !== 2 ||
+        Number(audio.sample_rate) !== audioHz || audio.time_base !== `1/${audioHz}` ||
+        Number(audio.start_pts) !== 0 || Number(audio.duration_ts) !== audioSamples || !(Number(audio.nb_read_frames) > 0)) {
+        throw new Error("Stitched MP4 audio does not match the requested timeline");
       }
-    } finally {
-      await stop(probe);
-      await probing.catch(() => undefined);
     }
     signal?.throwIfAborted();
     if (out === null) {

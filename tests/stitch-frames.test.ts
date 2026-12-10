@@ -178,3 +178,72 @@ exec sleep 90
     }
   }, 20_000,
 );
+
+test.skipIf(!ffmpegAvailable)("stitch anchors stereo audio at zero and pads/trims to the exact sample clock", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-stitch-wav-"));
+  try {
+    const frame = join(dir, "source.png");
+    makeFrame(frame, "blue");
+    const options = { ...size, fps: 29, frames: Array.from({ length: 12 }, () => frame) };
+    const want = Math.round(12 * 48_000 / 29);
+    const silent = join(dir, "silent.mp4");
+    await stitchFramesToVideo({ ...options, outputLocation: silent });
+    const pixels = readVideo(silent);
+    const rms = (data: Buffer, channel: number, start: number, end: number) => {
+      let sum = 0;
+      for (let sample = start; sample < end; sample++) sum += data.readFloatLE((sample * 2 + channel) * 4) ** 2;
+      return Math.sqrt(sum / (end - start));
+    };
+    for (const [role, length] of [["short", 0.10], ["long", 0.60]] as const) {
+      const audioWav = join(dir, role + " 左右.wav");
+      command(ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+        `aevalsrc=0.55*sin(2*PI*440*t)|0.15*sin(2*PI*660*t):s=44100:d=${length}`, "-c:a", "pcm_s16le", audioWav);
+      const movie = join(dir, role + ".mp4");
+      if (role === "short") {
+        await Bun.write(movie, await stitchFramesToVideo({ ...options, audioWav }));
+      } else {
+        expect(await stitchFramesToVideo({ ...options, audioWav, outputLocation: movie })).toBeNull();
+      }
+      const streams = JSON.parse(command(ffprobe, "-v", "error", "-show_entries",
+        "stream=codec_name,start_pts,sample_rate,channels,time_base,duration_ts", "-of", "json", movie).toString()).streams;
+      expect(streams).toMatchObject([{ codec_name: "h264", start_pts: 0 },
+        { codec_name: "aac", channels: 2, sample_rate: "48000", time_base: "1/48000", start_pts: 0, duration_ts: want }]);
+      expect(readVideo(movie)).toEqual(pixels);
+      const wave = command(ffmpeg, "-v", "error", "-i", movie,
+        "-map", "0:a:0", "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1");
+      // AAC may expose final packet padding to a raw PCM decoder; verify the
+      // muxed track duration above and evaluate signal only within it.
+      expect(wave.length / 8).toBeGreaterThanOrEqual(want);
+      const left = rms(wave, 0, 1200, 3200), right = rms(wave, 1, 1200, 3200);
+      expect(left).toBeGreaterThan(0.32);
+      expect(right).toBeGreaterThan(0.07);
+      expect(left).toBeGreaterThan(right * 3);
+      const nearEnd = rms(wave, 0, want - 4000, want - 2000);
+      if (role === "short") expect(nearEnd).toBeLessThan(0.003);
+      else expect(nearEnd).toBeGreaterThan(0.32);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 25_000);
+
+test.skipIf(!ffmpegAvailable)("stitch mono audio supports a single frame and rejects incompatible WAV without altering prior output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-stitch-mono-"));
+  try {
+    const frame = join(dir, "source.png");
+    makeFrame(frame, "red");
+    const audioWav = join(dir, "mono.wav");
+    const badAudioWav = join(dir, "incompatible.wav");
+    command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.05", "-c:a", "pcm_s16le", audioWav);
+    command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.05", "-c:a", "pcm_s24le", badAudioWav);
+    const movie = join(dir, "movie.mp4");
+    const options = { ...size, fps: 240, frames: [frame], outputLocation: movie };
+    await stitchFramesToVideo({ ...options, audioWav });
+    const clock = JSON.parse(command(ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries",
+      "stream=channels,sample_rate,start_pts,duration_ts", "-of", "json", movie).toString());
+    expect(clock.streams).toMatchObject([{ channels: 2, sample_rate: "48000", start_pts: 0, duration_ts: 200 }]);
+    const original = await readFile(movie);
+    await expect(stitchFramesToVideo({ ...options, audioWav: badAudioWav, force: true })).rejects.toThrow("16-bit PCM WAV");
+    await expect(stitchFramesToVideo({ ...options, audioWav: "https://example.test/clip.wav", force: true })).rejects.toThrow("local .wav");
+    expect(await readFile(movie)).toEqual(original);
+    expect((await readdir(dir)).some(name => name.startsWith(".rendrix-stitch-"))).toBe(false);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 20_000);

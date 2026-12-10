@@ -212,13 +212,20 @@ await stitchFramesToVideo({
   height: 1080,
   fps: 30,
   outputLocation: "out.mp4",
+  audioWav: "mix.wav", // optional
 });
 ```
 
 List the paths in playback order. It accepts static local PNG or JPEG files (one format per call),
-with the same even dimensions. PNG transparency is composited onto black. The only output is silent
-software H.264 MP4, at integer fps from 1 to 240. It verifies size, frame count and duration before
-publishing. An existing output is protected unless `force: true`; cancellation or failure leaves it
-untouched. Pass `signal` or Rendrix's `cancelSignal`. Omit `outputLocation` for a finalized buffer
-(up to 256 MiB). It does not take Remotion's `assetsInfo` or reconstruct audio. To render and mix
-a composition in one step, use `renderMedia` instead.
+with the same even dimensions. PNG transparency is composited onto black. The output is software
+H.264 MP4, at integer fps from 1 to 240. It verifies size, frame count and duration before publishing.
+An existing output is protected unless `force: true`; cancellation or failure leaves it untouched.
+Pass `signal` or Rendrix's `cancelSignal`. Omit `outputLocation` for a finalized buffer (up to 256 MiB).
+
+Without `audioWav`, the MP4 has no audio. Pass one premixed local 16-bit PCM WAV, mono or stereo at
+44.1 or 48 kHz. It starts at video time zero, is encoded to stereo 48 kHz AAC, and is trimmed or padded
+with silence to the nearest sample at the end of the selected frames. The resulting MP4 audio track's
+actual start and duration are verified. For a two-stage render of a composition, export a WAV with
+`renderMedia({codec: "wav", ...})` for the same frame selection and pass that file here. This does not
+take Remotion's `assetsInfo` or mix multiple sources. Use `renderMedia` to render and mix a composition
+in one step.
