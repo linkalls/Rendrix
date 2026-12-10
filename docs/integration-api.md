@@ -111,6 +111,8 @@ The browser React package entry `rendrix/preview-player` exports `Player` and `P
 
 Call `await player.requestFullscreen()` from a click or other user gesture to enlarge the native snapshot, and `await player.exitFullscreen()` to leave. `isFullscreen()` and the `fullscreenchange` listener report the state of this player, not another video or its host page. The event exposes `detail.isFullscreen`. Pass `allowFullscreen={false}` to reject ref requests and hide the native fullscreen control in browsers that support that hint. Fullscreen support and permission depend on the browser and iframe policy; the native render is not repeated.
 
+If a snapshot URL is unavailable or the browser cannot decode the MP4, the Player hides the failed video and announces a default error. Supply `errorFallback: ({error}) => …` to render your recovery instructions. The ref’s `error` listener receives `detail.error` (a `PreviewMediaError` with the browser media error code). A new `src` clears the failure; remount to retry the same URL directly. This handles browser media failures, not errors in the component used to create the snapshot, which still reject the native export call. Autoplay blocking is not a media error.
+
 On a Bun host, call `withComponentPreview` from `rendrix/player` with a React component, its `inputProps`, `compositionWidth`, `compositionHeight`, `durationInFrames`, `fps`, and an `input` path to anchor relative assets. The callback receives a loopback URL and serializable `playerProps` to pass to the browser adapter. Keep the callback open for the browser session. Changing component props requires a new snapshot. Import the browser adapter from `rendrix/preview-player`.
 
 ## Transition series
