@@ -24,10 +24,10 @@ function isNativePixelFormat(value: unknown): value is NativePixelFormat {
   return nativePixelFormats.some(format => format === value);
 }
 export type CompositionInfo = VideoConfig & {
-  id: string; folder: string[]; defaultSampleRate?: 44100 | 48000; defaultCodec?: NativeDefaultCodec; defaultProResProfile?: ProResProfile; defaultPixelFormat?: NativePixelFormat;
+  id: string; folder: string[]; defaultSampleRate?: 44100 | 48000; defaultCodec?: NativeDefaultCodec; defaultProResProfile?: ProResProfile; defaultPixelFormat?: NativePixelFormat; defaultOutName?: string;
 };
 type MetadataResult<P extends object> = Partial<VideoConfig> & {
-  props?: P; defaultSampleRate?: number | null; defaultCodec?: NativeDefaultCodec; defaultProResProfile?: ProResProfile | null; defaultPixelFormat?: NativePixelFormat | null;
+  props?: P; defaultSampleRate?: number | null; defaultCodec?: NativeDefaultCodec; defaultProResProfile?: ProResProfile | null; defaultPixelFormat?: NativePixelFormat | null; defaultOutName?: string | null;
 };
 export type CalculateMetadata<P extends object = InputProps> = (args: {
   defaultProps: P;
@@ -95,6 +95,7 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
   let defaultCodec: NativeDefaultCodec | undefined;
   let defaultProResProfile: ProResProfile | undefined;
   let defaultPixelFormat: NativePixelFormat | undefined;
+  let defaultOutName: string | undefined;
   const calculate = entry.calculateMetadata;
   if (calculate) {
     const abortSignal = signal ?? new AbortController().signal;
@@ -103,7 +104,7 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
     signal?.throwIfAborted();
     if (result === undefined) throw new Error("calculateMetadata result must be a plain object");
     const raw = propsObject(result, "calculateMetadata result");
-    const { width: w, height: h, fps: f, durationInFrames: d, props: newProps, defaultSampleRate: rate, defaultCodec: codec, defaultProResProfile: profile, defaultPixelFormat: pixelFormat, ...unsupported } = raw;
+    const { width: w, height: h, fps: f, durationInFrames: d, props: newProps, defaultSampleRate: rate, defaultCodec: codec, defaultProResProfile: profile, defaultPixelFormat: pixelFormat, defaultOutName: outName, ...unsupported } = raw;
     if (Object.keys(unsupported).length) throw new Error("Unsupported calculateMetadata fields: " + Object.keys(unsupported).join(", "));
     // Only undefined defers to the declaration. Null or wrong types fail in validateConfig.
     if (w !== undefined) width = w as number;
@@ -129,6 +130,10 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
       if (!isNativePixelFormat(pixelFormat)) throw new Error("calculateMetadata defaultPixelFormat must be one of " + nativePixelFormats.join(", "));
       defaultPixelFormat = pixelFormat;
     }
+    if (outName != null) {
+      if (typeof outName !== "string") throw new Error("calculateMetadata defaultOutName must be a string");
+      defaultOutName = outName;
+    }
   }
   const config = { width, height, fps, durationInFrames } as VideoConfig;
   validateConfig(config, false);
@@ -136,7 +141,8 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
     ...(defaultSampleRate === undefined ? {} : { defaultSampleRate }),
     ...(defaultCodec === undefined ? {} : { defaultCodec }),
     ...(defaultProResProfile === undefined ? {} : { defaultProResProfile }),
-    ...(defaultPixelFormat === undefined ? {} : { defaultPixelFormat }) };
+    ...(defaultPixelFormat === undefined ? {} : { defaultPixelFormat }),
+    ...(defaultOutName === undefined ? {} : { defaultOutName }) };
   return { info, component: entry.component, props };
 }
 

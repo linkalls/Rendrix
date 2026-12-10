@@ -432,6 +432,60 @@ async function renderWithProfileFallback(options: RenderOptions, proResFallback?
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   return renderInput(options, input, await import(pathToFileURL(input).href), started, encoding, proResFallback);
 }
+// The auto-named CLI path is explicit about where project-authored data is
+// allowed: only the filename stem, never a directory or a destination URL.
+const exportSuffix: Record<NativeDefaultCodec, string> = {
+  h264: ".mp4", "h264-mkv": ".mkv", "h264-ts": ".ts", h265: ".mp4", av1: ".mp4",
+  vp8: ".webm", vp9: ".webm", prores: ".mov", gif: ".gif", wav: ".wav", mp3: ".mp3", aac: ".aac",
+};
+function implicitEncoderCodec(encoder: string | undefined): NativeDefaultCodec | undefined {
+  if (encoder === undefined) return undefined;
+  switch (encoder) {
+    case "libvpx": return "vp8";
+    case "libvpx-vp9": return "vp9";
+    case "libx265": return "h265";
+    case "libaom-av1": return "av1";
+    case "prores_ks": return "prores";
+    default: return "h264";
+  }
+}
+
+type DefaultOutputRequest = SceneOptions & Pick<RenderOptions, "input" | "publicDir"> & { codec?: string; encoder?: string };
+
+export async function renderWithDefaultOutput(
+  request: DefaultOutputRequest,
+  makeRenderOptions: (out: string, codec: NativeDefaultCodec) => RenderOptions,
+) {
+  const outDir = resolve("out");
+  const input = inputPath(request.input);
+  const started = performance.now();
+  return withRemotionRoot(input, async root => {
+    const module = { root };
+    const scene = await selectRenderScene(request, module);
+    const name = scene.defaultOutName ?? scene.compositionId ?? "";
+    const firstNamePart = name.split(".", 1)[0]!.trimEnd();
+    if (!name || name !== name.trim() || name.endsWith(".") || Buffer.byteLength(name, "utf8") > 240 ||
+      /[\u0000-\u001f\u007f<>:"/\\|?*]/u.test(name) ||
+      /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)$/iu.test(firstNamePart)) {
+      throw new Error("calculateMetadata defaultOutName must be a filename stem, not a path; use --out to select the destination explicitly");
+    }
+    const codec = request.codec ?? implicitEncoderCodec(request.encoder) ?? scene.defaultCodec ?? "h264";
+    if (!Object.hasOwn(exportSuffix, codec)) throw new Error(`Unsupported output codec: ${codec}`);
+    const out = join(outDir, name + exportSuffix[codec as NativeDefaultCodec]);
+    const options = makeRenderOptions(out, codec as NativeDefaultCodec);
+    const existing = await lstat(outDir).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) {
+      throw new Error("The default out directory must be a real directory; use --out to select the destination explicitly");
+    }
+    // Use the exact scene already evaluated for filename/codec metadata rather
+    // than listing and reevaluating the project before exporting.
+    return renderInput({ ...options, out, overwrite: options.overwrite ?? false }, input, module,
+      started, undefined, undefined, scene);
+  }, { ...request, isRendering: true });
+}
+
 type InclusiveFrameRange = readonly [number, number | null];
 type VideoRateOptions = Pick<RenderOptions, "videoBitrate" | "encodingMaxRate" | "encodingBufferSize">;
 type NoVideoRateOptions = { [K in keyof VideoRateOptions]?: never };
@@ -716,6 +770,8 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
   let defaultCodec: NativeDefaultCodec | undefined;
   let defaultProResProfile: ProResProfile | undefined;
   let defaultPixelFormat: NativePixelFormat | undefined;
+  let defaultOutName: string | undefined;
+  let compositionId: string | undefined;
   if (module.root !== undefined) {
     if (typeof module.root !== "function") throw new Error("Input root export must be a React component");
     const entry = await selectRoot(module.root as ComponentType, options.composition, options.inputProps, options.signal);
@@ -724,6 +780,8 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
     defaultCodec = entry.info.defaultCodec;
     defaultProResProfile = entry.info.defaultProResProfile;
     defaultPixelFormat = entry.info.defaultPixelFormat;
+    defaultOutName = entry.info.defaultOutName;
+    compositionId = entry.info.id;
     config = { width, height, fps, durationInFrames };
     Component = entry.component;
     props = entry.props;
@@ -739,7 +797,7 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
     }
     validateConfig(config, false);
   }
-  return { Component, config, props, defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat };
+  return { Component, config, props, defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat, defaultOutName, compositionId };
 }
 // Apply per-export overrides after calculateMetadata, without altering the catalog.
 function exportConfig(authored: VideoConfig, overrides?: Partial<VideoConfig>): VideoConfig {
@@ -1316,8 +1374,9 @@ function withCompositionPixelFormat(options: RenderOptions, format: NativePixelF
   throw new Error(`calculateMetadata defaultPixelFormat ${format} is incompatible with ${encoder ?? extname(out)} export; specify a compatible pixelFormat (--pixel-format on the CLI)`);
 }
 
-async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding, proResFallback?: ProResProfile) {
-  const { Component, config: authored, props, defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat } = await selectRenderScene(requested, module);
+async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding, proResFallback?: ProResProfile, resolvedScene?: Awaited<ReturnType<typeof selectRenderScene>>) {
+  const { Component, config: authored, props, defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat } =
+    resolvedScene ?? await selectRenderScene(requested, module);
   const encoder = requested.encoder ?? compositionEncoder(defaultCodec, requested.out);
   const options = withCompositionPixelFormat(encoder === requested.encoder ? requested : { ...requested, encoder }, defaultPixelFormat);
   const { audioBitrate, videoBitrate, maxRate, bufferSize } =

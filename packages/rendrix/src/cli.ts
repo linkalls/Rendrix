@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { readFile, stat } from "node:fs/promises";
 import { parseArgs, parseEnv } from "node:util";
-import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, listCompositions, proResSettings, render, renderFrames, renderStill, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type StillFormat, type VideoAudioCodec, type X264Preset } from "./render";
+import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, listCompositions, proResSettings, render, renderFrames, renderStill, renderWithDefaultOutput, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type RenderOptions, type StillFormat, type VideoAudioCodec, type X264Preset } from "./render";
 import { withPreviewServer } from "./player";
 import type { Renderer, VideoConfig } from "./index";
 import { propsObject } from "./compositions";
@@ -401,89 +401,96 @@ try {
   } else {
   if (values.audio) throw new Error("--audio is only supported by rendrix preview");
   if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still; use --frames with rendrix render");
-  const { out: renderOut, composition } = cliDestination(positionals, values);
-  if (renderOut) validateMediaImageFormat(values["image-format"], !!audioFormatForOutput(renderOut), "--image-format");
-  if (renderOut && pixelFormat !== undefined && audioFormatForOutput(renderOut)) throw new Error("--pixel-format requires a video output");
-  if (renderOut && pixelFormat !== undefined && isGifOutput(renderOut)) throw new Error("GIF uses a palette; use --transparent instead of --pixel-format");
-  const hevc = values.codec === "h265" || values.encoder === "libx265";
-  const av1 = values.codec === "av1" || values.encoder === "libaom-av1";
-  let hevcPixelFormat: "yuv420p" | "yuv420p10le" | undefined;
-  let avcChromaFormat: AvcChromaFormat | undefined;
-  let proResPixelFormat: ProResPixelFormat | undefined;
-  if (renderOut && pixelFormat !== undefined) {
-    if (hevc) {
-      if (pixelFormat !== "yuv420p" && pixelFormat !== "yuv420p10le") throw new Error("H.265 --pixel-format must be yuv420p or yuv420p10le (no alpha)");
-      hevcPixelFormat = pixelFormat;
-    } else if (av1) {
-      if (pixelFormat !== "yuv420p") throw new Error("AV1 --pixel-format must be yuv420p (no alpha)");
-    } else if (isMovOutput(renderOut)) {
-      if (profile !== undefined || !isProResPixelFormat(pixelFormat)) {
-        const selected = proResSettings(profile, transparent ?? false);
-        if (pixelFormat !== selected.pixelFormat) throw new Error(`ProRes ${selected.profile} requires --pixel-format ${selected.pixelFormat}`);
-      }
-      if (isProResPixelFormat(pixelFormat)) proResPixelFormat = pixelFormat;
-    } else if (pixelFormat === "yuv422p" || pixelFormat === "yuv444p") {
-      if (values.codec !== undefined && values.codec !== "h264" && values.codec !== "h264-mkv") throw new Error("yuv422p or yuv444p requires H.264 MP4 or MKV");
-      avcChromaFormat = pixelFormat;
-    } else if (pixelFormat === "yuv420p10le") {
-      throw new Error("--pixel-format yuv420p10le requires --codec h265 or --encoder libx265");
-    } else if (pixelFormat.endsWith("10le")) {
-      throw new Error("10-bit --pixel-format requires a ProRes .mov output filename");
-    }
-  }
-  if (values.codec !== undefined && !["wav", "mp3", "aac", "gif", "vp8", "vp9", "prores", "h264", "h264-mkv", "h264-ts", "h265", "av1"].includes(values.codec)) {
-    throw new Error("--codec accepts wav, mp3, aac, gif, vp8, vp9, prores, h264, h264-mkv, h264-ts, h265 or av1; omit --codec to use the composition default when compatible with the output suffix");
-  }
-  let encoder = values.encoder as Encoder | undefined;
-  if ((values.codec === "vp8" || values.codec === "vp9") && renderOut) {
-    if (!isWebmOutput(renderOut)) throw new Error(`--codec ${values.codec} requires a .webm output filename`);
-    const requested = values.codec === "vp8" ? "libvpx" : "libvpx-vp9";
-    if (encoder !== undefined && encoder !== requested) throw new Error(`--codec ${values.codec} conflicts with --encoder ${encoder}`);
-    encoder = requested;
-  } else if (values.codec === "h264" && renderOut) {
-    if (!isMp4Output(renderOut)) throw new Error("--codec h264 requires a .mp4 output filename");
-    if (encoder !== undefined && !["auto", "libx264", "h264_amf", "h264_nvenc", "h264_qsv"].includes(encoder)) throw new Error(`--codec h264 conflicts with --encoder ${encoder}`);
-    encoder ??= "libx264";
-  } else if (values.codec === "h264-mkv" && renderOut) {
-    if (!isMkvOutput(renderOut)) throw new Error("--codec h264-mkv requires a .mkv output filename");
-    if (encoder !== undefined && encoder !== "libx264") throw new Error(`--codec h264-mkv conflicts with --encoder ${encoder}`);
-    encoder = "libx264";
-  } else if (values.codec === "h264-ts" && renderOut) {
-    if (!isTsOutput(renderOut)) throw new Error("--codec h264-ts requires a .ts output filename");
-    if (encoder !== undefined && encoder !== "libx264") throw new Error(`--codec h264-ts conflicts with --encoder ${encoder}`);
-    encoder = "libx264";
-  } else if (values.codec === "h265" && renderOut) {
-    if (encoder !== undefined && encoder !== "libx265") throw new Error(`--codec h265 conflicts with --encoder ${encoder}`);
-    encoder = "libx265";
-  } else if (values.codec === "av1" && renderOut) {
-    if (!isMp4Output(renderOut)) throw new Error("--codec av1 requires a .mp4 output filename");
-    if (encoder !== undefined && encoder !== "libaom-av1") throw new Error(`--codec av1 conflicts with --encoder ${encoder}`);
-    encoder = "libaom-av1";
-  } else if (values.codec === "prores" && renderOut) {
-    if (!isMovOutput(renderOut)) throw new Error("--codec prores requires a .mov output filename");
-    if (encoder !== undefined && encoder !== "prores_ks") throw new Error(`--codec prores conflicts with --encoder ${encoder}`);
-    encoder = "prores_ks";
-  } else if (values.codec === "gif" && renderOut) {
-    if (!isGifOutput(renderOut)) throw new Error("--codec gif requires a .gif output filename");
-  } else if (values.codec && renderOut) {
-    const format = audioFormatForOutput(renderOut);
-    if (values.codec !== (format === "m4a" ? "aac" : format)) {
-      throw new Error("--codec must match the audio output filename (.wav, .mp3, .aac or .m4a)");
-    }
-  }
-  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || !renderOut) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
+  const { out: output, composition } = cliDestination(positionals, values);
+  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || output === "" || (output === undefined && !values["remotion-entry"])) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
   const frameRange = /^\d+-\d*(?:,\d+-\d*)+$/.test(values.frames ?? "")
     ? sequenceRanges(values.frames, values.start, values.end)
     : cliFrameRange(values);
+  const inputProps = await readInputProps(values.props);
   const controller = new AbortController();
   const cancel = () => controller.abort(new Error("Render cancelled"));
+  const makeRenderOptions = (renderOut: string, codec = values.codec): RenderOptions => {
+    if (renderOut) validateMediaImageFormat(values["image-format"], !!audioFormatForOutput(renderOut), "--image-format");
+    if (renderOut && pixelFormat !== undefined && audioFormatForOutput(renderOut)) throw new Error("--pixel-format requires a video output");
+    if (renderOut && pixelFormat !== undefined && isGifOutput(renderOut)) throw new Error("GIF uses a palette; use --transparent instead of --pixel-format");
+    const hevc = codec === "h265" || values.encoder === "libx265";
+    const av1 = codec === "av1" || values.encoder === "libaom-av1";
+    let hevcPixelFormat: "yuv420p" | "yuv420p10le" | undefined;
+    let avcChromaFormat: AvcChromaFormat | undefined;
+    let proResPixelFormat: ProResPixelFormat | undefined;
+    if (renderOut && pixelFormat !== undefined) {
+      if (hevc) {
+        if (pixelFormat !== "yuv420p" && pixelFormat !== "yuv420p10le") throw new Error("H.265 --pixel-format must be yuv420p or yuv420p10le (no alpha)");
+        hevcPixelFormat = pixelFormat;
+      } else if (av1) {
+        if (pixelFormat !== "yuv420p") throw new Error("AV1 --pixel-format must be yuv420p (no alpha)");
+      } else if (isMovOutput(renderOut)) {
+        if (profile !== undefined || !isProResPixelFormat(pixelFormat)) {
+          const selected = proResSettings(profile, transparent ?? false);
+          if (pixelFormat !== selected.pixelFormat) throw new Error(`ProRes ${selected.profile} requires --pixel-format ${selected.pixelFormat}`);
+        }
+        if (isProResPixelFormat(pixelFormat)) proResPixelFormat = pixelFormat;
+      } else if (pixelFormat === "yuv422p" || pixelFormat === "yuv444p") {
+        if (codec !== undefined && codec !== "h264" && codec !== "h264-mkv") throw new Error("yuv422p or yuv444p requires H.264 MP4 or MKV");
+        avcChromaFormat = pixelFormat;
+      } else if (pixelFormat === "yuv420p10le") {
+        throw new Error("--pixel-format yuv420p10le requires --codec h265 or --encoder libx265");
+      } else if (pixelFormat.endsWith("10le")) {
+        throw new Error("10-bit --pixel-format requires a ProRes .mov output filename");
+      }
+    }
+    if (codec !== undefined && !["wav", "mp3", "aac", "gif", "vp8", "vp9", "prores", "h264", "h264-mkv", "h264-ts", "h265", "av1"].includes(codec)) {
+      throw new Error("--codec accepts wav, mp3, aac, gif, vp8, vp9, prores, h264, h264-mkv, h264-ts, h265 or av1; omit --codec to use the composition default when compatible with the output suffix");
+    }
+    let encoder = values.encoder as Encoder | undefined;
+    if ((codec === "vp8" || codec === "vp9") && renderOut) {
+      if (!isWebmOutput(renderOut)) throw new Error(`--codec ${codec} requires a .webm output filename`);
+      const requested = codec === "vp8" ? "libvpx" : "libvpx-vp9";
+      if (encoder !== undefined && encoder !== requested) throw new Error(`--codec ${codec} conflicts with --encoder ${encoder}`);
+      encoder = requested;
+    } else if (codec === "h264" && renderOut) {
+      if (!isMp4Output(renderOut)) throw new Error("--codec h264 requires a .mp4 output filename");
+      if (encoder !== undefined && !["auto", "libx264", "h264_amf", "h264_nvenc", "h264_qsv"].includes(encoder)) throw new Error(`--codec h264 conflicts with --encoder ${encoder}`);
+      encoder ??= "libx264";
+    } else if (codec === "h264-mkv" && renderOut) {
+      if (!isMkvOutput(renderOut)) throw new Error("--codec h264-mkv requires a .mkv output filename");
+      if (encoder !== undefined && encoder !== "libx264") throw new Error(`--codec h264-mkv conflicts with --encoder ${encoder}`);
+      encoder = "libx264";
+    } else if (codec === "h264-ts" && renderOut) {
+      if (!isTsOutput(renderOut)) throw new Error("--codec h264-ts requires a .ts output filename");
+      if (encoder !== undefined && encoder !== "libx264") throw new Error(`--codec h264-ts conflicts with --encoder ${encoder}`);
+      encoder = "libx264";
+    } else if (codec === "h265" && renderOut) {
+      if (encoder !== undefined && encoder !== "libx265") throw new Error(`--codec h265 conflicts with --encoder ${encoder}`);
+      encoder = "libx265";
+    } else if (codec === "av1" && renderOut) {
+      if (!isMp4Output(renderOut)) throw new Error("--codec av1 requires a .mp4 output filename");
+      if (encoder !== undefined && encoder !== "libaom-av1") throw new Error(`--codec av1 conflicts with --encoder ${encoder}`);
+      encoder = "libaom-av1";
+    } else if (codec === "prores" && renderOut) {
+      if (!isMovOutput(renderOut)) throw new Error("--codec prores requires a .mov output filename");
+      if (encoder !== undefined && encoder !== "prores_ks") throw new Error(`--codec prores conflicts with --encoder ${encoder}`);
+      encoder = "prores_ks";
+    } else if (codec === "gif" && renderOut) {
+      if (!isGifOutput(renderOut)) throw new Error("--codec gif requires a .gif output filename");
+    } else if (codec && renderOut) {
+      const format = audioFormatForOutput(renderOut);
+      if (codec !== (format === "m4a" ? "aac" : format)) {
+        throw new Error("--codec must match the audio output filename (.wav, .mp3, .aac or .m4a)");
+      }
+    }
+    return { input: positionals[1], out: renderOut, scale, everyNthFrame: nth === undefined ? undefined : Number(nth), numberOfGifLoops: gifLoops === undefined ? undefined : Number(gifLoops), transparent, proResProfile: profile, proResPixelFormat, proResBitsPerMacroblock: proresBits === undefined ? undefined : Number(proresBits), hevcPixelFormat, avcChromaFormat, av1Preset: values["av1-preset"] as Av1Preset | undefined, colorSpace: values["color-space"] as ColorSpace | undefined, signal: controller.signal, timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), renderer: values.renderer as Renderer,
+      remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition, inputProps,
+      onProgress: values.progress ? event => console.error(`Rendrix progress ${JSON.stringify(event)}`) : undefined,
+      overwrite, muted: values.muted, enforceAudioTrack: values["enforce-audio-track"], separateAudioTo: values["separate-audio-to"], audioBitrate: values["audio-bitrate"], sampleRate: sampleRate === undefined ? undefined : Number(sampleRate), audioCodec: values["audio-codec"] as VideoAudioCodec | undefined, crf: values.crf === undefined ? undefined : Number(values.crf), x264Preset: values["x264-preset"] as X264Preset | undefined, videoBitrate: values["video-bitrate"], encodingMaxRate: values["max-rate"], encodingBufferSize: values["buffer-size"], gopSize: gop === undefined ? undefined : Number(gop), metadata, audioWav: values["audio-wav"], encoder, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, configOverrides, ...frameRange };
+  };
   process.on("SIGINT", cancel);
   process.on("SIGTERM", cancel);
   try {
-    const result = await render({ input: positionals[1], out: renderOut, scale, everyNthFrame: nth === undefined ? undefined : Number(nth), numberOfGifLoops: gifLoops === undefined ? undefined : Number(gifLoops), transparent, proResProfile: profile, proResPixelFormat, proResBitsPerMacroblock: proresBits === undefined ? undefined : Number(proresBits), hevcPixelFormat, avcChromaFormat, av1Preset: values["av1-preset"] as Av1Preset | undefined, colorSpace: values["color-space"] as ColorSpace | undefined, signal: controller.signal, timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), renderer: values.renderer as Renderer,
-      remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition, inputProps: await readInputProps(values.props),
-      onProgress: values.progress ? event => console.error(`Rendrix progress ${JSON.stringify(event)}`) : undefined,
-      overwrite, muted: values.muted, enforceAudioTrack: values["enforce-audio-track"], separateAudioTo: values["separate-audio-to"], audioBitrate: values["audio-bitrate"], sampleRate: sampleRate === undefined ? undefined : Number(sampleRate), audioCodec: values["audio-codec"] as VideoAudioCodec | undefined, crf: values.crf === undefined ? undefined : Number(values.crf), x264Preset: values["x264-preset"] as X264Preset | undefined, videoBitrate: values["video-bitrate"], encodingMaxRate: values["max-rate"], encodingBufferSize: values["buffer-size"], gopSize: gop === undefined ? undefined : Number(gop), metadata, audioWav: values["audio-wav"], encoder, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, configOverrides, ...frameRange });
+    const result = output ? await render(makeRenderOptions(output)) : await renderWithDefaultOutput({
+      input: positionals[1]!, composition, inputProps, publicDir: values["public-dir"], signal: controller.signal,
+      codec: values.codec, encoder: values.encoder,
+    }, makeRenderOptions);
     console.log(JSON.stringify(result, null, 2));
   } finally {
     process.off("SIGINT", cancel);
