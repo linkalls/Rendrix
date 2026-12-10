@@ -1,0 +1,52 @@
+name: PNG vs WebP sequence stitch (CPU)
+on:
+  push:
+    branches: [bench/stitch-sequences-dec10]
+permissions:
+  contents: read
+jobs:
+  paired:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Verify exact benchmark input sources
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 496b71cd05eb76680378564a283d1e73cd3084d0
+          git diff --exit-code HEAD^ HEAD -- Cargo.toml Cargo.lock bun.lock crates vendor packages examples public
+      - name: Install FFmpeg (CPU)
+        timeout-minutes: 5
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update -qq
+          sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends ffmpeg
+      - run: bun install --frozen-lockfile
+      - run: cargo build --release --locked
+      - name: Alternating paired trials and exact decoded-frame check
+        timeout-minutes: 8
+        env:
+          RENDRIX_ENGINE: target/release/rendrix-engine
+          VK_DRIVER_FILES: /nonexistent/no-gpu.json
+        run: |
+          set -euo pipefail
+          {
+            git rev-parse HEAD^
+            lscpu | grep -E '^Model name:'
+            ffmpeg -version | sed -n '1p'
+            bun --version
+            bun benchmarks/stitch-sequences.ts
+          } | tee stitch-sequences-results.txt
+          tail -1 stitch-sequences-results.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: png-webp-paired-cpu-trials
+          path: stitch-sequences-results.txt
+          retention-days: 21
+          if-no-files-found: ignore

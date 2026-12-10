@@ -1,5 +1,8 @@
 name: CPU-first CI
-on: [push, pull_request]
+on:
+  push:
+    branches-ignore: [bench/stitch-sequences-dec10]
+  pull_request:
 jobs:
   cpu:
     runs-on: ubuntu-latest
