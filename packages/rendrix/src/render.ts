@@ -1596,7 +1596,9 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
       options.signal?.throwIfAborted();
       finalizing = true;
       await wait(async () => { await child.stdin.end(); }, "engine input close");
-      const result = await next(audioOnly ? "audio finalization" : gif ? "GIF finalization" : prores ? "ProRes MOV finalization" : webm ? "WebM finalization" : isMkvOutput(options.out) ? "Matroska finalization" : "MP4 finalization");
+      const container = audioOnly ? "audio" : gif ? "GIF" : prores ? "ProRes MOV" :
+        webm ? "WebM" : isMkvOutput(out) ? "Matroska" : isTsOutput(out) ? "MPEG-TS" : "MP4";
+      const result = await next(`${container} finalization`);
       if (!result.complete || await wait(() => child.exited, "engine exit") !== 0) throw new Error("Render did not complete successfully");
       const usage = child.resourceUsage();
       // Bun's Windows implementation returns bigint CPU times despite its typings.

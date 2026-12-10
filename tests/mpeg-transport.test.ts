@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -141,3 +141,67 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("MPEG-TS very short AAC export and disj
     expect(bytes[10 * stride]).toBeLessThan(24);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 35_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE || process.platform !== "linux")(
+  "a timed-out MPEG-TS verification preserves the previous export and removes just this render's stages",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-ts-timeout-"));
+    const out = join(dir, "previous.ts");
+    const unrelated = join(dir, "previous.other.partial.ts");
+    const lock = join(dir, "reached-probe");
+    const wrapper = join(dir, "ffprobe");
+    const previousProbe = process.env.RENDRIX_FFPROBE;
+    const options = { ...base, outputLocation: out, codec: "h264-ts", enforceAudioTrack: true } as const;
+    const restoreProbe = () => {
+      if (previousProbe === undefined) delete process.env.RENDRIX_FFPROBE;
+      else process.env.RENDRIX_FFPROBE = previousProbe;
+    };
+    try {
+      // Keep a real, playable prior export, not just an empty target path.
+      await renderMedia({ ...options, frameRange: [0, 0] });
+      const original = await readFile(out);
+      await Bun.write(unrelated, "another export's staging file");
+      // Stall only final verification after real encode and remux. Suspend this render's
+      // worker as well, so Rust destructors cannot silently clean up for Bun.
+      await Bun.write(wrapper, `#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    *.partial.ts)
+      test -s "$arg" || exit 2
+      printf '%s %s\n' "$PPID" "$$" > "${lock}"
+      kill -STOP "$PPID" || exit 3
+      exec sleep 90
+      ;;
+  esac
+done
+exec "${ffprobe}" "$@"
+`);
+      await chmod(wrapper, 0o755);
+      process.env.RENDRIX_FFPROBE = wrapper;
+      await expect(renderMedia({ ...options, timeoutMs: 2_500 })).rejects.toThrow("timed out waiting for MPEG-TS finalization");
+      restoreProbe();
+      const pids = (await readFile(lock, "utf8")).trim().split(/\s+/).map(Number);
+      expect(pids).toHaveLength(2);
+      const [workerPid, probePid] = pids;
+      expect(workerPid).toBeGreaterThan(1);
+      expect(probePid).toBeGreaterThan(1);
+      expect(() => process.kill(workerPid!, 0)).toThrow();
+      // A running helper must not survive. Some containers delay reaping a
+      // zombie after its suspended parent is killed.
+      const proc = await readFile(`/proc/${probePid}/stat`, "utf8").catch(() => "");
+      expect(!proc || proc.slice(proc.lastIndexOf(")") + 2).startsWith("Z ")).toBe(true);
+      expect(await readFile(out)).toEqual(original);
+      expect((await readdir(dir)).filter(name => name.includes(".partial."))).toEqual(["previous.other.partial.ts"]);
+
+      await renderMedia(options);
+      expect(probe(out).streams).toMatchObject([
+        { codec_name: "h264", nb_read_frames: "3" },
+        { codec_name: "aac", channels: 2 },
+      ]);
+      expect(await Bun.file(unrelated).text()).toBe("another export's staging file");
+    } finally {
+      restoreProbe();
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000,
+);
