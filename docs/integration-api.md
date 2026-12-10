@@ -263,3 +263,22 @@ const { silentParts, audibleParts, durationInSeconds } = await getSilentParts({
 ```
 
 This scans one local audio stream with FFmpeg; it does not modify the input or create output. Each interval has `startInSeconds` and `endInSeconds`. Defaults are −20 dBFS, one second, and the first audio stream. Set `audioStreamIndex` to select another audio track. The API requires an absolute local path and a known container duration. It uses the audio timestamps within the file; if observed trailing silence already reached the minimum duration, the last silent interval extends to the end of the container. It does not invent silence in regions with no audio samples. Use `signal` or `cancelSignal` to cancel the scan. The native adapter uses the configured system FFmpeg/FFprobe and does not accept Remotion's compositor binary location or logging options.
+
+## Join pre-rendered silent MP4 chunks
+
+```ts
+import { combineChunks } from "rendrix/render";
+
+await combineChunks({
+  videoFiles: ["/renders/first.mp4", "/renders/second.mp4"],
+  outputLocation: "/renders/joined.mp4",
+  codec: "h264",
+  fps: 30,
+  framesPerChunk: 90,
+  compositionDurationInFrames: 150,
+});
+```
+
+Render the parts separately with identical H.264 AVC1/yuv420p settings, integer FPS, and no audio. Pass absolute local paths in order. Chunks start at zero and have exactly `framesPerChunk` frames except the last. When the files cover only a selected contiguous range, also pass its inclusive `frameRange`, keeping `compositionDurationInFrames` equal to the original composition duration.
+
+The join preserves encoded video packet bytes and builds a consistent decode clock across cuts, including a short final chunk. It verifies the output frame timestamps, packet count, and packet fingerprints before publishing. The previous output is protected unless `force: true`; errors and cancellation leave it untouched. This is the video-only subset of the Remotion-shaped API, not automatic parallel rendering or an audio mixer. Use `renderMedia()` for an output with audio.

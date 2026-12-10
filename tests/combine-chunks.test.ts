@@ -1,0 +1,97 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { combineChunks, makeCancelSignal, render } from "../packages/rendrix/src/render";
+
+const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
+function run(binary: string, args: string[]) {
+  const proc = Bun.spawnSync([binary, "-v", "error", ...args]);
+  if (proc.exitCode !== 0) throw new Error(proc.stderr.toString());
+  return proc.stdout;
+}
+function makeClip(output: string, frames: number, color: string, width = 64, audio = false) {
+  run(ffmpeg, ["-f", "lavfi", "-i", `color=c=${color}:s=${width}x64:r=30`,
+    ...(audio ? ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.2"] : []),
+    "-frames:v", String(frames), "-c:v", "libx264", "-threads", "1", "-bf", "2", "-pix_fmt", "yuv420p", "-video_track_timescale", "15360",
+    ...(audio ? ["-c:a", "aac"] : ["-an"]), output]);
+}
+const frames = (file: string) => run(ffmpeg, ["-i", file, "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
+function hashes(file: string) {
+  return run(ffprobe, ["-select_streams", "v:0", "-show_packets", "-show_data_hash", "sha256",
+    "-show_entries", "packet=data_hash:packet_side_data=", "-of", "default=nw=1:nk=1", file]).toString().trim().split(/\r?\n/u);
+}
+
+test("combineChunks preserves two silent H.264 chunks' packets and decoded frame order", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-"));
+  try {
+    const first = join(dir, "part 'one'.mp4"), second = join(dir, "映像 二.mp4"), output = join(dir, "joined.mp4");
+    makeClip(first, 6, "red");
+    makeClip(second, 4, "blue");
+    await combineChunks({ videoFiles: [first, second], outputLocation: output, audioFiles: [], codec: "h264",
+      fps: 30, framesPerChunk: 6, compositionDurationInFrames: 10, preferLossless: false });
+    const actual = frames(output);
+    expect(actual.length).toBe(64 * 64 * 3 * 10);
+    expect(actual.equals(Buffer.concat([frames(first), frames(second)]))).toBe(true);
+    expect(hashes(output)).toEqual([...hashes(first), ...hashes(second)]);
+    expect(actual[0]).toBeGreaterThan(230);
+    expect(actual[64 * 64 * 3 * 6 + 2]).toBeGreaterThan(230);
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, 30_000);
+
+test("combineChunks rejects wrong frame counts, audio, mismatches and cancellation without replacing output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-failure-"));
+  try {
+    const first = join(dir, "first.mp4"), wide = join(dir, "wide.mp4"),
+      audio = join(dir, "audio.mp4"), outputLocation = join(dir, "existing.mp4");
+    makeClip(first, 6, "red");
+    makeClip(wide, 4, "blue", 80);
+    makeClip(audio, 4, "blue", 64, true);
+    await writeFile(outputLocation, "previous file");
+    const options = { videoFiles: [first, wide], outputLocation, codec: "h264", fps: 30, framesPerChunk: 6, compositionDurationInFrames: 10 } as const;
+    await expect(combineChunks(options)).rejects.toThrow("already exists");
+    await expect(combineChunks({ ...options, force: true })).rejects.toThrow("mismatched encoding parameters");
+    await expect(combineChunks({ ...options, videoFiles: [first, audio], force: true })).rejects.toThrow("audio-free MP4");
+    await expect(combineChunks({ ...options, videoFiles: [wide, first], force: true })).rejects.toThrow("Expected 6 video packets but found 4");
+    const nonCfr = join(dir, "nonconstant.mp4");
+    // Keep frame count and overall duration but move one presentation timestamp
+    // off the frame grid. Stream rate hints can still report 30 fps.
+    run(ffmpeg, ["-i", first, "-map", "0:v:0", "-c:v", "copy", "-bsf:v",
+      "setts=pts=PTS+256*eq(N\\,2):dts=DTS", "-video_track_timescale", "15360", nonCfr]);
+    await expect(combineChunks({ ...options, videoFiles: [nonCfr, wide], force: true })).rejects.toThrow("nonconstant timeline");
+    await expect(combineChunks({ ...options, videoFiles: [first], force: true })).rejects.toThrow("matching the frame range");
+    const { cancel, cancelSignal } = makeCancelSignal();
+    cancel();
+    await expect(combineChunks({ ...options, force: true, cancelSignal })).rejects.toThrow();
+    expect((await readFile(outputLocation)).toString()).toBe("previous file");
+    expect((await readdir(dir)).some(name => name.startsWith(".rendrix-combine-"))).toBe(false);
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, 30_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("joins actual 29-fps native frame ranges, including a one-frame last chunk", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-native-"));
+  try {
+    const input = join(dir, "scene.js");
+    await Bun.write(input, `
+      import { useCurrentFrame } from ${JSON.stringify(new URL("../packages/rendrix/src/index.tsx", import.meta.url).href)};
+      import React from ${JSON.stringify(import.meta.resolve("react"))};
+      export const config = { width:64, height:64, fps:29, durationInFrames:22 };
+      export default function Scene() {
+        const f = useCurrentFrame();
+        return React.createElement("div", { style:{width:64,height:64,backgroundColor:"rgb(" + f * 10 + ",0,100)"} });
+      }
+    `);
+    const videoFiles: string[] = [];
+    const endExclusive = 20;
+    for (let startFrame = 4; startFrame < endExclusive; startFrame += 3) {
+      const out = join(dir, `range-${startFrame}.mp4`);
+      await render({ input, out, renderer: "cpu", muted: true, startFrame, endFrame: Math.min(startFrame + 3, endExclusive) });
+      videoFiles.push(out);
+    }
+    const outputLocation = join(dir, "joined-native.mp4");
+    await combineChunks({ videoFiles, outputLocation, codec: "h264", fps: 29, framesPerChunk: 3, compositionDurationInFrames: 22, frameRange: [4, 19] });
+    expect(frames(outputLocation).equals(Buffer.concat(videoFiles.map(frames)))).toBe(true);
+    expect(hashes(outputLocation)).toEqual(videoFiles.flatMap(hashes));
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, 45_000);
