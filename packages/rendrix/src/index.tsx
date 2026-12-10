@@ -1,6 +1,8 @@
-import { createContext, useContext, type ComponentType, type ReactNode, type CSSProperties, type HTMLAttributes } from "react";
+import { createContext, useContext, type ComponentType, type ReactNode, type CSSProperties, type HTMLAttributes, type ContextType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AudioDeclarations, type AudioRequest } from "./media";
+import { ArtifactDeclarations } from "./artifact";
+export { Artifact, type ArtifactProps, type EmittedArtifact } from "./artifact";
 import { LoopIterationProvider, LoopVolumeOffset } from "./loop-clock";
 import { deriveSequenceClock, exactFrameNumber, frozenSequenceClock, readRetimedPosition, RetimedSequenceContext,
   shiftExactSequenceClock } from "./sequence-clock";
@@ -23,7 +25,9 @@ export function TrailVisualSample({ frame, children }: { frame: number; children
   const context = useFrameContext();
   return <Context.Provider value={{ ...context, frame, visualSample: true }}>
     <RetimedSequenceContext.Provider value={null}>
-      <AudioDeclarations.Provider value={null}>{children}</AudioDeclarations.Provider>
+      <ArtifactDeclarations.Provider value={null}>
+        <AudioDeclarations.Provider value={null}>{children}</AudioDeclarations.Provider>
+      </ArtifactDeclarations.Provider>
     </RetimedSequenceContext.Provider>
   </Context.Provider>;
 }
@@ -217,17 +221,22 @@ export function validateConfig(config: VideoConfig, requireEvenDimensions = true
   if (config.width > 8192 || config.height > 8192 || config.fps > 240) throw new Error("Dimensions <= 8192 and fps <= 240 required");
   if (requireEvenDimensions && (config.width % 2 || config.height % 2)) throw new Error("H.264 requires even width and height");
 }
-export function frameHtml<P extends object = Record<string, never>>(Component: ComponentType<P>, config: VideoConfig, frame: number, props = {} as P, options: { transparent?: boolean; opaqueBlack?: boolean } = {}) {
-  return renderFrameMarkup(Component, config, frame, props, null, options.transparent, options.opaqueBlack);
+type FrameMarkupOptions = { transparent?: boolean; opaqueBlack?: boolean;
+  collectArtifact?: ContextType<typeof ArtifactDeclarations> };
+export function frameHtml<P extends object = Record<string, never>>(Component: ComponentType<P>, config: VideoConfig, frame: number, props = {} as P, options: FrameMarkupOptions = {}) {
+  return renderFrameMarkup(Component, config, frame, props, null, options);
 }
-export function frameData<P extends object = Record<string, never>>(Component: ComponentType<P>, config: VideoConfig, frame: number, props = {} as P, options: { transparent?: boolean } = {}) {
+export function frameData<P extends object = Record<string, never>>(Component: ComponentType<P>, config: VideoConfig, frame: number, props = {} as P, options: FrameMarkupOptions = {}) {
   const audio: AudioRequest[] = [];
-  const html = renderFrameMarkup(Component, config, frame, props, audio, options.transparent);
+  const html = renderFrameMarkup(Component, config, frame, props, audio, options);
   return { html, audio };
 }
-function renderFrameMarkup<P extends object>(Component: ComponentType<P>, config: VideoConfig, frame: number, props: P, audio: AudioRequest[] | null, transparent = false, opaqueBlack = false) {
+function renderFrameMarkup<P extends object>(Component: ComponentType<P>, config: VideoConfig, frame: number, props: P, audio: AudioRequest[] | null, { transparent = false, opaqueBlack = false, collectArtifact }: FrameMarkupOptions) {
   const scene = <FrameProvider {...config} frame={frame}><Component {...props} /></FrameProvider>;
-  const markup = renderToStaticMarkup(audio ? <AudioDeclarations.Provider value={audio}>{scene}</AudioDeclarations.Provider> : scene);
+  const withAudio = audio ? <AudioDeclarations.Provider value={audio}>{scene}</AudioDeclarations.Provider> : scene;
+  const markup = renderToStaticMarkup(collectArtifact ? <ArtifactDeclarations.Provider value={collectArtifact}>
+    {withAudio}
+  </ArtifactDeclarations.Provider> : withAudio);
   return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:${config.width}px;height:${config.height}px;overflow:hidden;background:${transparent ? "transparent" : opaqueBlack ? "#000" : "#fff"};font-family:Roboto}*{box-sizing:border-box}</style></head><body>${markup}</body></html>`;
 }
 

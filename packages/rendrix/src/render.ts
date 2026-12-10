@@ -2,6 +2,8 @@ export { stitchFramesToVideo, type StitchFramesOptions } from "./stitch-frames";
 export { extractAudio, type ExtractAudioOptions } from "./extract-audio";
 export { getSilentParts, type GetSilentPartsOptions, type SilentPart, type SilentPartsResult } from "./silent-parts";
 export { combineChunks, type CombineChunksOptions } from "./combine-chunks";
+import type { ArtifactProps, OnArtifact } from "./artifact";
+export type { EmittedArtifact, OnArtifact } from "./artifact";
 import { stopRenderWorker } from "./render-process.ts";
 import { waitForRenderOperation } from "./render-wait.ts";
 import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
@@ -71,7 +73,7 @@ export type X264Preset = typeof x264Presets[number];
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
 export { resolveEngine };
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
@@ -519,7 +521,7 @@ type WithNullableMediaEncodingDefaults<T> = {
 
 export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
-  "overwrite" | "signal" | "timeoutMs" | "onStart" | "colorSpace"> & CancelOptions & {
+  "overwrite" | "signal" | "timeoutMs" | "onStart" | "onArtifact" | "colorSpace"> & CancelOptions & {
   composition: { id: string };
   outputLocation?: string | null;
   /** Prefer embedded PCM16 when supported; an explicit audioCodec wins. */
@@ -573,7 +575,7 @@ export function validateMediaImageFormat(format: unknown, audioOnly: boolean, op
 const renderMediaKeys = new Set<string>([
   "input", "inputProps", "publicDir", "renderer", "engine", "scale", "muted",
   "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal", "cancelSignal", "timeoutMs",
-  "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onStart", "onProgress", "onNativeProgress",
+  "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onStart", "onProgress", "onNativeProgress", "onArtifact",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "proResBitsPerMacroblock", "imageFormat",
   "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize",
   "metadata", "gopSize", "av1Preset", "colorSpace", "preferLossless",
@@ -656,6 +658,9 @@ export async function renderMedia(options: RenderMediaOptions) {
   }
   if (onNativeProgress !== undefined && typeof onNativeProgress !== "function") {
     throw new Error("onNativeProgress must be a function");
+  }
+  if (native.onArtifact !== undefined && typeof native.onArtifact !== "function") {
+    throw new Error("onArtifact must be a function");
   }
   const audioOnly = codec === "wav" || codec === "mp3" || codec === "aac";
   if (!audioOnly && codec !== "h264" && codec !== "h264-mkv" && codec !== "h264-ts" && codec !== "h265" && codec !== "av1" && codec !== "vp8" && codec !== "vp9" && codec !== "prores" && codec !== "gif") {
@@ -1540,6 +1545,11 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
     if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2_147_483_647)) {
       throw new Error("Invalid render timeoutMs");
     }
+    const onArtifact = options.onArtifact;
+    if (onArtifact !== undefined && typeof onArtifact !== "function") {
+      throw new Error("onArtifact must be a function");
+    }
+    const emittedNames = onArtifact ? new Set<string>() : undefined;
     const out = resolve(options.out);
     const rawFrames = options.rawFrames ? resolve(options.rawFrames) : undefined;
     const child = Bun.spawn([engine], { detached: process.platform !== "win32", env: { ...process.env }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
@@ -1611,7 +1621,14 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
       options.onStart?.({ frameCount: frames, parallelEncoding: !audioOnly && !gif, resolvedConcurrency: 1 });
       let js_ms = 0;
       const slowestFrames: SlowestFrame[] = [];
-      const markupOptions = { transparent: options.transparent };
+      const declarations: ArtifactProps[] = [];
+      const markupOptions = { transparent: options.transparent, collectArtifact: emittedNames && ((artifact: ArtifactProps) => {
+        if (emittedNames.has(artifact.filename)) {
+          throw new Error(`Artifact filename was already emitted: ${artifact.filename}`);
+        }
+        emittedNames.add(artifact.filename);
+        declarations.push(artifact);
+      }) };
       let rangeIndex = 0;
       let nextSourceFrame = startFrame;
       for (let frame = 0; frame < frames; frame++) {
@@ -1648,6 +1665,13 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
             slowestFrames.sort((a, b) => b.time - a.time || a.frame - b.frame);
             if (slowestFrames.length > 10) slowestFrames.pop();
           }
+        }
+        if (onArtifact && declarations.length) {
+          for (const artifact of declarations) {
+            await wait(async () => { await onArtifact({ ...artifact, frame: compositionFrame }); },
+              `frame ${compositionFrame} artifact callback`);
+          }
+          declarations.length = 0;
         }
         if (options.onProgress) {
           const elapsedMs = acknowledgedAt - started;
