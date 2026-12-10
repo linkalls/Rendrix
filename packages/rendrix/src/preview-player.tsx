@@ -1,10 +1,26 @@
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from "react";
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 
-export type PlayerEvent = "play" | "pause" | "ended" | "frameupdate" | "seeked" | "mutechange" | "volumechange" | "ratechange" | "fullscreenchange";
+export type PlayerEvent = "play" | "pause" | "ended" | "frameupdate" | "seeked" | "mutechange" | "volumechange" | "ratechange" | "fullscreenchange" | "error";
 type PlayerDetail = { frame: number; muted: boolean; volume: number; playbackRate: number };
 type PlayerListener<K extends PlayerEvent> = (event: CustomEvent<
-  K extends "fullscreenchange" ? PlayerDetail & { isFullscreen: boolean } : PlayerDetail
+  K extends "fullscreenchange" ? PlayerDetail & { isFullscreen: boolean } :
+  K extends "error" ? PlayerDetail & { error: PreviewMediaError } : PlayerDetail
 >) => void;
+
+export class PreviewMediaError extends Error {
+  constructor(readonly code: number) {
+    const reasons: Record<number, string> = {
+      1: "Loading the preview was interrupted.",
+      2: "The preview could not be downloaded.",
+      3: "The preview MP4 could not be decoded.",
+      4: "The preview MP4 is unavailable or not supported by this browser.",
+    };
+    super(reasons[code] ?? "The preview MP4 could not be played.");
+    this.name = "PreviewMediaError";
+  }
+}
+
+export type ErrorFallback = (detail: { error: PreviewMediaError }) => ReactNode;
 
 export interface PlayerRef {
   play(): Promise<void>;
@@ -49,6 +65,8 @@ export type PlayerProps = {
   moveToBeginningWhenEnded?: boolean;
   /** Zero-based starting frame, read on mount. Use seekTo() to move after mounting. */
   initialFrame?: number;
+  /** Render a message for a browser failure to load or decode the native MP4. */
+  errorFallback?: ErrorFallback;
   style?: CSSProperties;
   ref?: Ref<PlayerRef>;
 };
@@ -69,7 +87,7 @@ function isVideoFullscreen(element: HTMLVideoElement | null) {
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight,
   controls = true, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, playbackRate = 1,
-  preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, style, ref,
+  preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, errorFallback, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
     throw new Error("Preview Player requires a positive FPS and frame count");
@@ -89,11 +107,18 @@ export function Player({
   const video = useRef<HTMLVideoElement>(null);
   const initializedSource = useRef<string | undefined>(undefined);
   const playStart = useRef<{ frame: number } | null>(null);
+  const failedSource = useRef<{ src: string; error: PreviewMediaError } | null>(null);
+  const [failure, setFailure] = useState<{ src: string; error: PreviewMediaError } | null>(null);
+  const mediaError = failure?.src === src ? failure.error : null;
   useLayoutEffect(() => {
     const element = video.current;
     if (!element || initializedSource.current === src) return;
     initializedSource.current = src;
     playStart.current = null;
+    if (failedSource.current && failedSource.current.src !== src) {
+      failedSource.current = null;
+      setFailure(null);
+    }
     // Before metadata this sets the media element's default playback start position.
     // Do it before exposing the ref so an immediate seekTo() can override it.
     const frame = Math.min(startFrame, durationInFrames - 1);
@@ -124,7 +149,7 @@ export function Player({
   const eventDetail = (element: HTMLVideoElement, frame = frameAt(element)): PlayerDetail => ({
     frame, muted: element.muted, volume: element.volume, playbackRate: element.playbackRate,
   });
-  const notify = (name: Exclude<PlayerEvent, "fullscreenchange">, element: HTMLVideoElement, frame = frameAt(element)) => {
+  const notify = (name: Exclude<PlayerEvent, "fullscreenchange" | "error">, element: HTMLVideoElement, frame = frameAt(element)) => {
     events.dispatchEvent(new CustomEvent<PlayerDetail>(name, {
       detail: eventDetail(element, frame),
     }));
@@ -156,7 +181,7 @@ export function Player({
     typeof element.cancelVideoFrameCallback === "function";
   useLayoutEffect(() => {
     const element = video.current;
-    if (!element || !hasPresentedFrameCallback(element)) return;
+    if (!element || mediaError || !hasPresentedFrameCallback(element)) return;
     let active = true;
     let pending: number;
     const onFrame: VideoFrameRequestCallback = (_, metadata) => {
@@ -173,9 +198,11 @@ export function Player({
       active = false;
       element.cancelVideoFrameCallback(pending);
     };
-  }, [src, fps, durationInFrames, events]);
+  }, [src, fps, durationInFrames, events, mediaError]);
 
   const requestPlay = async (element: HTMLVideoElement) => {
+    // Read the currently mounted source, including from a previously held ref.
+    if (failedSource.current) throw failedSource.current.error;
     if (!element.paused && !element.ended) {
       await element.play();
       return;
@@ -212,7 +239,7 @@ export function Player({
       if (video.current) video.current.currentTime = mediaTimeForFrame(frame, fps);
     },
     getCurrentFrame: () => frameAt(video.current),
-    isPlaying: () => !!video.current && !video.current.paused && !video.current.ended,
+    isPlaying: () => !!video.current && !video.current.error && !video.current.paused && !video.current.ended,
     mute: () => { if (video.current) video.current.muted = true; },
     unmute: () => { if (video.current) video.current.muted = false; },
     isMuted: () => video.current?.muted ?? false,
@@ -238,10 +265,22 @@ export function Player({
     removeEventListener: (name, listener) => events.removeEventListener(name, listener as EventListener),
   }), [allowFullscreen, durationInFrames, events, fps]);
 
-  return <video ref={video} src={src} width={compositionWidth} height={compositionHeight} controls={controls}
+  return <><video ref={video} src={src} width={compositionWidth} height={compositionHeight} controls={controls}
     controlsList={allowFullscreen ? undefined : "nofullscreen"}
-    autoPlay={autoPlay} loop={loop} muted={muted ?? initialAudio.muted} style={style} playsInline preload="metadata"
+    autoPlay={autoPlay} loop={loop} muted={muted ?? initialAudio.muted}
+    style={mediaError ? { ...style, display: "none" } : style} playsInline preload="metadata"
     onLoadStart={() => { lastFrame.current = -1; }}
+    onError={event => {
+      const element = event.currentTarget;
+      if (!element.error || failedSource.current?.src === src) return;
+      const error = new PreviewMediaError(element.error.code);
+      playStart.current = null;
+      const result = { src, error };
+      failedSource.current = result;
+      setFailure(result);
+      if (isVideoFullscreen(element)) void element.ownerDocument.exitFullscreen().catch(() => {});
+      events.dispatchEvent(new CustomEvent("error", { detail: { ...eventDetail(element), error } }));
+    }}
     onPlay={event => {
       const element = event.currentTarget;
       // Native controls and autoplay enter here without going through the ref.
@@ -284,5 +323,9 @@ export function Player({
         notify("mutechange", element);
       }
       notify("volumechange", element);
-    }} />;
+    }} />
+    {mediaError && <div role="alert" style={{ width: compositionWidth, ...style }}>
+      {errorFallback ? errorFallback({ error: mediaError }) : mediaError.message}
+    </div>}
+  </>;
 }

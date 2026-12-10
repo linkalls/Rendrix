@@ -37,6 +37,7 @@ try {
   const profile = join(out, "profile");
   const finished = Promise.withResolvers<void>();
   const fullscreenReady = Promise.withResolvers<void>();
+  let lastPhase = "initializing";
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     async fetch(request) {
@@ -50,6 +51,10 @@ try {
           if (request.method !== "POST") return new Response(null, { status: 405 });
           fullscreenReady.resolve();
           return new Response(null, { status: 204 });
+        case "/phase":
+          if (request.method !== "POST") return new Response(null, { status: 405 });
+          lastPhase = await request.text();
+          return new Response(null, { status: 204 });
         case "/finished":
           if (request.method !== "POST") return new Response(null, { status: 405 });
           finished.resolve();
@@ -60,11 +65,11 @@ try {
   });
   try {
     const chrome = Bun.spawn([process.env.CHROME_BIN ?? "google-chrome",
-      "--headless", "--disable-dev-shm-usage", "--no-first-run",
+      "--headless", "--disable-dev-shm-usage", "--no-first-run", "--mute-audio",
       "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
       "--user-data-dir=" + profile, "--dump-dom", server.url.href,
     ], { stdout: "pipe", stderr: "pipe" });
-    const deadline = setTimeout(() => chrome.kill(), 20_000);
+    const deadline = setTimeout(() => chrome.kill(), 35_000);
     try {
       const [status, stdout, stderr] = await Promise.all([
         chrome.exited, new Response(chrome.stdout).text(), new Response(chrome.stderr).text(),
@@ -75,7 +80,7 @@ try {
       ]);
       if (status !== 0 || !stdout.includes('data-result="PASS"')) {
         const outcome = stdout.match(/<output[^>]*>(.*?)<\/output>/s)?.[1] ?? "no result";
-        throw new Error("Chromium fixture did not pass: " + outcome + "\n" + stderr.slice(-1024));
+        throw new Error("Chromium fixture did not pass (" + lastPhase + "): " + outcome + "\n" + stderr.slice(-1024));
       }
     } finally {
       clearTimeout(deadline);
@@ -85,7 +90,7 @@ try {
     finished.resolve();
     await server.stop(true);
   }
-  console.log("PASS: Chromium timeline, real H.264 pixels, fullscreen, trimmed snapshot jumps, speed, pitch, audio, and rewind");
+  console.log("PASS: Chromium timeline, real H.264 pixels, fullscreen, failed MP4 recovery, trimmed snapshot jumps, speed, pitch, audio, and rewind");
 } finally {
   await rm(out, { recursive: true, force: true });
 }

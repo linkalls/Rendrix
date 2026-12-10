@@ -1,4 +1,4 @@
-import {Player} from "../../packages/rendrix/src/preview-player.tsx";
+import {Player, PreviewMediaError} from "../../packages/rendrix/src/preview-player.tsx";
 import {createElement,createRef} from "react";
 import {flushSync} from "react-dom";
 import {createRoot} from "react-dom/client";
@@ -408,9 +408,54 @@ void (async () => {
   await checkDecoded(2, 2, "exit leaves the decoded frame unchanged");
   flushSync(() => otherRoot.unmount());
   otherHost.remove();
+
+  const observedErrors = [];
+  full.addEventListener("error", event => observedErrors.push(event.detail.error));
+  const phase = label => fetch("/phase", {method:"POST", body:label});
+  const waitForAlert = async message => {
+    const until = performance.now() + 3000;
+    while (performance.now() < until) {
+      const alert = mediaHost.querySelector("[role=alert]");
+      if (alert && (!message || alert.textContent.includes(message))) return alert;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    throw new Error("No actionable preview alert after failed MP4");
+  };
+  await phase("HTTP 404 fallback");
+  renderMedia({src: "/missing-preview.mp4"}, "fullscreen");
+  const alert = await waitForAlert();
+  good(observedErrors.length === 1 && observedErrors[0] instanceof PreviewMediaError &&
+    [2, 4].includes(observedErrors[0].code) && observedErrors[0].code === fullscreenVideo.error?.code &&
+    fullscreenVideo.style.display === "none" && !full.isPlaying() &&
+    !alert.textContent.includes("/missing-preview"), "HTTP 404 reaches the ref and safe default UI once");
+  let playFailure;
+  try { await full.play(); } catch (error) { playFailure = error; }
+  good(playFailure === observedErrors[0], "trying to play a failed source reports the same error");
+  fullscreenVideo.dispatchEvent(new Event("error"));
+  good(observedErrors.length === 1, "duplicate media error event does not notify twice");
+  await phase("corrupt MP4 custom fallback");
+  let fallbackError;
+  renderMedia({src: "data:video/mp4,not-a-video", errorFallback: ({error}) => {
+    fallbackError = error;
+    return createElement("b", null, "Open a different preview");
+  }}, "fullscreen");
+  good((await waitForAlert("Open a different preview")).querySelector("b") &&
+    observedErrors.length === 2 && fallbackError === observedErrors[1], "corrupt media uses custom fallback and a distinct error");
+  await phase("decode a valid replacement");
+  renderMedia({}, "fullscreen");
+  await checkDecoded(2, 2, "valid replacement clears failure and returns to the mount-time frame");
+  good(!mediaHost.querySelector("[role=alert]") && fullscreenVideo.style.display !== "none" &&
+    observedErrors.length === 2, "successful replacement clears the alert without remounting the player");
+  const removedListener = event => observedErrors.push(event.detail.error);
+  full.addEventListener("error", removedListener);
+  full.removeEventListener("error", removedListener);
+  renderMedia({src: "/missing-preview.mp4"}, "fullscreen");
+  await waitForAlert();
+  good(observedErrors.length === 3, "a previously failed URL can be used again, and removal stays in effect");
   flushSync(() => mediaRoot.unmount());
   mediaHost.remove();
 
+  await phase("independent trimmed snapshot");
   const snapshot = document.createElement("iframe");
   const loaded = new Promise(resolve => snapshot.addEventListener("load", resolve, {once: true}));
   snapshot.src = "/snapshot";
