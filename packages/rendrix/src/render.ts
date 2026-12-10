@@ -12,7 +12,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { withRemotionRoot } from "./remotion-entry";
 import { resolveEngine } from "./engine-path";
-import { listRoot, listResolvedRoot, selectRoot, isProResProfile, type InputProps, type NativeDefaultCodec, type NativePixelFormat, type ProResProfile } from "./compositions";
+import { listRoot, listResolvedRoot, selectRoot, isProResProfile, type InputProps, type NativeDefaultCodec, type NativePixelFormat, type CompositionInfo, type ProResProfile } from "./compositions";
 import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx" | "libvpx-vp9" | "prores_ks" | "libx265" | "libaom-av1";
@@ -68,7 +68,7 @@ export type X264Preset = typeof x264Presets[number];
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void };
 export { resolveEngine };
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
@@ -407,6 +407,7 @@ function compositionEncoder(codec: NativeDefaultCodec | undefined, out: string):
   // codec. Their container-derived options require no encoder override.
 }
 function resolveRenderEncoding(options: RenderOptions) {
+  validateMediaImageFormat(options.imageFormat, audioFormatForOutput(options.out) !== undefined, "imageFormat");
   validateEncoderOptions(options);
   const audioBitrate = resolveAudioBitrate(options);
   return { ...resolveVideoRateControl(options), audioBitrate };
@@ -558,7 +559,7 @@ type VideoRenderMediaOptions = Pick<RenderOptions, "crf" | "enforceAudioTrack" |
 // Native video feeds uncompressed RGBA to its encoder (and GIF palette builder).
 // The migration option describes lossless capture, not an extra PNG encode.
 // Audio-only export already omits visual rendering.
-export function validateMediaImageFormat(format: unknown, audioOnly: boolean, option: string) {
+export function validateMediaImageFormat(format: unknown, audioOnly: boolean, option: string): asserts format is "png" | "none" | undefined {
   if (format === undefined || format === (audioOnly ? "none" : "png")) return;
   throw new Error(`${option} accepts png for video or none for audio-only output`);
 }
@@ -700,7 +701,7 @@ export async function renderMedia(options: RenderMediaOptions) {
       onProgress({ renderedFrames, progress: 0.95 * renderedFrames / event.totalFrames });
     }
     : onNativeProgress;
-  const common = { ...native, signal, remotionEntry: true, composition: composition.id,
+  const common = { ...native, imageFormat, signal, remotionEntry: true, composition: composition.id,
     ...nativeRenderMediaRanges(frameRange), onProgress: acknowledge };
   let args: Omit<RenderOptions, "out"> = common;
   if (gif) args = { ...common, numberOfGifLoops: numberOfGifLoops ?? undefined, everyNthFrame, transparent };
@@ -772,6 +773,7 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
   let defaultProResProfile: ProResProfile | undefined;
   let defaultPixelFormat: NativePixelFormat | undefined;
   let defaultOutName: string | undefined;
+  let defaultVideoImageFormat: CompositionInfo["defaultVideoImageFormat"];
   let compositionId: string | undefined;
   if (module.root !== undefined) {
     if (typeof module.root !== "function") throw new Error("Input root export must be a React component");
@@ -782,6 +784,7 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
     defaultProResProfile = entry.info.defaultProResProfile;
     defaultPixelFormat = entry.info.defaultPixelFormat;
     defaultOutName = entry.info.defaultOutName;
+    defaultVideoImageFormat = entry.info.defaultVideoImageFormat;
     compositionId = entry.info.id;
     config = { width, height, fps, durationInFrames };
     Component = entry.component;
@@ -798,7 +801,7 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
     }
     validateConfig(config, false);
   }
-  return { Component, config, props, defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat, defaultOutName, compositionId };
+  return { Component, config, props, defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat, defaultOutName, defaultVideoImageFormat, compositionId };
 }
 // Apply per-export overrides after calculateMetadata, without altering the catalog.
 function exportConfig(authored: VideoConfig, overrides?: Partial<VideoConfig>): VideoConfig {
@@ -1376,7 +1379,7 @@ function withCompositionPixelFormat(options: RenderOptions, format: NativePixelF
 }
 
 async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding, proResFallback?: ProResProfile, resolvedScene?: Awaited<ReturnType<typeof selectRenderScene>>) {
-  const { Component, config: authored, props, defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat } =
+  const { Component, config: authored, props, defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat, defaultVideoImageFormat } =
     resolvedScene ?? await selectRenderScene(requested, module);
   const encoder = requested.encoder ?? compositionEncoder(defaultCodec, requested.out);
   const options = withCompositionPixelFormat(encoder === requested.encoder ? requested : { ...requested, encoder }, defaultPixelFormat);
@@ -1387,6 +1390,11 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
   const audioOnly = audioFormat !== undefined;
   const webm = isWebmOutput(options.out);
   const gif = isGifOutput(options.out);
+  // Audio destinations do not capture images. For video, keep the PNG
+  // capture contract without inserting a PNG/JPEG round-trip in the engine.
+  if (!audioOnly && options.imageFormat === undefined && defaultVideoImageFormat !== undefined && defaultVideoImageFormat !== "png") {
+    throw new Error(`calculateMetadata defaultVideoImageFormat ${defaultVideoImageFormat} is not supported for native video output; specify imageFormat: "png" (--image-format png on the CLI)`);
+  }
   // Metadata participates only when the destination can carry sound. Explicit
   // options are already validated before loading the project and override it.
   const sampleRate = options.sampleRate ?? (options.muted || gif ? undefined : defaultSampleRate);
