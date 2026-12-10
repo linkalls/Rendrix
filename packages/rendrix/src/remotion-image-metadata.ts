@@ -77,6 +77,45 @@ function webpDimensions(header: Buffer, bytesRead: number, fileSize: number) {
   throw invalid();
 }
 
+// ITU-T T.81, B.2.2: SOF0/SOF1/SOF2 carry the encoded pixel dimensions.
+// Don't scan entropy-coded data, interpret EXIF rotation, or validate pixels.
+// A deferred height (DNL), unfamiliar marker or over-budget header keeps the
+// previous single-image FFprobe path rather than guessing.
+async function jpegDimensions(handle: FileHandle) {
+  const header = Buffer.alloc(Math.min((await handle.stat()).size, 64 * 1024));
+  let read = 0;
+  while (read < header.length) {
+    const chunk = await handle.read(header, read, header.length - read, read);
+    if (!chunk.bytesRead) break;
+    read += chunk.bytesRead;
+  }
+  if (read < 4 || header.readUInt16BE(0) !== 0xffd8) return;
+  let offset = 2;
+  while (offset < read && header[offset++] === 0xff) {
+    while (offset < read && header[offset] === 0xff) offset++; // Marker fill.
+    if (offset + 3 > read) return;
+    const code = header[offset++]!;
+    const frame = code === 0xc0 || code === 0xc1 || code === 0xc2;
+    // APPn, COM, DHT, DAC, DQT, DRI all have a two-byte segment length.
+    if (!frame && !(code >= 0xe0 && code <= 0xef) &&
+        code !== 0xfe && code !== 0xc4 && code !== 0xcc && code !== 0xdb && code !== 0xdd) return;
+    const length = header.readUInt16BE(offset);
+    if (length < 2 || offset + length > read) return;
+    if (frame) {
+      if (length < 11) return;
+      const depth = header[offset + 2]!;
+      const height = header.readUInt16BE(offset + 3);
+      const width = header.readUInt16BE(offset + 5);
+      const components = header[offset + 7]!;
+      const supportedDepth = depth === 8 || (code !== 0xc0 && depth === 12);
+      if (!width || !height || !supportedDepth ||
+          components < 1 || components > 4 || length !== 8 + 3 * components) return;
+      return { width, height };
+    }
+    offset += length;
+  }
+}
+
 /** Choose only single-image demuxers; never interpret the path as a sequence. */
 async function imageMetadataInput(path: string): Promise<string | { width: number; height: number }> {
   const handle = await open(path, "r");
@@ -91,7 +130,9 @@ async function imageMetadataInput(path: string): Promise<string | { width: numbe
     if (bytesRead >= pngSignature.length && head.subarray(0, pngSignature.length).equals(pngSignature)) {
       return pngDimensions(head, bytesRead);
     }
-    if (bytesRead >= 3 && head[0] === 255 && head[1] === 216 && head[2] === 255) return "jpeg_pipe";
+    if (bytesRead >= 3 && head[0] === 255 && head[1] === 216 && head[2] === 255) {
+      return (await jpegDimensions(handle)) ?? "jpeg_pipe";
+    }
     if (bytesRead >= 12 && head.toString("latin1", 0, 4) === "RIFF" && head.toString("latin1", 8, 12) === "WEBP") {
       return webpDimensions(head, bytesRead, (await handle.stat()).size);
     }

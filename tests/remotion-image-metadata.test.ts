@@ -10,6 +10,7 @@ const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABIAAAAMCAIAAADgcHrrAAAAGElEQVR4nGPkqrjDQDpgIkPPqLZRbUQBAKR7AXaT66rEAAAAAElFTkSuQmCC", "base64");
 const jpeg = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAOABQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCEAvUOAA//2Q==", "base64");
 const webp = Buffer.from("UklGRkYAAABXRUJQVlA4IDoAAABQAwCdASoYABAAPm0skkWkIqGYBABABsSgB2APwA/AABEQAAD+7CZf//qC0NfL8aL//6MG/yi+WMAA", "base64");
+const progressiveJpeg = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wgALCAAPABsBAREA/8QAFgABAQEAAAAAAAAAAAAAAAAABQQD/9oACAEBAAAAATlZTtlZTv/EABkQAQACAwAAAAAAAAAAAAAAAAMAEwIEFf/aAAgBAQABBQIjtXnx9WnCElS9CPtXYT//xAAdEAABAgcAAAAAAAAAAAAAAAARABIBAhAhMTOi/9oACAEBAAY/AoSEFbeU55uMUhOCFq6TWC5zT//EABwQAAIBBQEAAAAAAAAAAAAAABEhABAxQVHw8f/aAAgBAQABPyHcQYOJx6gu5QlNxBEYnHiC7FjU/9oACAEBAAAAEIj/xAAaEAACAwEBAAAAAAAAAAAAAAABERBBUTGh/9oACAEBAAE/EPKciI8YyIpsaJgltnI9pyMh1HYimxskCEkNj//Z", "base64");
 // Libwebp-encoded fixtures: simple lossless, extended with alpha, and
 // animated with a 7×8 first frame on a 30×18 canvas.
 const losslessWebp = Buffer.from("UklGRiwAAABXRUJQVlA4TB8AAAAvEgADAA+w//Mf8x8VyKRt8s2/06kYkxDR/wkwNy8AAA==", "base64");
@@ -52,6 +53,56 @@ test("PNG dimensions validate the canvas header without FFprobe", async () => {
     ]) {
       await writeFile(p, invalid);
       await expect(probeLocalImageDimensions(p, dir)).rejects.toThrow("invalid PNG IHDR");
+    }
+  } finally {
+    if (old === undefined) delete process.env.RENDRIX_FFPROBE;
+    else process.env.RENDRIX_FFPROBE = old;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("JPEG frame headers are read without FFprobe and ignore APP payloads and EXIF orientation", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-jpeg-header-"));
+  const file = join(dir, "写真%03d.bin");
+  const old = process.env.RENDRIX_FFPROBE;
+  const probe = old || Bun.which("ffprobe");
+  process.env.RENDRIX_FFPROBE = join(dir, "unavailable-ffprobe");
+  try {
+    const frame = jpeg.indexOf(Buffer.from([0xff, 0xc0]));
+    expect(frame).toBeGreaterThan(0);
+    const withSegment = (data: Buffer, marker: number, payload: Buffer) => {
+      const segment = Buffer.from([0xff, marker, 0, 0]);
+      segment.writeUInt16BE(payload.length + 2, 2);
+      return Buffer.concat([data.subarray(0, 2), segment, payload, data.subarray(2)]);
+    };
+    // EXIF orientation 6 (90° CW) must not swap the encoded dimensions.
+    const exif = Buffer.from("45786966000049492a0008000000010012010300010000000600000000000000", "hex");
+    const otherFrame = Buffer.from([0xff, 0xc0, 0, 11, 8, 0, 66, 0, 55, 1, 1, 17, 0]);
+    const markerFill = Buffer.concat([jpeg.subarray(0, frame), Buffer.from([0xff, 0xff]), jpeg.subarray(frame)]);
+    for (const [bytes, width, height] of [
+      [jpeg, 20, 14],
+      [progressiveJpeg, 27, 15],
+      [withSegment(jpeg, 0xe1, exif), 20, 14],
+      [withSegment(jpeg, 0xe2, otherFrame), 20, 14],
+      [markerFill, 20, 14],
+    ] as const) {
+      await writeFile(file, bytes);
+      expect(await probeLocalImageDimensions(file, dir)).toEqual({ width, height });
+    }
+    const deferredRows = Buffer.from(jpeg);
+    deferredRows.writeUInt16BE(0, frame + 5);
+    const badFrameSize = Buffer.from(jpeg);
+    badFrameSize.writeUInt16BE(8, frame + 2);
+    const largeHeader = withSegment(jpeg, 0xfe, Buffer.alloc(65533));
+    for (const bytes of [jpeg.subarray(0, frame + 8), deferredRows, badFrameSize, largeHeader]) {
+      await writeFile(file, bytes);
+      // The fast path must not report fabricated sizes when it cannot decide.
+      await expect(probeLocalImageDimensions(file, dir)).rejects.toThrow("could not start ffprobe");
+    }
+    if (probe) {
+      process.env.RENDRIX_FFPROBE = probe;
+      // The oversized but valid one still works through the previous fallback.
+      expect(await probeLocalImageDimensions(file, dir)).toEqual({ width: 20, height: 14 });
     }
   } finally {
     if (old === undefined) delete process.env.RENDRIX_FFPROBE;
@@ -191,19 +242,21 @@ registerRoot(() => <Composition id="Png" component={Scene}
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
-test("an animated WebP canvas sets composition dimensions without FFprobe", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "rendrix-webp-layout-"));
+test("animated WebP and progressive JPEG set native composition dimensions without FFprobe", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-webp-jpeg-layout-"));
   try {
     const input = join(dir, "entry.jsx");
     const out = join(dir, "still.png");
     await writeFile(join(dir, "animated.webp"), animatedWebp);
+    await writeFile(join(dir, "progressive.jpg"), progressiveJpeg);
     await writeFile(input, `
 import React from "react";
 import { AbsoluteFill, Composition, registerRoot, staticFile } from "remotion";
 import { getImageDimensions } from "@remotion/media-utils";
-registerRoot(() => <Composition id="Webp" component={() => <AbsoluteFill style={{backgroundColor:"blue"}}/>}
-  width={32} height={32} fps={20} durationInFrames={2}
-  calculateMetadata={() => getImageDimensions(staticFile("animated.webp"))} />);
+registerRoot(() => <>{[["Webp", "animated.webp"], ["Jpeg", "progressive.jpg"]].map(([id, file]) =>
+  <Composition key={id} id={id} component={() => <AbsoluteFill style={{backgroundColor:"blue"}}/>}
+    width={32} height={32} fps={20} durationInFrames={2}
+    calculateMetadata={() => getImageDimensions(staticFile(file))} />)}</>);
 `);
     const common = [input, "--remotion-entry", "--public-dir", dir];
     const env = { ...process.env, RENDRIX_FFPROBE: join(dir, "unavailable-ffprobe-for-webp") };
@@ -214,11 +267,14 @@ registerRoot(() => <Composition id="Webp" component={() => <AbsoluteFill style={
     };
     expect(JSON.parse(run(["compositions", ...common]).toString())).toEqual([
       { id: "Webp", folder: [], width: 30, height: 18, fps: 20, durationInFrames: 2 },
+      { id: "Jpeg", folder: [], width: 27, height: 15, fps: 20, durationInFrames: 2 },
     ]);
     if (process.env.RENDRIX_ENGINE) {
-      run(["still", ...common, "--renderer", "cpu", "--composition", "Webp", "--out", out]);
-      const png = await readFile(out);
-      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([30, 18]);
+      for (const [id, width, height] of [["Webp", 30, 18], ["Jpeg", 27, 15]] as const) {
+        run(["still", ...common, "--renderer", "cpu", "--composition", id, "--out", out]);
+        const png = await readFile(out);
+        expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([width, height]);
+      }
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
