@@ -110,6 +110,55 @@ test.skipIf(!engine)("CLI and Remotion-style API export HEVC MKV cuts with exact
   }
 }, 45_000);
 
+test.skipIf(!engine)("HEVC MKV Opus exports preserve the picture clock and exact decoded audio length", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-hevc-opus-"));
+  const input = fileURLToPath(new URL("./fixtures/remotion-scope/hevc-mkv.jsx", import.meta.url));
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
+  const exec = async (args: string[]) => {
+    const result = await run(args);
+    if (result.code) throw new Error(result.error);
+    return Buffer.from(result.stdout);
+  };
+  try {
+    await exec([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=970:sample_rate=48000",
+      "-af", "atrim=end_sample=12800", "-ac", "2", "-c:a", "pcm_s16le", join(dir, "tones.wav")]);
+    const cliFile = join(dir, "cli.mkv"), apiFile = join(dir, "api.MKV");
+    const cliReport = JSON.parse((await exec([process.execPath, cli, "render", input, cliFile,
+      "--remotion-entry", "--composition", "HevcMkv", "--renderer", "cpu", "--codec", "h265",
+      "--public-dir", dir, "--frames", "1-2,5-6", "--pixel-format", "yuv420p10le",
+      "--audio-codec", "opus", "--audio-bitrate", "96k"])).toString());
+    const apiReport = await renderMedia({ input, composition: { id: "HevcMkv" }, codec: "h265", renderer: "cpu",
+      publicDir: dir, outputLocation: apiFile, frameRange: [[1, 2], [5, 6]], audioCodec: "opus", sampleRate: 48000 });
+    for (const [path, report, fmt] of [[cliFile, cliReport, "yuv420p10le"], [apiFile, apiReport, "yuv420p"]] as const) {
+      expect(report.probe.format.format_name).toContain("matroska");
+      expect(report.probe.streams[0]).toMatchObject({ codec_name: "hevc", pix_fmt: fmt, nb_read_frames: "4" });
+      expect(report.probe.streams[1]).toMatchObject({ codec_name: "opus", sample_rate: "48000", channels: 2 });
+      const packets = JSON.parse((await exec([ffprobe, "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "packet=pts_time", "-of", "json", path])).toString()).packets as Array<{ pts_time: string }>;
+      expect(packets.map(({ pts_time }) => Number(pts_time)).sort((a, b) => a - b)).toEqual([0, 0.033, 0.067, 0.1]);
+      const audio = await exec([ffmpeg, "-v", "error", "-i", path, "-map", "0:a:0", "-f", "s16le", "pipe:1"]);
+      expect(audio.length).toBe(6400 * 4);
+      const peak = (start: number, end: number) => {
+        let level = 0;
+        for (let i = start; i < end; i += 2) level = Math.max(level, Math.abs(audio.readInt16LE(i)));
+        return level;
+      };
+      expect(peak(0, 1024)).toBeGreaterThan(500);
+      expect(peak(audio.length - 1024, audio.length)).toBeGreaterThan(500);
+      const rgb = await exec([ffmpeg, "-v", "error", "-i", path, "-an", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
+      expect(rgb.length).toBe(4 * 64 * 64 * 3);
+      expect([0, 1, 2, 3].map(i => rgb[i * 64 * 64 * 3]! > 127)).toEqual([true, true, false, false]);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 45_000);
+
+test("HEVC adapter rejects Opus MP4 and implicit MP4 buffer before rendering", async () => {
+  const options = { input, composition: { id: "Overlay" }, codec: "h265" } as const;
+  await expect(renderMedia({ ...options, outputLocation: "bad.mp4", audioCodec: "opus" })).rejects.toThrow("requires a local .mkv");
+  await expect(renderMedia({ ...options, ...({ audioCodec: "opus" } as object) })).rejects.toThrow("requires a local .mkv");
+});
+
 test("HEVC validates container, alpha, bit depth and encoder options", async () => {
   for (const [out, args, message] of [
     ["bad.webm", ["--codec", "h265"], "requires a .mp4"],
@@ -119,7 +168,10 @@ test("HEVC validates container, alpha, bit depth and encoder options", async () 
     ["bad.mp4", ["--pixel-format", "yuv420p10le"], "requires --codec h265"],
     ["bad.mp4", ["--codec", "h265", "--x264-preset", "slow"], "does not accept an x264 preset"],
     ["bad.mp4", ["--codec", "h265", "--crf", "52"], "integer from 0 to 51"],
-    ["bad.mkv", ["--codec", "h265", "--audio-codec", "aac"], "must be pcm-16"],
+    ["bad.mkv", ["--codec", "h265", "--audio-codec", "aac"], "must be pcm-16 or opus"],
+    ["bad.mp4", ["--codec", "h265", "--audio-codec", "opus"], "must be aac or pcm-16"],
+    ["bad.mkv", ["--codec", "h265", "--audio-codec", "opus", "--sample-rate", "44100"], "44100 Hz requires AAC or MP3"],
+    ["bad.mkv", ["--codec", "h265", "--audio-codec", "opus", "--audio-bitrate", "513k"], "requires 8k to 512k"],
     ["bad.mkv", ["--codec", "h265", "--sample-rate", "44100"], "44100 Hz requires AAC or MP3"],
     ["bad.mkv", ["--codec", "h265", "--audio-bitrate", "128k"], "requires compressed audio"],
     ["bad.mp4", ["--codec", "h265", "--width", "49"], "requires even width and height"],

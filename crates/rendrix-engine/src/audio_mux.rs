@@ -617,7 +617,7 @@ impl MuxAudio {
                 || (!gif
                     && audio_only.is_none()
                     && (codec == default
-                        || (format == VideoFormat::MatroskaAvc && codec == VideoAudioCodec::Opus)
+                        || (format.is_matroska() && codec == VideoAudioCodec::Opus)
                         || (format == VideoFormat::ProRes && codec == VideoAudioCodec::Aac)
                         || (format == VideoFormat::Mp4 && codec == VideoAudioCodec::Mp3)
                         || (matches!(format, VideoFormat::Mp4 | VideoFormat::Hevc)
