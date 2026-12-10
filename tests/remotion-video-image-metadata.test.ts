@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createRequire } from "node:module";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getCompositions, render, renderMedia, selectComposition } from "../packages/rendrix/src/render";
 
@@ -65,9 +65,11 @@ test("an incompatible inherited video capture format fails before touching the d
 test.skipIf(!process.env.RENDRIX_ENGINE)("MP4 output preserves pixels; explicit overrides work and WAV bypasses video capture", () =>
   withFixture(async (dir, input) => {
     const base = { input, remotionEntry: true, renderer: "cpu" } as const;
+    // The CLI intentionally runs from the fixture directory to test its default output path.
+    const engine = resolve(process.env.RENDRIX_ENGINE!);
     function cliExport(...args: string[]) {
       const child = Bun.spawnSync([process.execPath, cli, "render", input, "--composition", "Demo", "--remotion-entry",
-        "--renderer", "cpu", ...args], { cwd: dir });
+        "--renderer", "cpu", ...args], { cwd: dir, env: { ...process.env, RENDRIX_ENGINE: engine } });
       if (child.exitCode !== 0) throw new Error(child.stderr.toString());
     }
     function pixels(file: string) {
