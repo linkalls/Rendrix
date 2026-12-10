@@ -114,6 +114,88 @@ test.skipIf(!ffmpegAvailable || !process.env.RENDRIX_ENGINE)(
   }, 20_000,
 );
 
+test.skipIf(!ffmpegAvailable || !process.env.RENDRIX_ENGINE)(
+  "lossless WebP from renderFrames stitches like PNG, including transparent pixels and reordered frames",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-stitch-webp-native-"));
+    try {
+      const input = join(dir, "entry.jsx");
+      await Bun.write(input, [
+        'import {Composition, registerRoot, useCurrentFrame} from "remotion";',
+        'const Scene = () => <div style={{width:32,height:48,backgroundColor:useCurrentFrame() ? "#0000ff" : "rgba(255,0,0,0.5)"}}/>;',
+        'registerRoot(() => <Composition id="Frames" width={64} height={48} fps={24} durationInFrames={2} component={Scene}/>);',
+      ].join("\n"));
+      let png: Buffer | undefined;
+      for (const format of ["png", "webp"] as const) {
+        const outputDir = join(dir, format);
+        const seq = await renderFrames({ input, composition: { id: "Frames" }, renderer: "cpu",
+          outputDir, imageFormat: format, transparent: true });
+        const [first, second] = (await readdir(outputDir)).sort().map(file => join(outputDir, file));
+        expect(seq.frameCount).toBe(2);
+        const outputLocation = join(dir, format + ".mp4");
+        await stitchFramesToVideo({ ...size, frames: [second!, first!, second!], imageFormat: format, outputLocation });
+        const raw = readVideo(outputLocation);
+        expect(raw.length).toBe(frameBytes * 3);
+        if (format === "png") {
+          png = raw;
+          const pixel = (frame: number, x: number) => raw.subarray(frame * frameBytes + (8 * 64 + x) * 3,
+            frame * frameBytes + (8 * 64 + x) * 3 + 3);
+          expect(pixel(0, 8)[2]).toBeGreaterThan(240);
+          expect(pixel(1, 8)[0]).toBeGreaterThan(115);
+          expect(pixel(1, 8)[0]).toBeLessThan(140);
+          expect([...pixel(1, 48)]).toEqual([0, 0, 0]);
+        } else {
+          expect(raw.equals(png!)).toBe(true);
+          const timeline = JSON.parse(command(ffprobe, "-v", "error", "-select_streams", "v:0", "-show_frames",
+            "-show_entries", "frame=best_effort_timestamp_time", "-of", "json", outputLocation).toString());
+          expect(timeline.frames).toHaveLength(3);
+          for (const [index, frame] of timeline.frames.entries())
+            expect(Number(frame.best_effort_timestamp_time)).toBeCloseTo(index / size.fps, 5);
+        }
+      }
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 20_000,
+);
+
+test.skipIf(!ffmpegAvailable)("stitch supports static VP8/VP8X and rejects invalid WebP without replacing a verified MP4", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-stitch-webp-validation-"));
+  try {
+    // Original test assets: 64×48 flat blue VP8 and translucent green VP8X + ALPH + VP8.
+    const b = Buffer.from("UklGRk4AAABXRUJQVlA4IEIAAABQAwCdASpAADAAPpFIoEwlpCMiIqgAsBIJZwAAFCsf27U0mAD+9Vi///ucD//ZwP/9nA/jr/9eqWuTo/lpbBwAAAA=", "base64");
+    const g = Buffer.from("UklGRn4AAABXRUJQVlA4WAoAAAAQAAAAPwAALwAAQUxQSBAAAAABB1DmiAgACeH/ejGi/6kfVlA4IEgAAAAwBACdASpAADAAPpFIoEwlpCMiIqgAsBIJZwDSJoB+AH4AABZviIPrGoAA/t7WP/6MFwHA99L//YzH7Rn+cSq5GSjeUPAAAAA=", "base64");
+    const blue = join(dir, "blue.webp"), green = join(dir, "green.webp");
+    await Bun.write(blue, b);
+    await Bun.write(green, g);
+    const outputLocation = join(dir, "out.mp4");
+    const options = { ...size, imageFormat: "webp", outputLocation } as const;
+    await stitchFramesToVideo({ ...options, frames: [blue, green, blue] });
+    const raw = readVideo(outputLocation);
+    expect(raw.length).toBe(3 * frameBytes);
+    expect(raw[2]).toBeGreaterThan(240);
+    expect(raw[frameBytes + 1]).toBeGreaterThan(170);
+    expect(raw[frameBytes + 1]).toBeLessThan(225);
+    expect(raw[frameBytes * 2 + 2]).toBeGreaterThan(240);
+    const original = await readFile(outputLocation);
+    const flagged = Buffer.from(g), mismatched = Buffer.from(g);
+    flagged[20] = flagged[20]! | 2;
+    mismatched[24] = 55;
+    const animatedChunk = Buffer.concat([b, Buffer.from("414e494d06000000000000000000", "hex")]);
+    animatedChunk.writeUInt32LE(animatedChunk.length - 8, 4);
+    const bad = join(dir, "bad.webp");
+    for (const [bytes, problem] of [[flagged, "Animated WebP"], [animatedChunk, "Animated WebP"],
+      [mismatched, "canvas and picture dimensions"], [Buffer.concat([b, g]), "one complete static WebP"],
+      [b.subarray(0, -1), "one complete static WebP"]] as const) {
+      await Bun.write(bad, bytes);
+      await expect(stitchFramesToVideo({ ...options, frames: [blue, bad], force: true })).rejects.toThrow(problem);
+      expect(await readFile(outputLocation)).toEqual(original);
+    }
+    await expect(stitchFramesToVideo({ ...options, frames: [green], width: 32, force: true }))
+      .rejects.toThrow("expected 32x48, got 64x48");
+    expect(await readFile(outputLocation)).toEqual(original);
+    expect((await readdir(dir)).some(name => name.startsWith(".rendrix-stitch-"))).toBe(false);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 20_000);
+
 test.skipIf(!ffmpegAvailable)("invalid/missing frames and no-clobber preserve an actual earlier MP4", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-stitch-retry-"));
   try {

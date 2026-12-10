@@ -10,7 +10,7 @@ export type StitchFramesOptions = {
   width: number;
   height: number;
   fps: number;
-  imageFormat?: "png" | "jpeg";
+  imageFormat?: "png" | "jpeg" | "webp";
   codec?: "h264";
   pixelFormat?: "yuv420p";
   crf?: number;
@@ -33,6 +33,7 @@ const keys = new Set([
   "crf", "audioWav", "outputLocation", "force", "signal", "cancelSignal", "timeoutMs",
 ]);
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const vp8Keyframe = Buffer.from([0x9d, 0x01, 0x2a]);
 
 function pngDimensions(bytes: Buffer): [number, number] {
   if (bytes.length < 33 || !bytes.subarray(0, 8).equals(pngSignature) ||
@@ -67,6 +68,44 @@ function jpegDimensions(bytes: Buffer): [number, number] {
     offset += size;
   }
   throw new Error("Could not read JPEG frame dimensions");
+}
+
+// WebP RIFF container and the VP8/VP8L picture headers. The actual decode
+// remains in FFmpeg; reject multiple images, animation and mismatched canvas sizes here.
+function webpDimensions(bytes: Buffer): [number, number] {
+  const invalid = () => new Error("Expected one complete static WebP frame with no trailing data");
+  if (bytes.length < 20 || bytes.toString("latin1", 0, 4) !== "RIFF" ||
+    bytes.toString("latin1", 8, 12) !== "WEBP" || bytes.readUInt32LE(4) !== bytes.length - 8) throw invalid();
+  let canvas: [number, number] | undefined;
+  let picture: [number, number] | undefined;
+  for (let offset = 12; offset < bytes.length;) {
+    if (offset + 8 > bytes.length) throw invalid();
+    const kind = bytes.toString("latin1", offset, offset + 4);
+    const size = bytes.readUInt32LE(offset + 4);
+    const data = offset + 8;
+    const next = data + size + (size & 1);
+    if (next > bytes.length) throw invalid();
+    if (kind === "ANIM" || kind === "ANMF") throw new Error("Animated WebP is not a single frame");
+    if (kind === "VP8X") {
+      if (offset !== 12 || size !== 10) throw invalid();
+      if ((bytes[data]! & 2) !== 0) throw new Error("Animated WebP is not a single frame");
+      canvas = [1 + bytes.readUIntLE(data + 4, 3), 1 + bytes.readUIntLE(data + 7, 3)];
+    } else if (kind === "VP8L") {
+      if (picture || size < 5 || bytes[data] !== 0x2f) throw invalid();
+      const header = bytes.readUInt32LE(data + 1);
+      if (header >>> 29) throw invalid();
+      picture = [1 + (header & 0x3fff), 1 + ((header >>> 14) & 0x3fff)];
+    } else if (kind === "VP8 ") {
+      if (picture || size < 10 || (bytes[data]! & 1) !== 0 ||
+        !bytes.subarray(data + 3, data + 6).equals(vp8Keyframe)) throw invalid();
+      picture = [bytes.readUInt16LE(data + 6) & 0x3fff, bytes.readUInt16LE(data + 8) & 0x3fff];
+    }
+    offset = next;
+  }
+  if (!picture || !picture[0] || !picture[1]) throw invalid();
+  if (canvas && (canvas[0] !== picture[0] || canvas[1] !== picture[1]))
+    throw new Error("Static WebP canvas and picture dimensions differ");
+  return picture;
 }
 
 async function readFrame(path: string) {
@@ -156,8 +195,11 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     !Number.isSafeInteger(fps) || fps < 1 || fps > 240) {
     throw new Error("Expected even dimensions up to 8192 and integer fps from 1 to 240");
   }
-  if ((imageFormat !== "png" && imageFormat !== "jpeg") || codec !== "h264" || pixelFormat !== "yuv420p")
-    throw new Error("Stitching supports PNG or JPEG input and opaque H.264 yuv420p output");
+  if ((imageFormat !== "png" && imageFormat !== "jpeg" && imageFormat !== "webp") ||
+    codec !== "h264" || pixelFormat !== "yuv420p")
+    throw new Error("Stitching supports PNG, JPEG or static WebP input and opaque H.264 yuv420p output");
+  const [inputCodec, dimensions] = imageFormat === "jpeg" ? ["mjpeg", jpegDimensions] as const
+    : imageFormat === "webp" ? ["webp", webpDimensions] as const : ["png", pngDimensions] as const;
   if (!Number.isSafeInteger(crf) || crf < 0 || crf > 51) throw new Error("crf must be an integer from 0 to 51");
   if (typeof force !== "boolean") throw new Error("force must be a boolean");
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647)
@@ -193,7 +235,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     signal?.throwIfAborted();
     const encoder = spawnMedia(process.env.RENDRIX_FFMPEG || "ffmpeg", [
       "-hide_banner", "-v", "error", "-xerror", "-err_detect", "explode", "-protocol_whitelist", "pipe",
-      "-f", "image2pipe", "-c:v", imageFormat === "png" ? "png" : "mjpeg",
+      "-f", "image2pipe", "-c:v", inputCodec,
       "-framerate", String(fps), "-noautorotate", "-i", "pipe:0",
       ...(soundtrack === undefined ? [] : ["-protocol_whitelist", "file", "-f", "wav", "-i", soundtrack]),
       "-map", "0:v:0",
@@ -203,7 +245,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
         // The default 1 kHz movie clock would round the AAC edit list to milliseconds.
         "-movie_timescale", String(audioHz),
       ]),
-      "-filter_threads", "1", "-vf", imageFormat === "png"
+      "-filter_threads", "1", "-vf", imageFormat !== "jpeg"
         ? "format=gbrap,premultiply=inplace=1:planes=7,format=yuv420p"
         : "scale=out_range=tv,format=yuv420p",
       "-color_range", "tv",
@@ -220,7 +262,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
             const bytes = await readFrame(path);
             if (stopped) return;
             signal?.throwIfAborted();
-            const [w, h] = (imageFormat === "png" ? pngDimensions : jpegDimensions)(bytes);
+            const [w, h] = dimensions(bytes);
             if (w !== width || h !== height) throw new Error(`expected ${width}x${height}, got ${w}x${h}`);
             // Await each flush before reading another image: no buffered frame list.
             await input.write(bytes);
