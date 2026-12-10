@@ -23,6 +23,55 @@ function hashes(file: string) {
     "-show_entries", "packet=data_hash:packet_side_data=", "-of", "default=nw=1:nk=1", file]).toString().trim().split(/\r?\n/u);
 }
 
+function makeWav(output: string, duration: number, sampleRate = 44100, channels = 1, encoding = "pcm_s16le") {
+  run(ffmpeg, ["-f", "lavfi", "-i", `sine=frequency=440:sample_rate=${sampleRate}:duration=${duration}`,
+    "-ac", String(channels), "-c:a", encoding, output]);
+}
+function verifySoundtrack(file: string, expectedSamples: number) {
+  const data = run(ffprobe, ["-select_streams", "a", "-show_entries",
+    "stream=codec_name,channels,sample_rate,time_base,start_pts,duration_ts", "-of", "json", file]);
+  expect(JSON.parse(data.toString()).streams).toEqual([{
+    codec_name: "aac", sample_rate: "48000", channels: 2, time_base: "1/48000", start_pts: 0, duration_ts: expectedSamples,
+  }]);
+  const decoded = run(ffmpeg, ["-i", file, "-map", "0:a:0", "-f", "s16le", "pipe:1"]);
+  // The AAC decoder can produce extra padding beyond the MP4 edit end.
+  expect(decoded.length).toBeGreaterThanOrEqual(expectedSamples * 4);
+  return decoded;
+}
+function maxLeftChannel(bytes: Buffer, from: number, until: number) {
+  let max = 0;
+  for (let i = from; i < until; i++) max = Math.max(Math.abs(bytes.readInt16LE(i * 4)), max);
+  return max;
+}
+
+test("combineChunks trims or pads one premixed WAV and preserves video packets", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-sound-"));
+  try {
+    const first = join(dir, "a.mp4"), second = join(dir, "b.mp4"), wav = join(dir, "ミックス 'tone'.wav");
+    const options = { videoFiles: [first, second], codec: "h264", fps: 30, framesPerChunk: 6, compositionDurationInFrames: 10 } as const;
+    makeClip(first, 6, "red");
+    makeClip(second, 4, "blue");
+    const expected = [...hashes(first), ...hashes(second)];
+    for (const [label, duration, rate, channels] of [["padded", 0.12, 44100, 1], ["trimmed", 0.65, 48000, 2]] as const) {
+      await rm(wav, { force: true });
+      makeWav(wav, duration, rate, channels);
+      const outputLocation = join(dir, label + ".mp4");
+      await combineChunks({ ...options, outputLocation, audioWav: wav });
+      expect(hashes(outputLocation)).toEqual(expected);
+      const pcm = verifySoundtrack(outputLocation, 16000);
+      expect(maxLeftChannel(pcm, 1024, 2048)).toBeGreaterThan(1000);
+      if (label === "trimmed") expect(maxLeftChannel(pcm, 13700, 14500)).toBeGreaterThan(1000);
+      else expect(maxLeftChannel(pcm, 13700, 14500)).toBeLessThan(10);
+    }
+    const outputLocation = join(dir, "padded.mp4");
+    const before = await readFile(outputLocation);
+    await rm(wav, { force: true });
+    makeWav(wav, 0.12, 44100, 1, "pcm_s24le");
+    await expect(combineChunks({ ...options, outputLocation, audioWav: wav, force: true })).rejects.toThrow("16-bit PCM WAV");
+    expect((await readFile(outputLocation)).equals(before)).toBe(true);
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, 45_000);
+
 test("combineChunks preserves two silent H.264 chunks' packets and decoded frame order", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-"));
   try {
@@ -93,5 +142,14 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("joins actual 29-fps native frame range
     await combineChunks({ videoFiles, outputLocation, codec: "h264", fps: 29, framesPerChunk: 3, compositionDurationInFrames: 22, frameRange: [4, 19] });
     expect(frames(outputLocation).equals(Buffer.concat(videoFiles.map(frames)))).toBe(true);
     expect(hashes(outputLocation)).toEqual(videoFiles.flatMap(hashes));
+    const audioWav = join(dir, "mix.wav"), soundOutput = join(dir, "joined-native-sound.mp4");
+    makeWav(audioWav, 0.8);
+    await combineChunks({ videoFiles, outputLocation: soundOutput, audioWav, codec: "h264", fps: 29,
+      framesPerChunk: 3, compositionDurationInFrames: 22, frameRange: [4, 19] });
+    expect(hashes(soundOutput)).toEqual(videoFiles.flatMap(hashes));
+    const pcm = verifySoundtrack(soundOutput, Math.round(16 * 48000 / 29));
+    const cut = Math.round(3 * 48000 / 29);
+    expect(maxLeftChannel(pcm, cut - 400, cut)).toBeGreaterThan(1000);
+    expect(maxLeftChannel(pcm, cut, cut + 400)).toBeGreaterThan(1000);
   } finally { await rm(dir, { force: true, recursive: true }); }
 }, 45_000);

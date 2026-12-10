@@ -10,6 +10,8 @@ export type CombineChunksOptions = {
   framesPerChunk: number;
   compositionDurationInFrames: number;
   frameRange?: readonly [number, number | null] | number | null;
+  /** One premixed local PCM16 WAV, aligned to the start of the selected frames. */
+  audioWav?: string;
   audioFiles?: readonly [];
   audioCodec?: null;
   preferLossless?: boolean;
@@ -21,9 +23,10 @@ export type CombineChunksOptions = {
 };
 
 const keys = new Set(["videoFiles", "outputLocation", "codec", "fps", "framesPerChunk", "compositionDurationInFrames",
-  "frameRange", "audioFiles", "audioCodec", "preferLossless", "everyNthFrame", "force", "timeoutMs", "signal", "cancelSignal"]);
+  "frameRange", "audioWav", "audioFiles", "audioCodec", "preferLossless", "everyNthFrame", "force", "timeoutMs", "signal", "cancelSignal"]);
 const codecFields = ["codec_name", "codec_tag_string", "profile", "level", "width", "height", "pix_fmt", "sample_aspect_ratio",
   "field_order", "color_range", "color_space", "color_transfer", "color_primaries", "chroma_location", "extradata_hash"] as const;
+const audioHz = 48_000;
 const fixedFormat = ["-protocol_whitelist", "file", "-f", "mov"] as const;
 type Digest = InstanceType<typeof Bun.CryptoHasher>;
 
@@ -49,19 +52,21 @@ function selectedFrameCount(total: number, range: CombineChunksOptions["frameRan
   return last - start + 1;
 }
 
-async function metadata(path: string, fps: number, timeoutMs: number, signal?: AbortSignal, outputFrames?: number) {
+async function metadata(path: string, fps: number, timeoutMs: number, signal?: AbortSignal, outputFrames?: number, audioSamples?: number) {
   const { stdout } = await runMediaCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
     "-v", "error", ...fixedFormat, "-show_entries",
-    `stream=codec_type,${codecFields.join(",")},start_pts,duration_ts,time_base:stream_side_data=rotation`,
+    `stream=codec_type,${codecFields.join(",")},start_pts,duration_ts,time_base,sample_rate,channels,nb_frames:stream_side_data=rotation`,
     "-show_data_hash", "sha256", "-of", "json", path,
   ], "MP4 chunk metadata verification", timeoutMs, signal, textOutput);
   const { streams = [] } = JSON.parse(stdout) as { streams?: Record<string, unknown>[] };
   const stream = streams[0];
-  if (streams.length !== 1 || stream.codec_type !== "video" || stream.codec_name !== "h264" ||
+  if (streams.length !== (audioSamples === undefined ? 1 : 2) || stream.codec_type !== "video" || stream.codec_name !== "h264" ||
       stream.codec_tag_string !== "avc1" || stream.pix_fmt !== "yuv420p" ||
       !integer(stream.width, 2, 8192) || stream.width % 2 || !integer(stream.height, 2, 8192) || stream.height % 2 ||
       typeof stream.extradata_hash !== "string" || !/^SHA256:[\da-f]{64}$/iu.test(stream.extradata_hash)) {
-    throw new Error("Expected an audio-free MP4 chunk containing only one H.264 AVC1 yuv420p video track");
+    throw new Error(audioSamples === undefined
+      ? "Expected an audio-free MP4 chunk containing only one H.264 AVC1 yuv420p video track"
+      : "Expected a combined MP4 with one H.264 AVC1 yuv420p video track and one audio track");
   }
   if (Array.isArray(stream.side_data_list) && stream.side_data_list.some(entry => entry.rotation !== 0)) {
     throw new Error("Video chunks must not use display rotation or other display transforms");
@@ -76,6 +81,14 @@ async function metadata(path: string, fps: number, timeoutMs: number, signal?: A
   // the right span as well as pass the same packet checks.
   if (outputFrames !== undefined && (stream.start_pts !== 0 || stream.duration_ts !== outputFrames * (scale / fps))) {
     throw new Error(`Combined MP4 has start PTS ${String(stream.start_pts)} and duration ${String(stream.duration_ts)} ticks; expected 0 and ${outputFrames * (scale / fps)}`);
+  }
+  if (audioSamples !== undefined) {
+    const audio = streams[1];
+    if (audio.codec_type !== "audio" || audio.codec_name !== "aac" || audio.channels !== 2 ||
+        Number(audio.sample_rate) !== audioHz || audio.time_base !== `1/${audioHz}` ||
+        audio.start_pts !== 0 || audio.duration_ts !== audioSamples || !(Number(audio.nb_frames) > 0)) {
+      throw new Error(`Combined MP4 audio starts at ${String(audio.start_pts)} with duration ${String(audio.duration_ts)} ticks; expected 0 and ${audioSamples} stereo 48 kHz AAC samples`);
+    }
   }
   return { scale, signature: JSON.stringify([scale, ...codecFields.map(key => stream[key] ?? null)]) };
 }
@@ -120,14 +133,35 @@ function concatPath(path: string) {
   return "'file:" + portable.replaceAll("'", "'\\''") + "'";
 }
 
-/** Verify and join already encoded, matching silent AVC MP4 chunks. */
+async function validateSoundtrack(path: string, timeoutMs: number, signal?: AbortSignal) {
+  if (extname(path).toLowerCase() !== ".wav" || !(await lstat(path)).isFile()) {
+    throw new Error("combineChunks audioWav requires a regular local .wav file");
+  }
+  const { stdout } = await runMediaCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
+    "-v", "error", "-protocol_whitelist", "file", "-f", "wav",
+    "-show_entries", "stream=codec_name,codec_type,sample_rate,channels,duration_ts,time_base", "-of", "json", path,
+  ], "WAV soundtrack verification", timeoutMs, signal, textOutput);
+  const { streams = [] } = JSON.parse(stdout) as { streams?: Record<string, unknown>[] };
+  const audio = streams[0];
+  if (streams.length !== 1 || audio.codec_type !== "audio" || audio.codec_name !== "pcm_s16le" ||
+      (audio.channels !== 1 && audio.channels !== 2) || !["44100", "48000"].includes(String(audio.sample_rate)) ||
+      audio.time_base !== `1/${String(audio.sample_rate)}` || !integer(audio.duration_ts, 1, Number.MAX_SAFE_INTEGER)) {
+    throw new Error("combineChunks audioWav requires a nonempty mono or stereo, 44.1 or 48 kHz, 16-bit PCM WAV");
+  }
+}
+
+function gcd(a: number, b: number): number {
+  return b === 0 ? a : gcd(b, a % b);
+}
+
+/** Verify and join already encoded, matching silent AVC MP4 chunks, with an optional single soundtrack. */
 export async function combineChunks(options: CombineChunksOptions): Promise<void> {
   for (const key of Object.keys(options)) if (!keys.has(key)) throw new Error(`Unsupported native combineChunks option: ${key}`);
   const { videoFiles, outputLocation, codec, fps, framesPerChunk, compositionDurationInFrames: total,
-    frameRange, audioFiles, audioCodec, preferLossless, everyNthFrame = 1, force = false, timeoutMs = 120_000, cancelSignal } = options;
+    frameRange, audioWav, audioFiles, audioCodec, preferLossless, everyNthFrame = 1, force = false, timeoutMs = 120_000, cancelSignal } = options;
   if (codec !== "h264" || (audioFiles !== undefined && (!Array.isArray(audioFiles) || audioFiles.length !== 0)) || audioCodec != null ||
       everyNthFrame !== 1 || (preferLossless !== undefined && typeof preferLossless !== "boolean")) {
-    throw new Error("Native combineChunks supports silent H.264 MP4 without audio chunks or frame sampling");
+    throw new Error("Native combineChunks requires H.264 MP4 video chunks without audio chunks or frame sampling; use audioWav for a soundtrack");
   }
   if (!integer(fps, 1, 240) || !integer(total, 1, 1_000_000) || !integer(framesPerChunk, 1, 1_000_000)) {
     throw new RangeError("Invalid combineChunks FPS or frame count");
@@ -148,6 +182,9 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
     throw error;
   });
   if (target && (!target.isFile() || !force)) throw new Error("Video output already exists or is not a regular file");
+  const soundtrack = audioWav === undefined ? undefined : localAudioPath(audioWav, "audioWav", "combineChunks");
+  if (soundtrack !== undefined) await validateSoundtrack(soundtrack, timeoutMs, signal);
+  const audioSamples = soundtrack === undefined ? undefined : Math.round(frames * audioHz / fps);
   const inputs = new Bun.CryptoHasher("sha256");
   let expected: Awaited<ReturnType<typeof metadata>> | undefined;
   let reorderDelay = 0;
@@ -179,14 +216,22 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
     // settings. Keep presentation time and packet bytes; assign one continuous
     // decode clock so that its shorter local reorder delay won't extend the MP4.
     const timestamps = `setts=pts=PTS:dts=(N-${reorderDelay})*${tick}:duration=${tick}`;
+    // Represent both video frame boundaries and AAC edit-list sample boundaries.
+    const movieScale = audioSamples === undefined ? expected.scale : fps / gcd(fps, audioHz) * audioHz;
     await runMediaCommand(process.env.RENDRIX_FFMPEG || "ffmpeg", [
       "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-format_whitelist", "concat,mov",
       "-f", "concat", "-safe", "0", "-auto_convert", "0", "-i", manifest,
-      "-map", "0:v:0", "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", "copy",
+      ...(soundtrack === undefined ? [] : ["-protocol_whitelist", "file", "-err_detect", "explode", "-f", "wav", "-i", soundtrack]),
+      "-map", "0:v:0",
+      ...(audioSamples === undefined ? [] : [
+        "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-af",
+        `aformat=sample_rates=${audioHz}:channel_layouts=stereo,apad=whole_len=${audioSamples},atrim=end_sample=${audioSamples},asetpts=N/SR/TB`,
+      ]),
+      "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", "copy",
       "-bsf:v", timestamps, "-avoid_negative_ts", "disabled",
-      "-video_track_timescale", String(expected.scale), "-movie_timescale", String(expected.scale), "-movflags", "+faststart", staged,
+      "-video_track_timescale", String(expected.scale), "-movie_timescale", String(movieScale), "-movflags", "+faststart", staged,
     ], "MP4 chunk joining", timeoutMs, signal, textOutput);
-    const result = await metadata(staged, fps, timeoutMs, signal, frames);
+    const result = await metadata(staged, fps, timeoutMs, signal, frames, audioSamples);
     if (result.signature !== expected.signature) throw new Error("Combined MP4 encoding parameters changed");
     const digest = new Bun.CryptoHasher("sha256");
     await verifyPackets(staged, frames, result.scale / fps, digest, timeoutMs, signal);

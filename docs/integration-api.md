@@ -276,9 +276,12 @@ await combineChunks({
   fps: 30,
   framesPerChunk: 90,
   compositionDurationInFrames: 150,
+  audioWav: "/renders/mix.wav", // optional, already mixed for these frames
 });
 ```
 
 Render the parts separately with identical H.264 AVC1/yuv420p settings, integer FPS, and no audio. Pass absolute local paths in order. Chunks start at zero and have exactly `framesPerChunk` frames except the last. When the files cover only a selected contiguous range, also pass its inclusive `frameRange`, keeping `compositionDurationInFrames` equal to the original composition duration.
 
-The join preserves encoded video packet bytes and builds a consistent decode clock across cuts, including a short final chunk. It verifies the output frame timestamps, packet count, and packet fingerprints before publishing. The previous output is protected unless `force: true`; errors and cancellation leave it untouched. This is the video-only subset of the Remotion-shaped API, not automatic parallel rendering or an audio mixer. Use `renderMedia()` for an output with audio.
+The join preserves encoded video packet bytes and builds a consistent decode clock across cuts, including a short final chunk. It verifies the output frame timestamps, packet count, and packet fingerprints before publishing. The previous output is protected unless `force: true`; errors and cancellation leave it untouched.
+
+Without `audioWav`, the assembled MP4 is silent. To add one soundtrack, pass an absolute path to a premixed, 16-bit PCM WAV at 44.1 or 48 kHz, mono or stereo. The WAV starts at zero in the joined output even for a nonzero `frameRange`: export the WAV for the same range, not the whole original composition. The WAV is encoded once to stereo 48 kHz AAC, trimmed or padded with silence to the nearest sample at the end of the joined video, and checked for correct start and duration. This leaves the encoded video packets unchanged. Per-chunk audio, Remotion's `audioFiles`/`audioCodec` inputs, and automatic parallel rendering are not supported.
