@@ -265,7 +265,10 @@ try {
   }
   const profile = values["prores-profile"] as ProResProfile | undefined;
   if (profile !== undefined && positionals[0] !== "render") throw new Error("--prores-profile requires rendrix render");
-  const transparent = values.transparent || pixelFormat === "yuva420p" || pixelFormat === "yuva444p10le";
+  // Retain undefined so composition metadata can supply a default. A specified
+  // opaque format (including yuv420p) remains an explicit override.
+  const transparent = pixelFormat === undefined ? values.transparent
+    : !!values.transparent || pixelFormat === "yuva420p" || pixelFormat === "yuva444p10le";
   if (pixelFormat !== undefined) {
     if (positionals[0] !== "render") throw new Error("--pixel-format is only supported by rendrix render");
     if (!["yuv420p", "yuva420p", "yuv422p", "yuv444p", "yuv420p10le", "yuv422p10le", "yuv444p10le", "yuva444p10le"].includes(pixelFormat)) throw new Error("--pixel-format accepts yuv420p or yuva420p, 8-bit 4:2:2/4:4:4 for H.264, yuv420p10le for H.265, and 10-bit 4:2:2/4:4:4 for ProRes");
@@ -415,7 +418,7 @@ try {
       if (pixelFormat !== "yuv420p") throw new Error("AV1 --pixel-format must be yuv420p (no alpha)");
     } else if (isMovOutput(renderOut)) {
       if (profile !== undefined || !isProResPixelFormat(pixelFormat)) {
-        const selected = proResSettings(profile, transparent);
+        const selected = proResSettings(profile, transparent ?? false);
         if (pixelFormat !== selected.pixelFormat) throw new Error(`ProRes ${selected.profile} requires --pixel-format ${selected.pixelFormat}`);
       }
       if (isProResPixelFormat(pixelFormat)) proResPixelFormat = pixelFormat;

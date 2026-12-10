@@ -11,7 +11,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { withRemotionRoot } from "./remotion-entry";
 import { resolveEngine } from "./engine-path";
-import { listRoot, listResolvedRoot, selectRoot, isProResProfile, type InputProps, type NativeDefaultCodec, type ProResProfile } from "./compositions";
+import { listRoot, listResolvedRoot, selectRoot, isProResProfile, type InputProps, type NativeDefaultCodec, type NativePixelFormat, type ProResProfile } from "./compositions";
 import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx" | "libvpx-vp9" | "prores_ks" | "libx265" | "libaom-av1";
@@ -652,18 +652,19 @@ export async function renderMedia(options: RenderMediaOptions) {
   if (mov) {
     const alpha = pixelFormat === "yuva444p10le";
     args = { ...common, encoder: "prores_ks", proResProfile, proResPixelFormat: pixelFormat as ProResPixelFormat | undefined,
-      proResBitsPerMacroblock: proResBitsPerMacroblock ?? undefined, transparent: alpha };
+      proResBitsPerMacroblock: proResBitsPerMacroblock ?? undefined, transparent: pixelFormat === undefined ? undefined : alpha };
   } else if (hevc) {
     args = { ...common, encoder: "libx265",
-      hevcPixelFormat: pixelFormat === "yuv420p10le" ? pixelFormat : undefined };
+      hevcPixelFormat: pixelFormat === "yuv420p10le" || pixelFormat === "yuv420p" ? pixelFormat : undefined };
   } else if (av1) {
-    args = { ...common, encoder: "libaom-av1", av1Preset };
+    args = { ...common, encoder: "libaom-av1", av1Preset, transparent: pixelFormat === undefined ? undefined : false };
   } else if (codec === "h264" || mkv || transport) {
     args = { ...common, encoder: "libx264",
-      avcChromaFormat: pixelFormat === "yuv422p" || pixelFormat === "yuv444p" ? pixelFormat : undefined };
+      avcChromaFormat: pixelFormat === "yuv422p" || pixelFormat === "yuv444p" ? pixelFormat : undefined,
+      transparent: pixelFormat === undefined ? undefined : false };
   } else if (webm) {
     args = { ...common, encoder: codec === "vp8" ? "libvpx" : "libvpx-vp9",
-      ...(pixelFormat === "yuva420p" ? { transparent: true } : {}) };
+      transparent: pixelFormat === undefined ? undefined : pixelFormat === "yuva420p" };
   }
   // Preserve the adapter's prior HQ default when no composition/explicit
   // profile supplies one. Native render and the CLI keep their own alpha default.
@@ -714,6 +715,7 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
   let defaultSampleRate: number | undefined;
   let defaultCodec: NativeDefaultCodec | undefined;
   let defaultProResProfile: ProResProfile | undefined;
+  let defaultPixelFormat: NativePixelFormat | undefined;
   if (module.root !== undefined) {
     if (typeof module.root !== "function") throw new Error("Input root export must be a React component");
     const entry = await selectRoot(module.root as ComponentType, options.composition, options.inputProps, options.signal);
@@ -721,6 +723,7 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
     defaultSampleRate = entry.info.defaultSampleRate;
     defaultCodec = entry.info.defaultCodec;
     defaultProResProfile = entry.info.defaultProResProfile;
+    defaultPixelFormat = entry.info.defaultPixelFormat;
     config = { width, height, fps, durationInFrames };
     Component = entry.component;
     props = entry.props;
@@ -736,7 +739,7 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
     }
     validateConfig(config, false);
   }
-  return { Component, config, props, defaultSampleRate, defaultCodec, defaultProResProfile };
+  return { Component, config, props, defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat };
 }
 // Apply per-export overrides after calculateMetadata, without altering the catalog.
 function exportConfig(authored: VideoConfig, overrides?: Partial<VideoConfig>): VideoConfig {
@@ -1290,10 +1293,33 @@ function checkedProResSettings(profile: ProResProfile | undefined, options: Rend
   return selected;
 }
 
+/** Apply a composition default only when the export has no explicit pixel choice. */
+function withCompositionPixelFormat(options: RenderOptions, format: NativePixelFormat | undefined): RenderOptions {
+  if (format === undefined || options.transparent !== undefined || options.avcChromaFormat !== undefined ||
+      options.hevcPixelFormat !== undefined || options.proResPixelFormat !== undefined ||
+      isGifOutput(options.out) || audioFormatForOutput(options.out) !== undefined) return options;
+  const { out, encoder } = options;
+  if (isMovOutput(out)) {
+    if (isProResPixelFormat(format)) return { ...options, proResPixelFormat: format, transparent: format === "yuva444p10le" };
+  } else if (isWebmOutput(out)) {
+    if (format === "yuv420p") return options;
+    if (format === "yuva420p") return { ...options, transparent: true };
+  } else if (isMp4Output(out) || isMkvOutput(out) || isTsOutput(out)) {
+    if (format === "yuv420p") return options;
+    if (encoder === "libx265" && format === "yuv420p10le") return { ...options, hevcPixelFormat: format };
+    if (!isTsOutput(out) && (encoder === undefined || encoder === "libx264") && (format === "yuv422p" || format === "yuv444p")) {
+      return { ...options, avcChromaFormat: format };
+    }
+  } else {
+    return options;
+  }
+  throw new Error(`calculateMetadata defaultPixelFormat ${format} is incompatible with ${encoder ?? extname(out)} export; specify a compatible pixelFormat (--pixel-format on the CLI)`);
+}
+
 async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding, proResFallback?: ProResProfile) {
-  const { Component, config: authored, props, defaultSampleRate, defaultCodec, defaultProResProfile } = await selectRenderScene(requested, module);
+  const { Component, config: authored, props, defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat } = await selectRenderScene(requested, module);
   const encoder = requested.encoder ?? compositionEncoder(defaultCodec, requested.out);
-  const options = encoder === requested.encoder ? requested : { ...requested, encoder };
+  const options = withCompositionPixelFormat(encoder === requested.encoder ? requested : { ...requested, encoder }, defaultPixelFormat);
   const { audioBitrate, videoBitrate, maxRate, bufferSize } =
     options === requested && encoding !== undefined ? encoding : resolveRenderEncoding(options);
   // Resolve authored metadata first; overrides affect this export, not the catalog.
