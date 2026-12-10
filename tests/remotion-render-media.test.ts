@@ -97,6 +97,50 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia returns finalized M
   }
 }, 30_000);
 
+test.skipIf(!process.env.RENDRIX_ENGINE)("renderMedia reports the ten slowest acknowledged source frames", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-frame-timing-"));
+  try {
+    const input = join(dir, "timed.jsx");
+    await Bun.write(input, `
+      import React from "react";
+      import { Composition, registerRoot, useCurrentFrame } from "remotion";
+      const latch = new Int32Array(new SharedArrayBuffer(4));
+      function Scene() {
+        const frame = useCurrentFrame();
+        if (frame === 21) Atomics.wait(latch, 0, 0, 160);
+        return <div style={{width:64,height:64,backgroundColor:"blue"}}>{frame}</div>;
+      }
+      registerRoot(() => <Composition id="Timed" component={Scene} durationInFrames={24} fps={30} width={64} height={64} />);
+    `);
+    const allowed = new Set([0, 1, 2, 3, 4, 5, 18, 19, 20, 21, 22, 23]);
+    const base = { input, composition: { id: "Timed" }, codec: "h264", frameRange: [[0, 5], [18, null]],
+      renderer: "cpu", muted: true } as const;
+    const memory = await renderMedia(base);
+    expect(memory.buffer.toString("ascii", 4, 8)).toBe("ftyp");
+    expect(memory.slowestFrames).toHaveLength(10);
+    expect(new Set(memory.slowestFrames.map(sample => sample.frame)).size).toBe(10);
+    expect(memory.slowestFrames.every(sample => allowed.has(sample.frame) && Number.isFinite(sample.time) && sample.time >= 0)).toBe(true);
+    expect(memory.slowestFrames.find(sample => sample.frame === 21)?.time).toBeGreaterThan(150);
+    const durations = memory.slowestFrames.map(sample => sample.time);
+    expect(durations).toEqual([...durations].sort((a, b) => b - a));
+    const file = await renderMedia({ ...base, outputLocation: join(dir, "frame.mp4"), frameRange: 21 });
+    expect(file.slowestFrames).toHaveLength(1);
+    expect(file.slowestFrames[0]?.frame).toBe(21);
+    expect(file.slowestFrames[0]?.time).toBeGreaterThan(150);
+    const fromCli = Bun.spawnSync([process.execPath, cli, "render", input, "--remotion-entry", "--composition", "Timed",
+      "--renderer", "cpu", "--muted", "--frames", "21-21", "--out", join(dir, "cli.mp4")]);
+    if (fromCli.exitCode !== 0) throw new Error(fromCli.stderr.toString());
+    const report = JSON.parse(fromCli.stdout.toString());
+    expect(report.slowestFrames).toHaveLength(1);
+    expect(report.slowestFrames[0]?.frame).toBe(21);
+    expect(report.slowestFrames[0]?.time).toBeGreaterThan(150);
+    const audio = await renderMedia({ input, composition: { id: "Timed" }, codec: "wav", renderer: "cpu", frameRange: 0 });
+    expect(audio.slowestFrames).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
 test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia progress only completes after successful file output", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-media-progress-"));
   const outputLocation = join(dir, "result.mp4");

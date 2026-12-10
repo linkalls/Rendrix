@@ -622,9 +622,11 @@ const mediaContentTypes = {
   ".m4a": "audio/mp4",
 } as const;
 
+/** Native wall time from evaluating one source frame through worker acknowledgement. */
+export type SlowestFrame = Readonly<{ frame: number; time: number }>;
 export type RenderMediaContentType = typeof mediaContentTypes[keyof typeof mediaContentTypes];
 type RenderMediaFileResult = Awaited<ReturnType<typeof render>> & { buffer: null; contentType: RenderMediaContentType };
-type RenderMediaBufferResult = { buffer: Buffer; contentType: RenderMediaContentType };
+type RenderMediaBufferResult = { buffer: Buffer; contentType: RenderMediaContentType; slowestFrames: readonly SlowestFrame[] };
 const maxMediaBufferBytes = 256 * 1024 * 1024;
 
 /** Migrate a local video or audio server export without a browser bundle. */
@@ -782,14 +784,14 @@ export async function renderMedia(options: RenderMediaOptions) {
   try {
     // AAC buffers use the .aac output format, not the optional .m4a container.
     const out = join(dir, `media${extension}`);
-    await renderWithProfileFallback({ ...args, out }, proResFallback);
+    const { slowestFrames } = await renderWithProfileFallback({ ...args, out }, proResFallback);
     signal?.throwIfAborted();
     if ((await stat(out)).size > maxMediaBufferBytes) {
       throw new Error("Native renderMedia buffer exceeds 256 MiB; specify a file outputLocation");
     }
     const buffer = await readFile(out, { signal });
     onProgress?.({ renderedFrames, progress: 1 });
-    return { buffer, contentType };
+    return { buffer, contentType, slowestFrames };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -1608,6 +1610,7 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
       // finalization does not use the streaming video encoder.
       options.onStart?.({ frameCount: frames, parallelEncoding: !audioOnly && !gif, resolvedConcurrency: 1 });
       let js_ms = 0;
+      const slowestFrames: SlowestFrame[] = [];
       const markupOptions = { transparent: options.transparent };
       let rangeIndex = 0;
       let nextSourceFrame = startFrame;
@@ -1636,8 +1639,18 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
         });
         await send({ frame, html: audioOnly ? "" : html, ...(clips.length ? { audio: clips } : {}) });
         if ((await next(`frame ${compositionFrame} acknowledgement`)).frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
+        const acknowledgedAt = !audioOnly || options.onProgress ? performance.now() : 0;
+        if (!audioOnly) {
+          const time = acknowledgedAt - t;
+          // Keep at most ten timings rather than storing a row for every frame.
+          if (slowestFrames.length < 10 || time > slowestFrames[9]!.time) {
+            slowestFrames.push({ frame: compositionFrame, time });
+            slowestFrames.sort((a, b) => b.time - a.time || a.frame - b.frame);
+            if (slowestFrames.length > 10) slowestFrames.pop();
+          }
+        }
         if (options.onProgress) {
-          const elapsedMs = performance.now() - started;
+          const elapsedMs = acknowledgedAt - started;
           options.onProgress({
             completedFrames: frame + 1, totalFrames: frames, compositionFrame, elapsedMs,
             fps: (frame + 1) * 1000 / Math.max(elapsedMs, 1),
@@ -1656,7 +1669,7 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
       const engine_resources = usage ? { cpu_user_us: Number(usage.cpuTime.user),
         cpu_system_us: Number(usage.cpuTime.system), cpu_total_us: Number(usage.cpuTime.total),
         peak_rss_bytes: Number(usage.maxRSS) } : null;
-      return { ...result, js_ms, engine_resources, end_to_end_ms: performance.now() - started, out: resolve(options.out), ...(separateAudioTo === undefined ? {} : { separateAudioTo }) };
+      return { ...result, js_ms, slowestFrames, engine_resources, end_to_end_ms: performance.now() - started, out: resolve(options.out), ...(separateAudioTo === undefined ? {} : { separateAudioTo }) };
     } catch (error) {
       if (!finalizing && child.exitCode === null) {
         // Queue the abort control record before EOF so even an export with all frames acknowledged is discarded.

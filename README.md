@@ -139,7 +139,12 @@ await renderMedia({ input, composition, inputProps, codec: "h264",
 The adapter returns the actual `contentType` for both destinations, such as
 `video/mp4` or `video/webm`. Omit `outputLocation` for a finalized `{ buffer, contentType }`.
 File renders keep the native report and return `buffer: null`. Audio-only AAC
-buffers use ADTS (`audio/aac`); a `.m4a` output wraps AAC in MP4 (`audio/mp4`).
+buffers use ADTS (`audio/aac`); a `.m4a` output wraps AAC in MP4 (`audio/mp4`). Both destinations also
+report up to ten `slowestFrames`, with the original composition frame number
+and wall time in milliseconds from evaluating that frame to the worker
+acknowledgement. It includes waits before acknowledgement, not final muxing.
+The CLI JSON report includes the same field. Use it to find expensive frames;
+audio-only renders return an empty list.
 
 Set `preferLossless: true` to select 48 kHz stereo PCM16 in supported H.264,
 H.265 and ProRes video outputs. MKV and ProRes already use PCM16 by default. An
