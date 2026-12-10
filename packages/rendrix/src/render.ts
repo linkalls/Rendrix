@@ -11,7 +11,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { withRemotionRoot } from "./remotion-entry";
 import { resolveEngine } from "./engine-path";
-import { listRoot, listResolvedRoot, selectRoot, type InputProps, type NativeDefaultCodec } from "./compositions";
+import { listRoot, listResolvedRoot, selectRoot, isProResProfile, type InputProps, type NativeDefaultCodec, type ProResProfile } from "./compositions";
 import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx" | "libvpx-vp9" | "prores_ks" | "libx265" | "libaom-av1";
@@ -28,12 +28,15 @@ export function audioFormatForOutput(out: string): AudioFormat | undefined {
   const extension = extname(out).slice(1).toLowerCase();
   if (extension === "wav" || extension === "mp3" || extension === "aac" || extension === "m4a") return extension;
 }
-const proResProfiles = ["proxy", "light", "standard", "hq", "4444", "4444-xq"] as const;
-export type ProResProfile = typeof proResProfiles[number];
+export type { ProResProfile } from "./compositions";
+export type ProResPixelFormat = "yuv422p10le" | "yuv444p10le" | "yuva444p10le";
+export function isProResPixelFormat(value: unknown): value is ProResPixelFormat {
+  return value === "yuv422p10le" || value === "yuv444p10le" || value === "yuva444p10le";
+}
 export function isMovOutput(out: string): boolean { return extname(out).toLowerCase() === ".mov"; }
 export function proResSettings(profile: ProResProfile | undefined, transparent: boolean) {
   const selected = profile ?? (transparent ? "4444" : "hq");
-  if (!proResProfiles.includes(selected)) throw new Error("ProRes profile must be proxy, light, standard, hq, 4444 or 4444-xq");
+  if (!isProResProfile(selected)) throw new Error("ProRes profile must be proxy, light, standard, hq, 4444 or 4444-xq");
   const fullChroma = selected === "4444" || selected === "4444-xq";
   if (transparent && !fullChroma) throw new Error("Transparent ProRes needs the 4444 or 4444-xq profile");
   return { profile: selected, fullChroma, pixelFormat: transparent ? "yuva444p10le" : fullChroma ? "yuv444p10le" : "yuv422p10le" };
@@ -64,7 +67,7 @@ export type X264Preset = typeof x264Presets[number];
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void };
+export type RenderOptions = { input: string; out: string; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void };
 export { resolveEngine };
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
@@ -328,11 +331,16 @@ function validateEncoderOptions(options: RenderOptions) {
       throw new Error("proResBitsPerMacroblock must be an integer from 128 to 8192");
     }
   }
-  if (!mov && (options.proResProfile !== undefined || options.encoder === "prores_ks")) {
+  if (!mov && (options.proResProfile !== undefined || options.proResPixelFormat !== undefined || options.encoder === "prores_ks")) {
     throw new Error("ProRes requires a .mov output filename");
   }
   if (mov) {
-    proResSettings(options.proResProfile, options.transparent ?? false);
+    if (options.proResPixelFormat !== undefined && !isProResPixelFormat(options.proResPixelFormat)) {
+      throw new Error("ProRes pixelFormat must be yuv422p10le, yuv444p10le or yuva444p10le");
+    }
+    // An explicit profile can be validated before loading the project.
+    if (options.proResProfile !== undefined) checkedProResSettings(options.proResProfile, options);
+
     if (options.encoder !== undefined && options.encoder !== "prores_ks") throw new Error("MOV output requires the prores_ks encoder");
     if (options.crf !== undefined || options.x264Preset !== undefined) throw new Error("ProRes does not accept CRF or x264 preset");
     return;
@@ -404,7 +412,11 @@ function resolveRenderEncoding(options: RenderOptions) {
 }
 type RenderEncoding = ReturnType<typeof resolveRenderEncoding>;
 
-export async function render(options: RenderOptions) {
+export function render(options: RenderOptions) {
+  return renderWithProfileFallback(options);
+}
+
+async function renderWithProfileFallback(options: RenderOptions, proResFallback?: ProResProfile) {
   // Remotion codecs with no explicit encoder must be validated after the
   // composition metadata is resolved. All other requests still preflight.
   const canInherit = options.remotionEntry && options.encoder === undefined &&
@@ -415,10 +427,10 @@ export async function render(options: RenderOptions) {
   const input = inputPath(options.input);
   const started = performance.now();
   if (options.remotionEntry) {
-    return withRemotionRoot(input, root => renderInput(options, input, { root }, started, encoding), { ...options, isRendering: true });
+    return withRemotionRoot(input, root => renderInput(options, input, { root }, started, encoding, proResFallback), { ...options, isRendering: true });
   }
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
-  return renderInput(options, input, await import(pathToFileURL(input).href), started, encoding);
+  return renderInput(options, input, await import(pathToFileURL(input).href), started, encoding, proResFallback);
 }
 type InclusiveFrameRange = readonly [number, number | null];
 type VideoRateOptions = Pick<RenderOptions, "videoBitrate" | "encodingMaxRate" | "encodingBufferSize">;
@@ -476,7 +488,7 @@ export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOp
   | ({ codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" } & VideoRenderMediaOptions & VideoRateOptions
       & RenderMediaAudio<{ audioCodec?: "opus"; audioBitrate?: string; sampleRate?: 48000 }>)
   | (NoVideoRateOptions & RenderMediaAudio<ProResAudioOptions> & { codec: "prores"; metadata?: RenderOptions["metadata"]; gopSize?: never; proResProfile?: ProResProfile; proResBitsPerMacroblock?: number | null; imageFormat?: "png";
-      pixelFormat?: "yuv422p10le" | "yuv444p10le" | "yuva444p10le"; enforceAudioTrack?: boolean;
+      pixelFormat?: ProResPixelFormat; enforceAudioTrack?: boolean;
       x264Preset?: never; crf?: never; numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never })
   | (NoVideoRateOptions & { codec: "gif"; metadata?: never; gopSize?: never; x264Preset?: never; pixelFormat?: never; crf?: never; enforceAudioTrack?: never;
       audioBitrate?: never; audioCodec?: never; sampleRate?: never; separateAudioTo?: never; proResProfile?: never; proResBitsPerMacroblock?: never; imageFormat?: "png"; numberOfGifLoops?: number | null;
@@ -599,6 +611,7 @@ export async function renderMedia(options: RenderMediaOptions) {
     throw new Error("Native renderMedia H.265 supports opaque pixelFormat yuv420p or yuv420p10le");
   }
   if (pixelFormat !== undefined) {
+    if (mov && !isProResPixelFormat(pixelFormat)) throw new Error("Native renderMedia ProRes supports only pixelFormat yuv422p10le, yuv444p10le or yuva444p10le");
     if (transport && pixelFormat !== "yuv420p") throw new Error("Native renderMedia MPEG-TS supports only pixelFormat yuv420p");
     if (av1 && pixelFormat !== "yuv420p") throw new Error("Native renderMedia AV1 supports only opaque pixelFormat yuv420p");
     if ((codec === "h264" || codec === "h264-mkv") && pixelFormat !== "yuv420p" && pixelFormat !== "yuv422p" && pixelFormat !== "yuv444p") {
@@ -638,11 +651,8 @@ export async function renderMedia(options: RenderMediaOptions) {
   if (gif) args = { ...common, numberOfGifLoops: numberOfGifLoops ?? undefined, everyNthFrame, transparent };
   if (mov) {
     const alpha = pixelFormat === "yuva444p10le";
-    const selected = proResSettings(proResProfile === undefined ? "hq" : proResProfile, alpha);
-    if (pixelFormat !== undefined && pixelFormat !== selected.pixelFormat) {
-      throw new Error(`ProRes profile ${selected.profile} requires pixelFormat ${selected.pixelFormat}`);
-    }
-    args = { ...common, encoder: "prores_ks", proResProfile: selected.profile, proResBitsPerMacroblock: proResBitsPerMacroblock ?? undefined, transparent: alpha };
+    args = { ...common, encoder: "prores_ks", proResProfile, proResPixelFormat: pixelFormat as ProResPixelFormat | undefined,
+      proResBitsPerMacroblock: proResBitsPerMacroblock ?? undefined, transparent: alpha };
   } else if (hevc) {
     args = { ...common, encoder: "libx265",
       hevcPixelFormat: pixelFormat === "yuv420p10le" ? pixelFormat : undefined };
@@ -655,8 +665,11 @@ export async function renderMedia(options: RenderMediaOptions) {
     args = { ...common, encoder: codec === "vp8" ? "libvpx" : "libvpx-vp9",
       ...(pixelFormat === "yuva420p" ? { transparent: true } : {}) };
   }
+  // Preserve the adapter's prior HQ default when no composition/explicit
+  // profile supplies one. Native render and the CLI keep their own alpha default.
+  const proResFallback = mov ? "hq" : undefined;
   if (outputLocation != null) {
-    const result = await render({ ...args, out: outputLocation });
+    const result = await renderWithProfileFallback({ ...args, out: outputLocation }, proResFallback);
     onProgress?.({ renderedFrames, progress: 1 });
     return result;
   }
@@ -670,7 +683,7 @@ export async function renderMedia(options: RenderMediaOptions) {
   try {
     // AAC buffers use the .aac output format, not the optional .m4a container.
     const out = join(dir, `media${extension}`);
-    await render({ ...args, out });
+    await renderWithProfileFallback({ ...args, out }, proResFallback);
     signal?.throwIfAborted();
     if ((await stat(out)).size > maxMediaBufferBytes) {
       throw new Error("Native renderMedia buffer exceeds 256 MiB; specify a file outputLocation");
@@ -700,12 +713,14 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
   let Component: ComponentType<InputProps>, config: VideoConfig, props: InputProps = {};
   let defaultSampleRate: number | undefined;
   let defaultCodec: NativeDefaultCodec | undefined;
+  let defaultProResProfile: ProResProfile | undefined;
   if (module.root !== undefined) {
     if (typeof module.root !== "function") throw new Error("Input root export must be a React component");
     const entry = await selectRoot(module.root as ComponentType, options.composition, options.inputProps, options.signal);
     const { width, height, fps, durationInFrames } = entry.info;
     defaultSampleRate = entry.info.defaultSampleRate;
     defaultCodec = entry.info.defaultCodec;
+    defaultProResProfile = entry.info.defaultProResProfile;
     config = { width, height, fps, durationInFrames };
     Component = entry.component;
     props = entry.props;
@@ -721,7 +736,7 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
     }
     validateConfig(config, false);
   }
-  return { Component, config, props, defaultSampleRate, defaultCodec };
+  return { Component, config, props, defaultSampleRate, defaultCodec, defaultProResProfile };
 }
 // Apply per-export overrides after calculateMetadata, without altering the catalog.
 function exportConfig(authored: VideoConfig, overrides?: Partial<VideoConfig>): VideoConfig {
@@ -1267,8 +1282,16 @@ async function renderFrameSequence(options: Omit<RenderFramesOptions, "out"> & {
   });
 }
 
-async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding) {
-  const { Component, config: authored, props, defaultSampleRate, defaultCodec } = await selectRenderScene(requested, module);
+function checkedProResSettings(profile: ProResProfile | undefined, options: RenderOptions) {
+  const selected = proResSettings(profile, options.transparent ?? false);
+  if (options.proResPixelFormat !== undefined && options.proResPixelFormat !== selected.pixelFormat) {
+    throw new Error(`ProRes profile ${selected.profile} requires pixelFormat ${selected.pixelFormat}`);
+  }
+  return selected;
+}
+
+async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding, proResFallback?: ProResProfile) {
+  const { Component, config: authored, props, defaultSampleRate, defaultCodec, defaultProResProfile } = await selectRenderScene(requested, module);
   const encoder = requested.encoder ?? compositionEncoder(defaultCodec, requested.out);
   const options = encoder === requested.encoder ? requested : { ...requested, encoder };
   const { audioBitrate, videoBitrate, maxRate, bufferSize } =
@@ -1282,7 +1305,9 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
   // options are already validated before loading the project and override it.
   const sampleRate = options.sampleRate ?? (options.muted || gif ? undefined : defaultSampleRate);
   if (options.sampleRate === undefined) validateOutputSampleRate(options, sampleRate, true);
-  const prores = isMovOutput(options.out) ? proResSettings(options.proResProfile, options.transparent ?? false) : undefined;
+  const prores = isMovOutput(options.out)
+    ? checkedProResSettings(options.proResProfile ?? defaultProResProfile ?? proResFallback, options)
+    : undefined;
   if (audioOnly && options.scale !== undefined) throw new Error("Audio-only output does not accept scale");
   if (audioOnly && (options.stills !== undefined || options.rawFrames !== undefined ||
     options.encoder !== undefined || options.crf !== undefined || options.x264Preset !== undefined)) {

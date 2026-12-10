@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { readFile, stat } from "node:fs/promises";
 import { parseArgs, parseEnv } from "node:util";
-import { audioFormatForOutput, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, listCompositions, proResSettings, render, renderFrames, renderStill, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResProfile, type StillFormat, type VideoAudioCodec, type X264Preset } from "./render";
+import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, listCompositions, proResSettings, render, renderFrames, renderStill, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type StillFormat, type VideoAudioCodec, type X264Preset } from "./render";
 import { withPreviewServer } from "./player";
 import type { Renderer, VideoConfig } from "./index";
 import { propsObject } from "./compositions";
@@ -406,6 +406,7 @@ try {
   const av1 = values.codec === "av1" || values.encoder === "libaom-av1";
   let hevcPixelFormat: "yuv420p" | "yuv420p10le" | undefined;
   let avcChromaFormat: AvcChromaFormat | undefined;
+  let proResPixelFormat: ProResPixelFormat | undefined;
   if (renderOut && pixelFormat !== undefined) {
     if (hevc) {
       if (pixelFormat !== "yuv420p" && pixelFormat !== "yuv420p10le") throw new Error("H.265 --pixel-format must be yuv420p or yuv420p10le (no alpha)");
@@ -413,8 +414,11 @@ try {
     } else if (av1) {
       if (pixelFormat !== "yuv420p") throw new Error("AV1 --pixel-format must be yuv420p (no alpha)");
     } else if (isMovOutput(renderOut)) {
-      const selected = proResSettings(profile, transparent);
-      if (pixelFormat !== selected.pixelFormat) throw new Error(`ProRes ${selected.profile} requires --pixel-format ${selected.pixelFormat}`);
+      if (profile !== undefined || !isProResPixelFormat(pixelFormat)) {
+        const selected = proResSettings(profile, transparent);
+        if (pixelFormat !== selected.pixelFormat) throw new Error(`ProRes ${selected.profile} requires --pixel-format ${selected.pixelFormat}`);
+      }
+      if (isProResPixelFormat(pixelFormat)) proResPixelFormat = pixelFormat;
     } else if (pixelFormat === "yuv422p" || pixelFormat === "yuv444p") {
       if (values.codec !== undefined && values.codec !== "h264" && values.codec !== "h264-mkv") throw new Error("yuv422p or yuv444p requires H.264 MP4 or MKV");
       avcChromaFormat = pixelFormat;
@@ -473,7 +477,7 @@ try {
   process.on("SIGINT", cancel);
   process.on("SIGTERM", cancel);
   try {
-    const result = await render({ input: positionals[1], out: renderOut, scale, everyNthFrame: nth === undefined ? undefined : Number(nth), numberOfGifLoops: gifLoops === undefined ? undefined : Number(gifLoops), transparent, proResProfile: profile, proResBitsPerMacroblock: proresBits === undefined ? undefined : Number(proresBits), hevcPixelFormat, avcChromaFormat, av1Preset: values["av1-preset"] as Av1Preset | undefined, colorSpace: values["color-space"] as ColorSpace | undefined, signal: controller.signal, timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), renderer: values.renderer as Renderer,
+    const result = await render({ input: positionals[1], out: renderOut, scale, everyNthFrame: nth === undefined ? undefined : Number(nth), numberOfGifLoops: gifLoops === undefined ? undefined : Number(gifLoops), transparent, proResProfile: profile, proResPixelFormat, proResBitsPerMacroblock: proresBits === undefined ? undefined : Number(proresBits), hevcPixelFormat, avcChromaFormat, av1Preset: values["av1-preset"] as Av1Preset | undefined, colorSpace: values["color-space"] as ColorSpace | undefined, signal: controller.signal, timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), renderer: values.renderer as Renderer,
       remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition, inputProps: await readInputProps(values.props),
       onProgress: values.progress ? event => console.error(`Rendrix progress ${JSON.stringify(event)}`) : undefined,
       overwrite, muted: values.muted, enforceAudioTrack: values["enforce-audio-track"], separateAudioTo: values["separate-audio-to"], audioBitrate: values["audio-bitrate"], sampleRate: sampleRate === undefined ? undefined : Number(sampleRate), audioCodec: values["audio-codec"] as VideoAudioCodec | undefined, crf: values.crf === undefined ? undefined : Number(values.crf), x264Preset: values["x264-preset"] as X264Preset | undefined, videoBitrate: values["video-bitrate"], encodingMaxRate: values["max-rate"], encodingBufferSize: values["buffer-size"], gopSize: gop === undefined ? undefined : Number(gop), metadata, audioWav: values["audio-wav"], encoder, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, configOverrides, ...frameRange });

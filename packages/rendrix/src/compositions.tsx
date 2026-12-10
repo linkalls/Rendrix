@@ -11,11 +11,16 @@ export type NativeDefaultCodec = typeof nativeDefaultCodecs[number];
 function isNativeDefaultCodec(value: unknown): value is NativeDefaultCodec {
   return nativeDefaultCodecs.some(codec => codec === value);
 }
+export const proResProfiles = ["proxy", "light", "standard", "hq", "4444", "4444-xq"] as const;
+export type ProResProfile = typeof proResProfiles[number];
+export function isProResProfile(value: unknown): value is ProResProfile {
+  return proResProfiles.some(profile => profile === value);
+}
 export type CompositionInfo = VideoConfig & {
-  id: string; folder: string[]; defaultSampleRate?: 44100 | 48000; defaultCodec?: NativeDefaultCodec;
+  id: string; folder: string[]; defaultSampleRate?: 44100 | 48000; defaultCodec?: NativeDefaultCodec; defaultProResProfile?: ProResProfile;
 };
 type MetadataResult<P extends object> = Partial<VideoConfig> & {
-  props?: P; defaultSampleRate?: number | null; defaultCodec?: NativeDefaultCodec;
+  props?: P; defaultSampleRate?: number | null; defaultCodec?: NativeDefaultCodec; defaultProResProfile?: ProResProfile | null;
 };
 export type CalculateMetadata<P extends object = InputProps> = (args: {
   defaultProps: P;
@@ -81,6 +86,7 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
   let { id, folder, width, height, fps, durationInFrames } = entry.info;
   let defaultSampleRate: CompositionInfo["defaultSampleRate"];
   let defaultCodec: NativeDefaultCodec | undefined;
+  let defaultProResProfile: ProResProfile | undefined;
   const calculate = entry.calculateMetadata;
   if (calculate) {
     const abortSignal = signal ?? new AbortController().signal;
@@ -89,7 +95,7 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
     signal?.throwIfAborted();
     if (result === undefined) throw new Error("calculateMetadata result must be a plain object");
     const raw = propsObject(result, "calculateMetadata result");
-    const { width: w, height: h, fps: f, durationInFrames: d, props: newProps, defaultSampleRate: rate, defaultCodec: codec, ...unsupported } = raw;
+    const { width: w, height: h, fps: f, durationInFrames: d, props: newProps, defaultSampleRate: rate, defaultCodec: codec, defaultProResProfile: profile, ...unsupported } = raw;
     if (Object.keys(unsupported).length) throw new Error("Unsupported calculateMetadata fields: " + Object.keys(unsupported).join(", "));
     // Only undefined defers to the declaration. Null or wrong types fail in validateConfig.
     if (w !== undefined) width = w as number;
@@ -107,12 +113,17 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
       }
       defaultCodec = codec;
     }
+    if (profile != null) {
+      if (!isProResProfile(profile)) throw new Error("calculateMetadata defaultProResProfile must be one of " + proResProfiles.join(", "));
+      defaultProResProfile = profile;
+    }
   }
   const config = { width, height, fps, durationInFrames } as VideoConfig;
   validateConfig(config, false);
   const info: CompositionInfo = { id, folder, ...config,
     ...(defaultSampleRate === undefined ? {} : { defaultSampleRate }),
-    ...(defaultCodec === undefined ? {} : { defaultCodec }) };
+    ...(defaultCodec === undefined ? {} : { defaultCodec }),
+    ...(defaultProResProfile === undefined ? {} : { defaultProResProfile }) };
   return { info, component: entry.component, props };
 }
 

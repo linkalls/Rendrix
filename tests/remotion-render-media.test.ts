@@ -523,7 +523,8 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia exports sampled GIF
 }, 30_000);
 
 test("native renderMedia rejects inconsistent ProRes profiles and pixel formats", async () => {
-  const base = { ...options, input: "not-an-entry.jsx", codec: "prores", outputLocation: "out.mov" } as const;
+  const input = fileURLToPath(new URL("./fixtures/remotion-scope/transparent.tsx", import.meta.url));
+  const base = { ...options, input, composition: { id: "Overlay" }, codec: "prores", outputLocation: "out.mov" } as const;
   await expect(renderMedia({ ...base, outputLocation: "out.mp4" })).rejects.toThrow("local .mov");
   await expect(renderMedia({ ...base, pixelFormat: "yuva444p10le" })).rejects.toThrow("4444 or 4444-xq");
   await expect(renderMedia({ ...base, proResProfile: "4444", pixelFormat: "yuv422p10le" }))
