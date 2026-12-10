@@ -24,6 +24,7 @@ export class PreviewMediaError extends Error {
 }
 
 export type ErrorFallback = (detail: { error: PreviewMediaError }) => ReactNode;
+export type RenderPoster = (detail: { width: number; height: number; isBuffering: boolean }) => ReactNode;
 
 export interface PlayerRef {
   play(): Promise<void>;
@@ -77,6 +78,10 @@ export type PlayerProps = {
   outFrame?: number | null;
   /** Render a message for a browser failure to load or decode the native MP4. */
   errorFallback?: ErrorFallback;
+  /** Visual overlay. Supply on mount to enable poster layout without remounting the video. */
+  renderPoster?: RenderPoster;
+  showPosterWhenUnplayed?: boolean;
+  showPosterWhenBuffering?: boolean;
   style?: CSSProperties;
   ref?: Ref<PlayerRef>;
 };
@@ -97,7 +102,8 @@ function isVideoFullscreen(element: HTMLVideoElement | null) {
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight,
   controls = true, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
-  preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback, style, ref,
+  preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
+  renderPoster, showPosterWhenUnplayed = false, showPosterWhenBuffering = false, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
     throw new Error("Preview Player requires a positive FPS and frame count");
@@ -125,6 +131,24 @@ export function Player({
     return { muted: initiallyMuted, volume: initialVolume, volumeKey: initialVolume === undefined ? volumePersistenceKey : undefined };
   });
   const video = useRef<HTMLVideoElement>(null);
+  const [posterLayout] = useState(() => typeof renderPoster === "function");
+  const [posterSize, setPosterSize] = useState<{ width: number; height: number } | null>(null);
+  const [playedSource, setPlayedSource] = useState<string | null>(null);
+  const [posterBuffering, setPosterBuffering] = useState(false);
+  useLayoutEffect(() => {
+    const element = video.current;
+    if (!posterLayout || !element) return;
+    const measure = () => {
+      const { clientWidth: width, clientHeight: height } = element;
+      if (width > 0 && height > 0) setPosterSize(previous =>
+        previous?.width === width && previous.height === height ? previous : { width, height });
+    };
+    measure();
+    const Observer = element.ownerDocument.defaultView?.ResizeObserver;
+    const observer = Observer ? new Observer(measure) : null;
+    observer?.observe(element);
+    return () => observer?.disconnect();
+  }, [posterLayout]);
   const lastVolume = useRef<number>(1);
   const buffering = useRef(false);
   const initializedSource = useRef<string | undefined>(undefined);
@@ -186,6 +210,7 @@ export function Player({
   const setBuffering = (element: HTMLVideoElement, next: boolean, resumed = false) => {
     if (buffering.current === next) return;
     buffering.current = next;
+    if (posterLayout) setPosterBuffering(next);
     const detail = { ...eventDetail(element), isBuffering: next };
     if (next || resumed) events.dispatchEvent(new CustomEvent(next ? "waiting" : "resume", { detail }));
     events.dispatchEvent(new CustomEvent("bufferingchange", { detail }));
@@ -201,6 +226,7 @@ export function Player({
     }
     initializedSource.current = src;
     setBuffering(element, false);
+    if (posterLayout) setPlayedSource(null);
     playStart.current = null;
     if (failedSource.current && failedSource.current.src !== src) {
       failedSource.current = null;
@@ -374,10 +400,11 @@ export function Player({
     removeEventListener: (name, listener) => events.removeEventListener(name, listener as EventListener),
   }), [allowFullscreen, durationInFrames, events, fps, first, last]);
 
-  return <><video ref={video} src={src} width={compositionWidth} height={compositionHeight} controls={controls}
+  const picture = <video ref={video} src={src} width={compositionWidth} height={compositionHeight} controls={controls}
     controlsList={allowFullscreen ? undefined : "nofullscreen"}
     autoPlay={autoPlay} loop={loop && !restricted} muted={muted ?? initialAudio.muted}
-    style={mediaError ? { ...style, display: "none" } : style} playsInline preload="metadata"
+    style={mediaError ? { ...style, display: "none" } : posterLayout ? { verticalAlign: "top", ...style } : style}
+    playsInline preload="metadata"
     onLoadStart={() => { lastFrame.current = -1; lastTimeUpdate.current = null; }}
     onEmptied={event => setBuffering(event.currentTarget, false)}
     onAbort={event => setBuffering(event.currentTarget, false)}
@@ -406,6 +433,7 @@ export function Player({
     }}
     onPlay={event => {
       const element = event.currentTarget;
+      if (posterLayout && wantsPlayback(element)) setPlayedSource(src);
       // Native controls and autoplay enter here without going through the ref.
       if (!element.paused && !element.ended && !playStart.current) {
         preparePlay(element);
@@ -480,9 +508,18 @@ export function Player({
         }
       }
       notify("volumechange", element);
-    }} />
-    {mediaError && <div role="alert" style={{ width: compositionWidth, ...style }}>
-      {errorFallback ? errorFallback({ error: mediaError }) : mediaError.message}
+    }} />;
+  const alert = mediaError && <div role="alert" style={{ width: compositionWidth, ...style }}>
+    {errorFallback ? errorFallback({ error: mediaError }) : mediaError.message}
+  </div>;
+  if (!posterLayout) return <>{picture}{alert}</>;
+  const isBuffering = playedSource === src && posterBuffering;
+  const showPoster = !mediaError && (isBuffering ? showPosterWhenBuffering
+    : showPosterWhenUnplayed && playedSource !== src);
+  return <><div style={{ display: "inline-block", position: "relative", maxWidth: "100%", verticalAlign: "top" }}>
+    {picture}
+    {showPoster && posterSize && renderPoster && <div style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
+      {renderPoster({ ...posterSize, isBuffering })}
     </div>}
-  </>;
+  </div>{alert}</>;
 }

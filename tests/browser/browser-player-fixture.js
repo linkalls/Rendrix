@@ -607,11 +607,20 @@ void (async () => {
   const release = async name => {
     good((await fetch("/release/" + name, {method: "POST"})).ok, "HTTP gate released " + name);
   };
+  const poster = () => mediaHost.querySelector("[data-test-poster]");
+  const posterProps = {
+    compositionWidth: 96, compositionHeight: 64,
+    showPosterWhenUnplayed: true, showPosterWhenBuffering: true,
+    renderPoster: ({width, height, isBuffering}) => createElement("span", {"data-test-poster": true},
+      `${isBuffering ? "Buffering" : "Unplayed"} ${width}x${height}`),
+  };
   const startWaiting = async name => {
     await phase("real network wait: " + name);
-    renderMedia({src: "/delayed/" + name, muted: true}, name);
+    renderMedia({...posterProps, src: "/delayed/" + name, muted: true}, name);
     const player = mediaRef.current;
     const video = mediaHost.querySelector("video");
+    good(poster()?.textContent === "Unplayed 96x64" && getComputedStyle(poster()).pointerEvents === "none",
+      "unplayed poster measures the display and leaves native controls reachable");
     const edges = [];
     for (const type of ["waiting", "resume", "bufferingchange"]) {
       player.addEventListener(type, event => edges.push([type, event.detail.isBuffering]));
@@ -622,14 +631,18 @@ void (async () => {
     await untilMedia(() => player.isBuffering(), "never entered network wait: " + name);
     good(player.isPlaying() && video.currentTime === 0 && JSON.stringify(edges) ===
       '[["waiting",true],["bufferingchange",true]]', "one buffering entry before MP4 bytes arrive");
+    await untilMedia(() => poster()?.textContent === "Buffering 96x64", "poster did not reflect the real HTTP wait");
     return {player, video, edges, playResult};
   };
   const resumed = await startWaiting("ready");
+  resumed.video.style.width = "120px";
+  await untilMedia(() => poster()?.textContent === "Buffering 120x64", "buffering poster did not resize");
   await release("ready");
   await untilMedia(() => resumed.edges.length >= 4, "no recovery events from HTTP playback");
   good(await resumed.playResult === "played" && !resumed.player.isBuffering() &&
     JSON.stringify(resumed.edges.slice(2)) === '[["resume",false],["bufferingchange",false]]',
     "real browser playback clears waiting exactly once");
+  await untilMedia(() => poster() === null, "poster covered resumed playback");
   await untilMedia(() => resumed.video.currentTime > 0.1, "media time did not advance after HTTP resumed");
   resumed.player.pause();
 
@@ -638,6 +651,7 @@ void (async () => {
   await untilMedia(() => paused.edges.length >= 3, "pause did not cancel network wait");
   good(await paused.playResult === "AbortError" && !paused.player.isBuffering() &&
     !paused.player.isPlaying(), "pause cancels a pending play");
+  await untilMedia(() => poster() === null, "poster remained when a pause canceled buffering");
   await release("paused");
   await untilMedia(() => paused.video.readyState >= 2, "paused MP4 should still decode after release");
   paused.player.seekTo(2);
@@ -646,11 +660,15 @@ void (async () => {
     "pausing, preload completion and paused seek do not emit resume");
 
   const replaced = await startWaiting("replaced");
-  renderMedia({}, "replaced");
+  renderMedia(posterProps, "replaced");
   good(!replaced.player.isBuffering() && mediaHost.querySelector("video") === replaced.video,
     "source change clears buffering without remounting");
   await release("replaced");
   await checkDecoded(0, 0, "replacement renders a valid frame");
+  good(poster()?.textContent === "Unplayed 96x64", "a new source gets its own unplayed poster");
+  renderMedia({...posterProps, showPosterWhenUnplayed: false}, "replaced");
+  good(poster() === null && mediaHost.querySelector("video") === replaced.video,
+    "disabling the poster does not replace the media element");
   good(await replaced.playResult === "AbortError" && JSON.stringify(replaced.edges.slice(2)) ===
     '[["bufferingchange",false]]', "replacement does not emit resume for the old source");
 
@@ -658,7 +676,7 @@ void (async () => {
   await release("failed");
   await waitForAlert();
   good(await failed.playResult === "NotSupportedError" && !failed.player.isBuffering() &&
-    JSON.stringify(failed.edges.slice(2)) === '[["bufferingchange",false]]',
+    poster() === null && JSON.stringify(failed.edges.slice(2)) === '[["bufferingchange",false]]',
     "HTTP failure clears buffering and uses the error UI, not resume");
   flushSync(() => mediaRoot.unmount());
   mediaHost.remove();
