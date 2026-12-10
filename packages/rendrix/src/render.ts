@@ -1,4 +1,5 @@
 export { stitchFramesToVideo, type StitchFramesOptions } from "./stitch-frames";
+export { extractAudio, type ExtractAudioOptions } from "./extract-audio";
 import { stopRenderWorker } from "./render-process.ts";
 import { waitForRenderOperation } from "./render-wait.ts";
 import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
