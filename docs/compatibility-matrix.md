@@ -130,6 +130,10 @@ its verification; browser setup, bundling, warmups, and post-run FFprobe/SSIM
 checks are outside the elapsed times. Extra workers may raise peak memory or
 make an export slower. This is a comparison of existing CLI workflows, not a
 new automatic render mode. [Standard-runner workflow](../.github/workflows/cpu-chunk-benchmark.yml)
+Select `dashboard` in the workflow for the 1080p/30, 15-second dashboard (450 frames).
+It uses the same four modes and measures them together on one runner, rather than
+comparing elapsed times from separate machines. Locally pass `RENDRIX_WORKLOAD=dashboard`
+and `RENDRIX_BENCH_SIZE=1920x1080@30` along with the split option.
 
 For a verifier-only change, the workflow on `bench/cpu-join-verify-*` also
 times the parent and candidate on the same pre-encoded input files. The

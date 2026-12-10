@@ -83,10 +83,15 @@ def summarize(root: Path) -> str:
             summary.append(f"- {variant}: **{m / 1000:.3f} s**, including {join:.0f} ms median join; {rnd / m:.2f}× versus one-pass Rendrix and {rem / m:.2f}× versus Remotion. Worst frame SSIM vs one-pass Rendrix: {min_ssim:.5f}.")
         remotion_ssim = [e["ssim_to_native"]["mean"] for e in data["results"] if e["name"] == "remotion"]
         summary.append(f"- Remotion mean frame SSIM vs Rendrix reference (median): {statistics.median(remotion_ssim):.5f}. Different engine pixels are not assumed identical.")
+        summary.append("- Output sizes and sampled aggregate peak RSS, medians (RSS may count shared pages more than once):")
         for variant in runs:
-            vals = [e["process_tree_memory"]["peak_rss_bytes"] for e in data["results"] if e["name"] == variant]
-            if all(v is not None for v in vals):
-                summary.append(f"- {variant} sampled aggregate peak RSS: {statistics.median(vals) / (2 ** 20):.0f} MiB (median; may count shared pages more than once).")
+            entries = [e for e in data["results"] if e["name"] == variant]
+            sizes = [e["output_bytes"] for e in entries]
+            vals = [e["process_tree_memory"]["peak_rss_bytes"] for e in entries]
+            if any(not isinstance(n, int) or n < 1 for n in sizes):
+                raise ValueError(f"{variant}: missing output size")
+            rss = f"{statistics.median(vals) / (2 ** 20):.0f} MiB RSS" if all(v is not None for v in vals) else "RSS unavailable"
+            summary.append(f"  - {variant}: {statistics.median(sizes) / (2 ** 10):.0f} KiB file, {rss}.")
     if config.get("workload") == "media":
         for variant in (name for name in runs if name.startswith("rendrix")):
             names = ("source_index", "decoder_start", "frame_read", "png_encode")

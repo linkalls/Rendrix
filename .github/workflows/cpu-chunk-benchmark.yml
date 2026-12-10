@@ -2,6 +2,12 @@ name: CPU chunk export benchmark (Rendrix / Remotion)
 
 on:
   workflow_dispatch:
+    inputs:
+      workload:
+        description: Workload to render in all four modes
+        type: choice
+        default: intro
+        options: [intro, dashboard]
   push:
     branches: ['bench/cpu-chunks-*', 'bench/cpu-join-verify-*']
     paths:
@@ -19,8 +25,8 @@ jobs:
     env:
       RENDRIX_ENGINE: ${{ github.workspace }}/target/release/rendrix-engine
       VK_DRIVER_FILES: /nonexistent/no-gpu.json
-      RENDRIX_WORKLOAD: Intro
-      RENDRIX_BENCH_SIZE: 1280x720@30
+      RENDRIX_WORKLOAD: ${{ (inputs.workload == 'dashboard' || startsWith(github.ref_name, 'bench/cpu-chunks-dashboard-')) && 'dashboard' || 'Intro' }}
+      RENDRIX_BENCH_SIZE: ${{ (inputs.workload == 'dashboard' || startsWith(github.ref_name, 'bench/cpu-chunks-dashboard-')) && '1920x1080@30' || '1280x720@30' }}
       RENDRIX_BENCH_SPLIT: "1"
       RENDRIX_BENCH_RUNS: "3"
       RENDRIX_BENCH_DIR: artifacts/ci-chunks
