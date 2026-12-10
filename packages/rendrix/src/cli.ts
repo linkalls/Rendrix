@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 import { readFile, stat } from "node:fs/promises";
 import { parseArgs, parseEnv } from "node:util";
+import { resolve } from "node:path";
+import { combineChunks } from "./combine-chunks";
 import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, listCompositions, proResSettings, render, renderFrames, renderStill, renderWithDefaultOutput, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type RenderOptions, type StillFormat, type VideoAudioCodec, type X264Preset } from "./render";
 import { withPreviewServer } from "./player";
 import type { Renderer, VideoConfig } from "./index";
@@ -128,8 +130,65 @@ function cliConfigOverrides(values: Partial<Record<keyof typeof configFlags, str
   return overrides;
 }
 
-try {
-  const args = Bun.argv.slice(2);
+const combineUsage = "Usage: rendrix combine-chunks --out OUTPUT.mp4 --fps N --frames-per-chunk N --duration N [--frames START-END|START-] [--audio-wav MIX.wav] [--timeout-ms N] [--force] -- CHUNK.mp4 [CHUNK.mp4 ...]";
+
+async function combineChunksCli(args: string[]) {
+  const { positionals, values, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
+    options: { out: { type: "string" }, output: { type: "string" }, fps: { type: "string" },
+      "frames-per-chunk": { type: "string" }, duration: { type: "string" }, frames: { type: "string" },
+      "audio-wav": { type: "string" }, force: { type: "boolean" }, "timeout-ms": { type: "string" }, help: { type: "boolean" } } });
+  if (values.help && tokens.length === 1) { console.log(combineUsage); return; }
+  const seen = new Set<string>();
+  for (const token of tokens) {
+    if (token.kind !== "option") continue;
+    if (seen.has(token.name)) throw new Error("Pass --" + token.name + " only once");
+    seen.add(token.name);
+  }
+  if (values.out !== undefined && values.output !== undefined) throw new Error("Specify only one of --out and --output");
+  const out = values.out ?? values.output;
+  if (values.help || !out || positionals.length === 0 || values.fps === undefined ||
+      values["frames-per-chunk"] === undefined || values.duration === undefined) throw new Error(combineUsage);
+  const positive = (value: string, flag: string) => {
+    const n = Number(value);
+    if (!/^\d+$/u.test(value) || !Number.isSafeInteger(n) || n < 1) throw new Error(flag + " requires a positive integer");
+    return n;
+  };
+  const local = (path: string) => {
+    if (!path || path.includes("://") || path.includes("\0") || path.startsWith("//") || path.startsWith("\\\\")) {
+      throw new Error("combine-chunks requires local file paths");
+    }
+    return resolve(path);
+  };
+  const total = positive(values.duration, "--duration");
+  const fps = positive(values.fps, "--fps");
+  const frames = values.frames;
+  if (frames !== undefined && !/^\d+-\d*$/u.test(frames)) {
+    throw new Error("combine-chunks --frames requires one inclusive range START-END or START-");
+  }
+  const range = cliFrameRange({ frames });
+  const frameRange = range.startFrame === undefined ? undefined
+    : [range.startFrame, range.endFrame === undefined ? null : range.endFrame - 1] as const;
+  const outputLocation = local(out);
+  const controller = new AbortController();
+  const cancel = () => controller.abort(new Error("combine-chunks cancelled"));
+  process.on("SIGINT", cancel);
+  process.on("SIGTERM", cancel);
+  try {
+    await combineChunks({ videoFiles: positionals.map(local), outputLocation, codec: "h264", fps,
+      compositionDurationInFrames: total, framesPerChunk: positive(values["frames-per-chunk"], "--frames-per-chunk"),
+      frameRange, audioWav: values["audio-wav"] === undefined ? undefined : local(values["audio-wav"]),
+      force: values.force, timeoutMs: values["timeout-ms"] === undefined ? undefined : positive(values["timeout-ms"], "--timeout-ms"),
+      signal: controller.signal });
+    console.log(JSON.stringify({ out: outputLocation, chunks: positionals.length,
+      frames: (range.endFrame ?? total) - (range.startFrame ?? 0), fps }));
+  } finally {
+    process.off("SIGINT", cancel);
+    process.off("SIGTERM", cancel);
+  }
+}
+
+async function main(args: string[]) {
+  if (args[0] === "combine-chunks") return combineChunksCli(args.slice(1));
   if (args[0] === "still") {
     // parseArgs otherwise treats a separate negative frame as another option.
     for (let i = 1; i < args.length && args[i] !== "--"; i++) {
@@ -498,4 +557,7 @@ try {
     process.off("SIGTERM", cancel);
   }
   }
-} catch (error) { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; }
+}
+
+try { await main(Bun.argv.slice(2)); }
+catch (error) { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; }

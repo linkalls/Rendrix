@@ -266,6 +266,20 @@ This scans one local audio stream with FFmpeg; it does not modify the input or c
 
 ## Join pre-rendered silent MP4 chunks
 
+No script is required for this workflow:
+
+```sh
+bun run rendrix combine-chunks --out joined.mp4 --fps 30 --frames-per-chunk 90 \
+  --duration 150 --audio-wav mix.wav -- first.mp4 second.mp4
+```
+
+CLI paths may be relative to the current directory. List clips in playback order after `--`.
+`--frames 30-119` (inclusive) or `--frames 30-` limits a contiguous range; `--duration` still
+refers to the original composition. Omit `--audio-wav` for a silent MP4. An existing output is
+protected unless explicitly replaced with `--force`. The command also supports `--help`.
+
+From TypeScript:
+
 ```ts
 import { combineChunks } from "rendrix/render";
 

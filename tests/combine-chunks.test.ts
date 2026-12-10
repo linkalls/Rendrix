@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { combineChunks, makeCancelSignal, render } from "../packages/rendrix/src/render";
 
 const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
@@ -153,3 +154,44 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("joins actual 29-fps native frame range
     expect(maxLeftChannel(pcm, cut, cut + 400)).toBeGreaterThan(1000);
   } finally { await rm(dir, { force: true, recursive: true }); }
 }, 45_000);
+
+test("combine-chunks CLI joins local files in argument order without clobbering", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-cli-"));
+  try {
+    const first = join(dir, "-先頭.mp4"), second = join(dir, "two.mp4"), output = join(dir, "out.mp4");
+    makeClip(first, 4, "blue");
+    makeClip(second, 2, "red");
+    makeWav(join(dir, "mix.wav"), 0.3);
+    const cli = (args: string[]) => Bun.spawnSync([
+      process.execPath, fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url)), "combine-chunks", ...args,
+    ], { cwd: dir });
+    const flags = ["--out", "out.mp4", "--fps", "30", "--frames-per-chunk", "4", "--duration", "11",
+      "--frames", "5-", "--audio-wav", "mix.wav"];
+    const inputs = ["--", "-先頭.mp4", "two.mp4"];
+    const wrote = cli([...flags, ...inputs]);
+    if (wrote.exitCode) throw new Error(wrote.stderr.toString());
+    expect(JSON.parse(wrote.stdout.toString())).toEqual({ out: output, chunks: 2, frames: 6, fps: 30 });
+    expect(hashes(output)).toEqual([...hashes(first), ...hashes(second)]);
+    verifySoundtrack(output, 9600);
+    const before = await readFile(output);
+    const protectedOutput = cli([...flags, ...inputs]);
+    expect(protectedOutput.exitCode).not.toBe(0);
+    expect(protectedOutput.stderr.toString()).toContain("already exists");
+    expect((await readFile(output)).equals(before)).toBe(true);
+    const replace = cli([...flags, "--force", ...inputs]);
+    expect(replace.exitCode).toBe(0);
+    expect(hashes(output)).toEqual([...hashes(first), ...hashes(second)]);
+    for (const [args, error] of [
+      [[...flags, "--fps", "10", ...inputs], "Pass --fps only once"],
+      [[...flags, "--renderer", "cpu", ...inputs], "--renderer"],
+      [[...flags, "--", "https://example.invalid/one.mp4"], "requires local file paths"],
+    ] as const) {
+      const rejected = cli([...args]);
+      expect(rejected.exitCode).not.toBe(0);
+      expect(rejected.stderr.toString()).toContain(error);
+    }
+    const help = cli(["--help"]);
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout.toString()).toContain("Usage: rendrix combine-chunks");
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, 30_000);
