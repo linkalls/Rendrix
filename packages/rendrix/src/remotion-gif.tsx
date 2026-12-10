@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { CSSProperties } from "react";
 import { Sequence, useCurrentFrame, useVideoConfig } from "./index";
+import { useCheckTrailMedia } from "./trail-context";
 import { localProbePathSync } from "./remotion-local-asset";
 import { resolveEngineSync } from "./engine-path";
 import { decodeAvif, looksLikeAvif } from "./remotion-avif";
@@ -228,6 +229,7 @@ export function createLocalGifAdapter(directory: string, tempDir: string, resolv
     return gifSource(src).timeline.ends.at(-1)! / 100;
   }
   function Gif({ src, width, height, fit = "fill", playbackRate = 1, loopBehavior = "loop", style, className, ...rest }: GifProps) {
+    useCheckTrailMedia("Gif");
     const frame = useCurrentFrame(), { fps } = useVideoConfig();
     rejectExtra(operation + " Gif", rest);
     validateImageProps(operation + " Gif", fit, playbackRate, width, height, style);
@@ -256,6 +258,7 @@ export function createLocalGifAdapter(directory: string, tempDir: string, resolv
     return image(source, index, label, width ?? t.width, height ?? t.height, fit, style, className);
   }
   function AnimatedImage({ from, durationInFrames, trimBefore = 0, playbackRate = 1, ...props }: AnimatedImageProps) {
+    useCheckTrailMedia("AnimatedImage");
     if (!Number.isSafeInteger(trimBefore) || trimBefore < 0) {
       throw new Error("AnimatedImage: trimBefore must be a nonnegative integer");
     }

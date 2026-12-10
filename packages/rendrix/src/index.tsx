@@ -7,7 +7,7 @@ import { deriveSequenceClock, exactFrameNumber, frozenSequenceClock, readRetimed
 
 export type VideoConfig = { width: number; height: number; fps: number; durationInFrames: number };
 export type Renderer = "auto" | "cpu" | "gpu" | "hybrid";
-type FrameState = VideoConfig & { frame: number; clipDurationInFrames?: number };
+type FrameState = VideoConfig & { frame: number; clipDurationInFrames?: number; visualSample?: boolean };
 const Context = createContext<FrameState | null>(null);
 export function FrameProvider({ children, ...value }: FrameState & { children: ReactNode }) {
   return <Context.Provider value={value}>{children}</Context.Provider>;
@@ -18,6 +18,15 @@ function useFrameContext() {
   return value;
 }
 export function useCurrentFrame() { return useFrameContext().frame; }
+/** Internal visual resampling for trail layers, not a new output or audio clock. */
+export function TrailVisualSample({ frame, children }: { frame: number; children: ReactNode }) {
+  const context = useFrameContext();
+  return <Context.Provider value={{ ...context, frame, visualSample: true }}>
+    <RetimedSequenceContext.Provider value={null}>
+      <AudioDeclarations.Provider value={null}>{children}</AudioDeclarations.Provider>
+    </RetimedSequenceContext.Provider>
+  </Context.Provider>;
+}
 export function useVideoConfig(): VideoConfig {
   const { width, height, fps, durationInFrames } = useFrameContext();
   return { width, height, fps, durationInFrames };
@@ -71,11 +80,11 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
   const exact = retimed ? readRetimedPosition(parentRetimed, context.frame, from, playbackRate, duration, loop) : null;
   const relativeFrame = exact?.elapsedFrame ?? (context.frame - from) * playbackRate;
   if (exact ? exact.beforeStart || (!loop && exact.pastEnd) : relativeFrame < 0 || (!loop && relativeFrame >= duration)) return null;
-  if (!validSequenceFrame(relativeFrame, retimed)) throw new Error("Sequence elapsed frame exceeds the safe range");
+  if (!validSequenceFrame(relativeFrame, retimed || context.visualSample === true)) throw new Error("Sequence elapsed frame exceeds the safe range");
   const cycleFrame = exact ? exactFrameNumber(exact.local) : loop ? relativeFrame % duration : relativeFrame;
   const exactLocal = exact ? shiftExactSequenceClock(exact.local, trimBefore) : null;
   const frame = exactLocal ? exactFrameNumber(exactLocal) : cycleFrame + trimBefore;
-  if (!validSequenceFrame(frame, retimed)) throw new Error("Sequence child frame exceeds the safe range");
+  if (!validSequenceFrame(frame, retimed || context.visualSample === true)) throw new Error("Sequence child frame exceeds the safe range");
   const body = freeze == null ? children : <Freeze frame={freeze}>{children}</Freeze>;
   const clock = exactLocal ? () => exactLocal : retimed
     ? deriveSequenceClock(parentRetimed, context.frame, from, playbackRate, duration, loop, trimBefore)

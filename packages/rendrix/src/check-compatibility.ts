@@ -14,6 +14,7 @@ const exportsByModule = new Map<string, Set<string>>([
   ["@remotion/layout-utils", new Set(["measureText", "fitText", "fillTextBox", "fitTextOnNLines"])],
   ["@remotion/studio", new Set(["getStaticFiles"])],
   ["@remotion/noise", new Set(["noise2D", "noise3D", "noise4D"])],
+  ["@remotion/motion-blur", new Set(["Trail"])],
   ["@remotion/paths", new Set(["getLength", "getPointAtLength", "evolvePath", "getTangentAtLength", "getBoundingBox", "translatePath", "resetPath", "centerPath", "scalePath", "normalizePath", "getSubpaths", "reversePath", "interpolatePath", "interpolatePaths", "cutPath"])],
   ["@remotion/rounded-text-box", new Set(["createRoundedTextBox"])],
   ["@remotion/shapes", new Set(["Circle", "Ellipse", "Rect", "Triangle", "Polygon", "Star", "makePolygon", "makeStar", "Pie", "makePie"])],

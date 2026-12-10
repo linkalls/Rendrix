@@ -1,6 +1,7 @@
 import { Children, isValidElement, useContext, type ReactNode, type CSSProperties } from "react";
 import { AbsoluteFill, FrameProvider, Freeze, Sequence, useCurrentFrame, useVideoConfig } from "./index";
 import { LoopIterationProvider, LoopVolumeOffset, useLoopIteration } from "./loop-clock";
+import { TrailLayerBudget } from "./trail-context";
 import {
   addSeriesFrames, deriveSequenceClock, readRetimedPosition, RetimedSequenceContext, seriesItemSpan,
   shiftExactSequenceClock, type ExactFrame,
@@ -81,6 +82,9 @@ function SeriesItemOnExactClock({
   const frame = useCurrentFrame();
   const config = useVideoConfig();
   const parent = useContext(RetimedSequenceContext);
+  if (useContext(TrailLayerBudget) !== 0) {
+    throw new Error("Trail does not support a Series with fractional item boundaries inside its content");
+  }
   if (!Number.isSafeInteger(trimBefore) || trimBefore < 0) {
     throw new Error("Sequence trimBefore requires a nonnegative integer");
   }

@@ -1,6 +1,7 @@
 import { createContext, useContext, type CSSProperties } from "react";
 import { useCurrentFrame, useVideoConfig } from "./index";
 import { audioTrackOnClock, combinedAudioLoopRate, RetimedSequenceContext, videoFrameOnClock } from "./sequence-clock";
+import { useCheckTrailMedia } from "./trail-context";
 
 /** Exact rational seconds/speed; no accumulated floating-point playback clock. */
 export type Rational = { numerator: number; denominator: number };
@@ -43,6 +44,7 @@ export function validateRational(value: Rational, allowZero = false) {
 }
 /** Silent local video. CSS on the img supports position/size/crop/transform/opacity. */
 export function VideoClip({ src, from = 0, durationInFrames, trimStart = zero, trimEnd, loop = false, playbackRate = one, style }: VideoClipProps) {
+  useCheckTrailMedia("VideoClip or OffthreadVideo");
   const frame = useCurrentFrame() - from;
   const { fps } = useVideoConfig();
   const clock = useContext(RetimedSequenceContext);
