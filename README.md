@@ -186,7 +186,9 @@ For a composition sized to an animated AVIF, return `getImageDimensions(src)` fr
 Scoped Remotion entries can import `Circle`, `Ellipse`, and `Rect` from
 `@remotion/shapes` for basic native SVG shapes. Position them with `style`,
 set a plain fill or stroke, or round a rectangle with `cornerRadius`. Sharp
-`Polygon` and `Star` shapes also expose `makePolygon()` and `makeStar()` geometry.
+`makeRect()` (including `cornerRadius`) and sharp `makeTriangle()` expose SVG
+path geometry, dimensions, and a pivot, for example with `evolvePath()`.
+`Polygon` and `Star` also expose `makePolygon()` and `makeStar()` geometry.
 Use `Pie` or `makePie()` for closed sectors or open progress arcs, including reversed sweeps.
 Spread `evolvePath(progress, path)` into these shapes to animate their outlines.
 Stroke dash lengths and offsets accept user units or pixels, not percentages.

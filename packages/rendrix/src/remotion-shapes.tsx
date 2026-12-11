@@ -177,6 +177,72 @@ type Corners = { cornerRadius?: number; edgeRoundness?: number | null };
 type PolygonGeometry = Corners & { points: number; radius: number };
 type StarGeometry = Corners & { points: number; innerRadius: number; outerRadius: number };
 type Instruction = { type: "M" | "L"; x: number; y: number } | { type: "Z" };
+type RectArc = { type: "a"; rx: number; ry: number; xAxisRotation: 0;
+  largeArcFlag: false; sweepFlag: true; dx: number; dy: number };
+type Vertex = readonly [number, number];
+
+function linearOutline(vertices: readonly [Vertex, ...Vertex[]]): Instruction[] {
+  const [first, ...rest] = vertices;
+  return [{ type: "M", x: first[0], y: first[1] },
+    ...[...rest, first].map(([x, y]) => ({ type: "L" as const, x, y })), { type: "Z" }];
+}
+
+function angularPath(instructions: (Instruction | RectArc)[], width: number, height: number, pivot: Vertex) {
+  return {
+    path: instructions.map(step => {
+      if (step.type === "Z") return "Z";
+      if (step.type === "a") return `a ${step.rx} ${step.ry} 0 0 1 ${step.dx} ${step.dy}`;
+      return `${step.type} ${step.x} ${step.y}`;
+    }).join(" "),
+    width, height, transformOrigin: pivot.join(" "), instructions,
+  };
+}
+
+export function makeRect({ width, height, cornerRadius = 0, edgeRoundness }:
+  Corners & { width: number; height: number }) {
+  const w = dimension(width, "Rect width"), h = dimension(height, "Rect height");
+  if (!Number.isFinite(cornerRadius) || cornerRadius < 0) {
+    throw new Error("Rect cornerRadius must be a nonnegative finite number");
+  }
+  if (edgeRoundness != null) throw new Error("Native Rect supports cornerRadius, not edgeRoundness");
+  const pivot = [w / 2, h / 2] as const;
+  const radius = Math.min(cornerRadius, pivot[0], pivot[1]);
+  if (radius === 0) return angularPath(linearOutline([[0, 0], [w, 0], [w, h], [0, h]]), w, h, pivot);
+
+  // Each corner is a quarter circle. Start where the top edge meets the
+  // right arc to keep the same stroke reveal order as the reference path.
+  const right = w - radius, bottom = h - radius;
+  const instructions: (Instruction | RectArc)[] = [{ type: "M", x: right, y: 0 }];
+  for (const [x, y, dx, dy] of [
+    [right, 0, radius, radius], [w, bottom, -radius, radius],
+    [w - right, h, -radius, -radius], [0, h - bottom, radius, -radius],
+  ] as const) {
+    instructions.push({ type: "L", x, y }, { type: "a", rx: radius, ry: radius, xAxisRotation: 0,
+      largeArcFlag: false, sweepFlag: true, dx, dy });
+  }
+  instructions.push({ type: "Z" });
+  return angularPath(instructions, w, h, pivot);
+}
+
+export function makeTriangle({ length, direction = "right", cornerRadius = 0, edgeRoundness }:
+  Corners & { length: number; direction?: TriangleDirection }) {
+  const side = dimension(length, "Triangle length");
+  if (cornerRadius !== 0 || edgeRoundness != null) {
+    throw new Error("Native makeTriangle supports sharp corners only");
+  }
+  const half = side / 2;
+  const altitude = Math.sqrt(side * side - half * half) || side * (Math.sqrt(3) / 2);
+  const third = altitude / 3, twoThirds = 2 * altitude / 3;
+  const triangle = (v: [Vertex, Vertex, Vertex], w: number, h: number, center: Vertex) =>
+    angularPath(linearOutline(v), w, h, center);
+  switch (direction) {
+    case "up": return triangle([[half, 0], [0, altitude], [side, altitude]], side, altitude, [half, twoThirds]);
+    case "down": return triangle([[0, 0], [side, 0], [half, altitude]], side, altitude, [half, third]);
+    case "left": return triangle([[altitude, 0], [altitude, side], [0, half]], altitude, side, [twoThirds, half]);
+    case "right": return triangle([[0, 0], [0, side], [altitude, half]], altitude, side, [third, half]);
+    default: throw new Error("Triangle direction must be up, down, left, or right");
+  }
+}
 
 function radialPath(name: "Polygon" | "Star", points: number, radius: number, inner: number | undefined,
   { cornerRadius = 0, edgeRoundness }: Corners) {
