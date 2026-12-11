@@ -299,8 +299,9 @@ Use a `.webm` output filename for VP9 video and stereo Opus audio. Use `--codec 
 Local VP8/VP9 WebM files with alpha metadata can also be used as transparent
 **inputs**. For example, `<OffthreadVideo transparent src={staticFile("overlay.webm")} />`
 preserves the source alpha with FFmpeg's libvpx decoder. The video can be
-layered over a scene and exported to an ordinary opaque MP4. An explicit
-`transparent={false}` request to strip source alpha is not supported.
+layered over a scene and exported to an ordinary opaque MP4. Set
+`transparent={false}` to ignore the decoded alpha for that placement while
+keeping the source colors. Omitting the prop keeps Rendrix’s existing behavior.
 
 ```bash
 bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/intro.webm --codec vp9 --crf 28

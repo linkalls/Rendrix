@@ -20,7 +20,7 @@ async function rgba(path: string) {
 }
 
 for (const [codec, lib] of [["vp9", "libvpx-vp9"], ["vp8","libvpx"]] as const) {
-  test.skipIf(!engine)(`scoped OffthreadVideo composites local ${codec} alpha in native still and video`, async () => {
+  test.skipIf(!engine)(`scoped OffthreadVideo can retain or discard local ${codec} alpha in the same native render`, async () => {
     const dir = await mkdtemp(join(tmpdir(),"rendrix-alpha-source-"));
     try {
       const [width,height] = [64,48], stride = width * height * 4;
@@ -44,37 +44,58 @@ for (const [codec, lib] of [["vp9", "libvpx-vp9"], ["vp8","libvpx"]] as const) {
       const entry = join(dir,"entry.jsx");
       await Bun.write(entry,`
         import { AbsoluteFill, Composition, OffthreadVideo, registerRoot } from "remotion";
+        const source = ${JSON.stringify(pathToFileURL(source).href)};
         function Scene() {
+          const style = x => ({position: "absolute", left:x, top:0, width:64, height:48});
           return <AbsoluteFill style={{background:"blue"}}>
-            <OffthreadVideo transparent muted src={${JSON.stringify(pathToFileURL(source).href)}} style={{width:64,height:48}} />
+            <OffthreadVideo transparent muted src={source} style={style(0)} />
+            <OffthreadVideo transparent={false} muted src={source} style={style(64)} />
+            <OffthreadVideo muted src={source} style={style(128)} />
           </AbsoluteFill>;
         }
-        registerRoot(() => <Composition id="Overlay" component={Scene} width={64} height={48}
+        registerRoot(() => <Composition id="Overlay" component={Scene} width={192} height={48}
           durationInFrames={2} fps={10} />);
       `);
-      const invoke = (command: string, ...args: string[]) =>
-        run([process.execPath,cli,command,entry,"Overlay","--remotion-entry","--renderer","cpu",...args]);
-      const still = join(dir,"frame.png"), video = join(dir,"out.mp4");
-      await invoke("still",still);
-      const report = JSON.parse((await invoke("render",video,"--crf","12")).toString());
-      expect(report.probe.streams[0]).toMatchObject({ codec_name:"h264",nb_read_frames:"2" });
+      const invoke = (mode: "0" | "1", command: string, ...args: string[]) =>
+        run([process.execPath,cli,command,entry,"Overlay","--remotion-entry","--renderer","cpu",...args],
+          { ...process.env, RENDRIX_EXPERIMENT_RAW_VIDEO: mode });
+      const outputWidth = width * 3, outputStride = stride * 3;
       const check = (pixels: Buffer, frame: number, color: number) => {
-        const sample = (x: number, ch: number) => pixels[frame*stride+(24*width+x)*4+ch]!;
-        expect(sample(8,2)).toBeGreaterThan(225);
-        expect(sample(8,color)).toBeLessThan(25);
-        expect(sample(26,2)).toBeGreaterThan(85);
-        expect(sample(26,2)).toBeLessThan(180);
-        expect(sample(26,color)).toBeGreaterThan(85);
-        expect(sample(26,color)).toBeLessThan(180);
-        expect(sample(54,color)).toBeGreaterThan(225);
-        expect(sample(54,2)).toBeLessThan(25);
+        const sample = (x: number, ch: number) => pixels[frame*outputStride+(24*outputWidth+x)*4+ch]!;
+        // Explicit true and omitted transparency retain the original alpha.
+        for (const offset of [0,128]) {
+          expect(sample(offset+8,2)).toBeGreaterThan(225);
+          expect(sample(offset+8,color)).toBeLessThan(25);
+          expect(sample(offset+26,2)).toBeGreaterThan(85);
+          expect(sample(offset+26,2)).toBeLessThan(180);
+          expect(sample(offset+26,color)).toBeGreaterThan(85);
+          expect(sample(offset+26,color)).toBeLessThan(180);
+          expect(sample(offset+54,color)).toBeGreaterThan(225);
+          expect(sample(offset+54,2)).toBeLessThan(25);
+        }
+        // The opaque placement shows the decoded RGB even when source alpha
+        // is 0 or 128; it cannot reuse the painted translucent variant.
+        for (const x of [72,90,118]) {
+          expect(sample(x,color)).toBeGreaterThan(225);
+          expect(sample(x,2)).toBeLessThan(25);
+        }
       };
-      const picture = await rgba(still), encoded = await rgba(video);
-      expect(picture.length).toBe(stride);
-      expect(encoded.length).toBe(stride*2);
-      check(picture,0,0);
-      check(encoded,0,0);
-      check(encoded,1,1);
+      for (const mode of ["0","1"] as const) {
+        const still = join(dir,`frame-${mode}.png`), video = join(dir,`out-${mode}.mp4`);
+        await invoke(mode,"still",still);
+        const report = JSON.parse((await invoke(mode,"render",video,"--crf","12")).toString());
+        expect(report.probe.streams[0]).toMatchObject({codec_name:"h264", width:192, height:48, nb_read_frames:"2"});
+        // One indexed source and one decoder, not a second media pipeline.
+        expect(report.media).toMatchObject({
+          sources:1, frame_transport:mode === "1" ? "rgba" : "png", decoded_frames:2, decoder_starts:1,
+        });
+        const picture = await rgba(still), encoded = await rgba(video);
+        expect(picture.length).toBe(outputStride);
+        expect(encoded.length).toBe(outputStride*2);
+        check(picture,0,0);
+        check(encoded,0,0);
+        check(encoded,1,1);
+      }
     } finally {
       await rm(dir,{recursive:true,force:true});
     }

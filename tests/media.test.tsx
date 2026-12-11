@@ -3,7 +3,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { frameData, frameHtml, Loop, Sequence, VideoClip } from "../packages/rendrix/src/index";
 import { mediaTrimEnd } from "../packages/rendrix/src/remotion-media-duration";
-import { RemotionVideo } from "../packages/rendrix/src/remotion-video";
+import { RemotionOffthreadVideo, RemotionVideo } from "../packages/rendrix/src/remotion-video";
 import { render, withPreviewSession } from "../packages/rendrix/src/render";
 
 test("VideoClip declares explicit rational time and never emits HTML5 playback", () => {
@@ -28,6 +28,17 @@ test("Remotion video declares native audio only when unmuted", () => {
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" loop volume={() => 1} />, config, 0))
     .toThrow("repeating volume callback");
   expect(() => frameHtml(() => <RemotionVideo src="clip.mp4" muted trimBefore={3} trimAfter={3} />, config, 0)).toThrow("end after");
+});
+
+test("OffthreadVideo changes only the visual request when alpha is disabled", () => {
+  const config = { width: 64, height: 48, fps: 30, durationInFrames: 4 };
+  const renderMode = (transparent?: boolean) =>
+    frameData(() => <RemotionOffthreadVideo src="clip.webm" volume={0.5} transparent={transparent} />, config, 0);
+  const omitted = renderMode(), preserve = renderMode(true), opaque = renderMode(false);
+  expect(omitted.html).toBe(preserve.html);
+  expect(opaque.html).toContain("opaque_source");
+  expect(opaque.audio).toEqual(preserve.audio);
+  expect(() => renderMode("false" as never)).toThrow("transparent must be a boolean");
 });
 
 test("media duration caps the source window without extending a shorter trim end", () => {

@@ -6,6 +6,7 @@ use blitz_traits::net::Bytes;
 use image::ImageEncoder;
 use serde::Deserialize;
 use std::{
+    borrow::Cow,
     collections::VecDeque,
     io::Read,
     path::PathBuf,
@@ -72,6 +73,8 @@ pub struct VideoRequest {
     pub end: Option<Rational>,
     #[serde(default)]
     pub repeat_trim: bool,
+    #[serde(default)]
+    opaque_source: bool,
 }
 
 /// Compare exact normalized PTS ticks to a requested rational time in seconds.
@@ -530,10 +533,17 @@ impl VideoSourceEnd {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FrameKey {
+    source: usize,
+    index: usize,
+    opaque: bool,
+}
+
 #[derive(Default)]
 pub struct Media {
     sources: Vec<Source>,
-    cache: VecDeque<(usize, usize, VideoFrame)>,
+    cache: VecDeque<(FrameKey, VideoFrame)>,
     raw_rgba: bool,
     bytes: usize,
     pub hits: u64,
@@ -639,19 +649,68 @@ impl Media {
             .canonicalize()
             .context("Video file is missing")?;
         let source_id = self.source_id(&path)?;
-        let source = &mut self.sources[source_id];
+        let source = &self.sources[source_id];
         let index = frame_index(&source.pts, source.time_base, &request, source.end)?;
-        if let Some(position) = self
-            .cache
-            .iter()
-            .position(|(s, frame, _)| *s == source_id && *frame == index)
+        let opaque = FrameKey {
+            source: source_id,
+            index,
+            opaque: true,
+        };
+        if request.opaque_source
+            && let Some(frame) = self.cached_frame(opaque)
         {
-            let entry = self.cache.remove(position).unwrap();
-            let bytes = entry.2.clone();
-            self.cache.push_back(entry);
-            self.hits += 1;
-            return Ok(bytes);
+            return Ok(frame);
         }
+        let original = self.source_frame(FrameKey {
+            opaque: false,
+            ..opaque
+        })?;
+        if !request.opaque_source {
+            return Ok(original);
+        }
+        let source = &self.sources[source_id];
+        let (width, height) = (source.width, source.height);
+        let pixels = match &original {
+            VideoFrame::Rgba(raster) => Cow::Borrowed(raster.data.as_ref()),
+            VideoFrame::Png(bytes) => Cow::Owned(
+                image::load_from_memory_with_format(bytes.as_ref(), image::ImageFormat::Png)?
+                    .into_rgba8()
+                    .into_raw(),
+            ),
+        };
+        if pixels.chunks_exact(4).all(|pixel| pixel[3] == 255) {
+            return Ok(original);
+        }
+        // A frame can appear both ways in the same scene. Never mutate its
+        // shared decoder pixels, blend with a matte, or seek the decoder again.
+        let mut pixels = pixels.into_owned();
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel[3] = 255;
+        }
+        let frame = self.encode_frame(width, height, pixels)?;
+        // Optional variants must not evict useful source frames just to cache
+        // a second copy, particularly when displaying a large frame twice.
+        if self.bytes + frame.len() <= CACHE_LIMIT && self.cache.len() < 128 {
+            self.cache_frame(opaque, &frame);
+        }
+        Ok(frame)
+    }
+
+    fn cached_frame(&mut self, key: FrameKey) -> Option<VideoFrame> {
+        let position = self.cache.iter().position(|(cached, _)| *cached == key)?;
+        let entry = self.cache.remove(position)?;
+        let frame = entry.1.clone();
+        self.cache.push_back(entry);
+        self.hits += 1;
+        Some(frame)
+    }
+
+    fn source_frame(&mut self, key: FrameKey) -> Result<VideoFrame> {
+        if let Some(frame) = self.cached_frame(key) {
+            return Ok(frame);
+        }
+        let source = &mut self.sources[key.source];
+        let index = key.index;
         if source
             .decoder
             .as_ref()
@@ -674,46 +733,46 @@ impl Media {
         let pixels = decoder.read(index)?;
         self.timings.frame_read += started.elapsed();
         self.decoded += (decoder.next - start) as u64;
-        let frame = if self.raw_rgba {
-            VideoFrame::Rgba(RasterImageData::new(
-                source.width,
-                source.height,
+        let (width, height) = (source.width, source.height);
+        let frame = self.encode_frame(width, height, pixels)?;
+        self.cache_frame(key, &frame);
+        Ok(frame)
+    }
+
+    fn encode_frame(&mut self, width: u32, height: u32, pixels: Vec<u8>) -> Result<VideoFrame> {
+        if self.raw_rgba {
+            return Ok(VideoFrame::Rgba(RasterImageData::new(
+                width,
+                height,
                 Arc::new(pixels),
-            ))
-        } else {
-            let started = Instant::now();
-            let mut png = Vec::new();
-            image::codecs::png::PngEncoder::new_with_quality(
-                &mut png,
-                image::codecs::png::CompressionType::Fast,
-                image::codecs::png::FilterType::NoFilter,
-            )
-            .write_image(
-                &pixels,
-                source.width,
-                source.height,
-                image::ExtendedColorType::Rgba8,
-            )?;
-            self.timings.png_encode += started.elapsed();
-            VideoFrame::Png(Bytes::from(png))
-        };
-        while self.bytes + frame.len() > CACHE_LIMIT {
-            if let Some((_, _, old)) = self.cache.pop_front() {
+            )));
+        }
+        let started = Instant::now();
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new_with_quality(
+            &mut png,
+            image::codecs::png::CompressionType::Fast,
+            image::codecs::png::FilterType::NoFilter,
+        )
+        .write_image(&pixels, width, height, image::ExtendedColorType::Rgba8)?;
+        self.timings.png_encode += started.elapsed();
+        Ok(VideoFrame::Png(Bytes::from(png)))
+    }
+
+    fn cache_frame(&mut self, key: FrameKey, frame: &VideoFrame) {
+        let length = frame.len();
+        if length > CACHE_LIMIT {
+            return;
+        }
+        while self.bytes + length > CACHE_LIMIT || self.cache.len() >= 128 {
+            if let Some((_, old)) = self.cache.pop_front() {
                 self.bytes -= old.len();
             } else {
                 break;
             }
         }
-        if frame.len() <= CACHE_LIMIT {
-            while self.cache.len() >= 128 {
-                if let Some((_, _, old)) = self.cache.pop_front() {
-                    self.bytes -= old.len();
-                }
-            }
-            self.bytes += frame.len();
-            self.cache.push_back((source_id, index, frame.clone()));
-        }
-        Ok(frame)
+        self.bytes += length;
+        self.cache.push_back((key, frame.clone()));
     }
 }
 
@@ -745,6 +804,7 @@ mod tests {
             },
             end: None,
             repeat_trim: true,
+            opaque_source: false,
         };
         let pts = [0, 37, 96, 270];
         for (frame, index) in [(0, 0), (1, 1), (2, 2), (8, 3), (9, 1), (17, 3), (18, 1)] {
@@ -773,6 +833,7 @@ mod tests {
             },
             end: None,
             repeat_trim: false,
+            opaque_source: false,
         };
         let pts = [0, 20, 55, 130];
         assert_eq!(frame_index(&pts, (1, 1000), &request, 250).unwrap(), 1);
@@ -805,6 +866,7 @@ mod tests {
             },
             end: None,
             repeat_trim: false,
+            opaque_source: false,
         };
         let pts = [0, 40, 110, 145, 250];
         for (frame, index) in [(0, 0), (1, 0), (2, 1), (3, 1), (4, 2), (8, 4)] {
