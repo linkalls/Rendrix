@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspectAvif, verifyAvifStreams } from "../packages/rendrix/src/remotion-avif";
+import { probeLocalImageDimensions } from "../packages/rendrix/src/remotion-image-metadata";
 import { checkCompatibility } from "../packages/rendrix/src/check-compatibility";
 import { withPreviewSession } from "../packages/rendrix/src/render";
 
@@ -55,8 +56,44 @@ test("AVIF stream selection ignores still thumbnails and rejects a wrong alpha c
     .toThrow("picture stream");
 });
 
+test("animated AVIF dimensions use the picture canvas, without FFprobe", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-avif-dimensions-"));
+  const path = join(dir, "動画 #1.bin");
+  const oldProbe = process.env.RENDRIX_FFPROBE;
+  process.env.RENDRIX_FFPROBE = join(dir, "unavailable-ffprobe");
+  try {
+    const thumbnail = Buffer.from(rgba);
+    thumbnail.writeUInt32BE(10, thumbnail.indexOf("ispe") + 8);
+    const laterBrand = Buffer.from(rgb);
+    // Only make the true animation brand visible past the initial 33 bytes.
+    laterBrand.write("mif1", 8);
+    laterBrand.write("mif1", 16);
+    laterBrand.write("mif1", 20);
+    laterBrand.write("avis", 40);
+    for (const asset of [rgb, rgba, thumbnail, laterBrand]) {
+      await writeFile(path, asset);
+      expect(await probeLocalImageDimensions(path, dir)).toEqual({ width: 80, height: 40 });
+    }
+    await writeFile(path, still);
+    await expect(probeLocalImageDimensions(path, dir)).rejects.toThrow("requires a non-fragmented AVIF animation");
+    await writeFile(path, rgba.subarray(0, -1));
+    await expect(probeLocalImageDimensions(path, dir)).rejects.toThrow("container box");
+    const ordinaryContainer = Buffer.from("00000014667479706d7034320000000069736f6d", "hex");
+    await writeFile(path, ordinaryContainer);
+    await expect(probeLocalImageDimensions(path, dir)).rejects.toThrow("supports local");
+    await writeFile(path, rgb);
+    await truncate(path, 16 * 1024 * 1024 + 1);
+    await expect(probeLocalImageDimensions(path, dir)).rejects.toThrow("AVIF metadata input exceeds 16 MiB");
+  } finally {
+    if (oldProbe === undefined) delete process.env.RENDRIX_FFPROBE;
+    else process.env.RENDRIX_FFPROBE = oldProbe;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 const fixture = `
 import { AbsoluteFill, AnimatedImage, Composition, registerRoot, staticFile } from "remotion";
+import { getImageDimensions } from "@remotion/media-utils";
 import alpha from "./透明 #1.avif";
 const file = staticFile("カラーパネル.avif");
 function Display() {
@@ -71,7 +108,8 @@ function Display() {
 registerRoot(()=><>
   <Composition id="Avif" component={Display} width={320} height={40} fps={100} durationInFrames={143}/>
   <Composition id="Alpha" component={()=><AnimatedImage src={alpha} width={80} height={40}/>}
-    width={80} height={40} fps={100} durationInFrames={75}/>
+    width={10} height={10} fps={100} durationInFrames={75}
+    calculateMetadata={() => getImageDimensions(alpha)}/>
 </>);
 `;
 

@@ -1,22 +1,28 @@
 import { open, type FileHandle } from "node:fs/promises";
-import { maxAnimatedSourceBytes, pngSignature } from "./remotion-apng";
+import { maxAnimatedDecodedBytes, maxAnimatedSourceBytes, pngSignature } from "./remotion-apng";
+import { inspectAvif, looksLikeAvif } from "./remotion-avif";
 import { gifTimeline, looksLikeGif } from "./remotion-gif-timeline";
 import { declaredSvgDimensions } from "./remotion-svg-dimensions";
 import { localProbePath } from "./remotion-local-asset";
 
 const svgReadLimit = 1024 * 1024;
 
-async function readMetadataBytes(handle: FileHandle, kind: "GIF" | "SVG", limit: number, label: string): Promise<Buffer> {
+async function readPrefix(handle: FileHandle, data: Buffer, offset = 0) {
+  while (offset < data.length) {
+    const chunk = await handle.read(data, offset, data.length - offset, offset);
+    if (chunk.bytesRead === 0) break;
+    offset += chunk.bytesRead;
+  }
+  return offset;
+}
+
+async function readMetadataBytes(handle: FileHandle, kind: "AVIF" | "GIF" | "SVG", limit: number, label: string): Promise<Buffer> {
   const metadata = await handle.stat();
   if (metadata.size > limit) throw new Error(`getImageDimensions ${kind} metadata input exceeds ${label}`);
   const data = Buffer.alloc(metadata.size);
-  let offset = 0;
-  while (offset < data.length) {
-    const chunk = await handle.read(data, offset, data.length - offset, offset);
-    if (chunk.bytesRead === 0) throw new Error(`getImageDimensions ${kind} changed during metadata read`);
-    offset += chunk.bytesRead;
+  if (await readPrefix(handle, data) !== data.length || (await handle.stat()).size !== metadata.size) {
+    throw new Error(`getImageDimensions ${kind} changed during metadata read`);
   }
-  if ((await handle.stat()).size !== metadata.size) throw new Error(`getImageDimensions ${kind} changed during metadata read`);
   return data;
 }
 // PNG-3 §11.2.1: the first chunk supplies the canvas size without
@@ -83,12 +89,7 @@ function webpDimensions(header: Buffer, bytesRead: number, fileSize: number) {
 // previous single-image FFprobe path rather than guessing.
 async function jpegDimensions(handle: FileHandle) {
   const header = Buffer.alloc(Math.min((await handle.stat()).size, 64 * 1024));
-  let read = 0;
-  while (read < header.length) {
-    const chunk = await handle.read(header, read, header.length - read, read);
-    if (!chunk.bytesRead) break;
-    read += chunk.bytesRead;
-  }
+  const read = await readPrefix(handle, header);
   if (read < 4 || header.readUInt16BE(0) !== 0xffd8) return;
   let offset = 2;
   while (offset < read && header[offset++] === 0xff) {
@@ -116,17 +117,33 @@ async function jpegDimensions(handle: FileHandle) {
   }
 }
 
+// AVIF and ordinary MP4 share the same container. Read only a bounded brand
+// box before deciding whether to inspect the rest of the file.
+async function animatedAvifDimensions(handle: FileHandle, head: Buffer, bytesRead: number) {
+  if (bytesRead < 16 || head.toString("latin1", 4, 8) !== "ftyp") return;
+  const size = head.readUInt32BE(0);
+  if (size < 16 || size > 4096 || size % 4) return;
+  const brandBox = size <= bytesRead ? head.subarray(0, size) : Buffer.alloc(size);
+  if (size > bytesRead) {
+    head.copy(brandBox, 0, 0, bytesRead);
+    if (await readPrefix(handle, brandBox, bytesRead) !== size) return;
+  }
+  if (!looksLikeAvif(brandBox)) return;
+  const data = await readMetadataBytes(handle, "AVIF", maxAnimatedSourceBytes, "16 MiB");
+  try {
+    const { color: { width, height } } = inspectAvif(data, maxAnimatedDecodedBytes);
+    return { width, height };
+  } catch (cause) {
+    throw new Error(`getImageDimensions: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+  }
+}
+
 /** Choose only single-image demuxers; never interpret the path as a sequence. */
 async function imageMetadataInput(path: string): Promise<string | { width: number; height: number }> {
   const handle = await open(path, "r");
   const head = Buffer.alloc(pngHeaderBytes);
   try {
-    let bytesRead = 0;
-    while (bytesRead < head.length) {
-      const chunk = await handle.read(head, bytesRead, head.length - bytesRead, bytesRead);
-      if (chunk.bytesRead === 0) break;
-      bytesRead += chunk.bytesRead;
-    }
+    const bytesRead = await readPrefix(handle, head);
     if (bytesRead >= pngSignature.length && head.subarray(0, pngSignature.length).equals(pngSignature)) {
       return pngDimensions(head, bytesRead);
     }
@@ -142,6 +159,8 @@ async function imageMetadataInput(path: string): Promise<string | { width: numbe
       const { width, height } = gifTimeline(await readMetadataBytes(handle, "GIF", maxAnimatedSourceBytes, "16 MiB"));
       return { width, height };
     }
+    const avif = await animatedAvifDimensions(handle, head, bytesRead);
+    if (avif) return avif;
     const first = head.toString("utf8", 0, bytesRead).trimStart();
     if (first.startsWith("<") || /\.svg$/i.test(path)) {
       const data = await readMetadataBytes(handle, "SVG", svgReadLimit, "1 MiB");
@@ -151,7 +170,7 @@ async function imageMetadataInput(path: string): Promise<string | { width: numbe
   } finally {
     await handle.close();
   }
-  throw new Error("getImageDimensions supports local PNG, JPEG, WebP, GIF and explicitly sized SVG images");
+  throw new Error("getImageDimensions supports local PNG, JPEG, WebP, GIF, compatible animated AVIF and explicitly sized SVG images");
 }
 
 export async function probeLocalImageDimensions(source: string, directory: string): Promise<{ width: number; height: number }> {

@@ -181,6 +181,8 @@ Scoped entries can also keep `Gif` and `getGifDurationInSeconds` from `@remotion
 
 Keep `AnimatedImage` imports from `remotion` for local GIFs, APNGs, animated WebP and animated AVIF. The native adapter follows the modern nearest-frame timing, including playback rate, trim, and the option to clear after playback. APNG must include its default image as the first animation frame. Zero-delay GIFs can use legacy `Gif`. Animated WebP uses the native engine, including transparent disposal, without FFmpeg for decoding. Animated AVIF uses local FFmpeg with verified picture and optional linked alpha tracks. The initial AVIF subset is full-range 8-bit SDR without transforms or nontrivial edits; browser effects are not supported.
 
+For a composition sized to an animated AVIF, return `getImageDimensions(src)` from `calculateMetadata` after importing it from `@remotion/media-utils`. The size probe uses the animation's picture track, not its still thumbnail, and does not start FFprobe. Only the compatible animated AVIF subset is supported.
+
 Scoped Remotion entries can import `Circle`, `Ellipse`, and `Rect` from
 `@remotion/shapes` for basic native SVG shapes. Position them with `style`,
 set a plain fill or stroke, or round a rectangle with `cornerRadius`. Sharp
