@@ -203,6 +203,8 @@ output. A failed export does not replace an existing destination.
 
 Local media with a declared non-square pixel aspect ratio is normalized before display,
 including right-angle rotations. `getVideoMetadata` reports those display dimensions.
+Embedded cover images do not count as video tracks; previews and exports
+use the same first moving-picture stream as the metadata probe.
 If the normalized width is odd, choose a compatible output such as H.264 4:4:4
 or set an even composition width for 4:2:0 delivery.
 

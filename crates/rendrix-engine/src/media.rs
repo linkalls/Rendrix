@@ -28,8 +28,8 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 fn probe(path: &std::path::Path) -> Result<serde_json::Value> {
     let mut command = Command::new(executable("ffprobe"));
     command
-        .args(["-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "v:0", "-show_frames", "-show_streams", "-show_entries",
-            "stream=codec_name,width,height,sample_aspect_ratio,time_base,duration_ts:stream_tags=rotate,alpha_mode:stream_side_data=rotation,displaymatrix:frame=best_effort_timestamp,duration,pkt_duration", "-of", "json"])
+        .args(["-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "V:0", "-show_frames", "-show_streams", "-show_entries",
+            "stream=index,codec_name,width,height,sample_aspect_ratio,time_base,duration_ts:stream_tags=rotate,alpha_mode:stream_side_data=rotation,displaymatrix:frame=best_effort_timestamp,duration,pkt_duration", "-of", "json"])
         .arg(path);
     let result = capture(&mut command, TIMEOUT, CACHE_LIMIT)
         .with_context(|| format!("Video probe failed: {}", path.display()))?;
@@ -292,6 +292,7 @@ impl Decoder {
     fn new(
         path: &std::path::Path,
         frame_bytes: usize,
+        stream_index: u32,
         video_filter: Option<&str>,
         alpha_decoder: Option<&'static str>,
     ) -> Result<Self> {
@@ -308,7 +309,7 @@ impl Decoder {
             "1",
         ]);
         if let Some(decoder) = alpha_decoder {
-            command.args(["-c:v:0", decoder]);
+            command.arg(format!("-c:{stream_index}")).arg(decoder);
         }
         command.arg("-i").arg(path);
         if let Some(filter) = video_filter {
@@ -317,7 +318,7 @@ impl Decoder {
         let mut child = command
             .args([
                 "-map",
-                "0:v:0",
+                &format!("0:{stream_index}"),
                 "-an",
                 "-sn",
                 "-dn",
@@ -391,6 +392,7 @@ impl Drop for Decoder {
 struct Source {
     path: PathBuf,
     identity: (u64, Option<SystemTime>),
+    stream_index: u32,
     width: u32,
     height: u32,
     video_filter: Option<String>,
@@ -418,7 +420,17 @@ impl Source {
     fn new(path: PathBuf) -> Result<Self> {
         let identity = identity(&path)?;
         let meta = probe(&path)?;
-        let stream = &meta["streams"][0];
+        // Album art and thumbnail streams are not moving pictures. Bind the
+        // decoder to the exact absolute index that produced this PTS table.
+        let stream = meta["streams"]
+            .as_array()
+            .and_then(|streams| streams.first())
+            .context("No ordinary video track; attached cover art is not video")?;
+        let stream_index = u32::try_from(
+            stream["index"]
+                .as_u64()
+                .context("Video stream index missing")?,
+        )?;
         let width = u32::try_from(stream["width"].as_u64().context("Video width missing")?)?;
         let height = u32::try_from(stream["height"].as_u64().context("Video height missing")?)?;
         ensure!(
@@ -501,6 +513,7 @@ impl Source {
         Ok(Self {
             path,
             identity,
+            stream_index,
             width,
             height,
             video_filter,
@@ -765,6 +778,7 @@ impl Media {
             source.decoder = Some(Decoder::new(
                 &source.path,
                 source.width as usize * source.height as usize * 4,
+                source.stream_index,
                 source.video_filter.as_deref(),
                 source.alpha_decoder,
             )?);

@@ -34,11 +34,12 @@ for (const [codec, lib] of [["vp9", "libvpx-vp9"], ["vp8","libvpx"]] as const) {
       const inputRgba = join(dir,"source.rgba");
       await Bun.write(inputRgba, raw);
       await run([ffmpeg,"-v","error","-f","rawvideo","-pixel_format","rgba","-video_size","64x48",
-        "-framerate","10","-i",inputRgba,"-an","-threads","1","-c:v",lib,"-auto-alt-ref","0",
+        "-framerate","10","-i",inputRgba,"-f","lavfi","-i","anullsrc=r=48000:cl=stereo:d=0.2",
+        "-map","1:a:0","-map","0:v:0","-c:a","libopus","-threads","1","-c:v",lib,"-auto-alt-ref","0",
         ...(codec === "vp9" ? ["-lossless","1"] : ["-crf","4","-b:v","1M"]),"-pix_fmt","yuva420p",source]);
       const {streams} = JSON.parse((await run([ffprobe,"-v","error","-select_streams","v:0",
-        "-show_entries","stream=codec_name:stream_tags=alpha_mode","-of","json",source])).toString());
-      expect(streams[0].codec_name).toBe(codec);
+        "-show_entries","stream=index,codec_name:stream_tags=alpha_mode","-of","json",source])).toString());
+      expect(streams[0]).toMatchObject({ index:1,codec_name:codec });
       expect(Object.entries(streams[0].tags).find(([k])=>k.toLowerCase()==="alpha_mode")?.[1]).toBe("1");
 
       const entry = join(dir,"entry.jsx");
