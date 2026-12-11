@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { combineChunks } from "./combine-chunks";
 import { withCliArtifactDirectory } from "./cli-artifacts";
 import type { OnArtifact } from "./artifact";
-import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, listCompositions, proResSettings, render, renderFrames, renderStill, renderWithDefaultOutput, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type RenderOptions, type RenderProgress, type StillFormat, type VideoAudioCodec, type X264Preset } from "./render";
+import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, listCompositions, proResSettings, render, renderFrames, renderStill, renderStillWithDefaultOutput, renderWithDefaultOutput, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type RenderOptions, type RenderProgress, type StillFormat, type VideoAudioCodec, type X264Preset } from "./render";
 import { withPreviewServer } from "./player";
 import type { Renderer, VideoConfig } from "./index";
 import { propsObject } from "./compositions";
@@ -116,10 +116,14 @@ function sequenceRanges(value: string | undefined, start?: string, end?: string)
   return { frameRanges };
 }
 
-function cliDestination(positionals: string[], values: { composition?: string; out?: string; output?: string }, allowComposition = true) {
+function cliDestination(positionals: string[], values: { composition?: string; out?: string; output?: string }, allowComposition = true, allowImplicitDestination = false) {
   const [, , first, second] = positionals;
   const named = [values.out, values.output].filter(value => value !== undefined);
-  const positionalComposition = allowComposition && (second !== undefined || (first !== undefined && named.length === 1));
+  // Bare IDs in scoped single-file commands have no file extension. A path
+  // with an extension, or an explicit output flag, remains unambiguous.
+  const bareId = allowImplicitDestination && values.composition === undefined &&
+    first !== undefined && /^[A-Za-z0-9-]+$/.test(first);
+  const positionalComposition = allowComposition && (second !== undefined || (first !== undefined && named.length === 1) || bareId);
   if (positionalComposition && values.composition !== undefined) {
     throw new Error("Specify the composition ID only once, either as an argument or with --composition");
   }
@@ -470,11 +474,12 @@ async function main(args: string[]) {
     }
   } else if (positionals[0] === "still") {
     const { frame } = values;
-    const { out, composition } = cliDestination(positionals, values);
+    const { out, composition } = cliDestination(positionals, values, true, values["remotion-entry"]);
     const allowed = ["image-format", "jpeg-quality", "scale", "transparent", "frame", "width", "height", "fps", "duration", "timeout-ms", "metadata-timeout-ms", "overwrite", "no-overwrite", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props", "artifacts-dir"];
-    if (positionals.length < 2 || positionals.length > 4 || !out || Object.keys(values).some(key => !allowed.includes(key))) {
+    if (positionals.length < 2 || positionals.length > 4 || out === "" || (out === undefined && !values["remotion-entry"]) || Object.keys(values).some(key => !allowed.includes(key))) {
       throw new Error("Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
     }
+    if (artifactDir !== undefined && out === undefined) throw new Error("--artifacts-dir requires an explicit still output path");
     if (frame !== undefined && !/^-?\d+$/.test(frame)) throw new Error("--frame requires a signed integer");
     const controller = new AbortController();
     const cancel = () => controller.abort(new Error("Still render cancelled"));
@@ -482,16 +487,18 @@ async function main(args: string[]) {
     process.on("SIGTERM", cancel);
     try {
       const inputProps = await readInputProps(values.props);
-      const result = await withCliArtifactDirectory(artifactDir, { files: [out] }, onArtifact => renderStill({
-        input: positionals[1]!, out, frame: frame === undefined ? undefined : Number(frame),
+      const options = {
+        input: positionals[1]!, frame: frame === undefined ? undefined : Number(frame),
         imageFormat,
         jpegQuality: jpegQuality === undefined ? undefined : Number(jpegQuality),
         scale, configOverrides, transparent: values.transparent, overwrite, signal: controller.signal,
         timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), metadataTimeoutMs,
-        renderer: values.renderer as Renderer, remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
-        composition, inputProps, onArtifact,
-        fonts: values.font, engine: values.engine,
-      }));
+        renderer: values.renderer as Renderer, publicDir: values["public-dir"],
+        composition, inputProps, fonts: values.font, engine: values.engine,
+      };
+      const result = out === undefined ? await renderStillWithDefaultOutput(options)
+        : await withCliArtifactDirectory(artifactDir, { files: [out] }, onArtifact =>
+          renderStill({ ...options, out, remotionEntry: values["remotion-entry"], onArtifact }));
       console.log(JSON.stringify(result, null, 2));
     } finally {
       process.off("SIGINT", cancel);
@@ -500,7 +507,7 @@ async function main(args: string[]) {
   } else {
   if (values.audio) throw new Error("--audio is only supported by rendrix preview");
   if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still; use --frames with rendrix render");
-  const { out: output, composition } = cliDestination(positionals, values);
+  const { out: output, composition } = cliDestination(positionals, values, true, values["remotion-entry"]);
   if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || output === "" || (output === undefined && !values["remotion-entry"])) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--artifacts-dir NEW_DIR] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--metadata-timeout-ms N] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
   if (artifactDir !== undefined && output === undefined) {
     throw new Error("--artifacts-dir requires an explicit media output path");

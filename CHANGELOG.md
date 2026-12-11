@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Let scoped CLI stills use automatic filenames with the selected image format. Accept a bare positional composition ID for automatic still, video, and audio export.
+
 - Retime a whole Series or a Series.Sequence with a whole parent-frame span, including native audio.
 
 - Support retimed Loop iterations on the pinned Remotion clock, including native video and frame-aligned audio.
