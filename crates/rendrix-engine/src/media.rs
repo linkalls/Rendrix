@@ -29,7 +29,7 @@ fn probe(path: &std::path::Path) -> Result<serde_json::Value> {
     let mut command = Command::new(executable("ffprobe"));
     command
         .args(["-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "V:0", "-show_frames", "-show_streams", "-show_entries",
-            "stream=index,codec_name,width,height,sample_aspect_ratio,time_base,duration_ts:stream_tags=rotate,alpha_mode:stream_side_data=rotation,displaymatrix:frame=best_effort_timestamp,duration,pkt_duration", "-of", "json"])
+            "stream=index,codec_name,width,height,sample_aspect_ratio,time_base,duration_ts:stream_tags=rotate,alpha_mode:stream_side_data=rotation,displaymatrix:frame=best_effort_timestamp,duration,pkt_duration,width,height,sample_aspect_ratio:frame_tags=:frame_side_data=", "-of", "json=compact=1"])
         .arg(path);
     let result = capture(&mut command, TIMEOUT, CACHE_LIMIT)
         .with_context(|| format!("Video probe failed: {}", path.display()))?;
@@ -240,12 +240,10 @@ impl Orientation {
     }
 }
 
-/// Convert the declared stream sampling grid into square-pixel display space.
-/// Keep the vertical count and round to the nearest width (ties upward).
-fn video_display_width(width: u32, sar: Option<&str>) -> Result<u32> {
-    let Some(sar) = sar else { return Ok(width) };
-    if matches!(sar, "1:1" | "0:1" | "N/A") {
-        return Ok(width);
+fn sample_aspect_ratio(sar: Option<&str>) -> Result<Option<(u64, u64)>> {
+    let Some(sar) = sar else { return Ok(None) };
+    if matches!(sar, "0:1" | "N/A") {
+        return Ok(None);
     }
     let (num, den) = sar
         .split_once(':')
@@ -256,6 +254,15 @@ fn video_display_width(width: u32, sar: Option<&str>) -> Result<u32> {
         (1..=1_000_000).contains(&numerator) && (1..=1_000_000).contains(&denominator),
         "Unsupported video pixel aspect ratio"
     );
+    Ok(Some((numerator, denominator)))
+}
+
+/// Convert the declared stream sampling grid into square-pixel display space.
+/// Keep the vertical count and round to the nearest width (ties upward).
+fn video_display_width(width: u32, sar: Option<&str>) -> Result<u32> {
+    let Some((numerator, denominator)) = sample_aspect_ratio(sar)? else {
+        return Ok(width);
+    };
     let scaled = (u64::from(width) * numerator + denominator / 2) / denominator;
     ensure!(
         (1..=8192).contains(&scaled),
@@ -457,6 +464,7 @@ impl Source {
             filters.push(filter.to_owned());
         }
         let video_filter = (!filters.is_empty()).then(|| filters.join(","));
+        let (coded_width, coded_height) = (width, height);
         let (width, height) = orientation.dimensions(display_width, height);
         let tb = stream["time_base"]
             .as_str()
@@ -479,9 +487,28 @@ impl Source {
             "Video frame index exceeds budget or is empty"
         );
         let origin = integer(&frames[0]["best_effort_timestamp"])?;
+        let mut coded_sar: Option<(u64, u64)> = None;
         let pts: Vec<i64> = frames
             .iter()
-            .map(|frame| {
+            .enumerate()
+            .map(|(index, frame)| {
+                ensure!(
+                    frame["width"].as_u64() == Some(u64::from(coded_width))
+                        && frame["height"].as_u64() == Some(u64::from(coded_height)),
+                    "Video frame {index} has a different or unknown coded size; normalize the clip to one resolution before rendering"
+                );
+                // The container can override the coded aspect ratio on a
+                // constant-size clip. Do not confuse that with a change
+                // between decoded frames within the same track.
+                if let Some((num, den)) =
+                    sample_aspect_ratio(frame["sample_aspect_ratio"].as_str())?
+                {
+                    let (first_num, first_den) = *coded_sar.get_or_insert((num, den));
+                    ensure!(
+                        num * first_den == first_num * den,
+                        "Video frame {index} changes pixel aspect ratio; normalize the clip to one pixel aspect ratio before rendering"
+                    );
+                }
                 integer(&frame["best_effort_timestamp"])?
                     .checked_sub(origin)
                     .context("Video PTS overflow")
