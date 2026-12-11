@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withPreviewServer } from "rendrix/player";
+import { renderStill } from "rendrix/render";
 
 async function until<T>(check: () => Promise<T | null>, message: string): Promise<T> {
   const end = Date.now() + 8_000;
@@ -14,7 +15,10 @@ async function until<T>(check: () => Promise<T | null>, message: string): Promis
   throw new Error(message);
 }
 
-async function checkSnapshot(url: string, profile: string) {
+type Cdp = (method: string, params?: object) => Promise<Record<string, unknown>>;
+type Evaluate = <T>(expression: string, userGesture?: boolean) => Promise<T>;
+
+async function inChrome(profile: string, check: (cdp: Cdp, evaluate: Evaluate) => Promise<void>) {
   const chrome = Bun.spawn([process.env.CHROME_BIN ?? "google-chrome", "--headless",
     "--disable-dev-shm-usage", "--no-first-run", "--autoplay-policy=no-user-gesture-required",
     "--user-data-dir=" + profile, "--remote-debugging-port=0", "about:blank"],
@@ -57,12 +61,22 @@ async function checkSnapshot(url: string, profile: string) {
       });
     };
 
-    async function evaluate<T>(expression: string): Promise<T> {
-      const result = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+    async function evaluate<T>(expression: string, userGesture = false): Promise<T> {
+      const result = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture });
       assert.equal(result.exceptionDetails, undefined, JSON.stringify(result.exceptionDetails));
       return (result.result as { value: T }).value;
     }
 
+    await check(cdp, evaluate);
+  } finally {
+    socket?.close();
+    chrome.kill();
+    await chrome.exited;
+  }
+}
+
+async function checkSnapshot(url: string, profile: string) {
+  await inChrome(profile, async (cdp, evaluate) => {
     await cdp("Page.navigate", { url });
     await until(async () => await evaluate(
       "Boolean(document.querySelector('#jump input:not(:disabled)') && document.querySelector('video').readyState >= 2)",
@@ -132,11 +146,61 @@ async function checkSnapshot(url: string, profile: string) {
     await key("ArrowRight", 39);
     assert.equal(await evaluate("document.querySelector('video').paused"), true);
     assert.equal(await evaluate("document.querySelector('video').playbackRate"), 1.5);
-  } finally {
-    socket?.close();
-    chrome.kill();
-    await chrome.exited;
-  }
+  });
+}
+
+async function checkSilentPng(url: string, profile: string, downloads: string, expected: Buffer[]) {
+  await mkdir(downloads);
+  await inChrome(profile, async (cdp, evaluate) => {
+    await cdp("Page.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+    await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `
+      window.frameRequests = [];
+      window.heldFrames = {};
+      const fetchFrame = window.fetch.bind(window);
+      window.fetch = async (input, options) => {
+        const match = String(input).match(/\\/frame\\/(\\d+)$/);
+        if (match) {
+          const frame = Number(match[1]);
+          window.frameRequests.push(frame);
+          await new Promise(resolve => { window.heldFrames[frame] = resolve; });
+        }
+        return fetchFrame(input, options);
+      };
+    ` });
+    await cdp("Page.navigate", { url });
+    await until(async () => await evaluate(
+      'document.querySelector("#save-preview-png")?.disabled && Boolean(window.heldFrames?.[9])',
+    ) ? true : null, "Download was not disabled while the initial frame was loading");
+
+    async function waitDisplayed(number: number) {
+      await until(async () => await evaluate(
+        `document.querySelector('[data-role=frame]')?.textContent?.startsWith("Displayed frame: ${number} of") &&
+          !document.querySelector("#save-preview-png").disabled`,
+      ) ? true : null, "Preview did not show frame " + number);
+    }
+    async function clickAndCheck(number: number, source: Buffer) {
+      await evaluate('document.querySelector("#save-preview-png").click()', true);
+      const file = join(downloads, `frame-${number}.png`);
+      const data = await until(async () => await Bun.file(file).exists() ? readFile(file) : null,
+        "Browser did not download the displayed PNG: " + number);
+      assert.deepEqual(data, source, "Download bytes differ from the native PNG");
+    }
+
+    await evaluate("window.heldFrames[9]()");
+    await waitDisplayed(10);
+    await evaluate(`(() => {
+      const input = document.querySelector("form input");
+      input.value = "11";
+      input.form.requestSubmit();
+    })()`);
+    await until(async () => await evaluate("Boolean(window.heldFrames[10])") ? true : null,
+      "Preview did not request the next frame");
+    await clickAndCheck(10, expected[0]!);
+    await evaluate("window.heldFrames[10]()");
+    await waitDisplayed(11);
+    await clickAndCheck(11, expected[1]!);
+    assert.deepEqual(await evaluate("window.frameRequests"), [9, 10], "Saving triggered another render request");
+  });
 }
 
 const dir = await mkdtemp(join(tmpdir(), "rendrix-snapshot-browser-"));
@@ -149,6 +213,14 @@ try {
   await withPreviewServer({ input: "tests/preview-range-fixture.tsx", renderer: "cpu",
     audio: true, audioWav: tone, startFrame: 8, endFrame: 17 }, ({ url }) => checkSnapshot(url.href, join(dir, "chrome")));
   console.log("PASS: native A/V preview steps and paints authored frames 8–16 in Chrome; input focus and bounds preserved");
+  const expected = await Promise.all([9, 10].map(async frame => {
+    const out = join(dir, `native-${frame}.png`);
+    await renderStill({ input: "tests/preview-range-fixture.tsx", renderer: "cpu", frame, out });
+    return readFile(out);
+  }));
+  await withPreviewServer({ input: "tests/preview-range-fixture.tsx", renderer: "cpu",
+    startFrame: 9, endFrame: 12 }, ({ url }) => checkSilentPng(url.href, join(dir, "chrome-silent"), join(dir, "downloads"), expected));
+  console.log("PASS: browser downloads the exact displayed native PNG, even during a pending seek, without another render");
 } finally {
   await rm(dir, { recursive: true, force: true });
 }
