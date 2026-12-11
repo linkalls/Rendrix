@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Report unsupported scoped audio and video settings from the migration checker before running the scene.
+
 - Open silent or A/V preview on a named composition and specific source frame without trimming its range.
 
 - Save the currently displayed native PNG from the silent preview without re-rendering.

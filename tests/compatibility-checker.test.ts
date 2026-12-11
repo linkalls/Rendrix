@@ -253,3 +253,55 @@ test("CLI diagnoses unsupported Series timing and wrapper styles before renderin
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("preflight reports native media incompatibilities without importing or rendering", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-media-props-"));
+  try {
+    const scene = join(root, "media.tsx");
+    await Bun.write(scene, [
+      'import { Html5Audio as Sound, OffthreadVideo as Clip } from "remotion";',
+      'import * as Media from "@remotion/media";',
+      'import { Video as Local } from "./missing";',
+      'const R = await import("remotion");',
+      'const a = <Sound src="sound.wav" playbackRate={3} pauseWhenBuffering />;',
+      'const b = <Clip src="clip.mp4" playbackRate={4} />;',
+      'const c = <Clip src="clip.mp4" muted playbackRate={4} />;',
+      'const d = <Media.Video src="clip.mp4" playbackRate={0} onVideoFrame={inspect} />;',
+      'const e = <Media.Audio src="sound.wav" trimBefore={0} startFrom={0} trimAfter={20} endAt={25} />;',
+      'const f = <R.Audio src="sound.wav" toneFrequency={3} audioStreamIndex={-1} />;',
+      'const g = <Sound src="sound.wav" loop volume={(f => f / 10)} />;',
+      'const h = <Sound src="sound.wav" loop durationInFrames={20} volume={f => f / 10} />;',
+      'const i = <Clip src="clip.mp4" loop loopVolumeCurveBehavior="extend" volume={() => 0.5} />;',
+      'const j = <Media.Audio src="sound.wav" toneFrequency={0.5} audioStreamIndex={2} muted playbackRate={2} />;',
+      'const k = <Clip playbackRate={3} {...props} />;',
+      'const l = <Clip {...props} playbackRate={3} />;',
+      'const m = <Clip {...props} muted={false} playbackRate={3} />;',
+      'const n = <Clip muted={maybe} playbackRate={3} />;',
+      'const o = <Sound loop {...props} volume={(f) => f} />;',
+      'const p = <Local preload="auto" playbackRate={0} />;',
+      'function shadow(Clip: any) { return <Clip onVideoFrame={inspect} playbackRate={0} />; }',
+      'throw new Error("must never execute");',
+    ].join("\n"));
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", scene],
+      { stdout: "pipe", stderr: "inherit" });
+    const report = await new Response(cli.stdout).json() as Awaited<ReturnType<typeof checkCompatibility>>;
+    expect(report.issues.map(({line, api}) => [line, api])).toEqual([
+      [5, "remotion:Html5Audio.playbackRate"],
+      [5, "remotion:Html5Audio.pauseWhenBuffering"],
+      [6, "remotion:OffthreadVideo.playbackRate"],
+      [8, "@remotion/media:Video.playbackRate"],
+      [8, "@remotion/media:Video.onVideoFrame"],
+      [9, "@remotion/media:Audio.startFrom"],
+      [9, "@remotion/media:Audio.endAt"],
+      [10, "remotion:Audio.toneFrequency"],
+      [10, "remotion:Audio.audioStreamIndex"],
+      [11, "remotion:Html5Audio.volume"],
+      [17, "remotion:OffthreadVideo.playbackRate"],
+    ]);
+    expect(report.issues[2]?.migration).toContain("mute");
+    expect(report.issues[9]?.migration).toContain('loopVolumeCurveBehavior="extend"');
+    expect(await cli.exited).toBe(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

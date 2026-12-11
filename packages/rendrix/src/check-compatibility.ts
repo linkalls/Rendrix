@@ -32,6 +32,13 @@ for (const name of transitions) {
 
 const excluded = new Set(["node_modules", "dist", "build", "out", "coverage", "target", "artifacts"]);
 const sourceFile = /\.[cm]?[jt]sx?$/i;
+const browserMediaProps = new Set([
+  "onError", "onVideoFrame", "onAutoPlayError", "crossOrigin", "preload", "pauseWhenBuffering",
+  "showInTimeline", "premountFor", "postmountFor", "stack", "ref",
+]);
+const checkedMediaProps = new Set([...browserMediaProps,
+  "playbackRate", "toneFrequency", "audioStreamIndex", "trimBefore", "trimAfter", "startFrom", "endAt", "volume",
+]);
 
 async function* sourceFiles(path: string): AsyncGenerator<string> {
   const entries = await readdir(path, { withFileTypes: true });
@@ -133,6 +140,9 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     ts.forEachChild(node, collectLiteralBindings);
   }
   collectLiteralBindings(file);
+  const mayUseScopedMedia = literalBindings.size > 0 || file.statements.some(statement =>
+    ts.isImportDeclaration(statement) && ts.isStringLiteralLike(statement.moduleSpecifier) &&
+    (statement.moduleSpecifier.text === "remotion" || statement.moduleSpecifier.text === "@remotion/media"));
 
   let bindingChecker: ts.TypeChecker | undefined;
   function getDeclarations(expression: ts.Identifier): readonly ts.Declaration[] {
@@ -176,26 +186,31 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       expression = declaration.initializer;
     }
   }
-  function remotionTimelineTag(tag: ts.JsxTagNameExpression): "Sequence" | "Series" | "Series.Sequence" | "Loop" | undefined {
-    function exportName(expression: ts.Expression): "Sequence" | "Series" | "Loop" | undefined {
-      if (ts.isPropertyAccessExpression(expression)) {
-        const name = expression.name.text;
-        return (name === "Sequence" || name === "Series" || name === "Loop") && namespaceModule(expression.expression) === "remotion"
-          ? name : undefined;
-      }
-      if (!ts.isIdentifier(expression)) return undefined;
-      const [declaration, ...other] = getDeclarations(expression);
-      if (!declaration || other.length || !ts.isImportSpecifier(declaration) || declaration.isTypeOnly) return undefined;
-      const name = (declaration.propertyName ?? declaration.name).text;
-      if (name !== "Sequence" && name !== "Series" && name !== "Loop") return undefined;
-      const clause = declaration.parent.parent;
-      return !clause.isTypeOnly && ts.isImportDeclaration(clause.parent) &&
-        ts.isStringLiteralLike(clause.parent.moduleSpecifier) && clause.parent.moduleSpecifier.text === "remotion"
-        ? name : undefined;
+  function importedExport(expression: ts.Expression): { module: string; name: string } | undefined {
+    if (ts.isPropertyAccessExpression(expression)) {
+      const module = namespaceModule(expression.expression);
+      return module ? { module, name: expression.name.text } : undefined;
     }
-    if (ts.isPropertyAccessExpression(tag) && tag.name.text === "Sequence" && exportName(tag.expression) === "Series")
-      return "Series.Sequence";
-    return ts.isJsxNamespacedName(tag) ? undefined : exportName(tag);
+    if (!ts.isIdentifier(expression)) return undefined;
+    const declarations = getDeclarations(expression);
+    const declaration = declarations[0];
+    if (declarations.length !== 1 || !declaration || !ts.isImportSpecifier(declaration) || declaration.isTypeOnly)
+      return undefined;
+    const clause = declaration.parent.parent;
+    if (clause.isTypeOnly || !ts.isImportDeclaration(clause.parent) ||
+        !ts.isStringLiteralLike(clause.parent.moduleSpecifier)) return undefined;
+    return { module: clause.parent.moduleSpecifier.text, name: (declaration.propertyName ?? declaration.name).text };
+  }
+  function remotionTimelineTag(tag: ts.JsxTagNameExpression): "Sequence" | "Series" | "Series.Sequence" | "Loop" | undefined {
+    if (ts.isJsxNamespacedName(tag)) return undefined;
+    if (ts.isPropertyAccessExpression(tag) && tag.name.text === "Sequence") {
+      const parent = importedExport(tag.expression);
+      if (parent?.module === "remotion" && parent.name === "Series") return "Series.Sequence";
+    }
+    const match = importedExport(tag);
+    if (match?.module !== "remotion") return undefined;
+    if (match.name === "Sequence" || match.name === "Series" || match.name === "Loop") return match.name;
+    return undefined;
   }
   function literalNumber(input: ts.Expression | undefined): number | undefined {
     while (input && ts.isParenthesizedExpression(input)) input = input.expression;
@@ -207,29 +222,33 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     }
     return undefined;
   }
-  function checkTimelineProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
-    const attributes = node.attributes.properties;
-    if (!attributes.some(attr => ts.isJsxAttribute(attr) && ts.isIdentifier(attr.name) &&
-        /^(playbackRate|premountFor|postmountFor|layout)$/.test(attr.name.text))) return;
-    const component = remotionTimelineTag(node.tagName);
-    if (!component) return;
-    // A later spread may override any earlier attribute, so keep only the known suffix.
+  function effectiveJsxProps(properties: ts.JsxAttributes["properties"]) {
+    // A later spread may override earlier attributes; inspect only the known suffix.
     const effective = new Map<string, ts.JsxAttribute>();
-    for (const attr of attributes) {
+    for (const attr of properties) {
       if (ts.isJsxSpreadAttribute(attr)) effective.clear();
       else if (ts.isIdentifier(attr.name)) {
         effective.delete(attr.name.text);
         effective.set(attr.name.text, attr);
       }
     }
-    const valueOf = (attr: ts.JsxAttribute | undefined) => {
-      const value = attr?.initializer;
-      if (!value || !ts.isJsxExpression(value)) return value;
-      let expression = value.expression;
-      while (expression && ts.isParenthesizedExpression(expression)) expression = expression.expression;
-      return expression;
-    };
-    const layout = valueOf(effective.get("layout"));
+    return effective;
+  }
+  function jsxValue(attr: ts.JsxAttribute | undefined) {
+    const value = attr?.initializer;
+    if (!value || !ts.isJsxExpression(value)) return value;
+    let expression = value.expression;
+    while (expression && ts.isParenthesizedExpression(expression)) expression = expression.expression;
+    return expression;
+  }
+  function checkTimelineProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
+    const attributes = node.attributes.properties;
+    if (!attributes.some(attr => ts.isJsxAttribute(attr) && ts.isIdentifier(attr.name) &&
+        /^(playbackRate|premountFor|postmountFor|layout)$/.test(attr.name.text))) return;
+    const component = remotionTimelineTag(node.tagName);
+    if (!component) return;
+    const effective = effectiveJsxProps(attributes);
+    const layout = jsxValue(effective.get("layout"));
     for (const [prop, attr] of effective) {
       const initializer = attr.initializer;
       if (prop === "playbackRate" || ((component === "Sequence" || component === "Loop") && (prop === "premountFor" || prop === "postmountFor"))) {
@@ -258,7 +277,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       }
       if ((component === "Series.Sequence" || component === "Loop") && (prop === "style" || prop === "className") && layout &&
           ts.isStringLiteralLike(layout) && layout.text === "none") {
-        const value = valueOf(attr);
+        const value = jsxValue(attr);
         // Report only a definitely defined attribute, not an arbitrary dynamic expression.
         if (!initializer || (value && (ts.isStringLiteralLike(value) || ts.isObjectLiteralExpression(value) ||
             value.kind === ts.SyntaxKind.NullKeyword))) {
@@ -268,8 +287,68 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       }
     }
   }
+  function checkMediaProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
+    const properties = node.attributes.properties;
+    if (!mayUseScopedMedia || ts.isJsxNamespacedName(node.tagName) || !properties.some(attr => ts.isJsxAttribute(attr) &&
+        ts.isIdentifier(attr.name) && checkedMediaProps.has(attr.name.text))) return;
+    const tag = importedExport(node.tagName);
+    if (!tag) return;
+    const { module, name } = tag;
+    const audio = name === "Audio" || name === "Html5Audio";
+    const video = name === "Video" || name === "Html5Video" || name === "OffthreadVideo";
+    if (!(module === "remotion" && (audio || video)) &&
+        !(module === "@remotion/media" && (name === "Audio" || name === "Video"))) return;
+    const effective = effectiveJsxProps(properties);
+    const spread = properties.some(ts.isJsxSpreadAttribute);
+    const valueOf = (prop: string) => jsxValue(effective.get(prop));
+    const numberOf = (prop: string) => {
+      const value = effective.get(prop)?.initializer;
+      return value && ts.isJsxExpression(value) ? literalNumber(value.expression) : undefined;
+    };
+    const on = (prop: string) => effective.has(prop) &&
+      (!effective.get(prop)!.initializer || valueOf(prop)?.kind === ts.SyntaxKind.TrueKeyword);
+    const definitelyAudible = valueOf("muted")?.kind === ts.SyntaxKind.FalseKeyword || (!effective.has("muted") && !spread);
+    const issue = (prop: string, migration: string) => add(effective.get(prop)!.name, module + ":" + name + "." + prop, migration);
+    for (const prop of effective.keys()) {
+      if (browserMediaProps.has(prop)) {
+        issue(prop, "Remove this browser or Studio-only prop for the native export. Use a local media source and handle loading or errors in the host.");
+      } else if (prop === "playbackRate") {
+        const value = numberOf(prop);
+        if (value === undefined) continue;
+        if (!Number.isFinite(value) || value <= 0)
+          issue(prop, "Use a finite positive playbackRate.");
+        else if ((audio || definitelyAudible) && (value < 0.5 || value > 2))
+          issue(prop, audio ? "Use a playbackRate from 0.5 to 2 for native audio."
+            : "Use a playbackRate from 0.5 to 2 for audible video, or explicitly mute the clip.");
+      } else if (prop === "toneFrequency") {
+        const value = numberOf(prop);
+        if (value !== undefined && (!Number.isFinite(value) || value < 0.5 || value > 2))
+          issue(prop, "Use a toneFrequency from 0.5 to 2.");
+      } else if (prop === "audioStreamIndex") {
+        const value = numberOf(prop);
+        if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > 0xffffffff))
+          issue(prop, "Use a nonnegative integer audio stream ordinal starting at 0.");
+      } else if (prop === "startFrom" || prop === "endAt") {
+        const replacement = prop === "startFrom" ? "trimBefore" : "trimAfter";
+        if (numberOf(prop) !== undefined && numberOf(replacement) !== undefined)
+          issue(prop, "Specify only " + replacement + " or its legacy alias " + prop + ", not both.");
+      } else if (prop === "volume") {
+        const value = valueOf(prop);
+        const behavior = valueOf("loopVolumeCurveBehavior");
+        const repeat = !effective.has("loopVolumeCurveBehavior") ||
+          (behavior && ts.isStringLiteralLike(behavior) && behavior.text === "repeat");
+        if (!spread && definitelyAudible && on("loop") && repeat && value &&
+            (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) &&
+            !["trimAfter", "endAt", "durationInFrames"].some(prop => effective.has(prop)))
+          issue(prop, 'Set an explicit trimAfter or durationInFrames for a repeating curve, or use loopVolumeCurveBehavior="extend".');
+      }
+    }
+  }
   function visit(node: ts.Node) {
-    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) checkTimelineProps(node);
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      checkTimelineProps(node);
+      checkMediaProps(node);
+    }
     // An object pattern reads its top-level keys from the namespace. A local
     // rename, nested pattern or default value does not change those keys.
     if (ts.isVariableDeclaration(node) && node.initializer && ts.isObjectBindingPattern(node.name)) {
