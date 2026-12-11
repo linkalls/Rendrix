@@ -218,8 +218,18 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("CLI artifacts require an opt-in direct
     expect(failure.stderr).toContain("metadata");
     expect((await readFile(join(dir, mp4))).equals(previous)).toBe(true);
     expect(await readdir(dir)).not.toContain("failed");
-    expect((await run("render", "frames", "--sequence", "--artifacts-dir", "also-data")).stderr)
-      .toContain("only applies to single-file");
+    const failedSequence = await run("render", "frames", "--sequence", "--frames", "1-2",
+      "--artifacts-dir", "failed-sequence", "--props", '{"collision":true}');
+    expect(failedSequence.code).not.toBe(0);
+    expect(failedSequence.stderr).toContain("metadata");
+    expect(await readdir(join(dir, "frames"))).toEqual(["element-1.jpeg"]);
+    expect(await readdir(dir)).not.toContain("failed-sequence");
+    const noSequenceArtifacts = await run("render-frames", "empty-frames", "--frames", "0-0", "--artifacts-dir", "empty-sidecars");
+    expect(noSequenceArtifacts.code).toBe(0);
+    expect(await readdir(join(dir, "empty-frames"))).toEqual(["frame-000000.png"]);
+    expect(await readdir(dir)).not.toContain("empty-sidecars");
+    expect((await run("compositions", "--artifacts-dir", "unsupported")).stderr)
+      .toContain("only applies to rendrix render, still, and render-frames");
     expect((await run("render", "--artifacts-dir", "without-output")).stderr)
       .toContain("explicit media output");
   } finally {
@@ -244,6 +254,53 @@ function thumbnailScene(dir: string) {
     registerRoot(() => <Composition id="Shot" component={ThumbnailScene} width={64} height={48} fps={24} durationInFrames={6}/>);
   `).then(() => input);
 }
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("sequence CLI saves only selected frame artifacts into a separate directory", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-sequence-artifacts-"));
+  try {
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const entry = await thumbnailScene(dir);
+    const run = async (command: string, ...args: string[]) => {
+      const child = Bun.spawn([process.execPath, cli, command, entry, "--remotion-entry", "--renderer", "cpu", ...args],
+        { cwd: dir, stdout: "pipe", stderr: "pipe", env: { ...process.env, RENDRIX_ENGINE: resolve(process.env.RENDRIX_ENGINE!) } });
+      const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(),
+        new Response(child.stderr).text(), child.exited]);
+      return { stdout, stderr, code };
+    };
+    const variants = [
+      ["render", "explicit", "element-1.png", "element-4.png", "--sequence", "--frames", "1,4", "--image-format", "png"],
+      ["render", "implicit", "element-1.png", "element-4.png", "--frames", "1,4"],
+      ["render-frames", "native", "frame-000001.jpg", "frame-000004.jpg", "--frames", "1-4", "--every-nth-frame", "3", "--image-format", "jpeg"],
+    ];
+    for (const [command, label, first, last, ...flags] of variants) {
+      const output = `${label}-frames`, artifacts = `${label}-artifacts`;
+      const result = await run(command!, "--out", output, "--artifacts-dir", artifacts, ...flags);
+      if (result.code !== 0) throw new Error(result.stderr);
+      expect(JSON.parse(result.stdout).frames).toBe(2);
+      expect((await readdir(join(dir, output))).sort()).toEqual([first, last]);
+      expect((await readdir(join(dir, artifacts))).sort()).toEqual(["another.png", "frame-1.png", "frame-4.png", "notes-1.txt", "notes-4.txt"]);
+      expect(await readFile(join(dir, artifacts, "notes-4.txt"), "utf8")).toBe("source 4");
+      expect((await readFile(join(dir, artifacts, "frame-1.png"))).equals(await readFile(join(dir, output, first!)))).toBe(true);
+      expect((await readFile(join(dir, artifacts, "frame-4.png"))).equals(await readFile(join(dir, output, last!)))).toBe(true);
+    }
+
+    for (const [output, artifacts] of [["same", "same"], ["sidecars/frames", "sidecars"], ["native-frames", "native-frames/embedded"]] as const) {
+      const overlap = await run("render-frames", "--out", output, "--artifacts-dir", artifacts);
+      expect(overlap.code).not.toBe(0);
+      expect(overlap.stderr).toContain("must not overlap");
+    }
+    expect(await readdir(dir)).not.toContain("same");
+    expect(await readdir(dir)).not.toContain("sidecars");
+    expect(await readdir(join(dir, "native-frames"))).not.toContain("embedded");
+
+    const missing = await run("render", "--sequence", "--artifacts-dir", "missing");
+    expect(missing.code).not.toBe(0);
+    expect(missing.stderr).toContain("explicit image output directory");
+    expect(await readdir(dir)).not.toContain("missing");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 25_000);
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("image sequences emit only selected artifacts with exact encoded thumbnail bytes", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-thumbnail-sequence-"));

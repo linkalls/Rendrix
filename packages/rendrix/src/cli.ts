@@ -215,8 +215,8 @@ async function main(args: string[]) {
   const artifactDirs = values["artifacts-dir"] ?? [];
   if (artifactDirs.length > 1) throw new Error("Pass --artifacts-dir only once");
   const artifactDir = artifactDirs[0];
-  if (artifactDir !== undefined && (!["render", "still"].includes(positionals[0] ?? "") || sequence)) {
-    throw new Error("--artifacts-dir only applies to single-file rendrix render or still");
+  if (artifactDir !== undefined && !["render", "still", "render-frames"].includes(positionals[0] ?? "")) {
+    throw new Error("--artifacts-dir only applies to rendrix render, still, and render-frames");
   }
   if ((values.overwrite?.length ?? 0) > 1) throw new Error("Pass --overwrite only once");
   const overwriteFlag = values.overwrite?.[0];
@@ -405,8 +405,9 @@ async function main(args: string[]) {
   } else if (positionals[0] === "render-frames" || sequence) {
     const { out, composition } = cliDestination(positionals, values, sequence);
     const allowed = ["out", "renderer", "engine", "font", "remotion-entry", "public-dir", "env-file",
-      "composition", "props", "timeout-ms", "start", "end", "frames", "every-nth-frame", "scale", "progress", "transparent", "image-format", "jpeg-quality", ...Object.keys(configFlags)];
+      "composition", "props", "timeout-ms", "start", "end", "frames", "every-nth-frame", "scale", "progress", "transparent", "image-format", "jpeg-quality", "artifacts-dir", ...Object.keys(configFlags)];
     if (sequence) allowed.push("sequence", "output", "image-sequence-pattern");
+    if (artifactDir !== undefined && !out) throw new Error("--artifacts-dir requires an explicit image output directory");
     if (implicitSequence && !values.sequence && out &&
         (isMp4Output(out) || isMkvOutput(out) || isMovOutput(out) || isWebmOutput(out) || isGifOutput(out) ||
           audioFormatForOutput(out) || /\.(?:png|jpe?g|webp)$/i.test(out))) {
@@ -414,26 +415,29 @@ async function main(args: string[]) {
     }
     if (positionals.length < 2 || positionals.length > (sequence ? 4 : 3) ||
         !out || Object.keys(values).some(key => !allowed.includes(key))) {
-      if (sequence) throw new Error("Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--frames 0,30,90] [--every-nth-frame N] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME] [--width N] [--height N] [--fps N] [--duration N]. Use --sequence for ranges like 0,30-59,90-. Video-only flags are not supported in image sequence mode.");
-      throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--frames N|START-END|START-] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
+      if (sequence) throw new Error("Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--frames 0,30,90] [--every-nth-frame N] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N]. Use --sequence for ranges like 0,30-59,90-. Video-only flags are not supported in image sequence mode.");
+      throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--frames N|START-END|START-] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
     }
     const controller = new AbortController();
     const cancel = () => controller.abort(new Error("Image sequence cancelled"));
     process.on("SIGINT", cancel);
     process.on("SIGTERM", cancel);
     try {
-      const result = await renderFrames({ input: positionals[1]!, out, scale, configOverrides, transparent: values.transparent,
+      const selection = sequence ? sequenceRanges(values.frames, values.start, values.end) : cliFrameRange(values);
+      const inputProps = await readInputProps(values.props);
+      const result = await withCliArtifactDirectory(artifactDir, { files: [], folders: [out] }, onArtifact => renderFrames({
+        input: positionals[1]!, out, scale, configOverrides, transparent: values.transparent,
         everyNthFrame: nth === undefined ? undefined : Number(nth),
         imageFormat: imageFormat ?? (sequence ? (implicitSequence && !values.sequence ? "png" : "jpeg") : undefined),
         imageSequencePattern: sequence ? (values["image-sequence-pattern"] ?? "element-[frame].[ext]") : undefined,
         jpegQuality: jpegQuality === undefined ? undefined : Number(jpegQuality),
-        ...(sequence ? sequenceRanges(values.frames, values.start, values.end) : cliFrameRange(values)), signal: controller.signal,
+        ...selection, signal: controller.signal,
         timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]),
         renderer: values.renderer as Renderer, engine: values.engine, fonts: values.font,
         remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
-        composition, inputProps: await readInputProps(values.props),
+        composition, inputProps, onArtifact,
         onProgress: values.progress ? event => console.error(`Rendrix progress ${JSON.stringify(event)}`) : undefined,
-      });
+      }));
       console.log(JSON.stringify(result, null, 2));
     } finally {
       process.off("SIGINT", cancel);
