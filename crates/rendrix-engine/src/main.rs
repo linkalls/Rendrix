@@ -328,6 +328,8 @@ struct Frame {
     html: String,
     #[serde(default)]
     audio: Vec<AudioClipRequest>,
+    #[serde(default)]
+    artifact_thumbnail: bool,
 }
 
 #[derive(Deserialize)]
@@ -1800,6 +1802,10 @@ fn run() -> Result<()> {
                 )?;
             }
             let Some(backend) = &mut backend else {
+                ensure!(
+                    !frame.artifact_thumbnail,
+                    "A frame thumbnail requires visual output"
+                );
                 emit(json!({"frame":expected}))?;
                 continue;
             };
@@ -1856,7 +1862,21 @@ fn run() -> Result<()> {
                     .context("FFmpeg stopped accepting frames")?;
             }
             encode_write_ms += t.elapsed().as_secs_f64() * 1000.0;
-            emit(json!({"frame":expected}))?;
+            let reply = json!({"frame":expected});
+            if frame.artifact_thumbnail {
+                let mut thumbnail = Vec::new();
+                encode_still(
+                    &mut thumbnail,
+                    StillFormat::Png,
+                    None,
+                    &pixels,
+                    (out_width, out_height),
+                    &mut Vec::new(),
+                )?;
+                emit_image(reply, &thumbnail)?;
+            } else {
+                emit(reply)?;
+            }
         }
         if let Some(line) = lines.next() {
             check_abort_record(&line?)?;

@@ -4,14 +4,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Artifact, frameHtml } from "rendrix";
-import { renderMedia, renderStill, type EmittedArtifact } from "rendrix/render";
+import { render, renderMedia, renderStill, type EmittedArtifact } from "rendrix/render";
 
 test("Artifact declarations are absent from preview HTML", () => {
-  const html = frameHtml(() => <div>picture<Artifact filename="notes.txt" content="no preview text" /></div>,
+  const html = frameHtml(() => <div>picture<Artifact filename="notes.txt" content="no preview text" /><Artifact filename="cover.png" content={Artifact.Thumbnail} /></div>,
     { width: 64, height: 64, fps: 30, durationInFrames: 4 }, 0);
   expect(html).toContain("<div>picture</div>");
   expect(html).not.toContain("notes.txt");
   expect(html).not.toContain("no preview text");
+  expect(html).not.toContain("cover.png");
 });
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("native export emits source-frame text and binary artifacts, not files", async () => {
@@ -221,6 +222,110 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("CLI artifacts require an opt-in direct
       .toContain("only applies to single-file");
     expect((await run("render", "--artifacts-dir", "without-output")).stderr)
       .toContain("explicit media output");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 35_000);
+
+function thumbnailScene(dir: string) {
+  const input = join(dir, "thumbnail.jsx");
+  return Bun.write(input, `
+    import React from "react";
+    import { AbsoluteFill, Artifact, Composition, registerRoot, useCurrentFrame } from "remotion";
+    function ThumbnailScene() {
+      const frame = useCurrentFrame();
+      return <AbsoluteFill style={{backgroundColor: frame === 1 ? "#238025" : "#103fdd"}}>
+        <Artifact filename={"frame-" + frame + ".png"} content={Artifact.Thumbnail} />
+        {frame === 1 && <Artifact filename="another.png" content={Artifact.Thumbnail} />}
+        <Artifact filename={"notes-" + frame + ".txt"} content={"source " + frame} />
+      </AbsoluteFill>;
+    }
+    registerRoot(() => <Composition id="Shot" component={ThumbnailScene} width={64} height={48} fps={24} durationInFrames={6}/>);
+  `).then(() => input);
+}
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("still thumbnails reuse the encoded output format and bytes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-thumbnail-still-"));
+  try {
+    const input = await thumbnailScene(dir);
+    const base = { input, composition: { id: "Shot" }, renderer: "cpu", frame: 4 } as const;
+    const captures: EmittedArtifact[] = [];
+    const { buffer } = await renderStill({ ...base, output: null,
+      onArtifact: shot => { captures.push(shot); } });
+    expect(captures.map(shot => [shot.filename, shot.frame])).toEqual([["frame-4.png", 4], ["notes-4.txt", 4]]);
+    expect(Buffer.from(captures[0]!.content).equals(buffer!)).toBe(true);
+    const out = join(dir, "still.jpg");
+    const jpeg: EmittedArtifact[] = [];
+    await renderStill({ ...base, frame: 1, output: out, imageFormat: "jpeg", onArtifact: shot => {
+      if (shot.content instanceof Uint8Array) {
+        jpeg.push({ ...shot, content: Uint8Array.from(shot.content) });
+        shot.content.fill(0);
+      }
+    } });
+    const bytes = await readFile(out);
+    expect([...bytes.subarray(0, 3)]).toEqual([255, 216, 255]);
+    expect(jpeg.map(shot => [shot.filename, shot.frame])).toEqual([["frame-1.png", 1], ["another.png", 1]]);
+    expect(jpeg.every(shot => Buffer.from(shot.content).equals(bytes))).toBe(true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 25_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("video emits the exact scaled native frame as a PNG without a second draw", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-thumbnail-video-"));
+  try {
+    const input = await thumbnailScene(dir);
+    const rawFrames = join(dir, "native.rgba"), output = join(dir, "video.mp4");
+    const captures: EmittedArtifact[] = [];
+    await render({ input, out: output, composition: "Shot", remotionEntry: true, renderer: "cpu",
+      muted: true, scale: 1.5, rawFrames,
+      frameRanges: [{ startFrame: 1, endFrame: 2 }, { startFrame: 4, endFrame: 5 }],
+      onArtifact: shot => {
+        captures.push(shot.content instanceof Uint8Array ? { ...shot, content: Uint8Array.from(shot.content) } : shot);
+        if (shot.content instanceof Uint8Array) shot.content.fill(0);
+      } });
+    expect(captures.map(a => [a.filename, a.frame])).toEqual([
+      ["frame-1.png", 1], ["another.png", 1], ["notes-1.txt", 1], ["frame-4.png", 4], ["notes-4.txt", 4],
+    ]);
+    expect(captures[2]!.content).toBe("source 1");
+    expect(captures[4]!.content).toBe("source 4");
+    expect(captures[1]!.content).toEqual(captures[0]!.content);
+    const rgba = await readFile(rawFrames);
+    const length = 96 * 72 * 4;
+    expect(rgba.byteLength).toBe(2 * length);
+    for (const [i, a] of [captures[0]!, captures[3]!].entries()) {
+      const png = Buffer.from(a.content);
+      expect([...png.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([96, 72]);
+      const file = join(dir, a.filename);
+      await Bun.write(file, png);
+      const child = Bun.spawn([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error", "-threads", "1",
+        "-i", file, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"],
+        { stdout: "pipe", stderr: "inherit" });
+      const [buffer, code] = await Promise.all([new Response(child.stdout).arrayBuffer(), child.exited]);
+      expect(code).toBe(0);
+      expect(Buffer.from(buffer).equals(rgba.subarray(i * length, (i + 1) * length))).toBe(true);
+    }
+    expect((await readFile(output)).toString("ascii", 4, 8)).toBe("ftyp");
+
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const child = Bun.spawn([process.execPath, cli, "render", input, "cli.mp4", "--remotion-entry", "--renderer", "cpu",
+      "--muted", "--frames", "1-1", "--scale", "1.5", "--artifacts-dir", "sidecars"],
+      { cwd: dir, stdout: "pipe", stderr: "pipe", env: { ...process.env, RENDRIX_ENGINE: resolve(process.env.RENDRIX_ENGINE!) } });
+    const [status, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    if (status !== 0) throw new Error(stderr);
+    expect((await readFile(join(dir, "sidecars", "frame-1.png"))).equals(Buffer.from(captures[0]!.content))).toBe(true);
+
+    const gif = join(dir, "video.gif");
+    const gifCaptures: EmittedArtifact[] = [];
+    await render({ input, out: gif, composition: "Shot", remotionEntry: true, renderer: "cpu",
+      muted: true, scale: 1.5, startFrame: 1, endFrame: 2,
+      onArtifact: shot => { gifCaptures.push(shot); } });
+    expect((await readFile(gif)).toString("ascii", 0, 3)).toBe("GIF");
+    expect(Buffer.from(gifCaptures[0]!.content).equals(Buffer.from(captures[0]!.content))).toBe(true);
+
+    await expect(renderMedia({ input, composition: { id: "Shot" }, codec: "wav", frameRange: 1, onArtifact: () => {} }))
+      .rejects.toThrow("Artifact.Thumbnail requires visual output");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

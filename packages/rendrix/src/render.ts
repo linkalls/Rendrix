@@ -2,7 +2,7 @@ export { stitchFramesToVideo, type StitchFramesOptions } from "./stitch-frames";
 export { extractAudio, type ExtractAudioOptions } from "./extract-audio";
 export { getSilentParts, type GetSilentPartsOptions, type SilentPart, type SilentPartsResult } from "./silent-parts";
 export { combineChunks, type CombineChunksOptions } from "./combine-chunks";
-import type { ArtifactProps, OnArtifact } from "./artifact";
+import { ArtifactThumbnail, type ArtifactProps, type EmittedArtifact, type OnArtifact } from "./artifact";
 export type { EmittedArtifact, OnArtifact } from "./artifact";
 import { stopRenderWorker } from "./render-process.ts";
 import { waitForRenderOperation } from "./render-wait.ts";
@@ -1074,6 +1074,14 @@ async function renderStillWorker(options: StillWorkerOptions, opaqueBlack: boole
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   return renderStillInput(options, input, await import(pathToFileURL(input).href), opaqueBlack);
 }
+function artifactAtFrame(declaration: ArtifactProps, frame: number, thumbnail?: Uint8Array | null): EmittedArtifact {
+  const { filename, content } = declaration;
+  if (content !== ArtifactThumbnail) return { filename, content, frame };
+  if (!thumbnail) throw new Error(`No captured thumbnail for frame ${frame}`);
+  // Several declarations can reuse one encoding without exposing one mutable buffer to multiple consumers.
+  return { filename, content: Uint8Array.from(thumbnail), frame };
+}
+
 async function renderStillInput(options: StillWorkerOptions, input: string, module: InputModule, opaqueBlack: boolean) {
   const { Component, config: authored, props } = await selectRenderScene(options, module);
   const config = exportConfig(authored, options.configOverrides);
@@ -1124,8 +1132,12 @@ async function renderStillInput(options: StillWorkerOptions, input: string, modu
   const stagedOut = staging === null ? null : join(staging, `image.${format}`);
   try {
     const result = await renderStillFrame(options, { ...request, out: stagedOut }, format, width, height);
+    const thumbnail = artifacts.some(artifact => artifact.content === ArtifactThumbnail)
+      ? (stagedOut === null ? result.buffer : await waitForRenderOperation(() => readFile(stagedOut),
+        options.timeoutMs, `still frame ${frame} thumbnail`, options.signal))
+      : undefined;
     for (const artifact of artifacts) {
-      await waitForRenderOperation(async () => { await onArtifact({ ...artifact, frame }); },
+      await waitForRenderOperation(async () => { await onArtifact(artifactAtFrame(artifact, frame, thumbnail)); },
         options.timeoutMs, `still frame ${frame} artifact callback`, options.signal);
     }
     options.signal?.throwIfAborted();
@@ -1611,12 +1623,16 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
       }
       if (pending.trim()) throw new Error("Incomplete engine response");
     }
-    const responses = lines();
+    // The frame protocol only carries binary data when requested by an artifact.
+    // Leave the established text-only path untouched for ordinary exports.
+    const artifactReader = onArtifact ? makePreviewReplyReader(child.stdout, 256 * 1024) : undefined;
+    const responses = artifactReader ? undefined : lines();
     let finalizing = false;
     const wait = <T>(work: () => Promise<T>, description: string) =>
       waitForRenderOperation(work, timeout, description, finalizing ? undefined : options.signal);
     async function next(description: string) {
-      const { value, done } = await wait(() => responses.next(), description);
+      if (artifactReader) return wait(() => artifactReader.read(), description);
+      const { value, done } = await wait(() => responses!.next(), description);
       if (done) throw new Error(`Engine exited before completing render (exit ${await wait(() => child.exited, "engine exit")}); see diagnostics above`);
       return value;
     }
@@ -1699,8 +1715,16 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
           }
           return { ...clip, path: src.startsWith("file:") ? fileURLToPath(src) : resolve(dirname(input), src) };
         });
-        await send({ frame, html: audioOnly ? "" : html, ...(clips.length ? { audio: clips } : {}) });
-        if ((await next(`frame ${compositionFrame} acknowledgement`)).frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
+        const captureThumbnail = onArtifact !== undefined && declarations.some(artifact => artifact.content === ArtifactThumbnail);
+        if (captureThumbnail && audioOnly) throw new Error("Artifact.Thumbnail requires visual output, not an audio-only render");
+        await send({ frame, html: audioOnly ? "" : html, ...(clips.length ? { audio: clips } : {}),
+          ...(captureThumbnail ? { artifact_thumbnail: true } : {}) });
+        const acknowledgement = await next(`frame ${compositionFrame} acknowledgement`);
+        if (acknowledgement.frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
+        if (!captureThumbnail && acknowledgement.byte_length !== undefined) throw new Error(`Unexpected thumbnail for frame ${frame}`);
+        const thumbnail = captureThumbnail
+          ? await wait(() => artifactReader!.readBytes(acknowledgement.byte_length), `frame ${compositionFrame} thumbnail`)
+          : undefined;
         const acknowledgedAt = !audioOnly || options.onProgress ? performance.now() : 0;
         if (!audioOnly) {
           const time = acknowledgedAt - t;
@@ -1713,7 +1737,7 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
         }
         if (onArtifact && declarations.length) {
           for (const artifact of declarations) {
-            await wait(async () => { await onArtifact({ ...artifact, frame: compositionFrame }); },
+            await wait(async () => { await onArtifact(artifactAtFrame(artifact, compositionFrame, thumbnail)); },
               `frame ${compositionFrame} artifact callback`);
           }
           declarations.length = 0;
@@ -1753,6 +1777,8 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
         throw new AggregateError([error, cleanupError], `Render failed and worker cleanup failed: ${String(error)}`);
       }
       throw error;
+    } finally {
+      await artifactReader?.dispose().catch(() => undefined);
     }
   }
 }
