@@ -119,6 +119,15 @@ Run `bun benchmarks/path-cut.ts` for 10,000 cuts per trial on reused line, curve
 
 Run `bun benchmarks/noise.ts` for paired 2D, 3D, and 4D noise sampling against Remotion 4.0.547. This reports repeated-seed and cache-turnover cases separately, with two warmups and seven alternating trials. Sampling times do not include rendering or encoding.
 
+For a late video window, the native decoder still reads and decodes the compressed
+prefix from the beginning to preserve the exact frame index. It suppresses
+unused prefix pictures before scaling/rotation, RGBA conversion and pipe
+transfer when a decoder starts or restarts. FFprobe indexing and audio timing
+are unchanged. `media.preroll_rgba_frames_avoided` counts the skipped RGBA
+outputs, not skipped codec work. Set `RENDRIX_VIDEO_PREROLL=0` to compare
+with the legacy pipe path. `bun benchmarks/video-preroll.ts` alternates both
+paths on one native CPU binary and checks exact composed pixels and decoded audio.
+
 ## Paired media export benchmark
 
 Run `RENDRIX_WORKLOAD=media bun benchmarks/run.ts` on a CPU build with FFmpeg

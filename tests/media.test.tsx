@@ -144,6 +144,10 @@ integration("VFR video: exact PTS selection, overlap, out-of-order seeks, Unicod
       export default function Scene(){const f=useCurrentFrame();return <VideoClip src="色 patterns.mp4" durationInFrames={1} from={f} trimStart={{numerator:[25,11,4,0][f],denominator:100}} style={{width:64,height:48}}/>}`);
     const reverse=await render({input:resolve(root,"reverse.tsx"),out:resolve(root,"reverse.mp4"),renderer:"cpu",rawFrames:pixels});
     expect(reverse.media.decoder_starts).toBe(4);
+    // Each cold seek reads the same ordinal, and all compression dependencies
+    // still decode, even when the skipped prefix stays out of the RGBA pipe.
+    expect(reverse.media.decoded_frames).toBe(10);
+    expect(reverse.media.preroll_rgba_frames_avoided).toBe(process.env.RENDRIX_VIDEO_PREROLL === "0" ? 0 : 6);
     const reversed=new Uint8Array(await Bun.file(pixels).arrayBuffer());
     for(let f=0;f<4;f++) expect([...reversed.slice(f*64*48*4,f*64*48*4+3)]).toEqual(colors[3-f]);
     for (const [format, codec] of [["mov", "copy"], ["webm", "libvpx-vp9"]]) {

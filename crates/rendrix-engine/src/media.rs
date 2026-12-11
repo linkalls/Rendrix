@@ -302,6 +302,7 @@ impl Decoder {
         stream_index: u32,
         video_filter: Option<&str>,
         alpha_decoder: Option<&'static str>,
+        first_frame: usize,
     ) -> Result<Self> {
         let mut command = Command::new(executable("ffmpeg"));
         command.args([
@@ -319,8 +320,18 @@ impl Decoder {
             command.arg(format!("-c:{stream_index}")).arg(decoder);
         }
         command.arg("-i").arg(path);
-        if let Some(filter) = video_filter {
-            command.args(["-filter_threads", "1", "-vf", filter]);
+        // Decode from the beginning as before, including the dependency
+        // frames of any GOP. Drop the prefix by decoded frame ordinal before
+        // scale, rotation, RGBA conversion, or the rawvideo pipe.
+        let filter = match (first_frame, video_filter) {
+            (0, original) => original.map(Cow::Borrowed),
+            (first, None) => Some(Cow::Owned(format!("trim=start_frame={first}"))),
+            (first, Some(original)) => {
+                Some(Cow::Owned(format!("trim=start_frame={first},{original}")))
+            }
+        };
+        if let Some(filter) = filter {
+            command.args(["-filter_threads", "1", "-vf", filter.as_ref()]);
         }
         let mut child = command
             .args([
@@ -363,7 +374,7 @@ impl Decoder {
             child,
             receiver: Some(receiver),
             reader: Some(reader),
-            next: 0,
+            next: first_frame,
         })
     }
     fn read(&mut self, index: usize) -> Result<Vec<u8>> {
@@ -628,6 +639,8 @@ pub struct Media {
     pub hits: u64,
     pub decoded: u64,
     pub starts: u64,
+    trim_decoder_output: bool,
+    preroll_rgba_frames_avoided: u64,
     timings: DecodeTimings,
 }
 impl Media {
@@ -635,6 +648,7 @@ impl Media {
         Self {
             // Explicit overrides keep both modes reproducible in benchmarks.
             raw_rgba: std::env::var_os("RENDRIX_EXPERIMENT_RAW_VIDEO").is_some_and(|v| v == "1"),
+            trim_decoder_output: std::env::var_os("RENDRIX_VIDEO_PREROLL").is_none_or(|v| v != "0"),
             ..Self::default()
         }
     }
@@ -657,6 +671,7 @@ impl Media {
             "cache_hits": self.hits,
             "decoded_frames": self.decoded,
             "decoder_starts": self.starts,
+            "preroll_rgba_frames_avoided": self.preroll_rgba_frames_avoided,
             "timings_ms": {
                 "source_index": ms(self.timings.source_index),
                 "decoder_start": ms(self.timings.decoder_start),
@@ -795,6 +810,7 @@ impl Media {
         }
         let source = &mut self.sources[key.source];
         let index = key.index;
+        let mut preroll = 0;
         if source
             .decoder
             .as_ref()
@@ -802,12 +818,14 @@ impl Media {
         {
             let started = Instant::now();
             source.decoder = None;
+            preroll = if self.trim_decoder_output { index } else { 0 };
             source.decoder = Some(Decoder::new(
                 &source.path,
                 source.width as usize * source.height as usize * 4,
                 source.stream_index,
                 source.video_filter.as_deref(),
                 source.alpha_decoder,
+                preroll,
             )?);
             self.timings.decoder_start += started.elapsed();
             self.starts += 1;
@@ -817,7 +835,9 @@ impl Media {
         let started = Instant::now();
         let pixels = decoder.read(index)?;
         self.timings.frame_read += started.elapsed();
-        self.decoded += (decoder.next - start) as u64;
+        // Skipped frames still went through the codec, just not RGBA output.
+        self.decoded += (decoder.next - start + preroll) as u64;
+        self.preroll_rgba_frames_avoided += preroll as u64;
         let (width, height) = (source.width, source.height);
         let frame = self.encode_frame(width, height, pixels)?;
         self.cache_frame(key, &frame);

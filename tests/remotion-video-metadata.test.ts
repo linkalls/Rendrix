@@ -201,6 +201,18 @@ if (ffmpeg && ffprobe) test("video display corrects non-square pixels before rot
         "stream=width,height,sample_aspect_ratio,nb_frames,duration","-of","json",out])).streams[0];
       expect(stream).toMatchObject({ width,height,nb_frames:"3",duration:"0.300000" });
       expect(["1:1","N/A",undefined]).toContain(stream.sample_aspect_ratio);
+      if (vertical) {
+        // A cold seek starts at a nonzero source ordinal. Prefix discard
+        // must precede both the anamorphic resize and the 90-degree rotation.
+        const one = file + "-late.rgba";
+        const diagnostic = JSON.parse(await run([process.execPath, cli, "render", input, "Display",
+          file + "-late.mp4", "--public-dir", dir, "--remotion-entry", "--renderer", "cpu",
+          "--props", JSON.stringify({file:file.slice(dir.length+1)}), "--frames", "2-2", "--raw-frames", one]));
+        expect(diagnostic.media).toMatchObject({decoder_starts:1,decoded_frames:3,
+          preroll_rgba_frames_avoided:process.env.RENDRIX_VIDEO_PREROLL === "0" ? 0 : 2});
+        const bytes = await Bun.file(raw).bytes();
+        expect(await Bun.file(one).bytes()).toEqual(bytes.subarray(2*width*height*4));
+      }
       const encoded = Bun.spawnSync([ffmpeg,"-v","error","-i",out,"-an","-pix_fmt","rgba",
         "-threads","1","-f","rawvideo","pipe:1"], { stdout:"pipe", stderr:"pipe" });
       if (!encoded.success) throw new Error(encoded.stderr.toString());

@@ -96,6 +96,11 @@ for (const [codec, lib] of [["vp9", "libvpx-vp9"], ["vp8","libvpx"]] as const) {
         check(picture,0,0);
         check(encoded,0,0);
         check(encoded,1,1);
+        const late = join(dir,`late-${mode}.png`);
+        await invoke(mode,"still",late,"--frame","1");
+        const latePixels = await rgba(late);
+        expect(latePixels.length).toBe(outputStride);
+        check(latePixels,0,1);
       }
     } finally {
       await rm(dir,{recursive:true,force:true});

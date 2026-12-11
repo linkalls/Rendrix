@@ -68,6 +68,23 @@ jobs:
           VK_DRIVER_FILES: /nonexistent/no-gpu.json
       - run: cargo build --release --locked
       - run: bun run render examples/intro.tsx --renderer cpu --out artifacts/intro.mp4
+      - name: Paired cold video trim benchmark
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/video-preroll-')
+        timeout-minutes: 5
+        shell: bash
+        env:
+          RENDRIX_ENGINE: target/release/rendrix-engine
+          VK_DRIVER_FILES: /nonexistent/no-gpu.json
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bun benchmarks/video-preroll.ts | tee artifacts/paired-video-preroll.json
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/video-preroll-')
+        with:
+          name: paired-video-preroll
+          path: artifacts/paired-video-preroll.json
+          retention-days: 7
       - name: Paired 44.1 kHz WAV export benchmark
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/audio-wav441-')
         timeout-minutes: 8
