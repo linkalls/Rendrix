@@ -269,7 +269,7 @@ test("preflight reports native media incompatibilities without importing or rend
       'const d = <Media.Video src="clip.mp4" playbackRate={0} onVideoFrame={inspect} />;',
       'const e = <Media.Audio src="sound.wav" trimBefore={0} startFrom={0} trimAfter={20} endAt={25} />;',
       'const f = <R.Audio src="sound.wav" toneFrequency={3} audioStreamIndex={-1} />;',
-      'const g = <Sound src="sound.wav" loop volume={(f => f / 10)} />;',
+      'const g = <Clip src="clip.mp4" loop volume={(f => f / 10)} />;',
       'const h = <Sound src="sound.wav" loop durationInFrames={20} volume={f => f / 10} />;',
       'const i = <Clip src="clip.mp4" loop loopVolumeCurveBehavior="extend" volume={() => 0.5} />;',
       'const j = <Media.Audio src="sound.wav" toneFrequency={0.5} audioStreamIndex={2} muted playbackRate={2} />;',
@@ -295,7 +295,7 @@ test("preflight reports native media incompatibilities without importing or rend
       [9, "@remotion/media:Audio.endAt"],
       [10, "remotion:Audio.toneFrequency"],
       [10, "remotion:Audio.audioStreamIndex"],
-      [11, "remotion:Html5Audio.volume"],
+      [11, "remotion:OffthreadVideo.volume"],
       [17, "remotion:OffthreadVideo.playbackRate"],
     ]);
     expect(report.issues[2]?.migration).toContain("mute");

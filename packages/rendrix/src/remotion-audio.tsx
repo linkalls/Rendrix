@@ -2,6 +2,7 @@ import { useContext } from "react";
 import { LoopVolumeOffset } from "./loop-clock";
 import { audioLoopCallbackFrame, RetimedSequenceContext } from "./sequence-clock";
 import { mediaTrimEnd } from "./remotion-media-duration";
+import { createWavLoopEnd } from "./remotion-wav-loop";
 import { useVideoConfig } from "./index";
 import { AudioClip, rationalPlaybackRate, validateAudioStreamIndex, validatePreservePitch, validateToneFrequency, type AudioClipProps } from "./media";
 
@@ -23,10 +24,10 @@ type RemotionAudioProps = {
 };
 
 function ScopedAudio({
-  extendEnclosingLoop,
+  extendEnclosingLoop, wavLoopEnd,
   src, audioStreamIndex, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, volume, muted, playbackRate = 1, preservePitch, toneFrequency, loop = false, loopVolumeCurveBehavior = "repeat",
   ...unsupported
-}: RemotionAudioProps & { extendEnclosingLoop: boolean }) {
+}: RemotionAudioProps & { extendEnclosingLoop: boolean; wavLoopEnd?: ReturnType<typeof createWavLoopEnd> }) {
   const { fps, durationInFrames } = useVideoConfig();
   const outerLoopOffset = useContext(LoopVolumeOffset);
   const retimed = useContext(RetimedSequenceContext);
@@ -44,17 +45,21 @@ function ScopedAudio({
   }
 
   const start = trimBefore ?? startFrom ?? 0;
-  const end = mediaTrimEnd(start, trimAfter ?? endAt, mediaDuration);
+  let end = mediaTrimEnd(start, trimAfter ?? endAt, mediaDuration);
   if (loopVolumeCurveBehavior !== "repeat" && loopVolumeCurveBehavior !== "extend") {
     throw new Error("Remotion Audio loopVolumeCurveBehavior must be repeat or extend");
+  }
+  const repeatVolume = !muted && loop && loopVolumeCurveBehavior === "repeat" && typeof volume === "function";
+  if (repeatVolume && end === undefined) {
+    if (audioStreamIndex === undefined || audioStreamIndex === 0) end = wavLoopEnd?.(src, fps, start);
+    if (end === undefined) {
+      throw new Error('Remotion Audio needs trimAfter or endAt (or durationInFrames) for a repeating volume callback unless the source is a frame-aligned 48 kHz PCM16 WAV; or use loopVolumeCurveBehavior="extend"');
+    }
   }
   const trimEnd = end === undefined ? undefined : { numerator: end, denominator: fps };
   const loopRate = loop && processAudio ? rationalPlaybackRate(playbackRate) : undefined;
   let nativeVolume = volume;
-  if (!muted && loop && loopVolumeCurveBehavior === "repeat" && typeof volume === "function") {
-    if (end === undefined) {
-      throw new Error('Remotion Audio needs trimAfter or endAt (or durationInFrames) for a repeating volume callback; set loopVolumeCurveBehavior="extend" to use clip time');
-    }
+  if (repeatVolume && end !== undefined) {
     const loopFrames = end - start;
     if (retimed) {
       nativeVolume = () => volume(audioLoopCallbackFrame(retimed, playbackRate, loopFrames));
@@ -82,3 +87,11 @@ function ScopedAudio({
 // a non-looping clip; the legacy Html5Audio renderer can extend it.
 export const RemotionAudio = (props: RemotionAudioProps) => <ScopedAudio {...props} extendEnclosingLoop />;
 export const RemotionMediaAudio = (props: RemotionAudioProps) => <ScopedAudio {...props} extendEnclosingLoop={false} />;
+
+export function createScopedAudioAdapters(directory: string) {
+  const wavLoopEnd = createWavLoopEnd(directory);
+  return {
+    Audio: (props: RemotionAudioProps) => <ScopedAudio {...props} extendEnclosingLoop wavLoopEnd={wavLoopEnd} />,
+    MediaAudio: (props: RemotionAudioProps) => <ScopedAudio {...props} extendEnclosingLoop={false} wavLoopEnd={wavLoopEnd} />,
+  };
+}

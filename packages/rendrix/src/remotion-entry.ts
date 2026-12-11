@@ -303,11 +303,12 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               import { createRemotionStaticFile, createRemotionStaticFiles } from ${JSON.stringify(assets)};
               export const staticFile = createRemotionStaticFile(${JSON.stringify(directory)});
               export const getStaticFiles = createRemotionStaticFiles(${JSON.stringify(directory)});
-              import { RemotionAudio, RemotionMediaAudio } from ${JSON.stringify(audio)};
+              import { createScopedAudioAdapters } from ${JSON.stringify(audio)};
+              const audioAdapters = createScopedAudioAdapters(${JSON.stringify(dirname(entry))});
               import { RemotionVideo, RemotionOffthreadVideo } from ${JSON.stringify(video)};
               export const Img = withSource("img");
-              export const Audio = withSource(RemotionAudio);
-              export const MediaAudio = withSource(RemotionMediaAudio);
+              export const Audio = withSource(audioAdapters.Audio);
+              export const MediaAudio = withSource(audioAdapters.MediaAudio);
               export const Video = withSource(RemotionVideo);
               export const OffthreadVideo = withSource(RemotionOffthreadVideo);
               export { Audio as Html5Audio, Video as Html5Video };

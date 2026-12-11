@@ -337,7 +337,8 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
         const behavior = valueOf("loopVolumeCurveBehavior");
         const repeat = !effective.has("loopVolumeCurveBehavior") ||
           (behavior && ts.isStringLiteralLike(behavior) && behavior.text === "repeat");
-        if (!spread && definitelyAudible && on("loop") && repeat && value &&
+        // Audio can infer a WAV end at runtime; the preflight cannot read that clock.
+        if (video && !spread && definitelyAudible && on("loop") && repeat && value &&
             (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) &&
             !["trimAfter", "endAt", "durationInFrames"].some(prop => effective.has(prop)))
           issue(prop, 'Set an explicit trimAfter or durationInFrames for a repeating curve, or use loopVolumeCurveBehavior="extend".');
