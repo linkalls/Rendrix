@@ -357,6 +357,11 @@ bun run rendrix preview examples/intro.tsx --renderer cpu --audio --frames 30-89
 
 This generates a seekable loopback MP4 for source frames 30–89 inclusive,
 including composition audio when present. The clip starts at playback time zero.
+The snapshot uses browser-compatible opaque H.264 even when the composition
+prefers an alpha WebM, 10-bit HEVC or a different capture format for final
+export. Its scene layout, resolved props and compatible audio settings are
+unchanged. Use the silent PNG preview API with `transparent: true` to inspect
+alpha. The preview does not change final export defaults.
 Omit the end (`--frames 30-`) to preview through the composition end.
 In the preview page, enter a zero-based source frame and press **Go** to jump
 directly to it. For the example above, frame 30 is the first frame, not frame 0.

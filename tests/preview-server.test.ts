@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withPreviewServer } from "rendrix/player";
+import { render } from "rendrix/render";
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("loopback player serves native preview frames and shuts down with its callback", async () => {
   let address: URL | undefined;
@@ -67,3 +68,41 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("audio preview serves a seekable native
     await rm(dir, { recursive: true, force: true });
   }
 }, 30000);
+
+
+test("audio preview rejects explicit transparency before opening a scene", async () => {
+  await expect(withPreviewServer({ input: "not-read.tsx", audio: true, transparent: true }, async () => {}))
+    .rejects.toThrow("use the silent PNG preview for transparency");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("audio preview uses browser-safe H.264 without changing transparent WebM delivery", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-delivery-"));
+  try {
+    const input = join(dir, "entry.jsx");
+    await Bun.write(input, `
+      import { Composition, registerRoot } from "remotion";
+      function Scene() { return <div style={{width:16,height:16,background:"red"}} />; }
+      registerRoot(() => <Composition id="Alpha" component={Scene} durationInFrames={2} width={64} height={48} fps={10}
+        calculateMetadata={() => ({defaultCodec:"vp9", defaultPixelFormat:"yuva420p"})} />);
+    `);
+    const shared = { input, composition:"Alpha", renderer:"cpu", remotionEntry:true } as const;
+    await withPreviewServer({ ...shared, audio:true }, async ({url}) => {
+      const response = await fetch(new URL("preview.mp4", url));
+      expect(response.status).toBe(200);
+      const mp4 = join(dir, "preview.mp4");
+      await Bun.write(mp4, response);
+      const probe = Bun.spawn([process.env.RENDRIX_FFPROBE || "ffprobe", "-v", "error",
+        "-show_entries", "stream=codec_name,pix_fmt,nb_frames", "-of", "json", mp4], { stdout:"pipe", stderr:"inherit" });
+      const { streams } = await new Response(probe.stdout).json();
+      expect(await probe.exited).toBe(0);
+      expect(streams[0]).toMatchObject({ codec_name:"h264", pix_fmt:"yuv420p", nb_frames:"2" });
+    });
+
+    const delivered = await render({ ...shared, out:join(dir, "delivery.webm") });
+    expect(delivered.probe.streams[0].codec_name).toBe("vp9");
+    const tags = delivered.probe.streams[0].tags as Record<string, string>;
+    expect(Object.entries(tags).find(([name]) => name.toLowerCase() === "alpha_mode")?.[1]).toBe("1");
+  } finally {
+    await rm(dir, { recursive:true, force:true });
+  }
+}, 30_000);

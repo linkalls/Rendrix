@@ -188,7 +188,15 @@ export async function withPreviewServer<T>(
   }
   validatePreviewInitialFrame(initialFrame, start, stop);
   if (options.audio) {
-    return withPreviewSnapshot(out => render({ ...renderOptions, out }), use, start, options.signal, initialFrame);
+    if (options.transparent !== undefined && options.transparent !== false) {
+      throw new Error("Audio preview is opaque H.264 MP4; use the silent PNG preview for transparency");
+    }
+    // Preview always serves a browser-playable snapshot, not a delivery export.
+    // Keep metadata layout/props and compatible sound settings, but don't inherit
+    // output-only codec, alpha/chroma or frame-capture defaults into the MP4.
+    return withPreviewSnapshot(out => render({
+      ...renderOptions, out, encoder: "libx264", transparent: false, imageFormat: "png",
+    }), use, start, options.signal, initialFrame);
   }
   if (options.audioWav !== undefined || options.audioTracks !== undefined)
     throw new Error("Audio tracks require preview audio mode");

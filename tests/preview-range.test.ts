@@ -144,7 +144,9 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
             durationInFrames={2} defaultProps={{ computed: false }} />
           <Composition id="Dynamic" component={Scene}
             width={64} height={48} fps={10} durationInFrames={2} defaultProps={{ computed: false }}
-            calculateMetadata={async () => ({ width: 80, durationInFrames: 3, props: { computed: true } })} />
+            calculateMetadata={async () => ({ width: 80, durationInFrames: 3, props: { computed: true },
+              defaultCodec: "h265", defaultPixelFormat: "yuv420p10le", defaultVideoImageFormat: "jpeg",
+              defaultSampleRate: 44100 })} />
         </>);
       `);
       await output([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
@@ -155,6 +157,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
       await renderStill({ ...options, configOverrides, scale: 0.5, frame: 2, out: expectedPng });
       expect(await selectComposition({ ...options, id: "Dynamic" })).toMatchObject({
         width: 80, height: 48, fps: 10, durationInFrames: 3,
+        defaultCodec: "h265", defaultPixelFormat: "yuv420p10le", defaultVideoImageFormat: "jpeg", defaultSampleRate: 44100,
       });
       for (const audio of [false, true]) {
         const processHandle = Bun.spawn([process.execPath, cli, "preview", entry, "Dynamic", "--renderer", "cpu", "--remotion-entry",
@@ -184,12 +187,12 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
             const mp4 = join(dir, "preview.mp4");
             await Bun.write(mp4, response);
             const { streams } = JSON.parse(new TextDecoder().decode(await output([ffprobe, "-v", "error",
-              "-show_entries", "stream=codec_name,width,height,r_frame_rate,nb_frames,duration",
+              "-show_entries", "stream=codec_name,pix_fmt,sample_rate,width,height,r_frame_rate,nb_frames,duration",
               "-of", "json", mp4])));
             expect(streams[0]).toMatchObject({
-              codec_name: "h264", width: 24, height: 32, r_frame_rate: "20/1", nb_frames: "5", duration: "0.250000",
+              codec_name: "h264", pix_fmt: "yuv420p", width: 24, height: 32, r_frame_rate: "20/1", nb_frames: "5", duration: "0.250000",
             });
-            expect(streams[1]).toMatchObject({ codec_name: "aac", duration: "0.250000" });
+            expect(streams[1]).toMatchObject({ codec_name: "aac", sample_rate: "44100", duration: "0.250000" });
             const rgb = new Uint8Array(await output([ffmpeg, "-v", "error", "-i", mp4, "-map", "0:v:0",
               "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]));
             expect(rgb.length).toBe(24 * 32 * 3);
@@ -205,6 +208,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
       // Neither preview changes the authored metadata of the next render.
       expect(await selectComposition({ ...options, id: "Dynamic" })).toMatchObject({
         width: 80, height: 48, fps: 10, durationInFrames: 3,
+        defaultCodec: "h265", defaultPixelFormat: "yuv420p10le", defaultVideoImageFormat: "jpeg", defaultSampleRate: 44100,
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
