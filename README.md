@@ -323,8 +323,10 @@ still work through a temporary PNG fallback. Add `--frames 30-89` (inclusive) or
 `--frames 30-` to inspect only that source range without building a video.
 The CLI range uses zero-based source indices; the silent player's visible
 frame numbers remain one-based, so frame 30 appears as 31. **Clear Range**
-restores the specified window, not the full composition. The `--audio`
-preview below still builds a seekable MP4 snapshot.
+restores the specified window, not the full composition. Select **Save displayed PNG**
+to download the currently visible native frame as `frame-N.png`, without
+rendering it again. A pending seek still saves the frame you can see. The
+`--audio` preview below builds a seekable MP4 snapshot and does not save PNGs.
 
 Use the same `--width`, `--height`, `--fps` and `--duration` flags as
 `render` to check another output format, for example
