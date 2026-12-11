@@ -156,3 +156,17 @@ This times a 60-frame 1280×720 PNG sequence delivered to `onFrameBuffer`.
 It checks encoded frame order and exact bytes, then compares the median of
 five alternating trials after warming up both builds. It does not benchmark
 video encoding or rendering through a browser.
+
+# CPU frame lookahead experiment
+
+Use `RENDRIX_FRAME_LOOKAHEAD=1` with an explicit `--renderer cpu` to opt in.
+Bun prepares one additional React frame while the native worker renders its
+current frame, without sending frames out of order or adding a renderer.
+Audio-only/GIF outputs, progress callbacks, artifacts, plugins and explicit
+worker timeouts retain the serial path. The default is also serial.
+
+Run `RENDRIX_ENGINE=target/release/rendrix-engine bun benchmarks/frame-lookahead.ts`
+to compare the two modes on the same executable. The benchmark alternates the
+order, includes render setup, and checks identical pre-encode RGBA, decoded
+audio and final MP4 bytes. Compare end-to-end time; individual frame latencies
+can include time waiting behind a previously sent frame in lookahead mode.

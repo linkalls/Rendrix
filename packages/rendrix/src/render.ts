@@ -1783,9 +1783,15 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
         emittedNames.add(artifact.filename);
         declarations.push(artifact);
       }) };
+      // Opt-in experiment: keep one draft in Bun while the worker paints the
+      // current frame. Observable progress, artifacts, plugins, and explicit
+      // worker deadlines retain their original strictly serial behavior.
+      const lookahead = process.env.RENDRIX_FRAME_LOOKAHEAD === "1" && renderer === "cpu" &&
+        !audioOnly && !gif && !pipeline && !onArtifact && !options.onProgress && timeout === undefined;
+      let preparedFrames = 0;
       let rangeIndex = 0;
       let nextSourceFrame = startFrame;
-      for (let frame = 0; frame < frames; frame++) {
+      function prepareFrame(frame: number) {
         options.signal?.throwIfAborted();
         const t = performance.now();
         // The worker gets densely numbered frames; the React timeline keeps the
@@ -1794,10 +1800,19 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
         if (multiRanges && ++nextSourceFrame === multiRanges[rangeIndex]!.endFrame) {
           nextSourceFrame = multiRanges[++rangeIndex]?.startFrame ?? nextSourceFrame;
         }
-        let { html, audio } = (options.muted || gif)
+        const { html, audio } = (options.muted || gif)
           ? { html: frameHtml(Component, config, compositionFrame, props, markupOptions), audio: [] }
           : frameData(Component, config, compositionFrame, props, markupOptions);
         js_ms += performance.now() - t;
+        return { html, audio, compositionFrame, t };
+      }
+      let draft: { value: ReturnType<typeof prepareFrame> } | { error: unknown } | undefined;
+      for (let frame = 0; frame < frames; frame++) {
+        options.signal?.throwIfAborted();
+        if (draft && "error" in draft) throw draft.error;
+        const { html: markup, audio, compositionFrame, t } = draft?.value ?? prepareFrame(frame);
+        draft = undefined;
+        let html = markup;
         if (pipeline?.transformFrame) {
           ({ html } = await pipeline.transformFrame({ html, compositionFrame, outputFrame: frame }));
           options.signal?.throwIfAborted();
@@ -1812,7 +1827,18 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
         if (captureThumbnail && audioOnly) throw new Error("Artifact.Thumbnail requires visual output, not an audio-only render");
         await send({ frame, html: audioOnly ? "" : html, ...(clips.length ? { audio: clips } : {}),
           ...(captureThumbnail ? { artifact_thumbnail: true } : {}) });
-        const acknowledgement = await next(`frame ${compositionFrame} acknowledgement`);
+        const pendingAck = next(`frame ${compositionFrame} acknowledgement`);
+        if (lookahead && frame + 1 < frames) {
+          try {
+            draft = { value: prepareFrame(frame + 1) };
+            preparedFrames++;
+          } catch (error) {
+            // Process the previous acknowledgement first. A failing draft
+            // is never sent, and is raised on its own iteration.
+            draft = { error };
+          }
+        }
+        const acknowledgement = await pendingAck;
         if (acknowledgement.frame !== frame) throw new Error(`Invalid acknowledgement for frame ${frame}`);
         if (!captureThumbnail && acknowledgement.byte_length !== undefined) throw new Error(`Unexpected thumbnail for frame ${frame}`);
         const thumbnail = captureThumbnail
@@ -1855,7 +1881,9 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
       const engine_resources = usage ? { cpu_user_us: Number(usage.cpuTime.user),
         cpu_system_us: Number(usage.cpuTime.system), cpu_total_us: Number(usage.cpuTime.total),
         peak_rss_bytes: Number(usage.maxRSS) } : null;
-      return { ...result, js_ms, slowestFrames, engine_resources, end_to_end_ms: performance.now() - started, out: resolve(options.out), ...(separateAudioTo === undefined ? {} : { separateAudioTo }) };
+      return { ...result, js_ms, slowestFrames, engine_resources, end_to_end_ms: performance.now() - started, out: resolve(options.out),
+        ...(preparedFrames === 0 ? {} : { lookahead_frames: preparedFrames }),
+        ...(separateAudioTo === undefined ? {} : { separateAudioTo }) };
     } catch (error) {
       if (!finalizing && child.exitCode === null) {
         // Queue the abort control record before EOF so even an export with all frames acknowledged is discarded.
