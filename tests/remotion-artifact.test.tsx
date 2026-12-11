@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Artifact, frameHtml } from "rendrix";
-import { render, renderMedia, renderStill, type EmittedArtifact } from "rendrix/render";
+import { render, renderFrames, renderMedia, renderStill, type EmittedArtifact } from "rendrix/render";
 
 test("Artifact declarations are absent from preview HTML", () => {
   const html = frameHtml(() => <div>picture<Artifact filename="notes.txt" content="no preview text" /><Artifact filename="cover.png" content={Artifact.Thumbnail} /></div>,
@@ -232,17 +232,91 @@ function thumbnailScene(dir: string) {
   return Bun.write(input, `
     import React from "react";
     import { AbsoluteFill, Artifact, Composition, registerRoot, useCurrentFrame } from "remotion";
-    function ThumbnailScene() {
+    function ThumbnailScene({sequence = false, duplicate = false}) {
       const frame = useCurrentFrame();
       return <AbsoluteFill style={{backgroundColor: frame === 1 ? "#238025" : "#103fdd"}}>
         <Artifact filename={"frame-" + frame + ".png"} content={Artifact.Thumbnail} />
         {frame === 1 && <Artifact filename="another.png" content={Artifact.Thumbnail} />}
         <Artifact filename={"notes-" + frame + ".txt"} content={"source " + frame} />
+        {sequence && <Artifact filename={duplicate ? "same.bin" : "frame-" + frame + ".bin"} content={Uint8Array.of(frame, 255)} />}
       </AbsoluteFill>;
     }
     registerRoot(() => <Composition id="Shot" component={ThumbnailScene} width={64} height={48} fps={24} durationInFrames={6}/>);
   `).then(() => input);
 }
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("image sequences emit only selected artifacts with exact encoded thumbnail bytes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-thumbnail-sequence-"));
+  try {
+    const input = await thumbnailScene(dir);
+    const base = { input, composition: { id: "Shot" }, renderer: "cpu", inputProps: { sequence: true },
+      frames: [4, 1], scale: 1.5, imageFormat: "jpeg", jpegQuality: 88 } as const;
+    const thumbnails = new Map<number, Uint8Array>();
+    const destinations: number[] = [];
+    const disk = join(dir, "disk");
+    const artifactOrder: string[] = [];
+    const onArtifact = async ({ filename, content, frame }: EmittedArtifact) => {
+      await Promise.resolve();
+      artifactOrder.push(`${frame}:${filename}`);
+      if (filename.endsWith(".png")) {
+        expect(content).toBeInstanceOf(Uint8Array);
+        const bytes = content as Uint8Array;
+        expect([...bytes.subarray(0, 3)]).toEqual([255, 216, 255]);
+        if (!thumbnails.has(frame)) thumbnails.set(frame, Uint8Array.from(bytes));
+        else expect(bytes).toEqual(thumbnails.get(frame)!);
+        bytes.fill(0);
+      } else if (filename.endsWith(".bin")) expect(content).toEqual(Uint8Array.of(frame, 255));
+      else expect(content).toBe(`source ${frame}`);
+    };
+    const report = await renderFrames({ ...base, outputDir: null, onArtifact, onFrameBuffer: (bytes, frame) => {
+      expect(thumbnails.has(frame)).toBe(true);
+      expect(bytes.equals(Buffer.from(thumbnails.get(frame)!))).toBe(true);
+      destinations.push(frame);
+    } });
+    expect(report.frameCount).toBe(2);
+    expect(destinations).toEqual([1, 4]);
+    const ordering = ["1:frame-1.png", "1:another.png", "1:notes-1.txt", "1:frame-1.bin",
+      "4:frame-4.png", "4:notes-4.txt", "4:frame-4.bin"];
+    expect(artifactOrder).toEqual(ordering);
+    artifactOrder.length = 0;
+    await renderFrames({ ...base, outputDir: disk, onArtifact });
+    expect(artifactOrder).toEqual(ordering);
+    expect((await readdir(disk)).sort()).toEqual(["element-1.jpeg", "element-4.jpeg"]);
+    for (const frame of [1, 4]) {
+      expect((await readFile(join(disk, `element-${frame}.jpeg`))).equals(Buffer.from(thumbnails.get(frame)!))).toBe(true);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 25_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("failed sequence artifacts leave earlier frames and competing files intact", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-artifact-sequence-failure-"));
+  try {
+    const input = await thumbnailScene(dir);
+    const base = { input, composition: { id: "Shot" }, renderer: "cpu", imageFormat: "png", frames: [1, 4] } as const;
+    const outputDir = join(dir, "output");
+    await expect(renderFrames({ ...base, outputDir, onArtifact: async ({ frame }) => {
+      await Promise.resolve();
+      if (frame === 4) throw new Error("sidecar failed");
+    } })).rejects.toThrow("sidecar failed");
+    expect(await readdir(outputDir)).toEqual(["element-1.png"]);
+
+    const duplicateDir = join(dir, "duplicate");
+    await expect(renderFrames({ ...base, outputDir: duplicateDir, inputProps: { sequence: true, duplicate: true },
+      onArtifact: () => {} })).rejects.toThrow("already emitted: same.bin");
+    expect(await readdir(duplicateDir)).toEqual(["element-1.png"]);
+
+    const racedDir = join(dir, "raced"), racedFile = join(racedDir, "element-1.png");
+    await expect(renderFrames({ ...base, outputDir: racedDir, onArtifact: async () => {
+      await Bun.write(racedFile, "another process");
+    } })).rejects.toThrow();
+    expect(await readdir(racedDir)).toEqual(["element-1.png"]);
+    expect(await readFile(racedFile, "utf8")).toBe("another process");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 25_000);
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("still thumbnails reuse the encoded output format and bytes", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-thumbnail-still-"));

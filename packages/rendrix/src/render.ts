@@ -10,7 +10,7 @@ import { preparePlugins, type RendrixPlugin } from "./plugins.ts";
 import { withPreviewProtocol, type PreviewSeek } from "./preview-session-core.ts";
 import { makePreviewReplyReader } from "./preview-reply-reader.ts";
 import { launchPreviewTransport } from "./preview-transport.ts";
-import { link, lstat, mkdir, mkdtemp, opendir, readFile, rename, rm, rmdir, stat } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, opendir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve, dirname, extname, isAbsolute, join, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -898,9 +898,9 @@ function previewRenderer(requested: Renderer | undefined): Renderer {
   return renderer;
 }
 
-export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame" | "imageFormat" | "jpegQuality" | "overwrite" | "configOverrides"> & Pick<RenderOptions, "timeoutMs" | "signal">;
+export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame" | "imageFormat" | "jpegQuality" | "overwrite" | "configOverrides" | "onArtifact"> & Pick<RenderOptions, "timeoutMs" | "signal">;
 type ImageSessionOptions = PreviewSessionOptions & Pick<RenderOptions, "configOverrides">;
-type ImageSessionPolicy = { opaqueBlack?: boolean; noOverwrite?: boolean; binaryImages?: true };
+type ImageSessionPolicy = { opaqueBlack?: boolean; noOverwrite?: boolean; binaryImages?: true; collectArtifact?: (artifact: ArtifactProps) => void };
 type ImageFrame<Format extends StillFormat> = { readonly frame: number; readonly format: Format; readonly out: string };
 type ImageSession<Format extends StillFormat> = {
   readonly durationInFrames: number;
@@ -969,7 +969,9 @@ async function imageSessionInput<T, Format extends StillFormat>(
   options.signal?.throwIfAborted();
   return withPreviewProtocol(launchPreviewTransport(engine, ["preview"], options.timeoutMs), request, format, async ({frame, out}) => ({
     out: out === null ? null : await resolveStillDestination(out, [input, ...fonts], format),
-    html: frameHtml(Component, config, frame, props, { transparent: options.transparent, opaqueBlack: policy.opaqueBlack }),
+    html: frameHtml(Component, config, frame, props, {
+      transparent: options.transparent, opaqueBlack: policy.opaqueBlack, collectArtifact: policy.collectArtifact,
+    }),
   }), use, options.signal);
 }
 
@@ -1227,7 +1229,7 @@ function renderFrameRange(options: RangeOptions, durationInFrames: number) {
   return { startFrame, endFrame };
 }
 
-export type RenderFramesOptions = ImageSessionOptions & RangeOptions & ImageOptions & Pick<RenderOptions, "out" | "onProgress"> & {
+export type RenderFramesOptions = ImageSessionOptions & RangeOptions & ImageOptions & Pick<RenderOptions, "out" | "onProgress" | "onArtifact"> & {
   /** Render every Nth source frame, anchored at each range start. */
   everyNthFrame?: number;
   /** Disjoint ranges with an exclusive end. Omit the last end to use the composition duration. */
@@ -1295,7 +1297,7 @@ export type RenderFramesCompositionOptions = Omit<RenderFramesOptions,
 const frameCompositionKeys = new Set([
   "input", "composition", "outputDir", "frames", "frameRange", "everyNthFrame", "concurrency", "onFrameUpdate", "onStart", "onFrameBuffer",
   "renderer", "engine", "fonts", "inputProps", "publicDir", "timeoutMs", "signal", "cancelSignal", "configOverrides",
-  "imageFormat", "jpegQuality", "imageSequencePattern", "scale", "transparent", "onProgress",
+  "imageFormat", "jpegQuality", "imageSequencePattern", "scale", "transparent", "onProgress", "onArtifact",
 ]);
 
 function sparseFrameRanges(frames: readonly number[]): FrameRange[] {
@@ -1379,6 +1381,21 @@ async function renderNativeFrames(options: RenderFramesOptions) {
   return { ...report, out: resolve(options.out) };
 }
 
+// The buffer path needs to publish disk frames itself. Stage one image at a
+// time so a failed write cannot leave a partial PNG/JPEG/WebP at the output path.
+async function publishSequenceImage(path: string, buffer: Buffer, signal: AbortSignal | undefined) {
+  signal?.throwIfAborted();
+  const staging = await mkdtemp(join(dirname(path), ".rendrix-frame-"));
+  const temporary = join(staging, "image");
+  try {
+    await writeFile(temporary, buffer, { flag: "wx", signal });
+    signal?.throwIfAborted();
+    await link(temporary, path);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
 async function renderFrameSequence(options: Omit<RenderFramesOptions, "out"> & { out: string | null }, adapter?: FrameSequenceAdapter) {
   const step = options.everyNthFrame === undefined ? 1 : options.everyNthFrame;
   if (!Number.isSafeInteger(step) || step < 1 || step > 0xffffffff) {
@@ -1387,6 +1404,10 @@ async function renderFrameSequence(options: Omit<RenderFramesOptions, "out"> & {
   const out = options.out === null ? null : resolve(options.out);
   const started = performance.now();
   const format = options.imageFormat ?? "png";
+  const { onArtifact } = options;
+  if (onArtifact !== undefined && typeof onArtifact !== "function") throw new Error("onArtifact must be a function");
+  const emittedNames = onArtifact ? new Set<string>() : undefined;
+  const artifacts: ArtifactProps[] = [];
   let reserved = false;
   let completedFrames = 0;
   return withImageSession(options, format, options.jpegQuality, async session => {
@@ -1422,14 +1443,25 @@ async function renderFrameSequence(options: Omit<RenderFramesOptions, "out"> & {
     for (const range of ranges) {
       for (let frame = range.startFrame; frame < range.endFrame; frame += step) {
         const frameStarted = onFrameUpdate ? performance.now() : 0;
-        if (out !== null) {
-          const image = join(out, filename(adapter?.packed ? completedFrames : frame));
+        const image = out === null ? null : join(out, filename(adapter?.packed ? completedFrames : frame));
+        if (image !== null && !onArtifact) {
           await session.seek({ frame, out: image });
         } else {
           const { buffer } = await session.seekBuffer(frame);
-          await waitForRenderOperation(async () => {
-            await onFrameBuffer!(buffer, frame);
-          }, options.timeoutMs, `onFrameBuffer for frame ${frame}`, options.signal);
+          if (onArtifact) {
+            for (const artifact of artifacts) {
+              await waitForRenderOperation(async () => {
+                await onArtifact(artifactAtFrame(artifact, frame, buffer));
+              }, options.timeoutMs, `frame ${frame} artifact callback`, options.signal);
+            }
+            artifacts.length = 0;
+          }
+          if (image !== null) await publishSequenceImage(image, buffer, options.signal);
+          else {
+            await waitForRenderOperation(async () => {
+              await onFrameBuffer!(buffer, frame);
+            }, options.timeoutMs, `onFrameBuffer for frame ${frame}`, options.signal);
+          }
         }
         completedFrames++;
         if (onFrameUpdate) await waitForRenderOperation(async () => {
@@ -1444,7 +1476,12 @@ async function renderFrameSequence(options: Omit<RenderFramesOptions, "out"> & {
   }, {
     opaqueBlack: adapter !== undefined,
     noOverwrite: adapter !== undefined && out !== null,
-    binaryImages: out === null ? true : undefined,
+    binaryImages: out === null || onArtifact !== undefined ? true : undefined,
+    collectArtifact: emittedNames && (artifact => {
+      if (emittedNames.has(artifact.filename)) throw new Error(`Artifact filename was already emitted: ${artifact.filename}`);
+      emittedNames.add(artifact.filename);
+      artifacts.push(artifact);
+    }),
   }).catch(async error => {
     // The worker has closed. Drop only our own empty reservation, so a
     // failed first frame can be retried without removing any published files.
