@@ -328,6 +328,12 @@ to download the currently visible native frame as `frame-N.png`, without
 rendering it again. A pending seek still saves the frame you can see. The
 `--audio` preview below builds a seekable MP4 snapshot and does not save PNGs.
 
+Give the composition ID after the entry (or pass `--composition ID`) and
+add `--frame N` to open on a specific zero-based source frame in either mode.
+The starting frame must be inside the chosen range and does not trim it.
+For example, `bun run rendrix preview src/index.tsx Intro --remotion-entry --frames 30-89 --frame 60`
+still lets you seek all of frames 30–89.
+
 Use the same `--width`, `--height`, `--fps` and `--duration` flags as
 `render` to check another output format, for example
 `bun run rendrix preview INPUT --width 1080 --height 1920 --fps 30 --duration 90`.

@@ -105,8 +105,10 @@ async function checkSnapshot(url: string, profile: string) {
       }, "Did not paint the expected source frame and RGB color: " + frame + "/" + rgbIndex);
     }
 
-    await assertFrame(8, 0);
+    await assertFrame(10, 1);
     await evaluate("document.querySelector('#snapshot').focus()");
+    await key("Home", 36);
+    await assertFrame(8, 0);
     await key("ArrowLeft", 37);
     await assertFrame(8, 0);
     await key("ArrowRight", 39);
@@ -225,15 +227,15 @@ try {
     "-ac", "2", "-c:a", "pcm_s16le", tone], { stderr: "inherit" });
   assert.equal(generate.exitCode, 0);
   await withPreviewServer({ input: "tests/preview-range-fixture.tsx", renderer: "cpu",
-    audio: true, audioWav: tone, startFrame: 8, endFrame: 17 }, ({ url }) => checkSnapshot(url.href, join(dir, "chrome")));
-  console.log("PASS: native A/V preview steps and paints authored frames 8–16 in Chrome; input focus and bounds preserved");
+    audio: true, audioWav: tone, startFrame: 8, endFrame: 17, initialFrame: 10 }, ({ url }) => checkSnapshot(url.href, join(dir, "chrome")));
+  console.log("PASS: native A/V preview opens on source frame 10, then steps and paints frames 8–16 in Chrome");
   const expected = await Promise.all([9, 10].map(async frame => {
     const out = join(dir, `native-${frame}.png`);
     await renderStill({ input: "tests/preview-range-fixture.tsx", renderer: "cpu", frame, out });
     return readFile(out);
   }));
   await withPreviewServer({ input: "tests/preview-range-fixture.tsx", renderer: "cpu",
-    startFrame: 9, endFrame: 12 }, ({ url }) => checkSilentPng(url.href, join(dir, "chrome-silent"), join(dir, "downloads"), expected));
+    startFrame: 8, endFrame: 12, initialFrame: 9 }, ({ url }) => checkSilentPng(url.href, join(dir, "chrome-silent"), join(dir, "downloads"), expected));
   console.log("PASS: browser downloads the exact displayed native PNG, even during a pending seek, without another render");
 } finally {
   await rm(dir, { recursive: true, force: true });

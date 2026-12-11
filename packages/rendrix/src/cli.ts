@@ -399,9 +399,9 @@ async function main(args: string[]) {
   } else if (positionals[0] === "compositions" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer" || key === "remotion-entry" || key === "public-dir" || key === "env-file" || key === "props" || key === "metadata-timeout-ms")) {
     console.log(JSON.stringify(await listCompositions(positionals[1]!, { remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], inputProps: await readInputProps(values.props), metadataTimeoutMs }), null, 2));
   } else if (positionals[0] === "preview") {
-    const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props", "audio", "audio-wav", "timeout-ms", "metadata-timeout-ms", "frames", ...Object.keys(configFlags)];
-    if (positionals.length !== 2 || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix preview INPUT [--frames START-END|START-] [--width N] [--height N] [--fps N] [--duration N] [--audio] [--audio-wav PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
+    const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props", "audio", "audio-wav", "timeout-ms", "metadata-timeout-ms", "frames", "frame", ...Object.keys(configFlags)];
+    if (positionals.length < 2 || positionals.length > 3 || Object.keys(values).some(key => !allowed.includes(key))) {
+      throw new Error("Usage: rendrix preview INPUT [COMPOSITION] [--frame N] [--frames START-END|START-] [--width N] [--height N] [--fps N] [--duration N] [--audio] [--audio-wav PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
     }
     const audio = values.audio || values["audio-wav"] !== undefined;
     const frames = values.frames;
@@ -409,6 +409,13 @@ async function main(args: string[]) {
       throw new Error("Preview --frames expects one contiguous range: START-END or START-");
     }
     const range = cliFrameRange({ frames });
+    if (positionals[2] !== undefined && values.composition !== undefined) {
+      throw new Error("Specify the composition ID only once, either as an argument or with --composition");
+    }
+    const initialFrame = values.frame === undefined ? undefined : Number(values.frame);
+    if (values.frame !== undefined && (!/^\d+$/.test(values.frame) || !Number.isSafeInteger(initialFrame))) {
+      throw new Error("Preview --frame requires a nonnegative safe integer source frame");
+    }
     const stop = new AbortController();
     const cancel = () => stop.abort();
     process.on("SIGINT", cancel);
@@ -417,10 +424,10 @@ async function main(args: string[]) {
       await withPreviewServer({
         input: positionals[1]!, engine: values.engine, fonts: values.font, renderer: values.renderer as Renderer,
         audio, audioWav: values["audio-wav"], signal: stop.signal,
-        startFrame: range.startFrame, endFrame: range.endFrame, configOverrides,
+        startFrame: range.startFrame, endFrame: range.endFrame, initialFrame, configOverrides,
         timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), metadataTimeoutMs,
         remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
-        composition: values.composition, inputProps: await readInputProps(values.props),
+        composition: positionals[2] ?? values.composition, inputProps: await readInputProps(values.props),
       }, async ({ url }) => {
         console.log(url.href);
         if (!stop.signal.aborted) await new Promise<void>(resolve => stop.signal.addEventListener("abort", () => resolve(), { once: true }));
@@ -506,7 +513,7 @@ async function main(args: string[]) {
     }
   } else {
   if (values.audio) throw new Error("--audio is only supported by rendrix preview");
-  if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still; use --frames with rendrix render");
+  if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still and preview; use --frames with rendrix render");
   const { out: output, composition } = cliDestination(positionals, values, true, values["remotion-entry"]);
   if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || output === "" || (output === undefined && !values["remotion-entry"])) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--artifacts-dir NEW_DIR] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--metadata-timeout-ms N] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
   if (artifactDir !== undefined && output === undefined) {

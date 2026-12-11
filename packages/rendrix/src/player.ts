@@ -52,7 +52,11 @@ export async function withPreviewPlayer<T>(
 
 
 export type PreviewServerOptions = PreviewSessionOptions &
-  Pick<RenderOptions, "audioWav" | "audioTracks" | "startFrame" | "endFrame"> & { audio?: boolean };
+  Pick<RenderOptions, "audioWav" | "audioTracks" | "startFrame" | "endFrame"> & {
+    audio?: boolean;
+    /** Zero-based authored frame; changes the starting position, not the range. */
+    initialFrame?: number;
+  };
 
 type PreviewSite = { readonly url: URL };
 type PreviewRoute = (route: string, request: Request) => Response | Promise<Response>;
@@ -112,6 +116,7 @@ async function withPreviewSnapshot<T>(
   use: (preview: PreviewSite) => Promise<T>,
   firstFrame: number,
   signal?: AbortSignal,
+  initialFrame?: number,
 ): Promise<T> {
   const scratch = await mkdtemp(join(tmpdir(), "rendrix-audio-preview-"));
   try {
@@ -121,7 +126,7 @@ async function withPreviewSnapshot<T>(
     // The native MP4 path already verifies an integer frame rate and actual
     // frame count with FFprobe. Use that result, without opening the file again.
     const fps = Number(/^(\d+)\/1$/.exec(result.probe?.streams?.[0]?.r_frame_rate ?? "")?.[1]);
-    const body = snapshotPageBody(fps, firstFrame, result.frames);
+    const body = snapshotPageBody(fps, firstFrame, result.frames, initialFrame);
     const file = Bun.file(out);
     return await withLoopbackSite((route, request) => {
       if (!route && request.method === "GET") {
@@ -163,20 +168,30 @@ export function withComponentPreview<Props extends object, Result>(
   );
 }
 
+function validatePreviewInitialFrame(frame: number | undefined, start: number, end?: number) {
+  if (frame !== undefined && (!Number.isSafeInteger(frame) || frame < start || (end !== undefined && frame >= end))) {
+    throw new RangeError("Initial preview frame must be inside the source frame range");
+  }
+}
+
 /** Runs a one-player loopback preview site for the lifetime of the callback. */
 export async function withPreviewServer<T>(
   options: PreviewServerOptions,
   use: (preview: PreviewSite) => Promise<T>,
 ): Promise<T> {
-  if (options.audio) return withPreviewSnapshot(out => render({ ...options, out }), use, options.startFrame ?? 0, options.signal);
-  if (options.audioWav !== undefined || options.audioTracks !== undefined)
-    throw new Error("Audio tracks require preview audio mode");
+  const { initialFrame, ...renderOptions } = options;
   const start = options.startFrame ?? 0;
   const stop = options.endFrame;
   if (!Number.isSafeInteger(start) || start < 0 ||
       (stop !== undefined && (!Number.isSafeInteger(stop) || stop <= start))) {
     throw new RangeError("Preview range must be nonempty and inside the composition durationInFrames");
   }
+  validatePreviewInitialFrame(initialFrame, start, stop);
+  if (options.audio) {
+    return withPreviewSnapshot(out => render({ ...renderOptions, out }), use, start, options.signal, initialFrame);
+  }
+  if (options.audioWav !== undefined || options.audioTracks !== undefined)
+    throw new Error("Audio tracks require preview audio mode");
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL("./preview-server-client.ts", import.meta.url))],
     target: "browser",
@@ -190,8 +205,10 @@ export async function withPreviewServer<T>(
     if (start >= end || end > player.durationInFrames) {
       throw new RangeError("Preview range must be nonempty and inside the composition durationInFrames");
     }
+    validatePreviewInitialFrame(initialFrame, start, end);
     const metadata = { fps: player.fps, durationInFrames: player.durationInFrames,
-      ...(start !== 0 || end !== player.durationInFrames ? { startFrame: start, endFrame: end } : {}) };
+      ...(start !== 0 || end !== player.durationInFrames ? { startFrame: start, endFrame: end } : {}),
+      ...(initialFrame !== undefined ? { initialFrame } : {}) };
     return withLoopbackSite(async (route, request) => {
       if (request.method !== "GET") return new Response(null, { status: 404 });
       if (!route) return previewPage('<script type="module" src="./client.js"></script>');

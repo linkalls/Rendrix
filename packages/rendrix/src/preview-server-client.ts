@@ -4,11 +4,12 @@ const host = document.querySelector<HTMLElement>("#preview")!;
 try {
   const data = await fetch("./metadata");
   if (!data.ok) throw new Error("Could not load preview metadata");
-  const { fps, durationInFrames, startFrame = 0, endFrame = durationInFrames } = await data.json();
+  const { fps, durationInFrames, startFrame = 0, endFrame = durationInFrames,
+    initialFrame: configuredFrame = startFrame } = await data.json();
   const frameArg = new URL(location.href).searchParams.get("frame");
   const sourceFrame = frameArg && /^[1-9][0-9]*$/.test(frameArg) ? Number(frameArg) - 1 : NaN;
   const initialFrame = Number.isSafeInteger(sourceFrame) && sourceFrame >= startFrame && sourceFrame < endFrame ?
-    sourceFrame : startFrame;
+    sourceFrame : configuredFrame;
   const canvas = document.createElement("canvas");
   const save = document.createElement("button");
   save.type = "button";

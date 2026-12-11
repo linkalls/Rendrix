@@ -1,9 +1,12 @@
 /** A/V snapshots let the browser play the already-muxed audio and video together. */
-export function snapshotPageBody(fps: number, firstFrame: number, frameCount: number): string {
+export function snapshotPageBody(fps: number, firstFrame: number, frameCount: number, initialFrame = firstFrame): string {
   const lastFrame = firstFrame + frameCount - 1;
   if (!Number.isSafeInteger(fps) || fps < 1 || !Number.isSafeInteger(firstFrame) || firstFrame < 0 ||
     !Number.isSafeInteger(frameCount) || frameCount < 1 || !Number.isSafeInteger(lastFrame)) {
     throw new Error("Audio preview did not receive a valid native frame rate and range");
+  }
+  if (!Number.isSafeInteger(initialFrame) || initialFrame < firstFrame || initialFrame > lastFrame) {
+    throw new RangeError("Initial preview frame must be inside the source frame range");
   }
   const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
     .map(rate => `<option value="${rate}"${rate === 1 ? " selected" : ""}>${rate}×</option>`).join("");
@@ -28,6 +31,8 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const speed = document.querySelector("#speed");
   const position = document.querySelector("#frame-position");
   const fps = ${fps}, first = ${firstFrame}, last = ${lastFrame};
+  const initial = ${initialFrame};
+  let initialSeekDone = false;
   function currentFrame() {
     const offset = Math.floor(video.currentTime * fps + 1e-7);
     return Math.max(first, Math.min(last, first + offset));
@@ -54,7 +59,15 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     const target = Math.max(first, Math.min(last, frame + delta));
     if (frame !== target) seekFrame(target);
   }
-  for (const event of ["loadedmetadata", "emptied", "error"]) video.addEventListener(event, updateAvailability);
+  function initializePosition() {
+    if (!initialSeekDone && video.readyState >= 1 && !video.error) {
+      initialSeekDone = true;
+      if (initial !== first) seekFrame(initial);
+    }
+    updateAvailability();
+  }
+  video.addEventListener("loadedmetadata", initializePosition);
+  for (const event of ["emptied", "error"]) video.addEventListener(event, updateAvailability);
   for (const event of ["timeupdate", "seeked", "ended"]) video.addEventListener(event, showPosition);
   previous.addEventListener("click", () => step(-1));
   next.addEventListener("click", () => step(1));
@@ -104,7 +117,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     }
     speed.value = value;
   });
-  updateAvailability();
+  initializePosition();
 })();
 </script>`;
 }

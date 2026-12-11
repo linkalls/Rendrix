@@ -33,6 +33,22 @@ test("preview CLI rejects invalid configuration before reading the scene", () =>
   }
 });
 
+test("preview CLI rejects malformed initial positions and ambiguous composition IDs", () => {
+  for (const [args, diagnostic] of [
+    [["--frame=-1"], "nonnegative safe integer"],
+    [["--frame", "2.5"], "nonnegative safe integer"],
+    [["--frame", "9007199254740992"], "nonnegative safe integer"],
+    [["--audio", "--frame", "4", "--frames", "5-8"], "inside the source frame range"],
+    [["--frame", "9", "--frames", "5-8"], "inside the source frame range"],
+    [["Intro", "--composition", "Detail"], "Specify the composition ID only once"],
+  ] as const) {
+    const result = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx", ...args]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain(diagnostic);
+    expect(result.stdout.toString()).toBe("");
+  }
+});
+
 test("silent preview rejects malformed bounds before opening the entry", async () => {
   for (const range of [{ startFrame: -1 }, { startFrame: 0.5 }, { startFrame: 4, endFrame: 4 }, { endFrame: -1 }]) {
     await expect(withPreviewServer({ input: "not-read.tsx", ...range }, async () => {}))
@@ -67,6 +83,9 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("silent preview applies bounds on the a
     await withPreviewServer({ input, renderer: "cpu", ...range }, ({ url }) =>
       assertSilentClip(url, range.startFrame, range.endFrame ?? 20));
   }
+  await expect(withPreviewServer({ input, renderer: "cpu", initialFrame: 20 },
+    async () => { throw new Error("Initial position accepted"); }))
+    .rejects.toThrow("Initial preview frame must be inside the source frame range");
   for (const range of [{ startFrame: 20 }, { endFrame: 21 }]) {
     await expect(withPreviewServer({ input, renderer: "cpu", ...range }, async () => { throw new Error("Range accepted"); }))
       .rejects.toThrow("Preview range must be nonempty");
@@ -111,9 +130,13 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
           const valid = computed && width === 48 && height === 64 && fps === 20 && durationInFrames === 7;
           return <AbsoluteFill style={{ background: valid ? (frame === 2 ? "lime" : "blue") : "red" }} />;
         }
-        registerRoot(() => <Composition id="Dynamic" component={Scene}
-          width={64} height={48} fps={10} durationInFrames={2} defaultProps={{ computed: false }}
-          calculateMetadata={async () => ({ width: 80, durationInFrames: 3, props: { computed: true } })} />);
+        registerRoot(() => <>
+          <Composition id="Other" component={Scene} width={32} height={32} fps={10}
+            durationInFrames={2} defaultProps={{ computed: false }} />
+          <Composition id="Dynamic" component={Scene}
+            width={64} height={48} fps={10} durationInFrames={2} defaultProps={{ computed: false }}
+            calculateMetadata={async () => ({ width: 80, durationInFrames: 3, props: { computed: true } })} />
+        </>);
       `);
       await output([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
         "-ac", "2", "-c:a", "pcm_s16le", tone]);
@@ -125,8 +148,8 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
         width: 80, height: 48, fps: 10, durationInFrames: 3,
       });
       for (const audio of [false, true]) {
-        const processHandle = Bun.spawn([process.execPath, cli, "preview", entry, "--renderer", "cpu", "--remotion-entry",
-          "--width", "48", "--height", "64", "--fps", "20", "--duration", "7", "--frames", "2-",
+        const processHandle = Bun.spawn([process.execPath, cli, "preview", entry, "Dynamic", "--renderer", "cpu", "--remotion-entry",
+          "--width", "48", "--height", "64", "--fps", "20", "--duration", "7", "--frames", "2-", "--frame", "4",
           ...(audio ? ["--audio-wav", tone] : [])], {
           stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(20_000),
         });
@@ -134,7 +157,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
           const url = new URL(await firstLine(processHandle.stdout));
           if (!audio) {
             expect(await (await fetch(new URL("metadata", url))).json()).toEqual({
-              fps: 20, durationInFrames: 7, startFrame: 2, endFrame: 7,
+              fps: 20, durationInFrames: 7, startFrame: 2, endFrame: 7, initialFrame: 4,
             });
             const response = await fetch(new URL("frame/2", url));
             expect(response.status).toBe(200);
@@ -146,6 +169,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
           } else {
             const page = await (await fetch(url)).text();
             expect(page).toContain("const fps = 20, first = 2, last = 6;");
+            expect(page).toContain("const initial = 4;");
             const response = await fetch(new URL("preview.mp4", url));
             expect(response.status).toBe(200);
             const mp4 = join(dir, "preview.mp4");
