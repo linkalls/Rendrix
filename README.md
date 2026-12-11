@@ -205,6 +205,12 @@ Local media with a declared non-square pixel aspect ratio is normalized before d
 including right-angle rotations. `getVideoMetadata` reports those display dimensions.
 Embedded cover images do not count as video tracks; previews and exports
 use the same first moving-picture stream as the metadata probe.
+For a local MPEG-TS clip, `getVideoMetadata` reports the selected video track's
+duration as reported by FFprobe, not its absolute start timestamp or a longer
+audio track. This lets `calculateMetadata` size and time a composition for
+the picture. FFprobe may estimate the duration for very short clips; set the
+frame count explicitly if exact timing matters. Live feeds and transport stream
+discontinuities are not covered.
 If the normalized width is odd, choose a compatible output such as H.264 4:4:4
 or set an even composition width for 4:2:0 delivery.
 

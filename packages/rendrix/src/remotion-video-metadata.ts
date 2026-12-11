@@ -3,6 +3,7 @@ import { localProbePath } from "./remotion-local-asset";
 type VideoStream = {
   width?: number;
   height?: number;
+  duration?: string;
   sample_aspect_ratio?: string;
   tags?: { rotate?: string };
   side_data_list?: { rotation?: number; displaymatrix?: string }[];
@@ -48,12 +49,12 @@ function displayWidth(width: number, height: number, sar: string | undefined): n
   return scaled;
 }
 
-/** Read the container playback duration and first ordinary video track, without network I/O. */
+/** Read the playback duration and first ordinary local video track. */
 export async function probeLocalVideoMetadata(source: string, directory: string): Promise<Metadata> {
   const local = await localProbePath(source, directory, "getVideoMetadata", "video");
   const binary = process.env.RENDRIX_FFPROBE || "ffprobe";
-  const args = [binary, "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm",
-    "-select_streams", "V:0", "-show_entries", "stream=width,height,sample_aspect_ratio:stream_tags=rotate:stream_side_data=rotation,displaymatrix:format=duration",
+  const args = [binary, "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm,mpegts",
+    "-select_streams", "V:0", "-show_entries", "stream=width,height,sample_aspect_ratio,duration:stream_tags=rotate:stream_side_data=rotation,displaymatrix:format=format_name,duration",
     "-of", "json", "-i", local];
   let processHandle;
   try {
@@ -65,7 +66,7 @@ export async function probeLocalVideoMetadata(source: string, directory: string)
   if (exit !== 0) throw new Error("getVideoMetadata could not probe the video (invalid file, unsupported container or timeout)");
   const { streams, format } = JSON.parse(output) as {
     streams?: VideoStream[];
-    format?: { duration?: string };
+    format?: { format_name?: string; duration?: string };
   };
   const video = streams?.[0];
   let width = video?.width ?? 0;
@@ -75,7 +76,10 @@ export async function probeLocalVideoMetadata(source: string, directory: string)
   }
   width = displayWidth(width, height, video.sample_aspect_ratio);
   if (swapDisplayDimensions(video)) [width, height] = [height, width];
-  const durationInSeconds = Number(format?.duration);
+  // A transport stream can include other programs or an audio tail. Use
+  // only the selected video span, not the mux start timestamp or the mux
+  // duration, so a metadata-sized composition stops at the end of picture.
+  const durationInSeconds = Number(format?.format_name === "mpegts" ? video.duration : format?.duration);
   if (!Number.isFinite(durationInSeconds) || durationInSeconds <= 0) {
     throw new Error("getVideoMetadata could not determine a positive video duration");
   }

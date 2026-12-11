@@ -91,6 +91,63 @@ registerRoot(() => <Composition id="VideoSized" component={() => <AbsoluteFill s
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
+if (ffmpeg && ffprobe) test("transport stream metadata uses picture span, not mux time or audio tail", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-ts-metadata-"));
+  try {
+    const name = "素材 #1.ts";
+    const source = join(dir, name);
+    await run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x64:r=20:d=0.5",
+      "-f", "lavfi", "-i", "sine=440:sample_rate=48000:d=0.85", "-vf", "setsar=2/1",
+      "-c:v", "libx264", "-bf", "2", "-threads", "1", "-c:a", "aac", "-f", "mpegts", source]);
+    const {format} = JSON.parse(await run([ffprobe, "-v", "error",
+      "-show_entries", "format=start_time,duration,format_name", "-of", "json", source]));
+    expect(format.format_name).toBe("mpegts");
+    expect(Number(format.start_time)).toBeGreaterThan(1);
+    expect(Number(format.duration)).toBeGreaterThan(0.5);
+    expect(await probeLocalVideoMetadata(source, dir)).toEqual({
+      width: 192, height: 64, aspectRatio: 3, durationInSeconds: 0.5,
+    });
+    const radio = join(dir, "audio-only.ts");
+    await run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=440:sample_rate=48000:d=2",
+      "-c:a", "aac", "-f", "mpegts", radio]);
+    await expect(probeLocalVideoMetadata(radio, dir)).rejects.toThrow("no video track");
+    const entry = join(dir, "transport.jsx");
+    await writeFile(entry, `
+import React from "react";
+import { Composition, OffthreadVideo, registerRoot, staticFile } from "remotion";
+import { getVideoMetadata } from "@remotion/media-utils";
+const file = staticFile(${JSON.stringify(name)});
+registerRoot(() => <Composition id="Transport" width={16} height={16} fps={20} durationInFrames={1}
+    component={() => <OffthreadVideo muted src={file} style={{width:"100%",height:"100%",objectFit:"contain"}}/>}
+    calculateMetadata={async () => {
+      const {width, height, durationInSeconds} = await getVideoMetadata(file);
+      return {width, height, durationInFrames: Math.round(durationInSeconds * 20)};
+    }}/>);
+`);
+    const flags = ["--remotion-entry", "--public-dir", dir];
+    expect(JSON.parse(await run([process.execPath, cli, "compositions", entry, ...flags]))).toEqual([
+      {id: "Transport", folder: [], width: 192, height: 64, fps: 20, durationInFrames: 10},
+    ]);
+    if (process.env.RENDRIX_ENGINE) {
+      const out = join(dir, "result.mp4"), raw = join(dir, "result.rgba");
+      await run([process.execPath, cli, "render", entry, "Transport", out, ...flags,
+        "--renderer", "cpu", "--raw-frames", raw]);
+      expect(JSON.parse(await run([ffprobe, "-v", "error", "-show_entries",
+        "stream=width,height,nb_frames,duration", "-of", "json", out])).streams).toEqual([
+        {width: 192, height: 64, nb_frames: "10", duration: "0.500000"},
+      ]);
+      const reference = Bun.spawnSync([ffmpeg, "-v", "error", "-threads", "1", "-i", source,
+        "-map", "0:v:0", "-an", "-filter_threads", "1", "-vf", "scale=192:ih:flags=bicubic,setsar=1",
+        "-fps_mode", "passthrough", "-threads", "1", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"]);
+      if (!reference.success) throw new Error(reference.stderr.toString());
+      const result = Buffer.from(await Bun.file(raw).arrayBuffer());
+      expect(result.byteLength).toBe(192 * 64 * 4 * 10);
+      expect(result.equals(reference.stdout)).toBe(true);
+      console.log("Transport stream metadata/export: 10 exact RGBA frames, 192×64, video span 0.5 s");
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
 if (ffmpeg && ffprobe) test("canonical MP4 display rotations control portrait sizing and native frame orientation", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-rotated-source-"));
   try {
