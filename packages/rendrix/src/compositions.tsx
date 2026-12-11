@@ -90,7 +90,30 @@ export function discoverRoot(Root: ComponentType) {
   if (!entries.size) throw new Error("Rendrix root did not declare any compositions");
   return entries;
 }
-async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: InputProps, signal?: AbortSignal) {
+export function validateMetadataTimeout(timeoutMs?: number) {
+  if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647)) {
+    throw new Error("metadataTimeoutMs must be an integer from 1 to 2147483647");
+  }
+}
+
+async function waitForMetadata<T>(
+  work: (abortSignal: AbortSignal) => T | Promise<T>, signal?: AbortSignal, timeoutMs?: number,
+) {
+  if (timeoutMs === undefined) {
+    return waitForRenderOperation(async () => work(signal ?? new AbortController().signal),
+      undefined, "calculateMetadata", signal);
+  }
+  const deadline = new AbortController();
+  const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+  const timer = setTimeout(() => deadline.abort(new Error(`Render timed out waiting for calculateMetadata after ${timeoutMs} ms`)), timeoutMs);
+  try {
+    return await waitForRenderOperation(async () => work(combined), undefined, "calculateMetadata", combined);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: InputProps, signal?: AbortSignal, timeoutMs?: number) {
   signal?.throwIfAborted();
   let props = { ...entry.defaults, ...propsObject(inputProps, "inputProps") };
   let { id, folder, width, height, fps, durationInFrames } = entry.info;
@@ -102,9 +125,8 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
   let defaultVideoImageFormat: DefaultVideoImageFormat | undefined;
   const calculate = entry.calculateMetadata;
   if (calculate) {
-    const abortSignal = signal ?? new AbortController().signal;
-    const result = await waitForRenderOperation(async () => calculate({ defaultProps: { ...entry.defaults },
-      props: { ...props }, compositionId: id, abortSignal, isRendering }), undefined, "calculateMetadata", signal);
+    const result = await waitForMetadata(abortSignal => calculate({ defaultProps: { ...entry.defaults },
+      props: { ...props }, compositionId: id, abortSignal, isRendering }), signal, timeoutMs);
     signal?.throwIfAborted();
     if (result === undefined) throw new Error("calculateMetadata result must be a plain object");
     const raw = propsObject(result, "calculateMetadata result");
@@ -157,28 +179,28 @@ async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: Inp
   return { info, component: entry.component, props };
 }
 
-export async function listRoot(Root: ComponentType, inputProps?: InputProps, signal?: AbortSignal) {
+export async function listRoot(Root: ComponentType, inputProps?: InputProps, signal?: AbortSignal, timeoutMs?: number) {
   signal?.throwIfAborted();
   const result: CompositionInfo[] = [];
-  for (const entry of discoverRoot(Root).values()) result.push((await resolveEntry(entry, false, inputProps, signal)).info);
+  for (const entry of discoverRoot(Root).values()) result.push((await resolveEntry(entry, false, inputProps, signal, timeoutMs)).info);
   return result;
 }
 
 /** Enumerate metadata in export mode without rendering a frame. */
-export async function listResolvedRoot(Root: ComponentType, inputProps?: InputProps, signal?: AbortSignal) {
+export async function listResolvedRoot(Root: ComponentType, inputProps?: InputProps, signal?: AbortSignal, timeoutMs?: number) {
   signal?.throwIfAborted();
   const result: (CompositionInfo & { props: InputProps; defaultProps: InputProps })[] = [];
   for (const entry of discoverRoot(Root).values()) {
-    const { info, props } = await resolveEntry(entry, true, inputProps, signal);
+    const { info, props } = await resolveEntry(entry, true, inputProps, signal, timeoutMs);
     result.push({ ...info, props, defaultProps: { ...entry.defaults } });
   }
   return result;
 }
 
-export async function selectRoot(Root: ComponentType, id: string | undefined, inputProps: InputProps | undefined, signal?: AbortSignal) {
+export async function selectRoot(Root: ComponentType, id: string | undefined, inputProps: InputProps | undefined, signal?: AbortSignal, timeoutMs?: number) {
   signal?.throwIfAborted();
   const entries = discoverRoot(Root);
   const entry = id === undefined && entries.size === 1 ? entries.values().next().value : id === undefined ? undefined : entries.get(id);
   if (!entry) throw new Error(id === undefined ? "Choose a composition: " + [...entries.keys()].join(", ") : "Unknown composition: " + id);
-  return resolveEntry(entry, true, inputProps, signal);
+  return resolveEntry(entry, true, inputProps, signal, timeoutMs);
 }

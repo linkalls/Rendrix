@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { getCompositions, listCompositions, makeCancelSignal, renderFrames, renderMedia, renderStill, selectComposition, withPreviewSession } from "rendrix/render";
 
 const input = fileURLToPath(new URL("./fixtures/remotion-scope/metadata-abort.jsx", import.meta.url));
+const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const entry = { input, remotionEntry: true };
 const id = "Abortable";
 
@@ -81,14 +82,14 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("an aborted metadata update preserves a
     const initial = await renderMedia(options);
     expect(initial.probe.streams[0]).toMatchObject({ width: 64, height: 48, nb_read_frames: "2" });
     const original = await readFile(outputLocation);
-    const pending = renderMedia({ ...options, signal: controller.signal, inputProps: { marker } }).catch(error => error);
+    const pending = renderMedia({ ...options, signal: controller.signal, metadataTimeoutMs: 5_000, inputProps: { marker } }).catch(error => error);
     const deadline = Date.now() + 3000;
     while (!await Bun.file(marker).exists() && Date.now() < deadline) await Bun.sleep(10);
     expect(await readFile(marker, "utf8")).toBe("started");
     controller.abort(reason);
     expect(await pending).toBe(reason);
     expect((await readFile(outputLocation)).equals(original)).toBe(true);
-    const replacement = await renderMedia({ ...options, frameRange: 1, overwrite: true });
+    const replacement = await renderMedia({ ...options, frameRange: 1, overwrite: true, metadataTimeoutMs: 50 });
     expect(replacement.probe.streams[0]).toMatchObject({ width: 64, height: 48, nb_read_frames: "1" });
   } finally {
     controller.abort(reason);
@@ -122,3 +123,65 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("migration cancel after the final frame
     await rm(dir, { recursive: true, force: true });
   }
 }, 20_000);
+
+test("metadata deadline covers catalog and native output APIs without arming the caller's signal", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-metadata-deadline-"));
+  const marker = join(dir, "started"), outputLocation = join(dir, "existing.mp4");
+  const controller = new AbortController();
+  const metadataTimeoutMs = 50;
+  const options = { input, metadataTimeoutMs, signal: controller.signal, inputProps: { marker } };
+  const scoped = { ...options, remotionEntry: true };
+  const engine = join(dir, "never-spawn");
+  const composition = { id };
+  try {
+    await writeFile(outputLocation, "existing data");
+    const launches = [
+      () => listCompositions(input, scoped),
+      () => getCompositions(scoped),
+      () => selectComposition({ ...scoped, id }),
+      () => renderMedia({ ...options, composition, engine, codec: "h264", outputLocation }),
+      () => renderStill({ ...options, composition, engine, output: join(dir, "unexpected.png") }),
+      () => renderFrames({ ...options, composition, engine, outputDir: join(dir, "unexpected-sequence") }),
+      () => withPreviewSession({ ...scoped, composition: id, engine }, async () => { throw new Error("Unexpected preview"); }),
+    ];
+    for (const launch of launches) {
+      await expect(launch()).rejects.toThrow("timed out waiting for calculateMetadata after 50 ms");
+      expect(await readFile(marker, "utf8")).toBe("started");
+      expect(await readFile(marker + ".abort", "utf8")).toBe("observed");
+      expect(controller.signal.aborted).toBe(false);
+      await rm(marker);
+      await rm(marker + ".abort");
+    }
+    expect(await readFile(outputLocation, "utf8")).toBe("existing data");
+    expect(await readdir(dir)).toEqual(["existing.mp4"]);
+    expect(await selectComposition({ input, id, remotionEntry: true, metadataTimeoutMs })).toMatchObject({ width: 64, height: 48 });
+    for (const invalid of [0, 0.5, -1, 2_147_483_648, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(listCompositions("missing-entry.jsx", { metadataTimeoutMs: invalid })).rejects.toThrow("metadataTimeoutMs");
+    }
+  } finally {
+    controller.abort();
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 8000);
+
+test("CLI metadata deadline protects explicit outputs and does not create an automatic one on failure", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-metadata-deadline-"));
+  const output = join(dir, "video.mp4"), marker = join(dir, "started");
+  try {
+    await writeFile(output, "existing data");
+    for (const destination of [["--out", output], []]) {
+      const proc = Bun.spawnSync([process.execPath, cli, "render", input, "--remotion-entry",
+        "--composition", id, ...destination, "--metadata-timeout-ms", "50", "--props", JSON.stringify({ marker })],
+      { cwd: dir, stdout: "pipe", stderr: "pipe", timeout: 4_000 });
+      expect(proc.exitCode).toBe(1);
+      expect(proc.stderr.toString()).toContain("timed out waiting for calculateMetadata after 50 ms");
+      expect(await readFile(marker + ".abort", "utf8")).toBe("observed");
+      await rm(marker);
+      await rm(marker + ".abort");
+    }
+    expect(await readFile(output, "utf8")).toBe("existing data");
+    expect(await readdir(dir)).toEqual(["video.mp4"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 8000);

@@ -17,7 +17,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { withRemotionRoot } from "./remotion-entry";
 import { resolveEngine } from "./engine-path";
-import { listRoot, listResolvedRoot, selectRoot, isProResProfile, type InputProps, type NativeDefaultCodec, type NativePixelFormat, type CompositionInfo, type ProResProfile } from "./compositions";
+import { listRoot, listResolvedRoot, selectRoot, validateMetadataTimeout, isProResProfile, type InputProps, type NativeDefaultCodec, type NativePixelFormat, type CompositionInfo, type ProResProfile } from "./compositions";
 import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx" | "libvpx-vp9" | "prores_ks" | "libx265" | "libaom-av1";
@@ -73,7 +73,7 @@ export type X264Preset = typeof x264Presets[number];
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
+export type RenderOptions = { input: string; out: string; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
 export { resolveEngine };
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
@@ -94,7 +94,7 @@ function adapterSignal(signal: AbortSignal | undefined, cancelSignal: AbortSigna
   return cancelSignal;
 }
 
-type CompositionEntryOptions = { remotionEntry?: boolean; publicDir?: string; inputProps?: InputProps; signal?: AbortSignal };
+type CompositionEntryOptions = { remotionEntry?: boolean; publicDir?: string; inputProps?: InputProps; signal?: AbortSignal; metadataTimeoutMs?: number };
 async function loadNamedRoot(input: string, publicDir?: string): Promise<ComponentType> {
   if (publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   const module = await import(pathToFileURL(input).href);
@@ -104,8 +104,9 @@ async function loadNamedRoot(input: string, publicDir?: string): Promise<Compone
 
 export async function listCompositions(file: string, options: CompositionEntryOptions = {}) {
   options.signal?.throwIfAborted();
+  validateMetadataTimeout(options.metadataTimeoutMs);
   const input = inputPath(file);
-  const list = (root: ComponentType) => listRoot(root, options.inputProps, options.signal);
+  const list = (root: ComponentType) => listRoot(root, options.inputProps, options.signal, options.metadataTimeoutMs);
   if (options.remotionEntry) return withRemotionRoot(input, list, options);
   return list(await loadNamedRoot(input, options.publicDir));
 }
@@ -114,8 +115,9 @@ export async function listCompositions(file: string, options: CompositionEntryOp
 export async function getCompositions(options: CompositionEntryOptions & CancelOptions & { input: string }) {
   const signal = adapterSignal(options.signal, options.cancelSignal);
   signal?.throwIfAborted();
+  validateMetadataTimeout(options.metadataTimeoutMs);
   const input = inputPath(options.input);
-  const list = (root: ComponentType) => listResolvedRoot(root, options.inputProps, signal);
+  const list = (root: ComponentType) => listResolvedRoot(root, options.inputProps, signal, options.metadataTimeoutMs);
   if (options.remotionEntry) return withRemotionRoot(input, list, { ...options, isRendering: true });
   return list(await loadNamedRoot(input, options.publicDir));
 }
@@ -126,8 +128,9 @@ export async function selectComposition(options: CompositionEntryOptions & Cance
 }) {
   const signal = adapterSignal(options.signal, options.cancelSignal);
   signal?.throwIfAborted();
+  validateMetadataTimeout(options.metadataTimeoutMs);
   const input = inputPath(options.input);
-  const select = async (root: ComponentType) => (await selectRoot(root, options.id, options.inputProps, signal)).info;
+  const select = async (root: ComponentType) => (await selectRoot(root, options.id, options.inputProps, signal, options.metadataTimeoutMs)).info;
   if (options.remotionEntry) return withRemotionRoot(input, select, { ...options, isRendering: true });
   return select(await loadNamedRoot(input, options.publicDir));
 }
@@ -521,7 +524,7 @@ type WithNullableMediaEncodingDefaults<T> = {
 
 export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
-  "overwrite" | "signal" | "timeoutMs" | "onStart" | "onArtifact" | "colorSpace" | "configOverrides"> & CancelOptions & {
+  "overwrite" | "signal" | "timeoutMs" | "metadataTimeoutMs" | "onStart" | "onArtifact" | "colorSpace" | "configOverrides"> & CancelOptions & {
   composition: { id: string };
   outputLocation?: string | null;
   /** Prefer embedded PCM16 when supported; an explicit audioCodec wins. */
@@ -574,7 +577,7 @@ export function validateMediaImageFormat(format: unknown, audioOnly: boolean, op
 
 const renderMediaKeys = new Set<string>([
   "input", "inputProps", "publicDir", "renderer", "engine", "scale", "muted",
-  "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal", "cancelSignal", "timeoutMs",
+  "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal", "cancelSignal", "timeoutMs", "metadataTimeoutMs",
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onStart", "onProgress", "onNativeProgress", "onArtifact",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "proResBitsPerMacroblock", "imageFormat",
   "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize",
@@ -813,9 +816,10 @@ export async function renderLoadedComponent(
   return renderInput(options, inputPath(options.input), { default: component, config }, performance.now(), encoding);
 }
 
-type SceneOptions = Pick<RenderOptions, "composition" | "inputProps" | "signal">;
+type SceneOptions = Pick<RenderOptions, "composition" | "inputProps" | "signal" | "metadataTimeoutMs">;
 async function selectRenderScene(options: SceneOptions, module: InputModule) {
   options.signal?.throwIfAborted();
+  validateMetadataTimeout(options.metadataTimeoutMs);
   let Component: ComponentType<InputProps>, config: VideoConfig, props: InputProps = {};
   let defaultSampleRate: number | undefined;
   let defaultCodec: NativeDefaultCodec | undefined;
@@ -826,7 +830,7 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
   let compositionId: string | undefined;
   if (module.root !== undefined) {
     if (typeof module.root !== "function") throw new Error("Input root export must be a React component");
-    const entry = await selectRoot(module.root as ComponentType, options.composition, options.inputProps, options.signal);
+    const entry = await selectRoot(module.root as ComponentType, options.composition, options.inputProps, options.signal, options.metadataTimeoutMs);
     const { width, height, fps, durationInFrames } = entry.info;
     defaultSampleRate = entry.info.defaultSampleRate;
     defaultCodec = entry.info.defaultCodec;
@@ -1008,7 +1012,7 @@ function validateImageOptions(format: StillFormat, jpegQuality: number | undefin
 }
 
 type ImageOptions = { imageFormat?: StillFormat; jpegQuality?: number };
-export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir" | "overwrite" | "timeoutMs" | "signal" | "configOverrides" | "onArtifact"> & ImageOptions & { frame?: number; scale?: number; transparent?: boolean };
+export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir" | "overwrite" | "timeoutMs" | "metadataTimeoutMs" | "signal" | "configOverrides" | "onArtifact"> & ImageOptions & { frame?: number; scale?: number; transparent?: boolean };
 /** Local-entry counterpart of the Remotion server-side still API. */
 export type RenderStillCompositionOptions = Omit<RenderStillOptions, "composition" | "out" | "remotionEntry"> & CancelOptions & {
   composition: { id: string };
@@ -1017,7 +1021,7 @@ export type RenderStillCompositionOptions = Omit<RenderStillOptions, "compositio
 
 const stillCompositionKeys = new Set([
   "input", "composition", "output", "renderer", "engine", "fonts", "inputProps", "publicDir",
-  "overwrite", "timeoutMs", "signal", "cancelSignal", "configOverrides", "imageFormat", "jpegQuality", "frame", "scale", "transparent", "onArtifact",
+  "overwrite", "timeoutMs", "metadataTimeoutMs", "signal", "cancelSignal", "configOverrides", "imageFormat", "jpegQuality", "frame", "scale", "transparent", "onArtifact",
 ]);
 const stillContentType = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp" } as const;
 type StillBufferResult = { buffer: Buffer | null; contentType: typeof stillContentType[StillFormat] };
@@ -1301,7 +1305,7 @@ export type RenderFramesCompositionOptions = Omit<RenderFramesOptions,
 
 const frameCompositionKeys = new Set([
   "input", "composition", "outputDir", "frames", "frameRange", "everyNthFrame", "concurrency", "onFrameUpdate", "onStart", "onFrameBuffer",
-  "renderer", "engine", "fonts", "inputProps", "publicDir", "timeoutMs", "signal", "cancelSignal", "configOverrides",
+  "renderer", "engine", "fonts", "inputProps", "publicDir", "timeoutMs", "metadataTimeoutMs", "signal", "cancelSignal", "configOverrides",
   "imageFormat", "jpegQuality", "imageSequencePattern", "scale", "transparent", "onProgress", "onArtifact",
 ]);
 
