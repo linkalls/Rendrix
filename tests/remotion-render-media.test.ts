@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,11 +52,15 @@ test("native renderMedia validates in-memory output without creating a paired fi
 test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia returns finalized MP4 and WAV buffers", async () => {
   const { outputLocation: _file, ...memory } = options;
   const frames: number[] = [];
+  const times: number[] = [];
   const progress: RenderMediaProgress[] = [];
   const dir = await mkdtemp(join(tmpdir(), "rendrix-buffer-probe-"));
   try {
     const { buffer, contentType } = await renderMedia({ ...memory, frameRange: [[0, 0], [3, 3]],
-      onNativeProgress: progress => frames.push(progress.compositionFrame),
+      onNativeProgress: ({ compositionFrame, elapsedMs }) => {
+        frames.push(compositionFrame);
+        times.push(elapsedMs);
+      },
       onProgress: event => progress.push(event) });
     expect(Buffer.isBuffer(buffer)).toBe(true);
     expect(contentType).toBe("video/mp4");
@@ -64,10 +69,11 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia returns finalized M
     expect(Buffer.from(await response.arrayBuffer()).equals(buffer)).toBe(true);
     expect(buffer.toString("ascii", 4, 8)).toBe("ftyp");
     expect(frames).toEqual([0, 3]);
+    expect(times[1]!).toBeGreaterThanOrEqual(times[0]!);
     expect(progress).toEqual([
-      { progress: 0.475, renderedFrames: 1 },
-      { progress: 0.95, renderedFrames: 2 },
-      { progress: 1, renderedFrames: 2 },
+      { progress: 0.475, renderedFrames: 1, phase: "rendering", renderedDoneIn: null },
+      { progress: 0.95, renderedFrames: 2, phase: "finalizing", renderedDoneIn: times[1]! },
+      { progress: 1, renderedFrames: 2, phase: "complete", renderedDoneIn: times[1]! },
     ]);
     const probe = async (name: string, bytes: Buffer) => {
       const path = join(dir, name);
@@ -86,7 +92,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia returns finalized M
     progress.length = 0;
     const { buffer: wav, contentType: wavType } = await renderMedia({ ...memory, codec: "wav", preferLossless: true,
       outputLocation: null, frameRange: [0, 1], onProgress: event => progress.push(event) });
-    expect(progress).toEqual([{ progress: 1, renderedFrames: 0 }]);
+    expect(progress).toEqual([{ progress: 1, renderedFrames: 0, phase: "complete", renderedDoneIn: null }]);
     expect(wavType).toBe("audio/wav");
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     expect(await probe("buffer.wav", wav)).toMatchObject([
@@ -154,16 +160,33 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native renderMedia progress only compl
       },
     })).rejects.toThrow("stopped after first acknowledgement");
     expect(events.length).toBe(1);
+    expect(events[0]).toMatchObject({ phase: "rendering", renderedDoneIn: null });
     expect(events[0]!.progress).toBeLessThan(1);
     expect(await Bun.file(outputLocation).exists()).toBe(false);
 
     events.length = 0;
+    const published: boolean[] = [];
     const result = await renderMedia({ ...options, outputLocation, frameRange: 0,
-      onProgress: event => events.push(event),
+      onProgress(event) { events.push(event); published.push(existsSync(outputLocation)); },
     });
-    expect(await Bun.file(outputLocation).exists()).toBe(true);
     expect(result).toMatchObject({ buffer: null, contentType: "video/mp4" });
-    expect(events).toEqual([{ progress: 0.95, renderedFrames: 1 }, { progress: 1, renderedFrames: 1 }]);
+    expect(events).toEqual([
+      { progress: 0.95, renderedFrames: 1, phase: "finalizing", renderedDoneIn: expect.any(Number) },
+      { progress: 1, renderedFrames: 1, phase: "complete", renderedDoneIn: events[0]!.renderedDoneIn },
+    ]);
+    expect(published).toEqual([false, true]);
+
+    const previous = await readFile(outputLocation);
+    const last = new AbortController();
+    events.length = 0;
+    await expect(renderMedia({ ...options, outputLocation, frameRange: 0, signal: last.signal,
+      onProgress(event) {
+        events.push(event);
+        if (event.phase === "finalizing") last.abort(new Error("stopped before publication"));
+      },
+    })).rejects.toThrow("stopped before publication");
+    expect(events.map(event => event.phase)).toEqual(["finalizing"]);
+    expect((await readFile(outputLocation)).equals(previous)).toBe(true);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -387,7 +410,13 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("disjoint renderMedia preserves spans a
     const silentVideo = join(dir, "picture.mp4"), separateAudioTo = join(dir, "sound.wav");
     const split = { input: cutEntry, composition: { id: "Cuts" }, codec: "h264", publicDir: dir,
       frameRange: [[2, 5], [12, null]], renderer: "cpu", separateAudioTo } as const;
-    const separated = await renderMedia({ ...split, outputLocation: silentVideo, preferLossless: true });
+    const publication: Array<[string, boolean, boolean]> = [];
+    const separated = await renderMedia({ ...split, outputLocation: silentVideo, preferLossless: true,
+      onProgress({ phase }) {
+        if (phase !== "rendering") publication.push([phase, existsSync(silentVideo), existsSync(separateAudioTo)]);
+      },
+    });
+    expect(publication).toEqual([["finalizing", false, false], ["complete", true, true]]);
     expect(separated.probe.streams.map((stream: { codec_type: string }) => stream.codec_type)).toEqual(["video"]);
     expect(run("-i", silentVideo, "-an", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1")).toEqual(pixels);
 

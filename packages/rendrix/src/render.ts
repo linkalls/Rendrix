@@ -512,8 +512,14 @@ type ProResAudioOptions = { audioCodec?: "pcm-16"; audioBitrate?: never; sampleR
 /** The actual frame count and scheduling of the prepared native export. */
 export type OnStartData = Readonly<{ frameCount: number; parallelEncoding: boolean; resolvedConcurrency: 1 }>;
 
-/** The subset of Remotion progress that the native worker can measure. */
-export type RenderMediaProgress = Readonly<{ progress: number; renderedFrames: number }>;
+/** Native export progress, including the boundary before output finalization. */
+export type RenderMediaProgress = Readonly<{
+  progress: number;
+  renderedFrames: number;
+  phase: "rendering" | "finalizing" | "complete";
+  /** Milliseconds from native export setup to the last visual frame acknowledgement. */
+  renderedDoneIn: number | null;
+}>;
 type NullableMediaEncodingKey = "crf" | "videoBitrate" | "encodingMaxRate" | "encodingBufferSize"
   | "audioBitrate" | "metadata" | "gopSize" | "x264Preset" | "colorSpace" | "sampleRate";
 // Preserve the codec discriminants: null can mean unset, but non-null values
@@ -745,14 +751,20 @@ export async function renderMedia(options: RenderMediaOptions) {
     audioFormatForOutput(outputLocation) === "m4a" ? ".m4a" : extension];
   // Route both destinations through exactly the same codec and range pipeline.
   let renderedFrames = 0;
+  let renderedDoneIn: number | null = null;
   const acknowledge = onProgress && !audioOnly
     ? (event: RenderProgress) => {
       onNativeProgress?.(event);
       renderedFrames = event.completedFrames;
-      // Encoding and final file validation are not measured by frame acknowledgements.
-      onProgress({ renderedFrames, progress: 0.95 * renderedFrames / event.totalFrames });
+      const lastFrame = renderedFrames === event.totalFrames;
+      if (lastFrame) renderedDoneIn = event.elapsedMs;
+      // The finalizing event signals the handoff, not encoder or mux progress.
+      // Callers can still cancel from this callback before the worker publishes.
+      onProgress({ renderedFrames, renderedDoneIn, phase: lastFrame ? "finalizing" : "rendering",
+        progress: 0.95 * renderedFrames / event.totalFrames });
     }
     : onNativeProgress;
+  const complete = () => onProgress?.({ renderedFrames, renderedDoneIn, phase: "complete", progress: 1 });
   const common = { ...native, audioCodec: selectedAudioCodec, imageFormat, signal, remotionEntry: true, composition: composition.id,
     ...nativeRenderMediaRanges(frameRange), onProgress: acknowledge };
   let args: Omit<RenderOptions, "out"> = common;
@@ -779,7 +791,7 @@ export async function renderMedia(options: RenderMediaOptions) {
   const proResFallback = mov ? "hq" : undefined;
   if (outputLocation != null) {
     const result = await renderWithProfileFallback({ ...args, out: outputLocation }, proResFallback);
-    onProgress?.({ renderedFrames, progress: 1 });
+    complete();
     return { ...result, buffer: null, contentType };
   }
 
@@ -798,7 +810,7 @@ export async function renderMedia(options: RenderMediaOptions) {
       throw new Error("Native renderMedia buffer exceeds 256 MiB; specify a file outputLocation");
     }
     const buffer = await readFile(out, { signal });
-    onProgress?.({ renderedFrames, progress: 1 });
+    complete();
     return { buffer, contentType, slowestFrames };
   } finally {
     await rm(dir, { recursive: true, force: true });
