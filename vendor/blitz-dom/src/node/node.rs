@@ -31,7 +31,7 @@ use style::stylesheets::UrlExtraData;
 use style::values::computed::CSSPixelLength;
 use style::values::computed::Display as StyloDisplay;
 use style::values::computed::Rotate;
-use style::values::generics::transform::{Scale, Translate};
+use style::values::generics::transform::{Scale, ToMatrix, Translate};
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style_dom::ElementState;
 use style_traits::values::ToCss;
@@ -434,7 +434,27 @@ impl Node {
             );
             // Resolve the transform in CSS pixels, then convert it to device-pixel space
             // (S * T * S^-1): translation components are scaled, linear components are not.
-            crate::resolve_2d_transform(s.get_box(), reference_box).map(|t| {
+            crate::resolve_2d_transform(s.get_box(), reference_box, || {
+                // No ancestor scan is needed for the usual 2D matrix.
+                let mut parent = self.parent;
+                while let Some(id) = parent {
+                    let node = self.with(id);
+                    if node.primary_styles().is_some_and(|styles| {
+                        !crate::stylo_to_kurbo::allows_flat_projection(styles.get_box())
+                            || styles
+                                .get_box()
+                                .transform
+                                .0
+                                .iter()
+                                .any(|operation| operation.is_3d())
+                    }) {
+                        return false;
+                    }
+                    parent = node.parent;
+                }
+                true
+            })
+            .map(|t| {
                 let scale = scale as f64;
                 let [m11, m12, m21, m22, m41, m42] = t.as_coeffs();
                 Affine::new([m11, m12, m21, m22, m41 * scale, m42 * scale])

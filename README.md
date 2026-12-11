@@ -199,6 +199,16 @@ For a streaming video encode failure, the CLI shows the encoder name, exit
 status, output frame when applicable, and the last 16 KiB of FFmpeg error
 output. A failed export does not replace an existing destination.
 
+### Flat CSS rotations
+
+In a scoped Remotion entry, use `rotateX`, `rotateY` or `rotateZ` from
+`@remotion/animation-utils` in a CSS `transform` string. Native rendering
+flattens an isolated X/Y rotation without perspective: the card narrows
+toward edge-on and its visible back appears mirrored. The transform origin
+and same-axis keyframes are supported. This is not support for perspective,
+`preserve-3d`, hiding back faces, the individual 3D `rotate` property,
+or the Remotion flip transition.
+
 ### Video display dimensions
 
 Local media with a declared non-square pixel aspect ratio is normalized before display,

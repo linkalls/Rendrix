@@ -13,7 +13,7 @@ type Options = {
 type StyleValue = string | number | undefined;
 type Unit = { n: number; suffix: string };
 const cssUnits = /^(-?(?:\d+\.?\d*|\.\d+))(%|px|em|rem|vh|vw|vmin|vmax|ch|pt|cm|mm|in|deg|rad|turn|grad)?$/i;
-const transforms = /^(matrix|translate|translateX|translateY|rotate|scale|scaleX|scaleY|skew|skewX|skewY)\(([^()]*)\)$/;
+const transforms = /^(matrix|translate|translateX|translateY|rotate|rotateX|rotateY|rotateZ|scale|scaleX|scaleY|skew|skewX|skewY)\(([^()]*)\)$/;
 const modes = ["extend", "clamp", "identity", "wrap"];
 
 function unit(value: StyleValue): Unit | undefined {

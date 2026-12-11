@@ -59,10 +59,11 @@ jobs:
           RENDRIX_ENGINE: target/debug/rendrix-engine
           RENDRIX_EXPERIMENT_RAW_VIDEO: "0"
           VK_DRIVER_FILES: /nonexistent/no-gpu.json
-      - name: Compare browser preview pixels with the native renderer output
+      - name: Compare native pixels with browser preview and CSS
         run: |
           bun tests/browser/native-browser-ci.ts
           bun tests/browser/snapshot-browser-ci.ts
+          bun tests/browser/flat-axis-ci.ts
         env:
           RENDRIX_ENGINE: target/debug/rendrix-engine
           VK_DRIVER_FILES: /nonexistent/no-gpu.json
@@ -218,7 +219,7 @@ jobs:
           set -euo pipefail
           export RENDRIX_ENGINE="$PWD/target/debug/rendrix-engine"
           test -x "$RENDRIX_ENGINE"
-          bun test tests/remotion-fonts.test.ts tests/transparent-png.test.ts tests/remotion-angular-paths.test.tsx tests/remotion-still-default-output.test.ts tests/remotion-animated-crop.test.ts tests/remotion-alpha-video.test.ts tests/remotion-video-metadata.test.ts tests/encoder-diagnostics.test.ts tests/video-cover-art.test.ts tests/video-sampling-grid.test.ts tests/remotion-colors.test.ts
+          bun test tests/remotion-fonts.test.ts tests/transparent-png.test.ts tests/remotion-angular-paths.test.tsx tests/remotion-still-default-output.test.ts tests/remotion-animated-crop.test.ts tests/remotion-alpha-video.test.ts tests/remotion-video-metadata.test.ts tests/encoder-diagnostics.test.ts tests/video-cover-art.test.ts tests/video-sampling-grid.test.ts tests/remotion-colors.test.ts tests/remotion-transform.test.ts
           bun test tests/render-config.test.ts --test-name-pattern 'metadata sample rate reaches real CLI|CLI and renderMedia share config overrides'
   browser-player:
     runs-on: ubuntu-latest

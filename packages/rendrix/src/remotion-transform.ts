@@ -1,5 +1,5 @@
 // These helpers generate CSS; the renderer still determines which CSS units
-// and transforms it can paint. Keep unsupported 3D APIs out of the facade.
+// and transforms it can paint. X/Y rotations paint onto a flat plane only.
 type Angle = "deg" | "grad" | "rad" | "turn";
 type Length = "px" | "%" | "em" | "rem" | "pt" | "cap" | "ch" | "ex" | "ic" | "lh" | "rlh"
   | "vmax" | "vmin" | "vb" | "vi" | "vh" | "vw" | "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax"
@@ -55,6 +55,9 @@ export function skew(...args: AxisPair<Angle, AngleValue>) {
 export const skewX = (value: AngleValue, unit: Angle = "deg") => `skewX(${dimension("skewX", value, unit, cssAngle)})`;
 export const skewY = (value: AngleValue, unit: Angle = "deg") => `skewY(${dimension("skewY", value, unit, cssAngle)})`;
 export const rotate = (value: AngleValue, unit: Angle = "deg") => `rotate(${dimension("rotate", value, unit, cssAngle)})`;
+export const rotateX = (value: AngleValue, unit: Angle = "deg") => `rotateX(${dimension("rotateX", value, unit, cssAngle)})`;
+export const rotateY = (value: AngleValue, unit: Angle = "deg") => `rotateY(${dimension("rotateY", value, unit, cssAngle)})`;
+export const rotateZ = (value: AngleValue, unit: Angle = "deg") => `rotateZ(${dimension("rotateZ", value, unit, cssAngle)})`;
 export const scale = (x: number, y = x) => `scale(${finite("scale", x)}, ${finite("scale", y)})`;
 export const scaleX = (x: number) => `scaleX(${finite("scaleX", x)})`;
 export const scaleY = (y: number) => `scaleY(${finite("scaleY", y)})`;

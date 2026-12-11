@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { interpolateStyles, makeTransform, matrix, rotate, scale, scaleX, scaleY, skew, skewX, skewY, translate, translateX, translateY } from "../packages/rendrix/src/remotion-transform";
+import { interpolateStyles, makeTransform, matrix, rotate, rotateX, rotateY, rotateZ, scale, scaleX, scaleY, skew, skewX, skewY, translate, translateX, translateY } from "../packages/rendrix/src/remotion-transform";
 import { checkCompatibility } from "../packages/rendrix/src/check-compatibility";
 import { listCompositions, render } from "../packages/rendrix/src/render";
 
@@ -14,6 +14,8 @@ test("2D CSS transform helpers retain units, defaults and composition order", ()
   expect(makeTransform([])).toBe("");
   expect(matrix(1, 0, 0, 1, 12, -4)).toBe("matrix(1, 0, 0, 1, 12, -4)");
   expect(rotate("15rad")).toBe("rotate(15rad)");
+  expect([rotateX(60), rotateY("0.5turn"), rotateZ(1, "rad")]).toEqual(["rotateX(60deg)", "rotateY(0.5turn)", "rotateZ(1rad)"]);
+  expect(interpolateStyles(1, [0, 2], [{transform: rotateY(0)}, {transform: rotateY(120)}]).transform).toBe("rotateY(60deg)");
   expect(scaleX(0) + scaleY(-0.5)).toBe("scaleX(0)scaleY(-0.5)");
   expect(() => translateY(Infinity)).toThrow(TypeError);
   expect(() => rotate("invalid" as never)).toThrow(TypeError);
@@ -48,6 +50,35 @@ test("Remotion entry can migrate paired translation and skew without edits", asy
     const red = (frame: number, x: number, y: number) => bytes[(frame * 32 * 32 + y * 32 + x) * 4];
     // Well inside the shapes, away from renderer-specific antialiasing edges.
     expect([red(0, 15, 17), red(1, 15, 17), red(1, 23, 17), red(2, 17, 9)]).toEqual([255, 0, 255, 255]);
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
+}, 25_000);
+
+test("flat X/Y/Z rotations paint the scoped scene, not an untransformed card", async () => {
+  const input = fileURLToPath(new URL("./fixtures/remotion-scope/flat-axis-rotation.jsx", import.meta.url));
+  expect((await checkCompatibility(input)).issues).toEqual([]);
+  expect((await listCompositions(input, {remotionEntry: true}))[0].id).toBe("FlatAxis");
+  if (!process.env.RENDRIX_ENGINE) return;
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-flat-axis-"));
+  try {
+    const rawFrames = join(dir, "card.rgba");
+    await render({input, out: join(dir, "card.mp4"), rawFrames, remotionEntry: true, renderer: "cpu"});
+    const bytes = await readFile(rawFrames);
+    expect(bytes.length).toBe(7 * 160 * 96 * 4);
+    const at = (frame: number, x: number, y: number) =>
+      [...bytes.subarray(((frame * 96 + y) * 160 + x) * 4, ((frame * 96 + y) * 160 + x) * 4 + 4)];
+    const red = [255, 0, 0, 255], blue = [0, 0, 255, 255], black = [0, 0, 0, 255];
+    expect([at(0, 40, 36), at(0, 80, 36)]).toEqual([red, blue]);
+    expect([at(1, 40, 36), at(1, 60, 36), at(1, 90, 36), at(1, 112, 36)])
+      .toEqual([black, red, blue, black]); // Y60 shrinks around the middle.
+    expect([at(2, 40, 36), at(2, 40, 58)]).toEqual([red, black]); // X60 around the top.
+    expect([at(3, 40, 36), at(3, 116, 36)]).toEqual([blue, red]); // mirrored rear.
+    expect([at(4, 58, 36), at(4, 82, 36), at(4, 109, 36)]).toEqual([red, blue, black]);
+    expect([at(5, 40, 36), at(5, 83, 36), at(5, 116, 36)]).toEqual([black, black, black]);
+    expect([at(6, 80, 10), at(6, 80, 58), at(6, 42, 45)]).toEqual([red, blue, black]);
+    for (let frame = 0; frame < 7; frame++) expect(at(frame, 2, 2)).toEqual([0, 255, 0, 255]);
+    console.log("Flat CSS axis rotations: 7 CPU export frames with origin, mirroring and edge-on checks");
   } finally {
     await rm(dir, {recursive: true, force: true});
   }
@@ -105,9 +136,9 @@ test("scoped transform helpers work at entry load and in a native frame", async 
     `);
     expect((await checkCompatibility(input)).issues).toEqual([]);
     const unsupported = join(dir, "unsupported.ts");
-    await Bun.write(unsupported, 'import {rotateX} from "@remotion/animation-utils";');
+    await Bun.write(unsupported, 'import {perspective} from "@remotion/animation-utils";');
     expect((await checkCompatibility(unsupported)).issues.map(({api}) => api)).toEqual([
-      "@remotion/animation-utils:rotateX",
+      "@remotion/animation-utils:perspective",
     ]);
     expect((await listCompositions(input, {remotionEntry: true}))[0].id).toBe("Transforms");
     if (process.env.RENDRIX_ENGINE) {

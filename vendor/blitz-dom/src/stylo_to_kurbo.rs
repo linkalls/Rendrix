@@ -1,12 +1,20 @@
 use euclid::default::Rect;
 use kurbo::{Affine, Vec2};
 use style::{
+    computed_values::backface_visibility::T as BackfaceVisibility,
     properties::generated::style_structs::Box as BoxStyleStruct,
     values::{
-        computed::{CSSPixelLength, Rotate},
+        computed::{CSSPixelLength, Perspective, Rotate, TransformStyle},
         generics::transform::{Scale, Translate},
     },
 };
+
+pub(crate) fn allows_flat_projection(styles: &BoxStyleStruct) -> bool {
+    styles.perspective == Perspective::None
+        && styles.transform_style == TransformStyle::Flat
+        && styles.backface_visibility == BackfaceVisibility::Visible
+        && !matches!(styles.rotate, Rotate::Rotate3D(x, y, _, _) if x != 0.0 || y != 0.0)
+}
 
 // 6. Current Transformation Matrix
 //
@@ -25,6 +33,7 @@ use style::{
 pub fn resolve_2d_transform(
     box_styles: &BoxStyleStruct,
     reference_box: Rect<CSSPixelLength>,
+    allows_flat_ancestors: impl FnOnce() -> bool,
 ) -> Option<Affine> {
     let translate = match &box_styles.translate {
         Translate::None => None,
@@ -61,20 +70,30 @@ pub fn resolve_2d_transform(
             .transform
             .to_transform_3d_matrix(Some(&reference_box))
             .ok()
-            // The `has_3d` flag means a 3d function appeared in the list, not that the
-            // matrix needs 3d: `translate3d(x, y, 0)` sets it while resolving to a
-            // plain 2d translation.
-            //
-            // TODO: support 3D transforms. Outside a 3d rendering context the spec
-            // still applies the transform as a painting effect -- its own example
-            // paints `rotateY(50deg)` narrower -- so dropping one is wrong. `is_2d()`
-            // is closer than the flag, not the rule.
-            // See: https://drafts.csswg.org/css-transforms-2/#3d-transform-rendering
-            .filter(|(t, _has_3d)| t.is_2d())
-            .map(|(t, _)| {
-                // See: https://drafts.csswg.org/css-transforms-2/#two-dimensional-subset
-                // And https://docs.rs/kurbo/latest/kurbo/struct.Affine.html#method.new
-                Affine::new([t.m11, t.m12, t.m21, t.m22, t.m41, t.m42].map(|v| v as f64))
+            .and_then(|(t, _)| {
+                let mut xy = [t.m11, t.m12, t.m21, t.m22, t.m41, t.m42].map(f64::from);
+                if t.is_2d() {
+                    return Some(Affine::new(xy));
+                }
+                // A transformed flat plane is still painted in stacking order.
+                // For a non-perspective matrix (w = 1), keep only x and y of
+                // M * (x, y, 0, 1). Do not simulate a preserved 3D scene.
+                // https://drafts.csswg.org/css-transforms-2/#3d-transform-rendering
+                if !(t.m14 == 0.0
+                    && t.m24 == 0.0
+                    && t.m34 == 0.0
+                    && t.m44 == 1.0
+                    && allows_flat_projection(box_styles)
+                    && allows_flat_ancestors())
+                {
+                    return None;
+                }
+                // Account for the Z origin before extracting the 2D map. The
+                // existing origin code below then adds the X and Y offsets.
+                let depth = box_styles.transform_origin.depth.px() as f64;
+                xy[4] -= depth * f64::from(t.m31);
+                xy[5] -= depth * f64::from(t.m32);
+                xy.iter().all(|v| v.is_finite()).then(|| Affine::new(xy))
             })
     };
 
