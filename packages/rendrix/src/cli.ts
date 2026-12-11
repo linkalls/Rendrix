@@ -486,7 +486,6 @@ async function main(args: string[]) {
     if (positionals.length < 2 || positionals.length > 4 || out === "" || (out === undefined && !values["remotion-entry"]) || Object.keys(values).some(key => !allowed.includes(key))) {
       throw new Error("Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
     }
-    if (artifactDir !== undefined && out === undefined) throw new Error("--artifacts-dir requires an explicit still output path");
     if (frame !== undefined && !/^-?\d+$/.test(frame)) throw new Error("--frame requires a signed integer");
     const controller = new AbortController();
     const cancel = () => controller.abort(new Error("Still render cancelled"));
@@ -503,7 +502,7 @@ async function main(args: string[]) {
         renderer: values.renderer as Renderer, publicDir: values["public-dir"],
         composition, inputProps, fonts: values.font, engine: values.engine,
       };
-      const result = out === undefined ? await renderStillWithDefaultOutput(options)
+      const result = out === undefined ? await renderStillWithDefaultOutput(options, artifactDir)
         : await withCliArtifactDirectory(artifactDir, { files: [out] }, onArtifact =>
           renderStill({ ...options, out, remotionEntry: values["remotion-entry"], onArtifact }));
       console.log(JSON.stringify(result, null, 2));
@@ -516,9 +515,6 @@ async function main(args: string[]) {
   if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still and preview; use --frames with rendrix render");
   const { out: output, composition } = cliDestination(positionals, values, true, values["remotion-entry"]);
   if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || output === "" || (output === undefined && !values["remotion-entry"])) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--artifacts-dir NEW_DIR] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix compositions INPUT.tsx [--metadata-timeout-ms N] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]; bun run rendrix doctor [--engine PATH]");
-  if (artifactDir !== undefined && output === undefined) {
-    throw new Error("--artifacts-dir requires an explicit media output path");
-  }
   const frameRange = /^\d+-\d*(?:,\d+-\d*)+$/.test(values.frames ?? "")
     ? sequenceRanges(values.frames, values.start, values.end)
     : cliFrameRange(values);
@@ -609,7 +605,7 @@ async function main(args: string[]) {
     }, onArtifact => render(makeRenderOptions(output, values.codec, onArtifact))) : await renderWithDefaultOutput({
       input: positionals[1]!, composition, inputProps, publicDir: values["public-dir"], signal: controller.signal, metadataTimeoutMs,
       codec: values.codec, encoder: values.encoder,
-    }, makeRenderOptions);
+    }, makeRenderOptions, artifactDir);
     printExportResult(result, values.progress);
   } finally {
     process.off("SIGINT", cancel);

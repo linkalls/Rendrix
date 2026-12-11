@@ -3,6 +3,7 @@ export { extractAudio, type ExtractAudioOptions } from "./extract-audio";
 export { getSilentParts, type GetSilentPartsOptions, type SilentPart, type SilentPartsResult } from "./silent-parts";
 export { combineChunks, type CombineChunksOptions } from "./combine-chunks";
 import { ArtifactThumbnail, type ArtifactProps, type EmittedArtifact, type OnArtifact } from "./artifact";
+import { withCliArtifactDirectory } from "./cli-artifacts";
 export type { EmittedArtifact, OnArtifact } from "./artifact";
 import { stopRenderWorker } from "./render-process.ts";
 import { waitForRenderOperation } from "./render-wait.ts";
@@ -484,6 +485,7 @@ type DefaultOutputRequest = SceneOptions & Pick<RenderOptions, "input" | "public
 export async function renderWithDefaultOutput(
   request: DefaultOutputRequest,
   makeRenderOptions: (out: string, codec: NativeDefaultCodec) => RenderOptions,
+  artifactDir?: string,
 ) {
   const outDir = resolve("out");
   const input = inputPath(request.input);
@@ -497,8 +499,11 @@ export async function renderWithDefaultOutput(
     const options = makeRenderOptions(out, codec as NativeDefaultCodec);
     // Use the exact scene already evaluated for filename/codec metadata rather
     // than listing and reevaluating the project before exporting.
-    return renderInput({ ...options, out, overwrite: options.overwrite ?? false }, input, module,
-      started, undefined, undefined, scene);
+    return withCliArtifactDirectory(artifactDir, {
+      files: [out, options.separateAudioTo, options.rawFrames], folders: [options.stills],
+    }, onArtifact => renderInput({
+      ...options, out, onArtifact: onArtifact ?? options.onArtifact, overwrite: options.overwrite ?? false,
+    }, input, module, started, undefined, undefined, scene));
   }, { ...request, isRendering: true });
 }
 
@@ -1108,7 +1113,9 @@ async function renderStillWorker(options: StillWorkerOptions, opaqueBlack: boole
   return renderStillInput(options, input, await import(pathToFileURL(input).href), opaqueBlack);
 }
 /** @internal Use the same scoped scene for the output name and the native frame. */
-export async function renderStillWithDefaultOutput(options: Omit<RenderStillOptions, "out" | "remotionEntry" | "onArtifact">) {
+export async function renderStillWithDefaultOutput(
+  options: Omit<RenderStillOptions, "out" | "remotionEntry" | "onArtifact">, artifactDir?: string,
+) {
   validateStillWorker(options);
   const outDir = resolve("out");
   const input = inputPath(options.input);
@@ -1116,8 +1123,12 @@ export async function renderStillWithDefaultOutput(options: Omit<RenderStillOpti
     const module = { root };
     const scene = await selectRenderScene(options, module);
     const out = await defaultDestination(outDir, scene, `.${options.imageFormat ?? "png"}`);
-    const { report } = await renderStillInput({ ...options, out, overwrite: options.overwrite ?? false }, input, module, false, scene);
-    return { ...report, out };
+    return withCliArtifactDirectory(artifactDir, { files: [out] }, async onArtifact => {
+      const { report } = await renderStillInput({
+        ...options, out, onArtifact, overwrite: options.overwrite ?? false,
+      }, input, module, false, scene);
+      return { ...report, out };
+    });
   }, { ...options, isRendering: true });
 }
 

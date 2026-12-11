@@ -12,9 +12,16 @@ const withEntry = async (fn: (dir: string, entry: string) => Promise<void>) => {
   try {
     const entry = join(dir, "entry.jsx");
     await Bun.write(entry, `
-      import { AbsoluteFill, Composition, registerRoot, useCurrentFrame } from "remotion";
+      import { AbsoluteFill, Artifact, Composition, registerRoot, useCurrentFrame } from "remotion";
       let metadataCalls = 0;
-      const Scene = () => <AbsoluteFill style={{backgroundColor: useCurrentFrame() === 2 ? "red" : "blue"}} />;
+      const Scene = ({collision}) => {
+        const frame = useCurrentFrame();
+        const filename = "notes/frame-" + frame + ".txt";
+        return <AbsoluteFill style={{backgroundColor: frame === 2 ? "red" : "blue"}}>
+          <Artifact filename={filename} content={"日本語:" + frame} />
+          {collision ? <Artifact filename={filename + "/conflict.txt"} content="conflict" /> : null}
+        </AbsoluteFill>;
+      };
       const common = {component:Scene,width:96,height:64,durationInFrames:3,fps:24};
       registerRoot(() => <>
         <Composition {...common} id="Named" calculateMetadata={async ({props,isRendering})=>{
@@ -44,7 +51,7 @@ test("implicit still output rejects untrusted names, ambiguous selections and li
     [["Missing"], "Unknown composition: Missing"],
     [["Named", "--props", '{"name":"../outside"}'], "must be a filename stem"],
     [["Named", "--props", '{"name":"NUL.jpeg"}'], "must be a filename stem"],
-    [["Named", "--artifacts-dir", "sidecars"], "requires an explicit still output path"],
+    [["Named", "--artifacts-dir", "out"], "must not overlap a media or stills output"],
     [["Named", "--frame", "3"], "valid index"],
     [["Named", "--image-format", "jpeg", "--transparent"], "requires PNG or WebP"],
   ] as const) {
@@ -103,4 +110,38 @@ test.skipIf(!engine)("scoped render accepts a bare composition ID without rewrit
   const explicit = await invoke(dir, input, "render", "source.mp4", "--composition", "Fallback");
   if (explicit.code !== 0) throw new Error(explicit.stderr);
   expect(await Bun.file(join(dir, "source.mp4")).exists()).toBe(true);
+}), 60_000);
+
+
+test.skipIf(!engine)("implicit video and still destinations support artifacts without clobbering outputs", () => withEntry(async (dir, input) => {
+  for (const [command, extension, sidecars, frameFlags, frames] of [
+    ["render", "mp4", "video-data", ["--frames", "1-2"], [1, 2]],
+    ["still", "png", "still-data", ["--frame", "2"], [2]],
+  ] as const) {
+    const result = await invoke(dir, input, command, "Named", "--artifacts-dir", sidecars, ...frameFlags);
+    if (result.code !== 0) throw new Error(result.stderr);
+    const destination = join(dir, "out", "表紙 一." + extension);
+    const bytes = await Bun.file(destination).bytes();
+    expect(bytes.length).toBeGreaterThan(100);
+    if (command === "render") {
+      const probe = Bun.spawnSync([process.env.RENDRIX_FFPROBE || "ffprobe", "-v", "error",
+        "-select_streams", "v:0", "-show_entries", "stream=codec_name,nb_frames", "-of", "json", destination]);
+      if (probe.exitCode !== 0) throw new Error(probe.stderr.toString());
+      expect(JSON.parse(probe.stdout.toString()).streams[0]).toEqual({ codec_name:"h264", nb_frames:"2" });
+    } else {
+      expect([...bytes.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    }
+    expect((await readdir(join(dir, sidecars, "notes"))).sort()).toEqual(frames.map(frame => "frame-" + frame + ".txt"));
+    for (const frame of frames) {
+      expect(await Bun.file(join(dir, sidecars, "notes", "frame-" + frame + ".txt")).text()).toBe("日本語:" + frame);
+    }
+    for (const overwrite of [false, true]) {
+      const failed = await invoke(dir, input, command, "Named", "--artifacts-dir", "failed", ...frameFlags,
+        ...(overwrite ? ["--overwrite=true", "--props", '{"collision":true}'] : []));
+      expect(failed.code).toBe(1);
+      expect(failed.stderr).toMatch(overwrite ? /EEXIST|already exists/i : /already exists/i);
+      expect(await readdir(dir)).not.toContain("failed");
+      expect(await Bun.file(destination).bytes()).toEqual(bytes);
+    }
+  }
 }), 60_000);

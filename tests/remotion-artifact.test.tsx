@@ -230,8 +230,8 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("CLI artifacts require an opt-in direct
     expect(await readdir(dir)).not.toContain("empty-sidecars");
     expect((await run("compositions", "--artifacts-dir", "unsupported")).stderr)
       .toContain("only applies to rendrix render, still, and render-frames");
-    expect((await run("render", "--artifacts-dir", "without-output")).stderr)
-      .toContain("explicit media output");
+    expect((await run("render", "--artifacts-dir", "out")).stderr)
+      .toContain("must not overlap a media or stills output");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
