@@ -460,6 +460,25 @@ function implicitEncoderCodec(encoder: string | undefined): NativeDefaultCodec |
   }
 }
 
+type ResolvedScene = Awaited<ReturnType<typeof selectRenderScene>>;
+
+async function defaultDestination(outDir: string, scene: ResolvedScene, suffix: string): Promise<string> {
+  const name = scene.defaultOutName ?? scene.compositionId ?? "";
+  const firstNamePart = name.split(".", 1)[0]!.trimEnd();
+  if (!name || name !== name.trim() || name.endsWith(".") || Buffer.byteLength(name, "utf8") > 240 ||
+    /[\u0000-\u001f\u007f<>:"/\\|?*]/u.test(name) ||
+    /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)$/iu.test(firstNamePart)) {
+    throw new Error("calculateMetadata defaultOutName must be a filename stem, not a path; use --out to select the destination explicitly");
+  }
+  const existing = await lstat(outDir).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) {
+    throw new Error("The default out directory must be a real directory; use --out to select the destination explicitly");
+  }
+  return join(outDir, name + suffix);
+}
+
 type DefaultOutputRequest = SceneOptions & Pick<RenderOptions, "input" | "publicDir"> & { codec?: string; encoder?: string };
 
 export async function renderWithDefaultOutput(
@@ -472,23 +491,10 @@ export async function renderWithDefaultOutput(
   return withRemotionRoot(input, async root => {
     const module = { root };
     const scene = await selectRenderScene(request, module);
-    const name = scene.defaultOutName ?? scene.compositionId ?? "";
-    const firstNamePart = name.split(".", 1)[0]!.trimEnd();
-    if (!name || name !== name.trim() || name.endsWith(".") || Buffer.byteLength(name, "utf8") > 240 ||
-      /[\u0000-\u001f\u007f<>:"/\\|?*]/u.test(name) ||
-      /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)$/iu.test(firstNamePart)) {
-      throw new Error("calculateMetadata defaultOutName must be a filename stem, not a path; use --out to select the destination explicitly");
-    }
     const codec = request.codec ?? implicitEncoderCodec(request.encoder) ?? scene.defaultCodec ?? "h264";
     if (!Object.hasOwn(exportSuffix, codec)) throw new Error(`Unsupported output codec: ${codec}`);
-    const out = join(outDir, name + exportSuffix[codec as NativeDefaultCodec]);
+    const out = await defaultDestination(outDir, scene, exportSuffix[codec as NativeDefaultCodec]);
     const options = makeRenderOptions(out, codec as NativeDefaultCodec);
-    const existing = await lstat(outDir).catch(error => {
-      if (error.code !== "ENOENT") throw error;
-    });
-    if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) {
-      throw new Error("The default out directory must be a real directory; use --out to select the destination explicitly");
-    }
     // Use the exact scene already evaluated for filename/codec metadata rather
     // than listing and reevaluating the project before exporting.
     return renderInput({ ...options, out, overwrite: options.overwrite ?? false }, input, module,
@@ -1081,7 +1087,7 @@ async function renderNativeStill(options: RenderStillOptions, opaqueBlack = fals
   return { ...report, out: resolve(options.out) };
 }
 
-async function renderStillWorker(options: StillWorkerOptions, opaqueBlack: boolean) {
+function validateStillWorker(options: Omit<StillWorkerOptions, "out">) {
   const timeout = options.timeoutMs;
   if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2_147_483_647)) {
     throw new Error("Invalid still timeoutMs");
@@ -1090,6 +1096,10 @@ async function renderStillWorker(options: StillWorkerOptions, opaqueBlack: boole
   validateScale(options.scale ?? 1);
   validateImageOptions(options.imageFormat ?? "png", options.jpegQuality, options.transparent);
   if (options.onArtifact !== undefined && typeof options.onArtifact !== "function") throw new Error("onArtifact must be a function");
+}
+
+async function renderStillWorker(options: StillWorkerOptions, opaqueBlack: boolean) {
+  validateStillWorker(options);
   const input = inputPath(options.input);
   if (options.remotionEntry) {
     return withRemotionRoot(input, root => renderStillInput(options, input, { root }, opaqueBlack), { ...options, isRendering: true });
@@ -1097,6 +1107,20 @@ async function renderStillWorker(options: StillWorkerOptions, opaqueBlack: boole
   if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
   return renderStillInput(options, input, await import(pathToFileURL(input).href), opaqueBlack);
 }
+/** @internal Use the same scoped scene for the output name and the native frame. */
+export async function renderStillWithDefaultOutput(options: Omit<RenderStillOptions, "out" | "remotionEntry" | "onArtifact">) {
+  validateStillWorker(options);
+  const outDir = resolve("out");
+  const input = inputPath(options.input);
+  return withRemotionRoot(input, async root => {
+    const module = { root };
+    const scene = await selectRenderScene(options, module);
+    const out = await defaultDestination(outDir, scene, `.${options.imageFormat ?? "png"}`);
+    const { report } = await renderStillInput({ ...options, out, overwrite: options.overwrite ?? false }, input, module, false, scene);
+    return { ...report, out };
+  }, { ...options, isRendering: true });
+}
+
 function artifactAtFrame(declaration: ArtifactProps, frame: number, thumbnail?: Uint8Array | null): EmittedArtifact {
   const { filename, content } = declaration;
   if (content !== ArtifactThumbnail) return { filename, content, frame };
@@ -1105,8 +1129,8 @@ function artifactAtFrame(declaration: ArtifactProps, frame: number, thumbnail?: 
   return { filename, content: Uint8Array.from(thumbnail), frame };
 }
 
-async function renderStillInput(options: StillWorkerOptions, input: string, module: InputModule, opaqueBlack: boolean) {
-  const { Component, config: authored, props } = await selectRenderScene(options, module);
+async function renderStillInput(options: StillWorkerOptions, input: string, module: InputModule, opaqueBlack: boolean, resolvedScene?: ResolvedScene) {
+  const { Component, config: authored, props } = resolvedScene ?? await selectRenderScene(options, module);
   const config = exportConfig(authored, options.configOverrides);
   const scale = options.scale ?? 1;
   const { width, height } = scaledDimensions(config, scale);
@@ -1542,7 +1566,7 @@ function withCompositionPixelFormat(options: RenderOptions, format: NativePixelF
   throw new Error(`calculateMetadata defaultPixelFormat ${format} is incompatible with ${encoder ?? extname(out)} export; specify a compatible pixelFormat (--pixel-format on the CLI)`);
 }
 
-async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding, proResFallback?: ProResProfile, resolvedScene?: Awaited<ReturnType<typeof selectRenderScene>>) {
+async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding, proResFallback?: ProResProfile, resolvedScene?: ResolvedScene) {
   const { Component, config: authored, props, defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat, defaultVideoImageFormat } =
     resolvedScene ?? await selectRenderScene(requested, module);
   const encoder = requested.encoder ?? compositionEncoder(defaultCodec, requested.out);
