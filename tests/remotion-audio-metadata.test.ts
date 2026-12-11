@@ -73,3 +73,76 @@ if (ffprobe) test("scoped audio duration drives the CLI catalog and native encod
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30000);
+
+const ffmpeg = process.env.RENDRIX_FFMPEG || Bun.which("ffmpeg");
+function fixtureCommand(binary: string, ...args: string[]) {
+  const r = Bun.spawnSync([binary, "-v", "error", ...args]);
+  if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+  return r.stdout.toString();
+}
+
+if (ffprobe && ffmpeg) test("first MPEG-TS audio stream sets scoped native composition length", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-audio-ts-"));
+  try {
+    const fname = "二重 音声.ts", input = join(dir, "input.jsx"), path = join(dir, "public", fname);
+    await mkdir(join(dir, "public"));
+    fixtureCommand(ffmpeg,
+      "-f", "lavfi", "-i", "color=size=32x24:rate=20:duration=2",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.8",
+      "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=1.6",
+      "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "mpeg2video", "-threads", "1",
+      "-c:a", "mp2", "-f", "mpegts", path);
+    const info = JSON.parse(fixtureCommand(ffprobe, "-select_streams", "a",
+      "-show_entries", "stream=duration,start_time:format=duration", "-of", "json", path));
+    const [first, second] = info.streams;
+    const firstDuration = Number(first.duration);
+    expect(firstDuration).toBeCloseTo(0.8, 1);
+    expect(Number(first.start_time)).toBeGreaterThan(1);
+    expect(Number(second.duration)).toBeGreaterThan(1.4);
+    expect(Number(info.format.duration)).toBeGreaterThan(1.9);
+    expect(await probeLocalAudioDuration(path, dir)).toBe(firstDuration);
+
+    await writeFile(input, entry.replace("音 声.wav", fname));
+    const run = async (...args: string[]) => {
+      const p = Bun.spawn([process.execPath, cli, ...args], { stdout: "pipe", stderr: "pipe" });
+      const [out, err, exit] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+      if (exit) throw new Error(err);
+      return JSON.parse(out);
+    };
+    expect(await run("compositions", input, "--remotion-entry")).toEqual([
+      { id: "AudioClock", width: 32, height: 24, fps: 20, folder: [], durationInFrames: 16 },
+    ]);
+    if (process.env.RENDRIX_ENGINE) {
+      const output = join(dir, "first-track-length.mp4");
+      await run("render", input, "--remotion-entry", "--renderer", "cpu", "--composition", "AudioClock", "--out", output);
+      expect(JSON.parse(fixtureCommand(ffprobe, "-select_streams", "v:0",
+        "-show_entries", "stream=nb_frames,duration", "-of", "json", output)).streams)
+        .toEqual([{ duration: "0.800000", nb_frames: "16" }]);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+if (ffprobe && ffmpeg) test("MKA fallback does not mistake the other track or a delayed endpoint for audio length", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-audio-mka-"));
+  try {
+    const source = ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.8"];
+    const single = join(dir, "single.mka"), double = join(dir, "double.mka"), delayed = join(dir, "delayed.mka");
+    fixtureCommand(ffmpeg, ...source, "-c:a", "pcm_s16le", single);
+    fixtureCommand(ffmpeg, ...source, "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=1.6",
+      "-map", "0:a", "-map", "1:a", "-c:a", "pcm_s16le", double);
+    fixtureCommand(ffmpeg, ...source, "-af", "asetpts=PTS+1/TB", "-c:a", "pcm_s16le", delayed);
+    expect(await probeLocalAudioDuration(single, dir)).toBe(0.8);
+    for (const [file, containerSeconds] of [[double, 1.6], [delayed, 1.8]] as const) {
+      const metadata = JSON.parse(fixtureCommand(ffprobe, "-show_entries",
+        "stream=duration:format=duration", "-of", "json", file));
+      expect(Number(metadata.format.duration)).toBe(containerSeconds);
+      // A demuxer version supplying the actual per-track duration takes the
+      // authoritative stream path, not the container fallback.
+      if (Number(metadata.streams[0].duration) > 0) {
+        expect(await probeLocalAudioDuration(file, dir)).toBeCloseTo(0.8, 2);
+      } else {
+        await expect(probeLocalAudioDuration(file, dir)).rejects.toThrow("could not determine the audio stream duration");
+      }
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);

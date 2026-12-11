@@ -11,8 +11,8 @@ export async function probeLocalAudioDuration(source: string, directory: string)
   const local = await localProbePath(source, directory, "getAudioDurationInSeconds", "audio");
   const binary = process.env.RENDRIX_FFPROBE || "ffprobe";
   const args = [binary, "-v", "error", "-protocol_whitelist", "file",
-    "-format_whitelist", "wav,mp3,flac,ogg,mov,matroska,webm,aac,aiff",
-    "-show_entries", "stream=codec_type,duration:format=duration", "-of", "json", "-i", local];
+    "-format_whitelist", "wav,mp3,flac,ogg,mov,matroska,webm,aac,aiff,mpegts",
+    "-show_entries", "stream=codec_type,duration,start_time:format=format_name,duration", "-of", "json", "-i", local];
   let processHandle;
   try {
     processHandle = Bun.spawn(args, { stdout: "pipe", stderr: "ignore", timeout: 10_000, killSignal: "SIGKILL" });
@@ -23,13 +23,20 @@ export async function probeLocalAudioDuration(source: string, directory: string)
   if (exit !== 0) throw new Error("getAudioDurationInSeconds could not probe audio (invalid file, unsupported container or timeout)");
 
   const { streams = [], format } = JSON.parse(output) as {
-    streams?: { codec_type?: string; duration?: unknown }[];
-    format?: { duration?: unknown };
+    streams?: { codec_type?: string; duration?: unknown; start_time?: unknown }[];
+    format?: { duration?: unknown; format_name?: string };
   };
   const audio = streams.find(stream => stream.codec_type === "audio");
   if (!audio) throw new Error("getAudioDurationInSeconds found no audio stream");
-  const duration = positiveSeconds(audio.duration) ??
-    (streams.every(stream => stream.codec_type === "audio") ? positiveSeconds(format?.duration) : undefined);
-  if (duration === undefined) throw new Error("getAudioDurationInSeconds could not determine the audio stream duration");
-  return duration;
+  const trackDuration = positiveSeconds(audio.duration);
+  if (trackDuration !== undefined) return trackDuration;
+
+  // A multiplex duration can describe a different track. Even with only
+  // one track, a positive start can make it an endpoint instead of a length.
+  // Transport streams in particular must supply the selected stream clock.
+  if (streams.length === 1 && positiveSeconds(audio.start_time) === undefined && format?.format_name !== "mpegts") {
+    const containerDuration = positiveSeconds(format?.duration);
+    if (containerDuration !== undefined) return containerDuration;
+  }
+  throw new Error("getAudioDurationInSeconds could not determine the audio stream duration; use a single zero-start WAV/FLAC or provide the duration explicitly");
 }
