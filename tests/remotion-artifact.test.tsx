@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Artifact, frameHtml } from "rendrix";
 import { renderMedia, renderStill, type EmittedArtifact } from "rendrix/render";
 
@@ -139,3 +140,87 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native still emits its source-frame ar
     await rm(dir, { recursive: true, force: true });
   }
 }, 25_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("CLI artifacts require an opt-in directory and clean up after a failed render", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-artifacts-cli-"));
+  try {
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const entry = join(dir, "entry.jsx");
+    await Bun.write(entry, `
+      import React from "react";
+      import { Artifact, AbsoluteFill, Composition, registerRoot, useCurrentFrame } from "remotion";
+      function Scene({ collision }) {
+        const frame = useCurrentFrame();
+        return <AbsoluteFill style={{ backgroundColor: "blue" }}>
+          {frame === 1 && <><Artifact filename="metadata/frame.txt" content="日本語" />
+            <Artifact filename="marker.bin" content={Uint8Array.of(0, 123, 255)} /></>}
+          {frame === 2 && collision && <Artifact filename="metadata" content="not a directory" />}
+        </AbsoluteFill>;
+      }
+      registerRoot(() => <Composition id="Scene" component={Scene} width={64} height={64} fps={24} durationInFrames={3} />);
+    `);
+    const run = async (command: string, ...args: string[]) => {
+      const child = Bun.spawn([process.execPath, cli, command, entry, "--remotion-entry",
+        "--renderer", "cpu", ...args], { cwd: dir, stdout: "pipe", stderr: "pipe" });
+      const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(),
+        new Response(child.stderr).text(), child.exited]);
+      return { stdout, stderr, code };
+    };
+    const mp4 = "video.mp4";
+    const r = await run("render", mp4, "--muted", "--frames", "1-1", "--artifacts-dir", "video-data");
+    if (r.code !== 0) throw new Error(r.stderr);
+    expect(JSON.parse(r.stdout).complete).toBe(true);
+    expect((await readFile(join(dir, mp4))).toString("ascii", 4, 8)).toBe("ftyp");
+    expect(await readFile(join(dir, "video-data", "metadata", "frame.txt"), "utf8")).toBe("日本語");
+    expect([...await readFile(join(dir, "video-data", "marker.bin"))]).toEqual([0, 123, 255]);
+    const still = await run("still", "image.png", "--frame", "1", "--artifacts-dir", "image-data");
+    if (still.code !== 0) throw new Error(still.stderr);
+    expect((await readFile(join(dir, "image.png"))).subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    expect(await readFile(join(dir, "image-data", "metadata", "frame.txt"), "utf8")).toBe("日本語");
+
+    expect((await run("still", "no-artifacts.png", "--frame", "1")).code).toBe(0);
+    expect((await run("still", "no-declarations.png", "--frame", "0", "--artifacts-dir", "empty")).code).toBe(0);
+    expect(await readdir(dir)).not.toContain("empty");
+    expect(await readdir(dir)).not.toContain("metadata");
+    expect(await readdir(dir)).not.toContain("marker.bin");
+
+    await mkdir(join(dir, "existing"));
+    await Bun.write(join(dir, "existing", "keep.txt"), "do not change");
+    const clash = await run("render", "unused.mp4", "--muted", "--artifacts-dir", "existing");
+    expect(clash.code).not.toBe(0);
+    expect(clash.stderr).toContain("--artifacts-dir already exists");
+    expect(await readdir(join(dir, "existing"))).toEqual(["keep.txt"]);
+    expect(await readFile(join(dir, "existing", "keep.txt"), "utf8")).toBe("do not change");
+    expect(await readdir(dir)).not.toContain("unused.mp4");
+
+    const overlap = await run("still", "overlap/image.png", "--artifacts-dir", "overlap");
+    expect(overlap.code).not.toBe(0);
+    expect(overlap.stderr).toContain("must not overlap");
+    const raw = await run("render", mp4, "--muted", "--artifacts-dir", "raw-and-artifacts", "--raw-frames", "raw-and-artifacts/debug.rgba");
+    expect(raw.code).not.toBe(0);
+    expect(raw.stderr).toContain("must not overlap");
+    expect(await readdir(dir)).not.toContain("overlap");
+    expect(await readdir(dir)).not.toContain("raw-and-artifacts");
+    if (process.platform !== "win32") {
+      await symlink(dir, join(dir, "alias"), "dir");
+      const alias = await run("still", "alias/same-location/image.png", "--artifacts-dir", "same-location");
+      expect(alias.code).not.toBe(0);
+      expect(alias.stderr).toContain("must not overlap");
+      expect(await readdir(dir)).not.toContain("same-location");
+    }
+
+    const previous = await readFile(join(dir, mp4));
+    const failure = await run("render", mp4, "--muted", "--frames", "1-2",
+      "--artifacts-dir", "failed", "--props", '{"collision":true}');
+    expect(failure.code).not.toBe(0);
+    expect(failure.stderr).toContain("metadata");
+    expect((await readFile(join(dir, mp4))).equals(previous)).toBe(true);
+    expect(await readdir(dir)).not.toContain("failed");
+    expect((await run("render", "frames", "--sequence", "--artifacts-dir", "also-data")).stderr)
+      .toContain("only applies to single-file");
+    expect((await run("render", "--artifacts-dir", "without-output")).stderr)
+      .toContain("explicit media output");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 35_000);

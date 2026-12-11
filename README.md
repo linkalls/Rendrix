@@ -116,6 +116,13 @@ For a video or audio export with `--remotion-entry`, omit the output path to wri
 bun run rendrix render src/index.tsx --remotion-entry --composition Intro --renderer cpu
 ```
 
+To save the text or byte files declared by a composition's `<Artifact>` elements, pass `--artifacts-dir NEW_DIR` and an explicit media output. The directory's parent must already exist, and the directory cannot overlap another output or replace an existing directory. Only the exported frames emit artifacts. If the render fails, Rendrix removes its artifact files; if no artifacts are emitted, it removes the empty directory. With no flag, the CLI does not save artifacts. Image sequences do not support this flag.
+
+```sh
+bun run rendrix render src/index.tsx Intro intro.mp4 --remotion-entry --artifacts-dir intro-sidecars
+bun run rendrix still src/index.tsx Intro intro.png --remotion-entry --frame 0 --artifacts-dir still-sidecars
+```
+
 Use `<Sequence playbackRate={0.5}>` to slow a visual animation without changing the output FPS. Its child receives fractional frames, and nested rates multiply. Local video follows the Sequence clock, including fractional source frames. Audible clips and their own loops also follow it when the combined rate is 0.5–2 and the enclosing timeline cuts land on whole output frames. A repeating loop’s own audio restart is sample-accurate even when its period is fractional in output frames. For other cases, set playbackRate on the media component instead.
 
 For local scoped `Html5Video` and `@remotion/media` `Video`, `loop` without an end uses the decoded video endpoint. A shorter soundtrack does not make the loop start early. For a `volume` callback, use `loopVolumeCurveBehavior="extend"` or provide `trimAfter` / `durationInFrames` to restart the callback each cycle.
