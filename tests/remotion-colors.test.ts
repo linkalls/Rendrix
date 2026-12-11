@@ -56,6 +56,17 @@ test("cached color parsing respects palette edits and retains validation outside
   check();
 });
 
+test("two-stop fast path sees palette edits without changing easing or custom mapping", () => {
+  const clock = [0, 10], colors = ["red", "blue"];
+  expect(interpolateColors(5, clock, colors, {easing(t) {
+    colors[0] = "white";
+    return t;
+  }})).toBe(reference(5, clock, ["red", "blue"]));
+  expect(interpolateColors(5, clock, colors)).toBe(reference(5, clock, ["white", "blue"]));
+  const custom = Object.assign(["red", "blue"], {map: Array.prototype.map.bind(["black", "white"])});
+  expect(interpolateColors(5, clock, custom)).toBe(reference(5, clock, ["black", "white"]));
+});
+
 test("scoped colors reject unsupported colors and invalid keyframes explicitly", () => {
   expect(() => interpolateColors(0, [0, 1], ["black", "var(--accent)"])).toThrow("var(--accent)");
   expect(() => interpolateColors(0, [2, 1], ["black", "white"])).toThrow("increasing");
@@ -95,6 +106,13 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("CPU export paints the scoped color ram
     expect(pixels.length).toBe(16 * 16 * 4 * 5);
     const colors = Array.from({length: 5}, (_, i) => Array.from(pixels.slice(i * 1024, i * 1024 + 4)));
     expect(colors).toEqual([[255,0,0,255], [128,128,0,255], [0,255,0,255], [0,128,128,255], [0,0,255,255]]);
+    const rawPair = join(dir, "pair.rgba");
+    await render({ input: fixture, out: join(dir, "pair.mp4"), rawFrames: rawPair, renderer: "cpu",
+      composition: "Pair", remotionEntry: true });
+    const pair = new Uint8Array(await Bun.file(rawPair).arrayBuffer());
+    expect(pair.length).toBe(16 * 16 * 4 * 5);
+    const pairColors = Array.from({length: 5}, (_, i) => Array.from(pair.slice(i * 1024, i * 1024 + 4)));
+    expect(pairColors).toEqual([[255,0,0,255], [239,0,16,255], [191,0,64,255], [112,0,143,255], [0,0,255,255]]);
   } finally {
     await rm(dir, {recursive: true, force: true});
   }

@@ -104,6 +104,15 @@ The benchmark compares a reusable four-stop palette and a worst case with
 four new colors each call. Both use 100,000 calls, two warmups, and the median
 of seven timed trials. These numbers do not measure rendering or encoding.
 
+For the two-stop path, run `bun benchmarks/color-pair.tsx BASELINE_SOURCE`.
+It checks two-stop color strings and equal HTML for 150 frames, then compares
+fixed and unique two-stop palettes, a fixed four-stop control, and React HTML
+generation. The four-stop control requires previous and current Rendrix to
+match; it counts any pre-existing rounding differences against Remotion.
+Results cover JavaScript only, not rasterization or encoding.
+The baseline source is the previous `packages/rendrix/src/interpolation.ts`.
+A branch named `bench/color-pair-*` captures the paired trials in CPU-first CI.
+
 For SVG path transforms, run `bun benchmarks/path-transforms.ts` to compare 20,000 path operations per trial using lines, curves, and an elliptical arc. Three warmups and nine alternating trials compare the hot-input geometry and serialization workloads only.
 
 Run `bun benchmarks/path-cut.ts` for 10,000 cuts per trial on reused line, curve and arc paths. It compares geometry and serialization only, excluding rasterization and encoding.
