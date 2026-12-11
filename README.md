@@ -195,6 +195,13 @@ Spread `evolvePath(progress, path)` into these shapes to animate their outlines.
 Stroke dash lengths and offsets accept user units or pixels, not percentages.
 Canvas effects and general path styling are not included.
 
+### Video display dimensions
+
+Local media with a declared non-square pixel aspect ratio is normalized before display,
+including right-angle rotations. `getVideoMetadata` reports those display dimensions.
+If the normalized width is odd, choose a compatible output such as H.264 4:4:4
+or set an even composition width for 4:2:0 delivery.
+
 ## Export animated GIF
 
 A `.gif` filename (or `--codec gif`) writes a silent animation directly from native frames, without FFmpeg for encoding. GIF supports up to 50 fps after sampling and uses a 256-color palette per frame; `--transparent` gives binary transparency (alpha below 128 becomes transparent). By default the animation repeats forever; `--number-of-gif-loops 0` plays once, and positive values count repeats after the first play.

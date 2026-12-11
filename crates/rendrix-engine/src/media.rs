@@ -29,7 +29,7 @@ fn probe(path: &std::path::Path) -> Result<serde_json::Value> {
     let mut command = Command::new(executable("ffprobe"));
     command
         .args(["-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "v:0", "-show_frames", "-show_streams", "-show_entries",
-            "stream=codec_name,width,height,time_base,duration_ts:stream_tags=rotate,alpha_mode:stream_side_data=rotation,displaymatrix:frame=best_effort_timestamp,duration,pkt_duration", "-of", "json"])
+            "stream=codec_name,width,height,sample_aspect_ratio,time_base,duration_ts:stream_tags=rotate,alpha_mode:stream_side_data=rotation,displaymatrix:frame=best_effort_timestamp,duration,pkt_duration", "-of", "json"])
         .arg(path);
     let result = capture(&mut command, TIMEOUT, CACHE_LIMIT)
         .with_context(|| format!("Video probe failed: {}", path.display()))?;
@@ -240,6 +240,30 @@ impl Orientation {
     }
 }
 
+/// Convert the declared stream sampling grid into square-pixel display space.
+/// Keep the vertical count and round to the nearest width (ties upward).
+fn video_display_width(width: u32, sar: Option<&str>) -> Result<u32> {
+    let Some(sar) = sar else { return Ok(width) };
+    if matches!(sar, "1:1" | "0:1" | "N/A") {
+        return Ok(width);
+    }
+    let (num, den) = sar
+        .split_once(':')
+        .context("Invalid video pixel aspect ratio")?;
+    let numerator: u64 = num.parse().context("Invalid video pixel aspect ratio")?;
+    let denominator: u64 = den.parse().context("Invalid video pixel aspect ratio")?;
+    ensure!(
+        (1..=1_000_000).contains(&numerator) && (1..=1_000_000).contains(&denominator),
+        "Unsupported video pixel aspect ratio"
+    );
+    let scaled = (u64::from(width) * numerator + denominator / 2) / denominator;
+    ensure!(
+        (1..=8192).contains(&scaled),
+        "Video pixel aspect ratio exceeds the native video dimension budget"
+    );
+    Ok(scaled as u32)
+}
+
 // FFmpeg's built-in VP8/VP9 decoders can expose only the color stream of
 // WebM with Matroska alpha side data. Select the libvpx decoder for precisely
 // those tagged inputs; ordinary opaque video keeps its existing decoder.
@@ -268,7 +292,7 @@ impl Decoder {
     fn new(
         path: &std::path::Path,
         frame_bytes: usize,
-        orientation: Orientation,
+        video_filter: Option<&str>,
         alpha_decoder: Option<&'static str>,
     ) -> Result<Self> {
         let mut command = Command::new(executable("ffmpeg"));
@@ -287,7 +311,7 @@ impl Decoder {
             command.args(["-c:v:0", decoder]);
         }
         command.arg("-i").arg(path);
-        if let Some(filter) = orientation.filter() {
+        if let Some(filter) = video_filter {
             command.args(["-filter_threads", "1", "-vf", filter]);
         }
         let mut child = command
@@ -369,7 +393,7 @@ struct Source {
     identity: (u64, Option<SystemTime>),
     width: u32,
     height: u32,
-    orientation: Orientation,
+    video_filter: Option<String>,
     alpha_decoder: Option<&'static str>,
     pts: Vec<i64>,
     origin: i64,
@@ -395,8 +419,8 @@ impl Source {
         let identity = identity(&path)?;
         let meta = probe(&path)?;
         let stream = &meta["streams"][0];
-        let width = stream["width"].as_u64().context("Video width missing")? as u32;
-        let height = stream["height"].as_u64().context("Video height missing")? as u32;
+        let width = u32::try_from(stream["width"].as_u64().context("Video width missing")?)?;
+        let height = u32::try_from(stream["height"].as_u64().context("Video height missing")?)?;
         ensure!(
             width > 0
                 && height > 0
@@ -406,7 +430,22 @@ impl Source {
             "Video dimensions exceed conservative decoder budget"
         );
         let orientation = Orientation::from_stream(stream)?;
-        let (width, height) = orientation.dimensions(width, height);
+        let display_width = video_display_width(width, stream["sample_aspect_ratio"].as_str())?;
+        ensure!(
+            display_width as usize * height as usize * 4 <= FRAME_LIMIT,
+            "Video pixel aspect ratio exceeds the native video dimension budget"
+        );
+        // Resize the unrotated sampling grid first. Rotating first would
+        // stretch the wrong axis on portrait files with non-square pixels.
+        let mut filters = Vec::with_capacity(2);
+        if display_width != width {
+            filters.push(format!("scale={display_width}:ih:flags=bicubic,setsar=1"));
+        }
+        if let Some(filter) = orientation.filter() {
+            filters.push(filter.to_owned());
+        }
+        let video_filter = (!filters.is_empty()).then(|| filters.join(","));
+        let (width, height) = orientation.dimensions(display_width, height);
         let tb = stream["time_base"]
             .as_str()
             .context("Video time base missing")?
@@ -464,7 +503,7 @@ impl Source {
             identity,
             width,
             height,
-            orientation,
+            video_filter,
             alpha_decoder: alpha_webm_decoder(stream),
             pts,
             origin,
@@ -726,7 +765,7 @@ impl Media {
             source.decoder = Some(Decoder::new(
                 &source.path,
                 source.width as usize * source.height as usize * 4,
-                source.orientation,
+                source.video_filter.as_deref(),
                 source.alpha_decoder,
             )?);
             self.timings.decoder_start += started.elapsed();
@@ -784,6 +823,20 @@ impl Media {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn display_width_uses_the_declared_pixel_ratio_with_bounded_rounding() {
+        assert_eq!(video_display_width(720, Some("8:9")).unwrap(), 640);
+        assert_eq!(video_display_width(720, Some("32:27")).unwrap(), 853);
+        assert_eq!(video_display_width(65, Some("3:2")).unwrap(), 98);
+        assert_eq!(video_display_width(720, Some("0:1")).unwrap(), 720);
+        for invalid in ["0:2", "2:0", "NaN:1", "1:1000001", "100:1", "1:100000"] {
+            assert!(
+                video_display_width(720, Some(invalid)).is_err(),
+                "{invalid}"
+            );
+        }
+    }
+
     #[test]
     fn natural_end_drives_both_clocks_without_frame_rounding() {
         let endpoint = VideoSourceEnd {

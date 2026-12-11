@@ -161,3 +161,68 @@ registerRoot(() => <Composition id="Oblique" component={() => <OffthreadVideo mu
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
+
+if (ffmpeg && ffprobe) test("video display corrects non-square pixels before rotation without changing the frame clock", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-video-pixel-aspect-"));
+  try {
+    const source = join(dir, "wide.mp4"), portrait = join(dir, "portrait.mp4"), fractional = join(dir, "fractional.mp4");
+    const make = (ratio: string, out: string) => run([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+      "color=c=red:s=64x48:r=10:d=0.3", "-vf", "drawbox=x=32:y=0:w=32:h=48:color=blue:t=fill,setsar=" + ratio,
+      "-c:v", "libx264", "-threads", "1", "-crf", "0", "-pix_fmt", "yuv420p", out]);
+    await make("2/1", source);
+    await make("4/3", fractional);
+    const help = await run([ffmpeg, "-hide_banner", "-h", "full"]);
+    await run([ffmpeg, "-v", "error", ...(help.includes("-display_rotation")
+      ? ["-display_rotation:v:0", "90", "-i", source, "-c", "copy"]
+      : ["-i", source, "-c", "copy", "-metadata:s:v:0", "rotate=90"]), portrait]);
+    const input = join(dir, "entry.jsx");
+    await writeFile(input, `
+      import {Composition, OffthreadVideo, registerRoot, staticFile} from "remotion";
+      import {getVideoMetadata} from "@remotion/media-utils";
+      registerRoot(() => <Composition id="Display" component={({file}) =>
+        <OffthreadVideo muted src={staticFile(file)} style={{width:"100%",height:"100%",objectFit:"contain"}}/>}
+        width={64} height={64} fps={10} durationInFrames={1} defaultProps={{file:"wide.mp4"}}
+        calculateMetadata={async ({props}) => {
+          const {width,height,durationInSeconds} = await getVideoMetadata(staticFile(props.file));
+          return {width, height, durationInFrames:Math.round(durationInSeconds*10)};
+        }}/>);`);
+    for (const [file, width, height, vertical] of [
+      [source, 128, 48, false], [portrait, 48, 128, true], [fractional, 85, 48, false],
+    ] as const) {
+      expect(await probeLocalVideoMetadata(file, dir)).toEqual({
+        width, height, durationInSeconds:0.3, aspectRatio:width/height,
+      });
+      if (!process.env.RENDRIX_ENGINE) continue;
+      const out = file + "-out.mp4", raw = file + ".rgba";
+      await run([process.execPath, cli, "render", input, "Display", out, "--public-dir", dir, "--remotion-entry",
+        "--renderer", "cpu", "--pixel-format", width % 2 ? "yuv444p" : "yuv420p",
+        "--props", JSON.stringify({file:file.slice(dir.length+1)}), "--raw-frames", raw]);
+      const stream = JSON.parse(await run([ffprobe,"-v","error","-select_streams","v:0","-show_entries",
+        "stream=width,height,sample_aspect_ratio,nb_frames,duration","-of","json",out])).streams[0];
+      expect(stream).toMatchObject({ width,height,nb_frames:"3",duration:"0.300000" });
+      expect(["1:1","N/A",undefined]).toContain(stream.sample_aspect_ratio);
+      const encoded = Bun.spawnSync([ffmpeg,"-v","error","-i",out,"-an","-pix_fmt","rgba",
+        "-threads","1","-f","rawvideo","pipe:1"], { stdout:"pipe", stderr:"pipe" });
+      if (!encoded.success) throw new Error(encoded.stderr.toString());
+      for (const bytes of [await Bun.file(raw).bytes(), encoded.stdout]) {
+        expect(bytes.byteLength).toBe(width*height*4*3);
+        for (let frame = 0; frame < 3; frame++) {
+          const dominant = (fraction: number, edge: number) => {
+            const x = vertical ? edge : Math.floor(width*fraction);
+            const y = vertical ? Math.floor(height*fraction) : edge;
+            const at = ((frame*height+y)*width+x)*4;
+            const [r,,b] = bytes.subarray(at,at+3);
+            expect(Math.max(r!,b!)).toBeGreaterThan(225);
+            expect(Math.min(r!,b!)).toBeLessThan(25);
+            return r! > b! ? "red" : "blue";
+          };
+          // Check near both far edges too: an incorrect intrinsic aspect
+          // ratio would letterbox the pixels in objectFit:"contain".
+          for (const edge of [3,(vertical ? width : height)-4]) {
+            expect([dominant(0.15,edge),dominant(0.85,edge)].sort()).toEqual(["blue","red"]);
+          }
+        }
+      }
+    }
+  } finally { await rm(dir,{recursive:true,force:true}); }
+}, 45_000);

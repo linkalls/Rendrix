@@ -32,6 +32,22 @@ function swapDisplayDimensions(video: VideoStream): boolean {
   return swap;
 }
 
+function displayWidth(width: number, height: number, sar: string | undefined): number {
+  if (sar === undefined || sar === "N/A" || sar === "0:1" || sar === "1:1") return width;
+  const match = /^(\d{1,7}):(\d{1,7})$/u.exec(sar);
+  const numerator = Number(match?.[1]), denominator = Number(match?.[2]);
+  if (!(numerator > 0 && numerator <= 1_000_000 && denominator > 0 && denominator <= 1_000_000)) {
+    throw new Error("getVideoMetadata has an unsupported video pixel aspect ratio");
+  }
+  // Match the native video sampler: nearest display pixel, ties upward.
+  const scaled = Math.floor((width * numerator + Math.floor(denominator / 2)) / denominator);
+  if (width > 8192 || height > 8192 || scaled < 1 || scaled > 8192 ||
+      Math.max(width, scaled) * height * 4 > 64 * 1024 * 1024) {
+    throw new Error("getVideoMetadata pixel aspect ratio exceeds the native video dimension budget");
+  }
+  return scaled;
+}
+
 /** Read the container playback duration and first ordinary video track, without network I/O. */
 export async function probeLocalVideoMetadata(source: string, directory: string): Promise<Metadata> {
   const local = await localProbePath(source, directory, "getVideoMetadata", "video");
@@ -57,9 +73,7 @@ export async function probeLocalVideoMetadata(source: string, directory: string)
   if (!video || !Number.isSafeInteger(width) || width <= 0 || !Number.isSafeInteger(height) || height <= 0) {
     throw new Error("getVideoMetadata found no video track with positive dimensions");
   }
-  if (video.sample_aspect_ratio && !["1:1", "0:1", "N/A"].includes(video.sample_aspect_ratio)) {
-    throw new Error("getVideoMetadata does not support non-square-pixel video");
-  }
+  width = displayWidth(width, height, video.sample_aspect_ratio);
   if (swapDisplayDimensions(video)) [width, height] = [height, width];
   const durationInSeconds = Number(format?.duration);
   if (!Number.isFinite(durationInSeconds) || durationInSeconds <= 0) {
