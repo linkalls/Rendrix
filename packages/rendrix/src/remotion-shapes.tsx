@@ -95,6 +95,36 @@ function SvgShape({ width, height, draw, fill, stroke, strokeWidth, strokeDashar
   </Sequence>;
 }
 
+type RoundInstruction = { type: "M"; x: number; y: number } | { type: "Z" } | {
+  type: "a"; rx: number; ry: number; xAxisRotation: 0; largeArcFlag: true; sweepFlag: boolean;
+  dx: number; dy: number;
+};
+
+function roundPath(rx: number, ry: number, clockwise: boolean, endpoints: readonly (readonly [number, number])[]) {
+  const instructions: RoundInstruction[] = [{ type: "M", x: rx, y: 0 }];
+  for (const [dx, dy] of endpoints) {
+    instructions.push({ type: "a", rx, ry, xAxisRotation: 0, largeArcFlag: true, sweepFlag: clockwise, dx, dy });
+  }
+  instructions.push({ type: "Z" });
+  const path = instructions.map(step => {
+    if (step.type === "Z") return "Z";
+    if (step.type === "M") return `M ${step.x} ${step.y}`;
+    return `a ${step.rx} ${step.ry} 0 1 ${step.sweepFlag ? 1 : 0} ${step.dx} ${step.dy}`;
+  }).join(" ");
+  return { path, width: 2 * rx, height: 2 * ry, transformOrigin: `${rx} ${ry}`, instructions };
+}
+
+export function makeCircle({ radius }: { radius: number }) {
+  const r = dimension(radius, "Circle radius");
+  return roundPath(r, r, true, [[0, 2 * r], [0, -2 * r]]);
+}
+
+export function makeEllipse({ rx, ry }: { rx: number; ry: number }) {
+  // Match the public geometry helper's sweep and one-unit closing chord.
+  // The Ellipse component below deliberately keeps its native SVG primitive.
+  return roundPath(dimension(rx, "Ellipse rx"), dimension(ry, "Ellipse ry"), false, [[1, 0]]);
+}
+
 export function Circle({ radius, ...props }: ShapeProps & { radius: number }) {
   const r = dimension(radius, "Circle radius");
   return <SvgShape {...props} width={2 * r} height={2 * r}

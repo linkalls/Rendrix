@@ -17,7 +17,7 @@ const exportsByModule = new Map<string, Set<string>>([
   ["@remotion/motion-blur", new Set(["Trail"])],
   ["@remotion/paths", new Set(["getLength", "getPointAtLength", "evolvePath", "getTangentAtLength", "getBoundingBox", "translatePath", "resetPath", "centerPath", "scalePath", "normalizePath", "getSubpaths", "reversePath", "interpolatePath", "interpolatePaths", "cutPath"])],
   ["@remotion/rounded-text-box", new Set(["createRoundedTextBox"])],
-  ["@remotion/shapes", new Set(["Circle", "Ellipse", "Rect", "Triangle", "Polygon", "Star", "makePolygon", "makeStar", "Pie", "makePie"])],
+  ["@remotion/shapes", new Set(["Circle", "Ellipse", "makeCircle", "makeEllipse", "Rect", "Triangle", "Polygon", "Star", "makePolygon", "makeStar", "Pie", "makePie"])],
   ["@remotion/media", new Set(["Audio", "Video"])],
   ["@remotion/media-utils", new Set(["getAudioDurationInSeconds", "getImageDimensions", "getVideoMetadata",
     "getAudioData", "useAudioData", "useWindowedAudioData", "getWaveformPortion", "visualizeAudioWaveform", "createSmoothSvgPath", "visualizeAudio"])],
