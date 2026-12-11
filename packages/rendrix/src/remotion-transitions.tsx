@@ -195,7 +195,10 @@ export function none(): Presentation<Record<string, never>> {
   return { component: NoPresentation, props: {} };
 }
 
-type SequenceProps = { durationInFrames: number; trimBefore?: number; children?: ReactNode; style?: CSSProperties };
+type SequenceProps = {
+  durationInFrames: number; trimBefore?: number; offset?: number; hidden?: boolean;
+  children?: ReactNode; style?: CSSProperties;
+};
 type OverlayProps = {
   durationInFrames: number; offset?: number; hidden?: boolean; children?: ReactNode;
 };
@@ -255,7 +258,9 @@ function TransitionTimeline({ children }: { children: ReactNode }) {
     }
     if (!isValidElement<SequenceProps>(child) || child.type !== Item)
       throw new Error("TransitionSeries accepts Sequence, Transition and Overlay children");
-    const { durationInFrames } = child.props;
+    const { durationInFrames, offset = 0, hidden } = child.props;
+    if (!Number.isSafeInteger(offset) || (hidden !== undefined && typeof hidden !== "boolean"))
+      throw new Error("TransitionSeries.Sequence requires an integer offset and boolean hidden");
     if (!Number.isSafeInteger(durationInFrames) || durationInFrames < (pending?.length ?? 1))
       throw new Error("TransitionSeries requires a positive duration covering its transition");
     if (overlay) {
@@ -265,17 +270,22 @@ function TransitionTimeline({ children }: { children: ReactNode }) {
       overlays.push(overlay);
       overlay = undefined;
     }
-    segments.push({ ...child.props, from: cursor, entering: pending });
+    // The incoming offset shifts this slot and subsequent slots, but does
+    // not change the previous scene's exit clock or the overlay's anchor.
+    const start = cursor + offset;
+    if (!Number.isSafeInteger(start)) throw new Error("TransitionSeries offset exceeds the safe integer range");
+    const from = Math.max(0, start);
+    segments.push({ ...child.props, from, entering: pending });
     pending = undefined;
-    cursor += durationInFrames;
+    cursor = from + durationInFrames;
     if (!Number.isSafeInteger(cursor)) throw new Error("TransitionSeries timeline exceeds the safe integer range");
   }
   if (overlay) throw new Error("TransitionSeries cannot end with an overlay");
   if (pending && !segments.length) throw new Error("TransitionSeries needs a sequence next to a transition");
 
-  return <>{segments.map(({ from, durationInFrames, entering, exiting, style, children, trimBefore }, index) => {
+  return <>{segments.map(({ from, durationInFrames, entering, exiting, style, children, trimBefore, hidden }, index) => {
     const local = frame - from;
-    if (local < 0 || local >= durationInFrames) return null;
+    if (hidden || local < 0 || local >= durationInFrames) return null;
     const outStart = durationInFrames - (exiting?.length ?? 0);
     const movingIn = entering !== undefined && local < entering.length;
     const movingOut = exiting !== undefined && local >= outStart;
@@ -285,7 +295,7 @@ function TransitionTimeline({ children }: { children: ReactNode }) {
     let content: ReactNode = <Item durationInFrames={durationInFrames} style={style}>{children}</Item>;
     const wrap = (boundary: Boundary | undefined, side: Direction, active: boolean, progress: number) => {
       if (!boundary || (!active && boundary.presentation?.component !== Slide)) return;
-      const presentation = boundary.presentation ?? fade();
+      const presentation = boundary.presentation ?? slide();
       const { component: Present, props } = presentation as Presentation<unknown>;
       if (!active) {
         // A styled slide keeps its container around the scene outside its moving frames.
