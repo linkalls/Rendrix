@@ -2,8 +2,10 @@ mod animated_webp;
 mod audio_mux;
 mod gif_animation;
 mod text_metrics;
+mod video_encoder;
 
 use audio_mux::{MuxAudio, VideoFormat};
+use video_encoder::VideoEncoder;
 
 use anyhow::{Context, Result, ensure};
 use rendrix_engine::audio_pcm::{CompositionClock, SAMPLE_RATE, Track};
@@ -16,7 +18,7 @@ use std::{
     fs,
     io::{self, BufRead, BufWriter, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     time::Instant,
 };
 
@@ -281,24 +283,6 @@ fn choose_encoder(requested: &str) -> Result<String> {
     Ok(requested.into())
 }
 
-struct Encoder(std::process::Child);
-impl std::ops::Deref for Encoder {
-    type Target = std::process::Child;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-impl std::ops::DerefMut for Encoder {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-impl Drop for Encoder {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 // Match only the control record sent by the JS renderer. Ordinary, malformed
 // and otherwise unknown frame records still go through strict frame validation.
 const ABORT_FRAME_RECORD: &str = r#"{"abort":true}"#;
@@ -1522,8 +1506,7 @@ fn run() -> Result<()> {
             pixel_format,
         )?)
     };
-    let render_result = (|| -> Result<()> {
-        let mut pipe = encoder.as_mut().and_then(|encoder| encoder.stdin.take());
+    {
         let mut gif = if let Some(timeline) = gif_timeline {
             Some(gif_animation::Animation::new(
                 &temporary,
@@ -1875,10 +1858,10 @@ fn run() -> Result<()> {
             if let Some(writer) = gif.as_mut() {
                 writer.frame(expected, &pixels)?;
             } else {
-                pipe.as_mut()
-                    .context("FFmpeg stdin unavailable")?
-                    .write_all(&pixels)
-                    .context("FFmpeg stopped accepting frames")?;
+                encoder
+                    .as_mut()
+                    .context("FFmpeg encoder unavailable")?
+                    .write_frame(&pixels, expected)?;
             }
             encode_write_ms += t.elapsed().as_secs_f64() * 1000.0;
             let reply = json!({"frame":expected});
@@ -1952,16 +1935,11 @@ fn run() -> Result<()> {
             )?;
             (&temporary, metadata, encode_drain_ms)
         } else {
-            drop(pipe);
             let t = Instant::now();
-            ensure!(
-                encoder
-                    .as_mut()
-                    .context("FFmpeg encoder unavailable")?
-                    .wait()?
-                    .success(),
-                "FFmpeg encoding failed"
-            );
+            encoder
+                .as_mut()
+                .context("FFmpeg encoder unavailable")?
+                .finish()?;
             let encode_drain_ms = t.elapsed().as_secs_f64() * 1000.0;
             let has_audio = separate_stage.is_none()
                 && (config.enforce_audio_track || pcm.is_some() || !soundtrack.is_empty());
@@ -2244,14 +2222,7 @@ fn run() -> Result<()> {
             json!({"complete":true,"backend":backend_name,"encoder":selected_encoder,"frames":config.frames,"init_ms":init_ms,"layout_ms":layout_ms,"startup_profile":{"font_registration_ms":font_registration_ms,"tool_encoder_probe_ms":tool_probe_ms},"layout_profile":layout.profile(),"resource_cache":layout.cache_stats(),"static_cache":{"enabled":static_cache_enabled,"reuses":static_reuses},"media":layout.media_stats(),"raster_ms":raster_ms,"transfer_ms":transfer_ms,"gpu_profile":gpu_phases,"encode_write_ms":encode_write_ms,"encode_drain_ms":encode_drain_ms,"engine_ms":start.elapsed().as_secs_f64()*1000.0,"probe":metadata}),
         )?;
         Ok(())
-    })();
-    if render_result.is_err()
-        && let Some(encoder) = &mut encoder
-    {
-        let _ = encoder.kill();
-        let _ = encoder.wait();
     }
-    render_result
 }
 
 #[derive(Clone, Copy, Default, Deserialize)]
@@ -2448,7 +2419,7 @@ fn spawn_video_encoder(
     format: VideoFormat,
     prores: Option<ProResProfile>,
     pixel_format: &str,
-) -> Result<Encoder> {
+) -> Result<VideoEncoder> {
     let mut command = Command::new(executable("ffmpeg"));
     command.args([
         "-hide_banner",
@@ -2579,15 +2550,7 @@ fn spawn_video_encoder(
             command.args(["-crf", &config.crf.unwrap_or(default_crf).to_string()]);
         }
     }
-    Ok(Encoder(
-        command
-            .arg(temporary)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .context("Could not start FFmpeg")?,
-    ))
+    VideoEncoder::start(command.arg(temporary), selected_encoder)
 }
 
 fn ensure_absent(path: &Path) -> Result<()> {

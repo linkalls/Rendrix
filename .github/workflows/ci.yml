@@ -130,6 +130,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - run: bun install --frozen-lockfile
       - run: cargo build --locked
+      - run: cargo test --locked -p rendrix-engine video_encoder::tests
       - name: Render and decode native CPU audio on Windows
         shell: pwsh
         run: |
@@ -172,13 +173,14 @@ jobs:
           grep -E '[[:space:]]aac[[:space:]]' <<< "$encoders"
       - run: bun install --frozen-lockfile
       - run: cargo build --locked -p rendrix-engine
+      - run: cargo test --locked -p rendrix-engine video_encoder::tests
       - name: Verify rendered H.264/AAC, alpha PNG and local fonts
         shell: bash
         run: |
           set -euo pipefail
           export RENDRIX_ENGINE="$PWD/target/debug/rendrix-engine"
           test -x "$RENDRIX_ENGINE"
-          bun test tests/remotion-fonts.test.ts tests/transparent-png.test.ts tests/remotion-angular-paths.test.tsx tests/remotion-still-default-output.test.ts tests/remotion-animated-crop.test.ts tests/remotion-alpha-video.test.ts tests/remotion-video-metadata.test.ts
+          bun test tests/remotion-fonts.test.ts tests/transparent-png.test.ts tests/remotion-angular-paths.test.tsx tests/remotion-still-default-output.test.ts tests/remotion-animated-crop.test.ts tests/remotion-alpha-video.test.ts tests/remotion-video-metadata.test.ts tests/encoder-diagnostics.test.ts
           bun test tests/render-config.test.ts --test-name-pattern 'metadata sample rate reaches real CLI|CLI and renderMedia share config overrides'
   browser-player:
     runs-on: ubuntu-latest

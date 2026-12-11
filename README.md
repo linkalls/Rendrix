@@ -195,6 +195,10 @@ Spread `evolvePath(progress, path)` into these shapes to animate their outlines.
 Stroke dash lengths and offsets accept user units or pixels, not percentages.
 Canvas effects and general path styling are not included.
 
+For a streaming video encode failure, the CLI shows the encoder name, exit
+status, output frame when applicable, and the last 16 KiB of FFmpeg error
+output. A failed export does not replace an existing destination.
+
 ### Video display dimensions
 
 Local media with a declared non-square pixel aspect ratio is normalized before display,
