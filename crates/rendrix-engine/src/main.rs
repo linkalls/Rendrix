@@ -744,6 +744,12 @@ fn run_preview() -> Result<()> {
     let mut pixels = Vec::new();
     let mut rgb = Vec::new();
     let mut image_bytes = Vec::new();
+    // Retain at most the latest encoded image we already send. File-mode and
+    // non-CPU backends keep their existing behavior.
+    let static_cache = config.binary_images
+        && backend.name() == "cpu"
+        && std::env::var("RENDRIX_STATIC_CACHE").as_deref() == Ok("1");
+    let mut previous_static_html: Option<String> = None;
     let mut ready =
         json!({"ready":true, "backend": backend.name(), "width":width, "height":height});
     if config.binary_images {
@@ -758,6 +764,7 @@ fn run_preview() -> Result<()> {
                 continue;
             }
         };
+        let mut reused = false;
         let rendered = (|| -> Result<()> {
             ensure!(
                 (0..i64::from(config.duration_in_frames)).contains(&req.frame),
@@ -767,6 +774,13 @@ fn run_preview() -> Result<()> {
                 config.binary_images == req.out.is_none(),
                 "Preview request does not match the selected file or binary image mode"
             );
+            if previous_static_html.as_deref() == Some(req.html.as_str()) {
+                reused = true;
+                return Ok(());
+            }
+            // A miss replaces the buffers. Don't leave a stale cache key if
+            // layout, rendering or encoding returns an error partway through.
+            previous_static_html = None;
             pixels.clear();
             let scene = layout.scene(&req.html, req.frame as f64 / f64::from(config.fps))?;
             backend.render(scene, &mut pixels)?;
@@ -806,8 +820,13 @@ fn run_preview() -> Result<()> {
         })();
         match rendered {
             Ok(()) => {
-                let reply =
+                let mut reply =
                     json!({"complete":true, "id":req.id,"frame":req.frame,"format":format.name()});
+                if reused {
+                    reply["static_reused"] = json!(true);
+                } else if static_cache && static_html_eligible(&req.html) {
+                    previous_static_html = Some(req.html);
+                }
                 if config.binary_images {
                     emit_image(reply, &image_bytes)?;
                 } else {

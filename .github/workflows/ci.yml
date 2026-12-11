@@ -89,6 +89,23 @@ jobs:
           name: av1-speed
           path: artifacts/av1-speed/results.json
           retention-days: 7
+      - name: Paired CPU static preview benchmark
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/preview-static-')
+        timeout-minutes: 4
+        shell: bash
+        env:
+          RENDRIX_ENGINE: target/release/rendrix-engine
+          VK_DRIVER_FILES: /nonexistent/no-gpu.json
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bun benchmarks/preview-static.ts | tee artifacts/preview-static-benchmark.json
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/preview-static-')
+        with:
+          name: paired-preview-static
+          path: artifacts/preview-static-benchmark.json
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: cpu-video

@@ -302,3 +302,18 @@ Render the parts separately with identical H.264 AVC1/yuv420p settings, integer 
 The join preserves encoded video packet bytes and builds a consistent decode clock across cuts, including a short final chunk. It verifies the output frame timestamps, packet count, and packet fingerprints before publishing. The previous output is protected unless `force: true`; errors and cancellation leave it untouched.
 
 Without `audioWav`, the assembled MP4 is silent. To add one soundtrack, pass an absolute path to a premixed, 16-bit PCM WAV at 44.1 or 48 kHz, mono or stereo. The WAV starts at zero in the joined output even for a nonzero `frameRange`: export the WAV for the same range, not the whole original composition. The WAV is encoded once to stereo 48 kHz AAC, trimmed or padded with silence to the nearest sample at the end of the joined video, and checked for correct start and duration. This leaves the encoded video packets unchanged. Per-chunk audio, Remotion's `audioFiles`/`audioCodec` inputs, and automatic parallel rendering are not supported.
+
+
+### Static preview cache
+
+With `RENDRIX_STATIC_CACHE=1`, a native CPU preview worker in binary image mode
+can return the previous image when the renderer receives identical static
+HTML. It reuses the existing encoded buffer, skips another layout, raster and
+image encode, and keeps the requested frame index. The same safety filter used
+for static export skips images, media, URL-bearing markup and CSS animation.
+Workers keep only the latest eligible image. File output and GPU preview
+are unaffected.
+
+Run `bun benchmarks/preview-static.ts` with a CPU release engine for a warmed,
+alternating 1080p native preview comparison with the cache on and off. The
+script checks byte-for-byte PNG equality before reporting timings.

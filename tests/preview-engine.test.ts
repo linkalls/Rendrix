@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { withPreviewProtocol } from "../packages/rendrix/src/preview-session-core";
+import { makePreviewReplyReader } from "../packages/rendrix/src/preview-reply-reader";
 
 const engine = process.env.RENDRIX_ENGINE;
 
@@ -88,6 +89,56 @@ if (engine) test("native preview engine seeks out of order, survives invalid fra
     await rm(dir,{recursive:true,force:true});
   }
 }, 30000);
+
+test.skipIf(!engine)("CPU buffered preview reuses only identical static markup and preserves the requested frame", async () => {
+  const a = '<html><body style="margin:0;background:lime"></body></html>';
+  const b = '<html><body style="margin:0;background:red"></body></html>';
+  const asset = '<html><body><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII="></body></html>';
+  const stateful = '<html><head><style>body { animation:none }</style></head><body></body></html>';
+  const seeks = [[4, a], [0, a], [-1, a], [2, a], [1, b], [4, a], [3, asset], [0, asset],
+    [5, stateful], [1, stateful], [3, a], [0, a]] as const;
+  const expectedHits = [false, true, false, true, false, false, false, false, false, false, false, true];
+  const results: Array<Array<Buffer | null>> = [];
+  for (const enabled of [false, true]) {
+    const child = Bun.spawn([engine!, "preview"], { stdin:"pipe", stdout:"pipe", stderr:"inherit",
+      env: { ...process.env, RENDRIX_STATIC_CACHE: enabled ? "1" : "0" } });
+    const reader = makePreviewReplyReader(child.stdout);
+    const binary: Array<Buffer | null> = [];
+    const send = async (value: unknown) => {
+      child.stdin.write(JSON.stringify(value) + "\n");
+      await child.stdin.flush();
+    };
+    try {
+      await send({ width:64, height:48, renderer:"cpu", fps:12, duration_in_frames:6, binary_images:true, transparent:true,
+        base_url:pathToFileURL(process.cwd() + sep).href });
+      expect(await reader.read()).toMatchObject({ backend:"cpu", binary_images:true, ready:true });
+      for (const [i, [frame, html]] of seeks.entries()) {
+        await send({ id:i+1, frame, html, out:null });
+        const reply = await reader.read();
+        expect(reply.id).toBe(i+1);
+        expect(reply.static_reused === true).toBe(enabled && expectedHits[i]);
+        if (frame < 0) {
+          expect(reply.complete).toBe(false);
+          binary.push(null);
+        } else {
+          expect(reply).toMatchObject({ complete:true, frame, format:"png" });
+          binary.push(await reader.readBytes(reply.byte_length as number));
+        }
+      }
+      await child.stdin.end();
+      expect(await reader.read()).toEqual({ closed:true });
+      expect(await child.exited).toBe(0);
+      results.push(binary);
+    } finally {
+      if (child.exitCode === null) child.kill();
+      await reader.dispose();
+      await child.exited;
+    }
+  }
+  expect(results[1]).toEqual(results[0]);
+  expect(results[1]![0]).toEqual(results[1]![11]);
+  expect(results[1]![0]).not.toEqual(results[1]![4]);
+}, 30_000);
 
 test.skipIf(!engine || process.platform === "win32")("modern silent preview CLI serves a real PNG without a scratch directory", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-no-scratch-"));
