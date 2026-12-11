@@ -2,6 +2,7 @@ import { closeSync, fstatSync, mkdtempSync, openSync, readdirSync, readSync, rmS
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { CSSProperties } from "react";
+import { edgeCropPath, type EdgeCrop } from "./edge-crop";
 import { Sequence, useCurrentFrame, useVideoConfig } from "./index";
 import { useCheckTrailMedia } from "./trail-context";
 import { localProbePathSync } from "./remotion-local-asset";
@@ -135,7 +136,7 @@ type GifProps = {
   className?: string;
 };
 
-type AnimatedImageProps = Omit<GifProps, "loopBehavior"> & {
+type AnimatedImageProps = Omit<GifProps, "loopBehavior"> & EdgeCrop & {
   loopBehavior?: AnimatedLoopBehavior;
   from?: number;
   durationInFrames?: number;
@@ -242,11 +243,16 @@ export function createLocalGifAdapter(directory: string, tempDir: string, resolv
     return index === null ? null : image(source, index, operation, width ?? 300, height ?? 150, fit, style, className);
   }
   function AnimatedFrame({ src, width, height, fit = "fill", playbackRate = 1,
-    loopBehavior = "loop", style, className, trimBefore, ...rest }: Omit<AnimatedImageProps, "from" | "durationInFrames">) {
+    loopBehavior = "loop", style, className, trimBefore, cropLeft, cropRight, cropTop, cropBottom,
+    ...rest }: Omit<AnimatedImageProps, "from" | "durationInFrames">) {
     const frame = useCurrentFrame(), { fps } = useVideoConfig();
     const label = "AnimatedImage";
     rejectExtra(label, rest);
     validateImageProps(label, fit, playbackRate, width, height, style);
+    const clipPath = edgeCropPath(label, { cropLeft, cropRight, cropTop, cropBottom });
+    if (clipPath && style?.clipPath && style.clipPath !== "none") {
+      throw new Error(label + " crop cannot be combined with an inline clipPath");
+    }
     if (loopBehavior !== "loop" && loopBehavior !== "pause-after-finish" && loopBehavior !== "clear-after-finish") {
       throw new Error(label + ": invalid loopBehavior");
     }
@@ -255,7 +261,7 @@ export function createLocalGifAdapter(directory: string, tempDir: string, resolv
     if (t.defaultDelay) throw new Error(label + ": GIF requires a positive delay for each frame; use legacy Gif for zero-delay GIFs");
     const ends = source.modernEnds ??= source.format === "gif" ? t.ends.map(value => value * 10_000) : t.ends;
     const index = animatedFrameIndex(ends, frame, fps, playbackRate, loopBehavior, trimBefore);
-    return image(source, index, label, width ?? t.width, height ?? t.height, fit, style, className);
+    return image(source, index, label, width ?? t.width, height ?? t.height, fit, clipPath ? { ...style, clipPath } : style, className);
   }
   function AnimatedImage({ from, durationInFrames, trimBefore = 0, playbackRate = 1, ...props }: AnimatedImageProps) {
     useCheckTrailMedia("AnimatedImage");

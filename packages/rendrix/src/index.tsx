@@ -1,5 +1,6 @@
 import { createContext, useContext, type ComponentType, type ReactNode, type CSSProperties, type HTMLAttributes, type ContextType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { edgeCropPath } from "./edge-crop";
 import { AudioDeclarations, type AudioRequest } from "./media";
 import { ArtifactDeclarations } from "./artifact";
 export { Artifact, type ArtifactProps, type EmittedArtifact } from "./artifact";
@@ -46,19 +47,6 @@ const fillStyle: CSSProperties = { position: "absolute", left: 0, top: 0, width:
 export function AbsoluteFill({ style, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div {...props} style={style ? { ...fillStyle, ...style } : fillStyle} />;
 }
-function sequenceCrop(layout: "absolute-fill" | "none", style: CSSProperties | undefined,
-  left: number, right: number, top: number, bottom: number): string | undefined {
-  if (left === 0 && right === 0 && top === 0 && bottom === 0) return undefined;
-  if ([left, right, top, bottom].some(value => !Number.isFinite(value) || value < 0 || value > 1))
-    throw new Error("Sequence crop ratios must be finite numbers between 0 and 1");
-  if (layout === "none") throw new Error('Sequence crop requires layout="absolute-fill"');
-  if (style?.clipPath && style.clipPath !== "none") throw new Error("Sequence crop cannot be combined with an inline clipPath");
-  // A percentage polygon clips the existing layout box without repositioning
-  // descendants. Opposing overlaps have zero area, not a mirrored rectangle.
-  const l = left * 100, t = top * 100;
-  const r = Math.max(l, (1 - right) * 100), b = Math.max(t, (1 - bottom) * 100);
-  return `polygon(${l}% ${t}%, ${r}% ${t}%, ${r}% ${b}%, ${l}% ${b}%)`;
-}
 function validSequenceFrame(value: number, retimed: boolean) {
   return retimed
     ? Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER
@@ -77,7 +65,9 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
   if (!Number.isSafeInteger(trimBefore) || trimBefore < 0) throw new Error("Sequence trimBefore requires a nonnegative integer");
   if ((width !== undefined && (!Number.isFinite(width) || width <= 0)) ||
       (height !== undefined && (!Number.isFinite(height) || height <= 0))) throw new Error("Sequence width and height must be positive finite numbers");
-  const clipPath = sequenceCrop(layout, style, cropLeft, cropRight, cropTop, cropBottom);
+  const clipPath = edgeCropPath("Sequence", { cropLeft, cropRight, cropTop, cropBottom });
+  if (clipPath && layout === "none") throw new Error('Sequence crop requires layout="absolute-fill"');
+  if (clipPath && style?.clipPath && style.clipPath !== "none") throw new Error("Sequence crop cannot be combined with an inline clipPath");
   if (!Number.isFinite(playbackRate) || playbackRate <= 0) throw new Error("Sequence playbackRate must be positive and finite");
   if (loop && duration === Infinity) throw new Error("Sequence loop requires a finite durationInFrames");
   const retimed = parentRetimed !== null || playbackRate !== 1;
