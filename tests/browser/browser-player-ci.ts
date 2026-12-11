@@ -106,7 +106,15 @@ try {
       "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
       "--user-data-dir=" + profile, "--dump-dom", server.url.href,
     ], { stdout: "pipe", stderr: "pipe" });
-    const deadline = setTimeout(() => chrome.kill(), 35_000);
+    // The full fixture has multiple real decode/seek phases. Healthy hosted
+    // runs can spend roughly 35 seconds here; keep a global guard without
+    // racing the normal runner variance or shortening individual assertions.
+    const budgetMs = 60_000;
+    let timedOut = false;
+    const deadline = setTimeout(() => {
+      timedOut = true;
+      chrome.kill();
+    }, budgetMs);
     try {
       const [status, stdout, stderr] = await Promise.all([
         chrome.exited, new Response(chrome.stdout).text(), new Response(chrome.stderr).text(),
@@ -116,7 +124,8 @@ try {
         }),
       ]);
       if (status !== 0 || !stdout.includes('data-result="PASS"')) {
-        const outcome = stdout.match(/<output[^>]*>(.*?)<\/output>/s)?.[1] ?? "no result";
+        const outcome = stdout.match(/<output[^>]*>(.*?)<\/output>/s)?.[1] ??
+          (timedOut ? `Chrome exceeded its ${budgetMs / 1000}s deadline` : `Chrome exited with status ${status} without a result`);
         throw new Error("Chromium fixture did not pass (" + lastPhase + "): " + outcome + "\n" + stderr.slice(-1024));
       }
     } finally {

@@ -492,7 +492,18 @@ void (async () => {
   await checkDecoded(2, 2, "updated range clamps without changing the source");
 
   const phase = label => fetch("/phase", {method:"POST", body:label});
-  await phase("React MP4 progress and mute notifications");
+  const startReportingPlayback = async (reporting, label) => {
+    await phase(label);
+    let timer;
+    try {
+      await Promise.race([reporting.play(), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(label + ": the native play promise did not settle")), 4000);
+      })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  await phase("React MP4 progress: paused seek");
   renderMedia({inFrame: 1, outFrame: 80, initiallyMuted: true}, "media-events");
   await checkDecoded(1, 1, "event test decodes the start of the MP4 range");
   const reporting = mediaRef.current;
@@ -509,7 +520,7 @@ void (async () => {
   await checkDecoded(2, 2, "seek moves to blue without starting progress");
   await waitFor(() => seeks.includes(2), "a paused seek still emits seeked");
   good(precise.includes(2) && periodic.length === 0, "paused seek emits frameupdate but never timeupdate");
-  await reporting.play();
+  await startReportingPlayback(reporting, "React MP4 progress: start playback");
   await waitFor(() => periodic.length >= 3, "native playback emits periodic progress");
   reporting.pause();
   const count = periodic.length;
@@ -519,13 +530,14 @@ void (async () => {
   reporting.seekTo(1);
   await checkDecoded(1, 1, "paused seek restores the native In picture");
   good(periodic.length === count, "progress stops immediately on pause");
+  await phase("React MP4 progress: mute notifications");
   reporting.unmute();
   await waitFor(() => mutes.length === 1, "unmute emits one notification");
   reporting.mute();
   await waitFor(() => mutes.length === 2, "mute emits one notification");
   good(JSON.stringify(mutes) === "[[false,false],[true,true]]", "mutechange exposes isMuted and preserves muted");
   reporting.removeEventListener("timeupdate", collect);
-  await reporting.play();
+  await startReportingPlayback(reporting, "React MP4 progress: resume without progress listener");
   await waitFor(() => reporting.getCurrentFrame() >= 22, "native playback continues after removing subscriber");
   reporting.pause();
   good(periodic.length === count, "the removed progress listener is not called");
