@@ -1073,13 +1073,14 @@ fn run() -> Result<()> {
     };
     let av1 = video_format == VideoFormat::Av1Mp4;
     let rec709 = matches!(config.color_space, Some(VideoColorSpace::Rec709));
+    let rec709_format = ((suffix.eq_ignore_ascii_case("mp4") || mkv)
+        && matches!(requested_encoder, "libx264" | "libx265"))
+        || (transport && requested_encoder == "libx264")
+        || av1
+        || video_format == VideoFormat::WebmVp9;
     ensure!(
-        !rec709
-            || (config.audio_format.is_none()
-                && !config.transparent
-                && (suffix.eq_ignore_ascii_case("mp4") || mkv || transport)
-                && matches!(requested_encoder, "libx264" | "libx265")),
-        "BT.709 requires opaque software H.264 or H.265 MP4/MKV, or software H.264 MPEG-TS"
+        !rec709 || (config.audio_format.is_none() && !config.transparent && rec709_format),
+        "BT.709 requires opaque software H.264/H.265 MP4/MKV, H.264 MPEG-TS, AV1 MP4 or VP9 WebM"
     );
     ensure!(
         av1 || config.av1_preset.is_none(),

@@ -16,17 +16,18 @@ test("explicit BT.709 rejects unsupported encoders, HDR, alpha and nonvideo outp
   const native = { input: "missing.jsx", colorSpace: "bt709" } as const;
   for (const options of [
     { out: "unsupported.mp4", encoder: "auto" },
-    { out: "unsupported.mp4", encoder: "libaom-av1" },
+    { out: "unsupported.webm", encoder: "libaom-av1" },
     { out: "unsupported.mp4", transparent: true },
-    { out: "unsupported.webm", encoder: "libvpx-vp9" },
+    { out: "unsupported.webm", encoder: "libvpx-vp9", transparent: true },
+    { out: "unsupported.webm", encoder: "libvpx" },
     { out: "unsupported.mov" },
     { out: "unsupported.wav" },
     { out: "unsupported.gif" },
   ] as const) {
-    await expect(render({ ...native, ...options })).rejects.toThrow("opaque software H.264 or H.265");
+    await expect(render({ ...native, ...options })).rejects.toThrow("opaque software H.264/H.265");
   }
-  await expect(renderMedia({ ...base, input: "missing.jsx", codec: "av1", outputLocation: "unsupported.mp4",
-    colorSpace: "bt709" })).rejects.toThrow("opaque software H.264 or H.265");
+  await expect(renderMedia({ ...base, input: "missing.jsx", codec: "vp9", outputLocation: "unsupported.webm",
+    pixelFormat: "yuva420p", colorSpace: "bt709" })).rejects.toThrow("opaque software H.264/H.265");
   await expect(render({ ...native, out: "unsupported.mp4", ...({ colorSpace: "bt2020-ncl" } as object) }))
     .rejects.toThrow("default, bt601 or bt709");
   const result = Bun.spawnSync([process.execPath, cli, "still", "missing.jsx", "not.png", "--color-space", "bt709"]);
@@ -125,3 +126,46 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("BT.709 media supports H.264 MKV and H.
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 35_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("BT.709 survives AV1 MP4 and VP9 WebM audio muxing with the right decoded colors", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-color-av1-vp9-"));
+  try {
+    const av1 = join(dir, "rec709.mp4");
+    const vp9 = join(dir, "rec709.webm");
+    const defaultVp9 = join(dir, "default.webm");
+    const av1Run = Bun.spawnSync([process.execPath, cli, "render", fixture, "ColorBars", av1,
+      "--remotion-entry", "--renderer", "cpu", "--codec", "av1", "--av1-preset", "draft",
+      "--color-space", "bt709", "--crf", "10", "--enforce-audio-track"], { stdout: "pipe", stderr: "pipe" });
+    if (av1Run.exitCode !== 0) throw new Error(av1Run.stderr.toString());
+    expect(JSON.parse(av1Run.stdout.toString()).probe.streams).toMatchObject([
+      { ...tags, codec_name: "av1", codec_tag_string: "av01", nb_read_frames: "3" },
+      { codec_name: "aac", channels: 2, sample_rate: "48000" },
+    ]);
+    const webm = await renderMedia({ ...base, codec: "vp9", crf: 10,
+      colorSpace: "bt709", enforceAudioTrack: true, outputLocation: null });
+    await Bun.write(vp9, webm.buffer);
+    const implicit = await render({ input: fixture, remotionEntry: true, composition: "ColorBars", out: defaultVp9,
+      renderer: "cpu", crf: 10, colorSpace: "bt709", enforceAudioTrack: true });
+    expect(implicit.probe.streams).toMatchObject([
+      { ...tags, codec_name: "vp9", nb_read_frames: "3" },
+      { codec_name: "opus", channels: 2, sample_rate: "48000" },
+    ]);
+    const pixels = 160 * 64;
+    for (const [path, codec] of [[av1, "av1"], [vp9, "vp9"]] as const) {
+      expect(stream(path)).toMatchObject({ ...tags, codec_name: codec, pix_fmt: "yuv420p" });
+      const bytes = decode(path, "yuv420p");
+      const stride = pixels * 3 / 2;
+      expect(bytes.length).toBe(3 * stride);
+      for (let f = 0; f < 3; f++) {
+        for (const [bar, x] of [16, 48, 80, 112, 144].entries()) {
+          const chroma = 16 * 80 + x / 2;
+          const channels = [32 * 160 + x, pixels + chroma, pixels + pixels / 4 + chroma];
+          for (const [plane, pos] of channels.entries()) {
+            expect(Math.abs(bytes[f * stride + pos]! - rec709Samples[bar]![plane]!)).toBeLessThanOrEqual(4);
+          }
+        }
+      }
+    }
+    expect(decode(defaultVp9, "yuv420p").equals(decode(vp9, "yuv420p"))).toBe(true);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 45_000);

@@ -223,10 +223,15 @@ function validateEncoderOptions(options: RenderOptions) {
   if (options.colorSpace !== undefined && !["default", "bt601", "bt709"].includes(options.colorSpace)) {
     throw new Error("--color-space expects default, bt601 or bt709 (SDR)");
   }
-  if (options.colorSpace === "bt709" && (options.transparent ||
-      !(isMp4Output(options.out) || isMkvOutput(options.out) || transport) ||
-      !["libx264", "libx265"].includes(options.encoder ?? "libx264"))) {
-    throw new Error("--color-space bt709 requires opaque software H.264 or H.265 MP4/MKV, or software H.264 MPEG-TS");
+  if (options.colorSpace === "bt709") {
+    const encoder = options.encoder ?? (isWebmOutput(options.out) ? "libvpx-vp9" : "libx264");
+    const avcOrHevc = ((isMp4Output(options.out) || isMkvOutput(options.out)) &&
+      (encoder === "libx264" || encoder === "libx265")) || (transport && encoder === "libx264");
+    const av1 = isMp4Output(options.out) && encoder === "libaom-av1";
+    const vp9 = isWebmOutput(options.out) && encoder === "libvpx-vp9";
+    if (options.transparent || !(avcOrHevc || av1 || vp9)) {
+      throw new Error("--color-space bt709 requires opaque software H.264/H.265 MP4/MKV, H.264 MPEG-TS, AV1 MP4 or VP9 WebM");
+    }
   }
   if (options.av1Preset !== undefined) {
     if (options.encoder !== "libaom-av1" || !isMp4Output(options.out)) {
