@@ -118,6 +118,8 @@ type ColorInterpolationOptions = {
   posterize?: number;
 };
 
+const defaultColorInterpolation: ColorInterpolationOptions = {};
+const arrayMap = Array.prototype.map;
 type RGBA = { r: number; g: number; b: number; a: number };
 const colorCache = new Map<string, RGBA>();
 const colorCacheLimit = 256;
@@ -150,7 +152,7 @@ function cssColor(value: string): RGBA {
 
 /** Remotion-compatible color stops for Bun-hosted, scoped compositions. */
 export function interpolateColors(
-  frame: number, input: readonly number[], output: readonly string[], options: ColorInterpolationOptions = {},
+  frame: number, input: readonly number[], output: readonly string[], options = defaultColorInterpolation,
 ): string {
   if (!Number.isFinite(frame) || input.length === 0 || input.length !== output.length ||
       input.some((value, i) => !Number.isFinite(value) || (i > 0 && value <= input[i - 1]!))) {
@@ -164,10 +166,16 @@ export function interpolateColors(
   if (easing && typeof easing !== "function" && easing.length !== input.length - 1) {
     throw new Error("Color interpolation needs one easing function per segment");
   }
-  const stops = output.map(cssColor);
   const format = (r: number, g: number, b: number, a: number) =>
     `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${Math.round(a / 255 * 1000) / 1000})`;
-  if (stops.length === 1) {
+  // Two endpoints need no temporary array of parsed colors. Leave the
+  // full mapping path intact for sparse stops and customized arrays.
+  const pair = input.length === 2 && output.length === 2 && output.map === arrayMap &&
+    output.constructor === Array && 0 in output && 1 in output;
+  const from = pair ? cssColor(output[0]!) : undefined;
+  const to = pair ? cssColor(output[1]!) : undefined;
+  const stops = pair ? undefined : output.map(cssColor);
+  if (stops?.length === 1) {
     const { r, g, b, a } = stops[0]!;
     return format(r, g, b, a);
   }
@@ -177,7 +185,7 @@ export function interpolateColors(
   while (i < last - 1 && bounded > input[i + 1]!) i++;
   const linear = (bounded - input[i]!) / (input[i + 1]! - input[i]!);
   const progress = (typeof easing === "function" ? easing : easing?.[i])?.(linear) ?? linear;
-  const l = stops[i]!, r = stops[i + 1]!;
+  const l = from ?? stops![i]!, r = to ?? stops![i + 1]!;
   const mix = (from: number, to: number) => from === to ? from : from + (to - from) * progress;
   return format(mix(l.r, r.r), mix(l.g, r.g), mix(l.b, r.b), mix(l.a, r.a));
 }
