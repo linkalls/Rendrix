@@ -24,10 +24,10 @@ type Props = {
 };
 
 /** Shared implementation for the facade's local video adapters. */
-export function RemotionVideo({
-  src, audioStreamIndex, muted, volume, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, playbackRate = 1, preservePitch, toneFrequency, loop = false, loopVolumeCurveBehavior = "repeat", style,
+function ScopedVideo({
+  opaqueSource, src, audioStreamIndex, muted, volume, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, playbackRate = 1, preservePitch, toneFrequency, loop = false, loopVolumeCurveBehavior = "repeat", style,
   ...unsupported
-}: Props) {
+}: Props & { opaqueSource: boolean }) {
   const { fps, durationInFrames } = useVideoConfig();
   const outerLoopOffset = useContext(LoopVolumeOffset);
   const retimed = useContext(RetimedSequenceContext);
@@ -75,7 +75,7 @@ export function RemotionVideo({
   const trimStart = { numerator: start, denominator: fps };
   const trimEnd = end === undefined ? undefined : { numerator: end, denominator: fps };
   return <>
-    <VideoClip src={src} durationInFrames={length} style={style} playbackRate={speed} loop={loop}
+    <VideoClip src={src} durationInFrames={length} style={style} playbackRate={speed} loop={loop} opaqueSource={opaqueSource}
       trimStart={trimStart} trimEnd={trimEnd} />
     {!muted && <VideoAudio src={src} audioStreamIndex={audioStreamIndex} durationInFrames={length} trimStart={trimStart} volume={nativeVolume}
       loop={loop ? { end: trimEnd, rate: processAudio ? speed : undefined } : undefined}
@@ -83,10 +83,12 @@ export function RemotionVideo({
   </>;
 }
 
-/** The native sampler preserves decoded alpha; this facade accepts explicit alpha requests. */
+export const RemotionVideo = (props: Props) => <ScopedVideo {...props} opaqueSource={false} />;
+
+/** Choose source alpha per placement without changing the video or audio clock. */
 export function RemotionOffthreadVideo({ transparent, ...props }: Props & { transparent?: boolean }) {
-  if (transparent !== undefined && transparent !== true) {
-    throw new Error("Rendrix OffthreadVideo preserves source alpha; explicit transparent={false} is unsupported");
+  if (transparent !== undefined && typeof transparent !== "boolean") {
+    throw new Error("Rendrix OffthreadVideo transparent must be a boolean");
   }
-  return <RemotionVideo {...props} />;
+  return <ScopedVideo {...props} opaqueSource={transparent === false} />;
 }
