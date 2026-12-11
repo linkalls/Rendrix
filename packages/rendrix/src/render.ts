@@ -900,7 +900,7 @@ function previewRenderer(requested: Renderer | undefined): Renderer {
 
 export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame" | "imageFormat" | "jpegQuality" | "overwrite" | "configOverrides" | "onArtifact"> & Pick<RenderOptions, "timeoutMs" | "signal">;
 type ImageSessionOptions = PreviewSessionOptions & Pick<RenderOptions, "configOverrides">;
-type ImageSessionPolicy = { opaqueBlack?: boolean; noOverwrite?: boolean; binaryImages?: true; collectArtifact?: (artifact: ArtifactProps) => void };
+type ImageSessionPolicy = { opaqueBlack?: boolean; noOverwrite?: boolean; binaryImages?: true | "prefer"; collectArtifact?: (artifact: ArtifactProps) => void };
 type ImageFrame<Format extends StillFormat> = { readonly frame: number; readonly format: Format; readonly out: string };
 type ImageSession<Format extends StillFormat> = {
   readonly durationInFrames: number;
@@ -908,6 +908,7 @@ type ImageSession<Format extends StillFormat> = {
   seek(input: PreviewSeek): Promise<ImageFrame<Format>>;
 };
 type InternalImageSession<Format extends StillFormat> = ImageSession<Format> & {
+  readonly buffered: boolean;
   seekBuffer(frame: number): Promise<{ frame: number; format: Format; buffer: Buffer }>;
 };
 export type PreviewFrame = ImageFrame<"png">;
@@ -919,6 +920,11 @@ export async function withPreviewSession<T>(
   use: (session: PreviewSession) => Promise<T>,
 ): Promise<T> {
   return withImageSession(options, "png", undefined, use);
+}
+
+/** @internal The host Player can fall back to filenames if an older worker cannot stream PNGs. */
+export function withHostPreviewSession<T>(options: PreviewSessionOptions, use: (session: InternalImageSession<"png">) => Promise<T>): Promise<T> {
+  return withImageSession(options, "png", undefined, use, { binaryImages: "prefer" });
 }
 
 async function withImageSession<T, Format extends StillFormat>(
@@ -972,7 +978,7 @@ async function imageSessionInput<T, Format extends StillFormat>(
     html: frameHtml(Component, config, frame, props, {
       transparent: options.transparent, opaqueBlack: policy.opaqueBlack, collectArtifact: policy.collectArtifact,
     }),
-  }), use, options.signal);
+  }), use, options.signal, policy.binaryImages === "prefer");
 }
 
 function validateScale(scale: number) {

@@ -5,8 +5,37 @@ import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { withPreviewProtocol } from "../packages/rendrix/src/preview-session-core";
 
 const engine = process.env.RENDRIX_ENGINE;
+
+test("host preview can negotiate an older file-only worker without relaxing required buffers", async () => {
+  const config = { width: 64, height: 48, fps: 30, duration_in_frames: 3, binary_images: true } as const;
+  const ready = { ready: true, width: 64, height: 48 };
+  const calls: unknown[] = [];
+  const replies = [ready, { complete: true, id: 1, frame: 2, format: "png" }, { closed: true }];
+  let aborted = false;
+  const transport = {
+    async write(message: unknown) { calls.push(message); },
+    async read() { return replies.shift()!; },
+    async readBytes() { throw new Error("A legacy worker does not send binary payloads"); },
+    async end() {}, async exit() { return 0; }, abort() { aborted = true; },
+  };
+  const prepare = async ({out}: { out: string | null }) => ({ html: "<div>frame</div>", out });
+  await withPreviewProtocol(transport, config, "png", prepare, async session => {
+    expect(session.buffered).toBe(false);
+    await expect(session.seekBuffer(2)).rejects.toThrow("selected image mode");
+    expect(await session.seek({ frame: 2, out: "frame.png" })).toEqual({ frame: 2, format: "png", out: "frame.png" });
+  }, undefined, true);
+  expect(calls).toEqual([config, { id: 1, frame: 2, html: "<div>frame</div>", out: "frame.png" }]);
+  expect(aborted).toBe(false);
+
+  replies.push(ready);
+  await expect(withPreviewProtocol(transport, config, "png", prepare, async () => {
+    throw new Error("A buffer-only export must not start");
+  })).rejects.toThrow("does not support buffered images");
+  expect(aborted).toBe(true);
+});
 
 async function invoke(args: string[], requests: unknown[], bad: string) {
   const child = Bun.spawn([engine!, ...args], {
@@ -59,6 +88,47 @@ if (engine) test("native preview engine seeks out of order, survives invalid fra
     await rm(dir,{recursive:true,force:true});
   }
 }, 30000);
+
+test.skipIf(!engine || process.platform === "win32")("modern silent preview CLI serves a real PNG without a scratch directory", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-no-scratch-"));
+  const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+  const input = fileURLToPath(new URL("./fixture.tsx", import.meta.url));
+  const child = spawn(process.execPath, [cli, "preview", input, "--renderer", "cpu", "--engine", engine!],
+    { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TMPDIR: join(dir, "missing") } });
+  const exit = new Promise<number | null>(resolve => child.once("close", resolve));
+  let stderr = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+  const stdout = createInterface({ input: child.stdout });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const line = await Promise.race([stdout[Symbol.asyncIterator]().next(), new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Preview did not publish a URL")), 5000);
+    })]);
+    if (line.done) {
+      await exit;
+      throw new Error(stderr || "Preview closed before publishing a URL");
+    }
+    const url = new URL(line.value);
+    const frame = async (number: number) => {
+      const response = await fetch(new URL(`frame/${number}`, url), { signal: AbortSignal.timeout(4000) });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("image/png");
+      return Buffer.from(await response.arrayBuffer());
+    };
+    const first = await frame(0), last = await frame(3);
+    expect([...first.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    expect(first.equals(last)).toBe(false);
+    expect(await readdir(dir)).toEqual([]);
+    child.kill("SIGINT");
+    expect(await exit).toBe(0);
+  } finally {
+    clearTimeout(timer);
+    stdout.close();
+    if (child.exitCode === null) child.kill("SIGKILL");
+    await exit;
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 15000);
 
 test.skipIf(process.platform === "win32")("silent preview CLI applies the native reply timeout", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-timeout-"));

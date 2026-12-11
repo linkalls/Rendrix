@@ -300,6 +300,14 @@ bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/in
 
 `--codec wav|mp3|aac` is optional and must match the explicit output filename. Lossy formats can have encoder priming/padding; use WAV for sample-exact cuts, or M4A rather than raw AAC to retain trim metadata.
 
+## Preview in a browser
+
+`bun run rendrix preview examples/intro.tsx --renderer cpu` serves an interactive,
+silent loopback preview. With a compatible native engine, frame PNGs stream
+directly to the preview server without temporary image files. File-only engines
+still work through a temporary PNG fallback. The `--audio` preview below still
+builds a seekable MP4 snapshot.
+
 ## Preview an audio/video range
 
 ```sh

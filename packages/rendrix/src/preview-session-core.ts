@@ -31,12 +31,15 @@ export async function withPreviewProtocol<T, Format extends StillFormat>(
   use: (session: {
     readonly durationInFrames: number;
     readonly fps: number;
+    readonly buffered: boolean;
     seek(input: PreviewSeek): Promise<FileResult<Format>>;
     seekBuffer(frame: number): Promise<BufferResult<Format>>;
   }) => Promise<T>,
   signal?: AbortSignal,
+  allowFileFallback = false,
 ): Promise<T> {
   let open = false;
+  let buffered = false;
   let pending: Promise<FileResult<Format> | BufferResult<Format>> | undefined;
   let nextId = 1;
   let failed = false;
@@ -51,7 +54,7 @@ export async function withPreviewProtocol<T, Format extends StillFormat>(
     if (!open || failed) return Promise.reject(new Error("Preview session is closed"));
     if (pending) return Promise.reject(new Error("Preview seek is already pending"));
     const { frame, out: requestedOut } = input;
-    if ((requestedOut === null) !== (config.binary_images === true)) {
+    if ((requestedOut === null) !== buffered) {
       return Promise.reject(new Error("Preview seek does not match the selected image mode"));
     }
     if (!Number.isSafeInteger(frame) || frame < 0 || frame >= config.duration_in_frames) {
@@ -100,6 +103,7 @@ export async function withPreviewProtocol<T, Format extends StillFormat>(
   const session = Object.freeze({
     durationInFrames: config.duration_in_frames,
     fps: config.fps,
+    get buffered() { return buffered; },
     seek: (input: PreviewSeek) => seekTarget(input),
     seekBuffer: (frame: number) => seekTarget({ frame, out: null }),
   });
@@ -114,7 +118,8 @@ export async function withPreviewProtocol<T, Format extends StillFormat>(
       ready.height !== config.height * (config.scale ?? 1)) {
       throw new Error("Invalid preview ready acknowledgement");
     }
-    if (config.binary_images && ready.binary_images !== true) {
+    buffered = config.binary_images === true && ready.binary_images === true;
+    if (config.binary_images && !buffered && !allowFileFallback) {
       throw new Error("Preview engine does not support buffered images; rebuild or update rendrix-engine");
     }
     open = true;

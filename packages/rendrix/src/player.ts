@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { PlayerProps } from "./preview-player";
 import { createPreviewController } from "./preview-controller";
 import { snapshotPageBody } from "./preview-snapshot-page";
-import { render, renderLoadedComponent, withPreviewSession, type PreviewSessionOptions, type RenderOptions } from "./render";
+import { render, renderLoadedComponent, withHostPreviewSession, type PreviewSessionOptions, type RenderOptions } from "./render";
 
 export { createPreviewController, type PreviewOutcome, type PreviewSnapshot } from "./preview-controller";
 
@@ -23,12 +23,17 @@ export async function withPreviewPlayer<T>(
   options: PreviewSessionOptions,
   use: (player: PreviewPlayer) => Promise<T>,
 ): Promise<T> {
-  const scratch = await mkdtemp(join(tmpdir(), "rendrix-player-"));
-  const path = join(scratch, "frame.png");
-  try {
-    return await withPreviewSession(options, async session => {
+  return withHostPreviewSession(options, async session => {
+    const scratch = session.buffered ? null : await mkdtemp(join(tmpdir(), "rendrix-player-"));
+    const path = scratch === null ? null : join(scratch, "frame.png");
+    try {
       const controller = createPreviewController<Uint8Array>(session.durationInFrames, async (frame, signal) => {
         signal.throwIfAborted();
+        if (path === null) {
+          const { buffer } = await session.seekBuffer(frame);
+          signal.throwIfAborted();
+          return buffer;
+        }
         await rm(path, { force: true });
         signal.throwIfAborted();
         await session.seek({ frame, out: path });
@@ -39,10 +44,10 @@ export async function withPreviewPlayer<T>(
       } finally {
         await controller.dispose();
       }
-    });
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
-  }
+    } finally {
+      if (scratch !== null) await rm(scratch, { recursive: true, force: true });
+    }
+  });
 }
 
 
