@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withPreviewServer } from "rendrix/player";
-import { renderStill } from "rendrix/render";
+import { renderStill, selectComposition } from "rendrix/render";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const input = "tests/preview-range-fixture.tsx";
@@ -22,6 +22,14 @@ test("preview CLI rejects counts, disjoint or reversed ranges in both modes", ()
       expect(result.exitCode).toBe(1);
       expect(result.stderr.toString()).toContain(diagnostic);
     }
+  }
+});
+
+test("preview CLI rejects invalid configuration before reading the scene", () => {
+  for (const [flag, value] of [["width", "0"], ["height", "Infinity"], ["fps", "29.97"], ["duration", "9007199254740993"]]) {
+    const result = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx", `--${flag}`, value!]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain(`--${flag} requires a positive integer`);
   }
 });
 
@@ -87,6 +95,89 @@ async function firstLine(source: ReadableStream<Uint8Array>) {
     reader.releaseLock();
   }
 }
+
+test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
+  "preview CLI applies export configuration after metadata in both PNG and audio MP4 modes",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-config-"));
+    try {
+      const entry = join(dir, "entry.tsx");
+      const tone = join(dir, "tone.wav");
+      await Bun.write(entry, `
+        import { AbsoluteFill, Composition, registerRoot, useCurrentFrame, useVideoConfig } from "remotion";
+        function Scene({ computed }) {
+          const { width, height, fps, durationInFrames } = useVideoConfig();
+          const frame = useCurrentFrame();
+          const valid = computed && width === 48 && height === 64 && fps === 20 && durationInFrames === 7;
+          return <AbsoluteFill style={{ background: valid ? (frame === 2 ? "lime" : "blue") : "red" }} />;
+        }
+        registerRoot(() => <Composition id="Dynamic" component={Scene}
+          width={64} height={48} fps={10} durationInFrames={2} defaultProps={{ computed: false }}
+          calculateMetadata={async () => ({ width: 80, durationInFrames: 3, props: { computed: true } })} />);
+      `);
+      await output([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+        "-ac", "2", "-c:a", "pcm_s16le", tone]);
+      const options = { input: entry, renderer: "cpu", remotionEntry: true, composition: "Dynamic" } as const;
+      const configOverrides = { width: 48, height: 64, fps: 20, durationInFrames: 7 };
+      const expectedPng = join(dir, "expected.png");
+      await renderStill({ ...options, configOverrides, frame: 2, out: expectedPng });
+      expect(await selectComposition({ ...options, id: "Dynamic" })).toMatchObject({
+        width: 80, height: 48, fps: 10, durationInFrames: 3,
+      });
+      for (const audio of [false, true]) {
+        const processHandle = Bun.spawn([process.execPath, cli, "preview", entry, "--renderer", "cpu", "--remotion-entry",
+          "--width", "48", "--height", "64", "--fps", "20", "--duration", "7", "--frames", "2-",
+          ...(audio ? ["--audio-wav", tone] : [])], {
+          stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(20_000),
+        });
+        try {
+          const url = new URL(await firstLine(processHandle.stdout));
+          if (!audio) {
+            expect(await (await fetch(new URL("metadata", url))).json()).toEqual({
+              fps: 20, durationInFrames: 7, startFrame: 2, endFrame: 7,
+            });
+            const response = await fetch(new URL("frame/2", url));
+            expect(response.status).toBe(200);
+            const png = Buffer.from(await response.arrayBuffer());
+            expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([48, 64]);
+            expect(png.equals(await readFile(expectedPng))).toBe(true);
+            expect((await fetch(new URL("frame/6", url))).status).toBe(200);
+            expect((await fetch(new URL("frame/7", url))).status).toBe(400);
+          } else {
+            const page = await (await fetch(url)).text();
+            expect(page).toContain("const fps = 20, first = 2, last = 6;");
+            const response = await fetch(new URL("preview.mp4", url));
+            expect(response.status).toBe(200);
+            const mp4 = join(dir, "preview.mp4");
+            await Bun.write(mp4, response);
+            const { streams } = JSON.parse(new TextDecoder().decode(await output([ffprobe, "-v", "error",
+              "-show_entries", "stream=codec_name,width,height,r_frame_rate,nb_frames,duration",
+              "-of", "json", mp4])));
+            expect(streams[0]).toMatchObject({
+              codec_name: "h264", width: 48, height: 64, r_frame_rate: "20/1", nb_frames: "5", duration: "0.250000",
+            });
+            expect(streams[1]).toMatchObject({ codec_name: "aac", duration: "0.250000" });
+            const rgb = new Uint8Array(await output([ffmpeg, "-v", "error", "-i", mp4, "-map", "0:v:0",
+              "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]));
+            expect(rgb.length).toBe(48 * 64 * 3);
+            expect(rgb[0]!).toBeLessThan(20);
+            expect(rgb[1]!).toBeGreaterThan(235);
+            expect(rgb[2]!).toBeLessThan(20);
+          }
+        } finally {
+          processHandle.kill("SIGTERM");
+          expect(await processHandle.exited).toBe(0);
+        }
+      }
+      // Neither preview changes the authored metadata of the next render.
+      expect(await selectComposition({ ...options, id: "Dynamic" })).toMatchObject({
+        width: 80, height: 48, fps: 10, durationInFrames: 3,
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 45_000,
+);
 
 test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
   "silent preview CLI serves only the requested native PNG frames", async () => {

@@ -852,7 +852,7 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
   }
   return { Component, config, props, defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat, defaultOutName, defaultVideoImageFormat, compositionId };
 }
-// Apply per-export overrides after calculateMetadata, without altering the catalog.
+// Apply per-job overrides after calculateMetadata, without altering the catalog.
 function exportConfig(authored: VideoConfig, overrides?: Partial<VideoConfig>): VideoConfig {
   const config = { ...authored };
   for (const key of ["width", "height", "fps", "durationInFrames"] as const) {
@@ -898,8 +898,7 @@ function previewRenderer(requested: Renderer | undefined): Renderer {
   return renderer;
 }
 
-export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame" | "imageFormat" | "jpegQuality" | "overwrite" | "configOverrides" | "onArtifact"> & Pick<RenderOptions, "timeoutMs" | "signal">;
-type ImageSessionOptions = PreviewSessionOptions & Pick<RenderOptions, "configOverrides">;
+export type PreviewSessionOptions = Omit<RenderStillOptions, "out" | "frame" | "imageFormat" | "jpegQuality" | "overwrite" | "onArtifact">;
 type ImageSessionPolicy = { opaqueBlack?: boolean; noOverwrite?: boolean; binaryImages?: true | "prefer"; collectArtifact?: (artifact: ArtifactProps) => void };
 type ImageFrame<Format extends StillFormat> = { readonly frame: number; readonly format: Format; readonly out: string };
 type ImageSession<Format extends StillFormat> = {
@@ -928,7 +927,7 @@ export function withHostPreviewSession<T>(options: PreviewSessionOptions, use: (
 }
 
 async function withImageSession<T, Format extends StillFormat>(
-  options: ImageSessionOptions,
+  options: PreviewSessionOptions,
   format: Format,
   jpegQuality: number | undefined,
   use: (session: InternalImageSession<Format>) => Promise<T>,
@@ -945,7 +944,7 @@ async function withImageSession<T, Format extends StillFormat>(
 }
 
 async function imageSessionInput<T, Format extends StillFormat>(
-  options: ImageSessionOptions, input: string, module: InputModule,
+  options: PreviewSessionOptions, input: string, module: InputModule,
   format: Format, jpegQuality: number | undefined,
   use: (session: InternalImageSession<Format>) => Promise<T>,
   policy: ImageSessionPolicy,
@@ -1235,7 +1234,7 @@ function renderFrameRange(options: RangeOptions, durationInFrames: number) {
   return { startFrame, endFrame };
 }
 
-export type RenderFramesOptions = ImageSessionOptions & RangeOptions & ImageOptions & Pick<RenderOptions, "out" | "onProgress" | "onArtifact"> & {
+export type RenderFramesOptions = PreviewSessionOptions & RangeOptions & ImageOptions & Pick<RenderOptions, "out" | "onProgress" | "onArtifact"> & {
   /** Render every Nth source frame, anchored at each range start. */
   everyNthFrame?: number;
   /** Disjoint ranges with an exclusive end. Omit the last end to use the composition duration. */

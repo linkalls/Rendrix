@@ -120,8 +120,8 @@ function cliConfigOverrides(values: Partial<Record<keyof typeof configFlags, str
   for (const flag of Object.keys(configFlags) as (keyof typeof configFlags)[]) {
     const value = values[flag];
     if (value === undefined) continue;
-    if (command !== "render" && command !== "still" && command !== "render-frames") {
-      throw new Error("--" + flag + " is only supported by rendrix render, still, and render-frames");
+    if (command !== "render" && command !== "still" && command !== "render-frames" && command !== "preview") {
+      throw new Error("--" + flag + " is only supported by rendrix render, still, render-frames, and preview");
     }
     const number = Number(value);
     if (!/^\d+$/.test(value) || !Number.isSafeInteger(number) || number < 1) {
@@ -369,9 +369,9 @@ async function main(args: string[]) {
   } else if (positionals[0] === "compositions" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer" || key === "remotion-entry" || key === "public-dir" || key === "env-file" || key === "props")) {
     console.log(JSON.stringify(await listCompositions(positionals[1]!, { remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], inputProps: await readInputProps(values.props) }), null, 2));
   } else if (positionals[0] === "preview") {
-    const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props", "audio", "audio-wav", "timeout-ms", "frames"];
+    const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props", "audio", "audio-wav", "timeout-ms", "frames", ...Object.keys(configFlags)];
     if (positionals.length !== 2 || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix preview INPUT [--frames START-END|START-] [--audio] [--audio-wav PATH] [--timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix preview INPUT [--frames START-END|START-] [--width N] [--height N] [--fps N] [--duration N] [--audio] [--audio-wav PATH] [--timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
     }
     const audio = values.audio || values["audio-wav"] !== undefined;
     const frames = values.frames;
@@ -387,7 +387,7 @@ async function main(args: string[]) {
       await withPreviewServer({
         input: positionals[1]!, engine: values.engine, fonts: values.font, renderer: values.renderer as Renderer,
         audio, audioWav: values["audio-wav"], signal: stop.signal,
-        startFrame: range.startFrame, endFrame: range.endFrame,
+        startFrame: range.startFrame, endFrame: range.endFrame, configOverrides,
         timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]),
         remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
         composition: values.composition, inputProps: await readInputProps(values.props),

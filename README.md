@@ -312,6 +312,13 @@ frame numbers remain one-based, so frame 30 appears as 31. **Clear Range**
 restores the specified window, not the full composition. The `--audio`
 preview below still builds a seekable MP4 snapshot.
 
+Use the same `--width`, `--height`, `--fps` and `--duration` flags as
+`render` to check another output format, for example
+`bun run rendrix preview INPUT --width 1080 --height 1920 --fps 30 --duration 90`.
+Both preview modes apply the overrides after composition metadata and use
+the resulting clock for frame selection. Duration is a frame count. This
+does not edit the entry or change later exports.
+
 ## Preview an audio/video range
 
 ```sh
