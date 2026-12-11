@@ -477,7 +477,7 @@ cargo test --features gpu
 cargo run --features gpu --example compare
 ```
 
-Local CPU validation builds without GPU dependencies and runs actual MP4 integration tests. `scripts/validate.ps1` runs the Windows checks locally; GitHub Actions is not used for this work. Set `RENDRIX_HARDWARE_GPU=1` to include hardware acceptance and `RENDRIX_GPU_ENGINE` to point at a GPU-feature binary for process fallback tests. The image comparison covers text, gradients, image assets, opacity, transforms and clipping; its tolerance is RGB MAE ≤2/255 and at most 2% of pixels with any channel difference >16/255.
+Local CPU validation builds without GPU dependencies and runs actual MP4 integration tests. `scripts/validate.ps1` runs the Windows checks locally. The [CPU-first CI workflow](.github/workflows/ci.yml) also checks a native Apple Silicon CPU build, H.264/AAC exports, alpha PNG and local fonts. The macOS job is a focused smoke check, not a GPU or VideoToolbox test. Set `RENDRIX_HARDWARE_GPU=1` to include hardware acceptance and `RENDRIX_GPU_ENGINE` to point at a GPU-feature binary for process fallback tests. The image comparison covers text, gradients, image assets, opacity, transforms and clipping; its tolerance is RGB MAE ≤2/255 and at most 2% of pixels with any channel difference >16/255.
 
 The backend policy process test and optional software adapter setup are documented in [validation](docs/validation.md). GPU device loss after initialization stops rendering with an explicit error; automatic CPU replay of a failed frame is phase 2.
 
