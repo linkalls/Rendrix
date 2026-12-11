@@ -1,0 +1,91 @@
+name: Apple Silicon CPU export benchmark
+
+on:
+  push:
+    branches: ['bench/apple-silicon-dec11']
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      RENDRIX_ENGINE: ${{ github.workspace }}/target/release/rendrix-engine
+      RENDRIX_BENCH_SIZE: 1280x720@30
+      RENDRIX_BENCH_RUNS: '3'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Verify the baseline, architecture and media tools
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=d3fc016bc0c724bb7c19ec990d529de034ef406f
+          test "$(git rev-parse HEAD^)" = "$baseline"
+          test "$(git diff --name-only "$baseline" HEAD)" = .github/workflows/cpu-macos-arm64-benchmark.yml
+          test "$(uname -m)" = arm64
+          rustc -vV | grep '^host: aarch64-apple-darwin$'
+          bun -e 'if (process.arch !== "arm64" || process.platform !== "darwin") process.exit(1)'
+          sysctl -n machdep.cpu.brand_string
+          sw_vers -productVersion
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
+          for exe in "/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; do
+            if test -x "$exe"; then
+              "$exe" --version
+              printf 'REMOTION_BROWSER=%s\n' "$exe" >> "$GITHUB_ENV"
+              break
+            fi
+          done
+      - name: Build the release-mode CPU engine
+        run: |
+          bun install --frozen-lockfile
+          cargo build --release --locked -p rendrix-engine
+      - name: Measure and verify paired Intro and A/V exports
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/apple-cpu
+          for workload in Intro media; do
+            export RENDRIX_WORKLOAD="$workload"
+            export RENDRIX_BENCH_DIR="artifacts/apple-cpu/$workload"
+            mkdir -p "$RENDRIX_BENCH_DIR"
+            bun benchmarks/run.ts > "$RENDRIX_BENCH_DIR/harness.log"
+            printf '\n## %s\n' "$workload" | tee -a "$GITHUB_STEP_SUMMARY"
+            python3 benchmarks/report-cpu-ci.py "$RENDRIX_BENCH_DIR" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$workload" = media ]; then
+              python3 benchmarks/verify-media-workload.py "$RENDRIX_BENCH_DIR" > "$RENDRIX_BENCH_DIR/verification.json"
+              echo "Decoded clip cuts and two AAC test tones verified in all six timed files." | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for output in Path("artifacts/apple-cpu").glob("*/results.json"):
+              d = json.loads(output.read_text())
+              print(output.parent.name, d["hardware"], "bundle_ms=", round(d["bundle_ms"], 1))
+              for name in ("rendrix", "remotion"):
+                  print(name, [(round(t["wall_ms"], 1), t["output_bytes"]) for t in d["results"] if t["name"] == name])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apple-silicon-cpu-results
+          path: |
+            artifacts/apple-cpu/*/results.json
+            artifacts/apple-cpu/*/verification.json
+          retention-days: 7
+          if-no-files-found: ignore
