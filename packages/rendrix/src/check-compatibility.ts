@@ -7,7 +7,7 @@ const transitions = new Set(["fade", "slide", "wipe", "none", "iris", "clock-wip
 const exportsByModule = new Map<string, Set<string>>([
   ["remotion", new Set(["AbsoluteFill", "AnimatedImage", "Audio", "Composition", "Easing", "Folder", "Freeze", "Html5Audio", "Html5Video", "Img",
     "Loop", "OffthreadVideo", "Sequence", "Series", "Solid", "Still", "Video", "interpolate", "interpolateColors", "measureSpring", "random", "registerRoot",
-    "cancelRender", "getInputProps", "getRemotionEnvironment", "getStaticFiles", "spring", "staticFile", "useCurrentFrame", "useRemotionEnvironment", "useVideoConfig"])],
+    "cancelRender", "getInputProps", "getRemotionEnvironment", "getStaticFiles", "spring", "staticFile", "useCurrentFrame", "useCurrentScale", "usePixelDensity", "useRemotionEnvironment", "useVideoConfig"])],
   ["@remotion/animation-utils", new Set(["interpolateStyles", "makeTransform", "matrix", "rotate", "rotateX", "rotateY", "rotateZ", "scale", "scaleX", "scaleY", "skew", "skewX", "skewY", "translate", "translateX", "translateY"])],
   ["@remotion/gif", new Set(["Gif", "getGifDurationInSeconds"])],
   ["@remotion/fonts", new Set(["loadFont"])],

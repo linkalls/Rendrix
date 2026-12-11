@@ -10,7 +10,7 @@ import { deriveSequenceClock, exactFrameNumber, frozenSequenceClock, readRetimed
 
 export type VideoConfig = { width: number; height: number; fps: number; durationInFrames: number };
 export type Renderer = "auto" | "cpu" | "gpu" | "hybrid";
-type FrameState = VideoConfig & { frame: number; clipDurationInFrames?: number; visualSample?: boolean };
+type FrameState = VideoConfig & { frame: number; clipDurationInFrames?: number; visualSample?: boolean; pixelDensity?: number };
 const Context = createContext<FrameState | null>(null);
 export function FrameProvider({ children, ...value }: FrameState & { children: ReactNode }) {
   return <Context.Provider value={value}>{children}</Context.Provider>;
@@ -21,6 +21,22 @@ function useFrameContext() {
   return value;
 }
 export function useCurrentFrame() { return useFrameContext().frame; }
+type ScaleHookOptions = { dontThrowIfOutsideOfRemotion?: boolean };
+/** Output pixels per logical composition pixel, not player or Studio zoom. */
+export function usePixelDensity(options: ScaleHookOptions = {}) {
+  const context = useContext(Context);
+  if (!context && !options.dontThrowIfOutsideOfRemotion)
+    throw new Error("usePixelDensity must be used within a Rendrix frame");
+  return context?.pixelDensity ?? 1;
+}
+
+/** Native scene evaluation has no viewport fit or Studio zoom. */
+export function useCurrentScale(options: ScaleHookOptions = {}) {
+  const context = useContext(Context);
+  if (!context && !options.dontThrowIfOutsideOfRemotion)
+    throw new Error("useCurrentScale must be used within a Rendrix frame");
+  return 1;
+}
 /** Internal visual resampling for trail layers, not a new output or audio clock. */
 export function TrailVisualSample({ frame, children }: { frame: number; children: ReactNode }) {
   const context = useFrameContext();
@@ -211,7 +227,7 @@ export function validateConfig(config: VideoConfig, requireEvenDimensions = true
   if (config.width > 8192 || config.height > 8192 || config.fps > 240) throw new Error("Dimensions <= 8192 and fps <= 240 required");
   if (requireEvenDimensions && (config.width % 2 || config.height % 2)) throw new Error("H.264 requires even width and height");
 }
-type FrameMarkupOptions = { transparent?: boolean; opaqueBlack?: boolean;
+type FrameMarkupOptions = { transparent?: boolean; opaqueBlack?: boolean; pixelDensity?: number;
   collectArtifact?: ContextType<typeof ArtifactDeclarations> };
 export function frameHtml<P extends object = Record<string, never>>(Component: ComponentType<P>, config: VideoConfig, frame: number, props = {} as P, options: FrameMarkupOptions = {}) {
   return renderFrameMarkup(Component, config, frame, props, null, options);
@@ -221,8 +237,8 @@ export function frameData<P extends object = Record<string, never>>(Component: C
   const html = renderFrameMarkup(Component, config, frame, props, audio, options);
   return { html, audio };
 }
-function renderFrameMarkup<P extends object>(Component: ComponentType<P>, config: VideoConfig, frame: number, props: P, audio: AudioRequest[] | null, { transparent = false, opaqueBlack = false, collectArtifact }: FrameMarkupOptions) {
-  const scene = <FrameProvider {...config} frame={frame}><Component {...props} /></FrameProvider>;
+function renderFrameMarkup<P extends object>(Component: ComponentType<P>, config: VideoConfig, frame: number, props: P, audio: AudioRequest[] | null, { transparent = false, opaqueBlack = false, collectArtifact, pixelDensity = 1 }: FrameMarkupOptions) {
+  const scene = <FrameProvider {...config} frame={frame} pixelDensity={pixelDensity}><Component {...props} /></FrameProvider>;
   const withAudio = audio ? <AudioDeclarations.Provider value={audio}>{scene}</AudioDeclarations.Provider> : scene;
   const markup = renderToStaticMarkup(collectArtifact ? <ArtifactDeclarations.Provider value={collectArtifact}>
     {withAudio}

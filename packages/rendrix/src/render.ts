@@ -1002,7 +1002,7 @@ async function imageSessionInput<T, Format extends StillFormat>(
   return withPreviewProtocol(launchPreviewTransport(engine, ["preview"], options.timeoutMs), request, format, async ({frame, out}) => ({
     out: out === null ? null : await resolveStillDestination(out, [input, ...fonts], format),
     html: frameHtml(Component, config, frame, props, {
-      transparent: options.transparent, opaqueBlack: policy.opaqueBlack, collectArtifact: policy.collectArtifact,
+      transparent: options.transparent, opaqueBlack: policy.opaqueBlack, collectArtifact: policy.collectArtifact, pixelDensity: scale,
     }),
   }), use, options.signal, policy.binaryImages === "prefer");
 }
@@ -1158,7 +1158,7 @@ async function renderStillInput(options: StillWorkerOptions, input: string, modu
   const emittedNames = onArtifact ? new Set<string>() : undefined;
   const artifacts: ArtifactProps[] = [];
   const html = frameHtml(Component, config, frame, props, {
-    transparent: options.transparent, opaqueBlack,
+    transparent: options.transparent, opaqueBlack, pixelDensity: scale,
     collectArtifact: emittedNames && ((artifact: ArtifactProps) => {
       if (emittedNames.has(artifact.filename)) throw new Error(`Artifact filename was already emitted: ${artifact.filename}`);
       emittedNames.add(artifact.filename);
@@ -1776,7 +1776,7 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
       let js_ms = 0;
       const slowestFrames: SlowestFrame[] = [];
       const declarations: ArtifactProps[] = [];
-      const markupOptions = { transparent: options.transparent, collectArtifact: emittedNames && ((artifact: ArtifactProps) => {
+      const markupOptions = { transparent: options.transparent, pixelDensity: scale, collectArtifact: emittedNames && ((artifact: ArtifactProps) => {
         if (emittedNames.has(artifact.filename)) {
           throw new Error(`Artifact filename was already emitted: ${artifact.filename}`);
         }
