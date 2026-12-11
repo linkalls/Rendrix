@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
+import type { ReactNode } from "react";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { frameHtml, useCurrentFrame } from "rendrix";
+import { frameHtml, useCurrentFrame, useRemotionVideoConfig } from "rendrix";
 import { linearTiming, TransitionSeries, useTransitionProgress } from "../packages/rendrix/src/remotion-transitions";
 import { referenceFrame, remotion } from "./reference-remotion-ssr";
 
@@ -102,6 +103,88 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped missing presentation slides nat
     expect([3, 4, 5, 6, 8, 9, 12, 13].map(f => pixel(shifted, f, 12))).toEqual([
       [255, 0, 0, 255], [0, 0, 0, 255], [0, 0, 0, 255], [0, 0, 255, 255],
       [0, 0, 255, 255], [0, 255, 0, 255], [0, 255, 0, 255], [0, 0, 0, 255],
+    ]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+test("styled transition wrappers and frozen scene clocks match the pinned custom presentation", () => {
+  for (const options of [
+    {}, { from: 1, trimBefore: 2 }, { freeze: 4 }, { hidden: true },
+  ]) {
+    const scene = (T: typeof TransitionSeries, timing: typeof linearTiming, frame: typeof useCurrentFrame,
+      videoConfig: typeof useRemotionVideoConfig, progress: typeof useTransitionProgress) => {
+      const Signal = ({ id }: { id: string }) => {
+        const { entering, exiting } = progress();
+        return <i data-id={id} data-frame={frame()} data-duration={videoConfig().durationInFrames}
+          data-in={entering} data-out={exiting}/>;
+      };
+      const cut = (id: string) => <T.Transition timing={timing({ durationInFrames: 2 })}
+        presentation={{ props: {}, component: ({ children, presentationDirection, presentationProgress }: {
+          children: ReactNode; presentationDirection: string; presentationProgress: number;
+        }) => <section data-id={id} data-frame={frame()} data-side={presentationDirection}
+          data-progress={presentationProgress}>{children}</section> }}/>;
+      return () => <T {...options} durationInFrames={10} className="layout" style={{ left: 3 }}>
+        <T.Sequence durationInFrames={4} className="first" style={{ left: 5 }}><Signal id="a"/></T.Sequence>
+        {cut("ab")}
+        <T.Sequence durationInFrames={6} className="middle" style={{ left: 7 }} trimBefore={1} freeze={2}><Signal id="b"/></T.Sequence>
+        {cut("bc")}
+        <T.Sequence durationInFrames={4} className="last"><Signal id="c"/></T.Sequence>
+      </T>;
+    };
+    const native = scene(TransitionSeries, linearTiming, useCurrentFrame, useRemotionVideoConfig, useTransitionProgress);
+    const pinned = scene(reference.TransitionSeries, reference.linearTiming, remotion.useCurrentFrame,
+      remotion.useVideoConfig, reference.useTransitionProgress);
+    const normalized = (html: string) => html.replace(/ style="[^"]*"/g, "");
+    for (let f = 0; f < config.durationInFrames; f++) {
+      const markup = frameHtml(native, config, f).match(/<body>([\s\S]*)<\/body>/)![1]!;
+      expect(normalized(markup)).toBe(normalized(referenceFrame(pinned, config, f)));
+    }
+    if (!options.hidden && options.from === undefined && options.freeze === undefined) {
+      const initial = frameHtml(native, config, 0);
+      expect(initial).toMatch(/class="layout"[^>]*left:3px/);
+      expect(initial).toMatch(/class="first"[^>]*left:5px/);
+    }
+  }
+  expect(() => frameHtml(() => <TransitionSeries layout="none" style={{ left: 1 }}>
+    <TransitionSeries.Sequence durationInFrames={2}/>
+  </TransitionSeries>, config, 0)).toThrow("style requires layout");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native styled slide retains the scene box, applies trim, and freezes contents only", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-transition-box-"));
+  try {
+    const input = join(dir, "input.jsx");
+    const raw = join(dir, "pixels.rgba");
+    await Bun.write(input, `
+      import React from "react";
+      import { AbsoluteFill, Composition, registerRoot, useCurrentFrame } from "remotion";
+      import { TransitionSeries as T, linearTiming } from "@remotion/transitions";
+      const Paint = () => <AbsoluteFill style={{backgroundColor:useCurrentFrame() === 2 ? "lime" : "white"}}/>;
+      const Scene = () => <AbsoluteFill style={{backgroundColor:"black"}}>
+        <style>{".scene-b {overflow:hidden}"}</style>
+        <T from={1} trimBefore={1} durationInFrames={8} style={{left:4,top:3,width:48,height:24,backgroundColor:"#888"}}>
+          <T.Sequence durationInFrames={4} className="scene-a" style={{left:2,top:2,width:30,height:18,backgroundColor:"red"}}/>
+          <T.Transition timing={linearTiming({durationInFrames:2})}/>
+          <T.Sequence durationInFrames={5} className="scene-b" style={{left:8,top:4,width:32,height:16,backgroundColor:"blue"}} freeze={2}><Paint/></T.Sequence>
+        </T>
+      </AbsoluteFill>;
+      registerRoot(() => <Composition id="TransitionBox" component={Scene} {...${JSON.stringify(config)}}/>);
+    `);
+    const p = Bun.spawn([process.execPath, cli, "render", input, "--remotion-entry", "--renderer", "cpu",
+      "--composition", "TransitionBox", "--out", join(dir, "out.mp4"), "--raw-frames", raw],
+    { stdout: "ignore", stderr: "pipe" });
+    const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]);
+    if (code) throw Error(err);
+    const bytes = await readFile(raw);
+    expect(bytes.length).toBe(config.width * config.height * 4 * config.durationInFrames);
+    const pixel = (f: number, x: number, y = 12) => {
+      const at = ((f * config.height + y) * config.width + x) * 4;
+      return [...bytes.subarray(at, at + 4)];
+    };
+    expect([pixel(0, 12), pixel(1, 12), pixel(2, 12), pixel(3, 15), pixel(3, 35), pixel(3, 9),
+      pixel(4, 35), pixel(6, 35), pixel(7, 35), pixel(9, 35)]).toEqual([
+      [0, 0, 0, 255], [255, 0, 0, 255], [0, 0, 255, 255], [0, 255, 0, 255], [0, 0, 255, 255],
+      [255, 0, 0, 255], [0, 255, 0, 255], [0, 255, 0, 255], [136, 136, 136, 255], [0, 0, 0, 255],
     ]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 60_000);

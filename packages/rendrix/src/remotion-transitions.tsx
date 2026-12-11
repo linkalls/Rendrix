@@ -195,9 +195,11 @@ export function none(): Presentation<Record<string, never>> {
   return { component: NoPresentation, props: {} };
 }
 
+const skipAtRest = new Set<unknown>([Fade, Wipe, Iris, ClockWipe, NoPresentation]);
+
 type SequenceProps = {
   durationInFrames: number; trimBefore?: number; offset?: number; hidden?: boolean;
-  children?: ReactNode; style?: CSSProperties;
+  children?: ReactNode; className?: string; style?: CSSProperties; freeze?: number | null;
 };
 type OverlayProps = {
   durationInFrames: number; offset?: number; hidden?: boolean; children?: ReactNode;
@@ -207,16 +209,18 @@ type TransitionProps<P> = { timing: Timing; presentation?: Presentation<P> };
 type Boundary = TransitionProps<never> & { length: number };
 type Segment = SequenceProps & { from: number; entering?: Boundary; exiting?: Boundary };
 
-function Item({ children, style }: SequenceProps) {
-  return <AbsoluteFill style={style}>{children}</AbsoluteFill>;
-}
+function Item(_props: SequenceProps) { return null; }
 function Cut<P>(_props: TransitionProps<P>) { return null; }
 function Overlay(_props: OverlayProps) { return null; }
 
-export function TransitionSeries({ children, from, durationInFrames, layout }: {
+export function TransitionSeries({ children, from, durationInFrames, layout, trimBefore, className, style, hidden, freeze }: {
   children: ReactNode; from?: number; durationInFrames?: number; layout?: "absolute-fill" | "none";
+  trimBefore?: number; className?: string; style?: CSSProperties; hidden?: boolean; freeze?: number | null;
 }) {
-  return <Sequence from={from} durationInFrames={durationInFrames} layout={layout}>
+  if (layout === "none" && style !== undefined) throw new Error('TransitionSeries style requires layout="absolute-fill"');
+  if (hidden) return null;
+  return <Sequence from={from} durationInFrames={durationInFrames} trimBefore={trimBefore}
+    layout={layout} className={className} style={style} freeze={freeze}>
     <TransitionTimeline>{children}</TransitionTimeline>
   </Sequence>;
 }
@@ -283,7 +287,7 @@ function TransitionTimeline({ children }: { children: ReactNode }) {
   if (overlay) throw new Error("TransitionSeries cannot end with an overlay");
   if (pending && !segments.length) throw new Error("TransitionSeries needs a sequence next to a transition");
 
-  return <>{segments.map(({ from, durationInFrames, entering, exiting, style, children, trimBefore, hidden }, index) => {
+  return <>{segments.map(({ from, durationInFrames, entering, exiting, className, style, children, trimBefore, hidden, freeze }, index) => {
     const local = frame - from;
     if (hidden || local < 0 || local >= durationInFrames) return null;
     const outStart = durationInFrames - (exiting?.length ?? 0);
@@ -292,15 +296,20 @@ function TransitionTimeline({ children }: { children: ReactNode }) {
     // Timings own their endpoints: a custom easing may map 0 or 1 away from the default.
     const enterProgress = entering?.timing.getProgress({ frame: local, fps }) ?? 1;
     const exitProgress = exiting?.timing.getProgress({ frame: local - outStart, fps }) ?? 0;
-    let content: ReactNode = <Item durationInFrames={durationInFrames} style={style}>{children}</Item>;
+    let content = children;
     const wrap = (boundary: Boundary | undefined, side: Direction, active: boolean, progress: number) => {
-      if (!boundary || (!active && boundary.presentation?.component !== Slide)) return;
+      if (!boundary) return;
       const presentation = boundary.presentation ?? slide();
       const { component: Present, props } = presentation as Presentation<unknown>;
       if (!active) {
-        // A styled slide keeps its container around the scene outside its moving frames.
-        const slideStyles = props as SlideProps;
-        if (!(side === "entering" ? slideStyles.enterStyle : slideStyles.exitStyle)) return;
+        // Keep authored presentation wrappers at their settled endpoints.
+        // Retain the existing scoped behavior for the built-in presets.
+        if (Present === Slide) {
+          const slideStyles = props as SlideProps;
+          if (!(side === "entering" ? slideStyles.enterStyle : slideStyles.exitStyle)) return;
+        } else if (skipAtRest.has(Present)) {
+          return;
+        }
       }
       content = <Present presentationDirection={side} presentationProgress={progress} passedProps={props}>{content}</Present>;
     };
@@ -311,7 +320,10 @@ function TransitionTimeline({ children }: { children: ReactNode }) {
         entering: enterProgress, exiting: exitProgress, isInTransitionSeries: true,
       }}>{content}</TransitionProgressContext.Provider>;
     }
-    return <Sequence key={index} from={from} durationInFrames={durationInFrames} trimBefore={trimBefore} layout="none">{content}</Sequence>;
+    // Compose placement outside the transition wrappers, so CSS boxes,
+    // background, and clipping do not slide with their own contents.
+    return <Sequence key={index} from={from} durationInFrames={durationInFrames} trimBefore={trimBefore}
+      className={className} style={style} freeze={freeze}>{content}</Sequence>;
   })}{overlays.map(({ from, durationInFrames, hidden, children }, index) => hidden ? null :
     <Sequence key={`overlay-${index}`} from={from} durationInFrames={durationInFrames}>{children}</Sequence>
   )}</>;
