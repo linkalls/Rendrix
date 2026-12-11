@@ -521,7 +521,7 @@ type WithNullableMediaEncodingDefaults<T> = {
 
 export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
-  "overwrite" | "signal" | "timeoutMs" | "onStart" | "onArtifact" | "colorSpace"> & CancelOptions & {
+  "overwrite" | "signal" | "timeoutMs" | "onStart" | "onArtifact" | "colorSpace" | "configOverrides"> & CancelOptions & {
   composition: { id: string };
   outputLocation?: string | null;
   /** Prefer embedded PCM16 when supported; an explicit audioCodec wins. */
@@ -578,7 +578,7 @@ const renderMediaKeys = new Set<string>([
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onStart", "onProgress", "onNativeProgress", "onArtifact",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "proResBitsPerMacroblock", "imageFormat",
   "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize",
-  "metadata", "gopSize", "av1Preset", "colorSpace", "preferLossless",
+  "metadata", "gopSize", "av1Preset", "colorSpace", "preferLossless", "configOverrides",
 ]);
 
 function nativeRenderMediaRange(tuple: unknown): FrameRange {

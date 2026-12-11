@@ -154,6 +154,13 @@ acknowledgement. It includes waits before acknowledgement, not final muxing.
 The CLI JSON report includes the same field. Use it to find expensive frames;
 audio-only renders return an empty list.
 
+To share settings between `withPreviewServer` and `renderMedia`, pass the
+same `configOverrides` object (any of `width`, `height`, `fps`, and
+`durationInFrames`) to both. Overrides apply after `calculateMetadata` and
+do not mutate the selection returned by `selectComposition`. The range is
+validated against the resulting duration; omitted settings keep the
+composition's resolved values.
+
 Set `preferLossless: true` to select 48 kHz stereo PCM16 in supported H.264,
 H.265 and ProRes video outputs. MKV and ProRes already use PCM16 by default. An
 explicit `audioCodec` overrides the preference. For a separate soundtrack use

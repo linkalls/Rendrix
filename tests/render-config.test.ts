@@ -49,6 +49,14 @@ test.skipIf(!engine)("metadata sample rate reaches real CLI and renderMedia expo
     await Bun.write(wavFile, wav.buffer);
     expect(probe(wavFile)).toEqual([{ codec_name: "pcm_s16le", sample_rate: "44100", channels: 2 }]);
     expect(run([ffmpeg, "-v", "error", "-i", wavFile, "-f", "s16le", "-"]).length).toBe(17640 * 4);
+    const full48 = join(dir, "full48.wav"), slice48 = join(dir, "slice48.wav");
+    await renderMedia({ ...args, codec: "wav", sampleRate: 48000, outputLocation: full48 });
+    await renderMedia({ ...args, codec: "wav", sampleRate: 48000, outputLocation: slice48,
+      configOverrides: { fps: 20, durationInFrames: 6 }, frameRange: [2, null] });
+    const pcm48 = (path: string) => run([ffmpeg, "-v", "error", "-i", path, "-f", "s16le", "-"]);
+    const slice = pcm48(slice48);
+    expect(slice.length).toBe(9600 * 4);
+    expect(slice.equals(pcm48(full48).subarray(4800 * 4, 14400 * 4))).toBe(true);
     const pinned = join(dir, "override.mp4");
     await renderMedia({ ...args, codec: "h264", outputLocation: pinned, sampleRate: 48000 });
     expect(probe(pinned)).toEqual([{ codec_name: "aac", sample_rate: "48000", channels: 2 }]);
@@ -93,7 +101,7 @@ test("invalid render overrides are rejected before creating output", async () =>
   }
 }, 30_000);
 
-test.skipIf(!engine)("CLI export overrides update actual MP4 layout, frame timing and range after metadata", async () => {
+test.skipIf(!engine)("CLI and renderMedia share config overrides and source timing after metadata", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-config-"));
   try {
     const input = join(dir, "entry.tsx");
@@ -119,6 +127,41 @@ test.skipIf(!engine)("CLI export overrides update actual MP4 layout, frame timin
     expect(bytes.length).toBe(stride * 3);
     const color = (frame: number) => Array.from(bytes.subarray(frame * stride + stride - 4, (frame + 1) * stride));
     expect([color(0), color(1), color(2)]).toEqual([[0,204,0,255],[0,0,204,255],[0,0,204,255]]);
+
+    // Leave height to calculateMetadata and pass stale dimensions on the selection.
+    // Only explicit configOverrides should affect this export.
+    const composition = { id: "Change", width: 512, height: 512, fps: 12, durationInFrames: 100 };
+    const configOverrides = { width: 48, fps: 20, durationInFrames: 7 };
+    const args = { input, engine, renderer: "cpu", composition, configOverrides, codec: "h264", frameRange: [4, null] } as const;
+    const adapterOut = join(dir, "adapter.mp4");
+    const sourceFrames: number[] = [];
+    const adapted = await renderMedia({ ...args, outputLocation: adapterOut,
+      onNativeProgress: event => sourceFrames.push(event.compositionFrame) });
+    expect(sourceFrames).toEqual([4, 5, 6]);
+    expect(adapted.probe.streams[0]).toMatchObject({
+      width: 48, height: 32, r_frame_rate: "20/1", nb_read_frames: "3", duration: "0.150000", start_time: "0.000000",
+    });
+    const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
+    const decode = (path: string) => {
+      const r = Bun.spawnSync([ffmpeg, "-v", "error", "-i", path, "-map", "0:v:0", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"]);
+      expect(r.exitCode, r.stderr.toString()).toBe(0);
+      return r.stdout;
+    };
+    const expected = decode(out);
+    expect(expected.byteLength).toBe(stride * 3);
+    expect(decode(adapterOut).equals(expected)).toBe(true);
+    const resultBuffer = await renderMedia({ ...args });
+    expect(resultBuffer.contentType).toBe("video/mp4");
+    const bufferPath = join(dir, "adapter-buffer.mp4");
+    await Bun.write(bufferPath, resultBuffer.buffer);
+    expect(decode(bufferPath).equals(expected)).toBe(true);
+
+    const previous = await readFile(adapterOut);
+    await expect(renderMedia({ ...args, outputLocation: adapterOut,
+      configOverrides: { ...configOverrides, durationInFrames: 4 } })).rejects.toThrow("inside the composition");
+    await expect(renderMedia({ ...args, outputLocation: adapterOut,
+      configOverrides: { ...configOverrides, width: 0 } })).rejects.toThrow("width must be a positive integer");
+    expect((await readFile(adapterOut)).equals(previous)).toBe(true);
 
     const result = await render({ input, out: join(dir, "api.mp4"), engine, renderer: "cpu", remotionEntry: true,
       composition: "Change", configOverrides: { width: 48, fps: 20, durationInFrames: 7 } });
