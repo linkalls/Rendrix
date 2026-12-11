@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Artifact, frameHtml } from "rendrix";
 import { renderMedia, renderStill, type EmittedArtifact } from "rendrix/render";
@@ -161,7 +161,8 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("CLI artifacts require an opt-in direct
     `);
     const run = async (command: string, ...args: string[]) => {
       const child = Bun.spawn([process.execPath, cli, command, entry, "--remotion-entry",
-        "--renderer", "cpu", ...args], { cwd: dir, stdout: "pipe", stderr: "pipe" });
+        "--renderer", "cpu", ...args], { cwd: dir, stdout: "pipe", stderr: "pipe",
+        env: { ...process.env, RENDRIX_ENGINE: resolve(process.env.RENDRIX_ENGINE!) } });
       const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(),
         new Response(child.stderr).text(), child.exited]);
       return { stdout, stderr, code };
