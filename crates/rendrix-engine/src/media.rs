@@ -28,7 +28,7 @@ fn probe(path: &std::path::Path) -> Result<serde_json::Value> {
     let mut command = Command::new(executable("ffprobe"));
     command
         .args(["-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "v:0", "-show_frames", "-show_streams", "-show_entries",
-            "stream=width,height,time_base,duration_ts:stream_tags=rotate:stream_side_data=rotation,displaymatrix:frame=best_effort_timestamp,duration,pkt_duration", "-of", "json"])
+            "stream=codec_name,width,height,time_base,duration_ts:stream_tags=rotate,alpha_mode:stream_side_data=rotation,displaymatrix:frame=best_effort_timestamp,duration,pkt_duration", "-of", "json"])
         .arg(path);
     let result = capture(&mut command, TIMEOUT, CACHE_LIMIT)
         .with_context(|| format!("Video probe failed: {}", path.display()))?;
@@ -237,6 +237,24 @@ impl Orientation {
     }
 }
 
+// FFmpeg's built-in VP8/VP9 decoders can expose only the color stream of
+// WebM with Matroska alpha side data. Select the libvpx decoder for precisely
+// those tagged inputs; ordinary opaque video keeps its existing decoder.
+fn alpha_webm_decoder(stream: &serde_json::Value) -> Option<&'static str> {
+    let tagged = stream["tags"].as_object()?.iter().any(|(key, value)| {
+        key.eq_ignore_ascii_case("alpha_mode")
+            && (value.as_str() == Some("1") || value.as_u64() == Some(1))
+    });
+    if !tagged {
+        return None;
+    }
+    match stream["codec_name"].as_str()? {
+        "vp8" => Some("libvpx"),
+        "vp9" => Some("libvpx-vp9"),
+        _ => None,
+    }
+}
+
 struct Decoder {
     child: Child,
     receiver: Option<Receiver<Result<Vec<u8>, String>>>,
@@ -244,22 +262,28 @@ struct Decoder {
     next: usize,
 }
 impl Decoder {
-    fn new(path: &std::path::Path, frame_bytes: usize, orientation: Orientation) -> Result<Self> {
+    fn new(
+        path: &std::path::Path,
+        frame_bytes: usize,
+        orientation: Orientation,
+        alpha_decoder: Option<&'static str>,
+    ) -> Result<Self> {
         let mut command = Command::new(executable("ffmpeg"));
-        command
-            .args([
-                "-v",
-                "error",
-                "-xerror",
-                "-nostdin",
-                "-noautorotate",
-                "-protocol_whitelist",
-                "file,pipe",
-                "-threads",
-                "1",
-                "-i",
-            ])
-            .arg(path);
+        command.args([
+            "-v",
+            "error",
+            "-xerror",
+            "-nostdin",
+            "-noautorotate",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-threads",
+            "1",
+        ]);
+        if let Some(decoder) = alpha_decoder {
+            command.args(["-c:v:0", decoder]);
+        }
+        command.arg("-i").arg(path);
         if let Some(filter) = orientation.filter() {
             command.args(["-filter_threads", "1", "-vf", filter]);
         }
@@ -343,6 +367,7 @@ struct Source {
     width: u32,
     height: u32,
     orientation: Orientation,
+    alpha_decoder: Option<&'static str>,
     pts: Vec<i64>,
     origin: i64,
     time_base: (i64, i64),
@@ -437,6 +462,7 @@ impl Source {
             width,
             height,
             orientation,
+            alpha_decoder: alpha_webm_decoder(stream),
             pts,
             origin,
             time_base,
@@ -637,6 +663,7 @@ impl Media {
                 &source.path,
                 source.width as usize * source.height as usize * 4,
                 source.orientation,
+                source.alpha_decoder,
             )?);
             self.timings.decoder_start += started.elapsed();
             self.starts += 1;

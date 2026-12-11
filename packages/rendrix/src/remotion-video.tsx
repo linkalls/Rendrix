@@ -82,3 +82,11 @@ export function RemotionVideo({
       tempo={processAudio || retimed ? { rate: playbackRate, end: trimEnd, preservePitch, toneFrequency } : undefined} />}
   </>;
 }
+
+/** The native sampler preserves decoded alpha; this facade accepts explicit alpha requests. */
+export function RemotionOffthreadVideo({ transparent, ...props }: Props & { transparent?: boolean }) {
+  if (transparent !== undefined && transparent !== true) {
+    throw new Error("Rendrix OffthreadVideo preserves source alpha; explicit transparent={false} is unsupported");
+  }
+  return <RemotionVideo {...props} />;
+}

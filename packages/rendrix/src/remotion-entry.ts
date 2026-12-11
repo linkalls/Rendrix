@@ -304,12 +304,12 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               export const staticFile = createRemotionStaticFile(${JSON.stringify(directory)});
               export const getStaticFiles = createRemotionStaticFiles(${JSON.stringify(directory)});
               import { RemotionAudio, RemotionMediaAudio } from ${JSON.stringify(audio)};
-              import { RemotionVideo } from ${JSON.stringify(video)};
+              import { RemotionVideo, RemotionOffthreadVideo } from ${JSON.stringify(video)};
               export const Img = withSource("img");
               export const Audio = withSource(RemotionAudio);
               export const MediaAudio = withSource(RemotionMediaAudio);
               export const Video = withSource(RemotionVideo);
-              export const OffthreadVideo = Video;
+              export const OffthreadVideo = withSource(RemotionOffthreadVideo);
               export { Audio as Html5Audio, Video as Html5Video };
               let root: unknown;
               export function registerRoot(component: unknown) {
