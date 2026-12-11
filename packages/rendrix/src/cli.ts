@@ -336,8 +336,8 @@ async function main(args: string[]) {
   const jpegQuality = values["jpeg-quality"];
   if (jpegQuality !== undefined && !/^\d+$/.test(jpegQuality)) throw new Error("--jpeg-quality requires an integer from 0 to 100");
   const imageFormat = values["image-format"] as StillFormat | undefined;
-  if (values.scale !== undefined && !["still", "render", "render-frames"].includes(positionals[0] ?? "")) {
-    throw new Error("--scale is only supported by rendrix still, render and render-frames");
+  if (values.scale !== undefined && !["still", "render", "render-frames", "preview"].includes(positionals[0] ?? "")) {
+    throw new Error("--scale is only supported by rendrix still, render, render-frames and preview");
   }
   if (values.transparent && !["still", "render", "render-frames"].includes(positionals[0] ?? "")) {
     throw new Error("--transparent is only supported by rendrix still, render and render-frames");
@@ -399,9 +399,12 @@ async function main(args: string[]) {
   } else if (positionals[0] === "compositions" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer" || key === "remotion-entry" || key === "public-dir" || key === "env-file" || key === "props" || key === "metadata-timeout-ms")) {
     console.log(JSON.stringify(await listCompositions(positionals[1]!, { remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], inputProps: await readInputProps(values.props), metadataTimeoutMs }), null, 2));
   } else if (positionals[0] === "preview") {
-    const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props", "audio", "audio-wav", "timeout-ms", "metadata-timeout-ms", "frames", "frame", ...Object.keys(configFlags)];
+    if (scale !== undefined && !(scale > 0 && scale <= 16)) {
+      throw new Error("Preview scale must be greater than 0 and at most 16");
+    }
+    const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props", "audio", "audio-wav", "timeout-ms", "metadata-timeout-ms", "frames", "frame", "scale", ...Object.keys(configFlags)];
     if (positionals.length < 2 || positionals.length > 3 || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix preview INPUT [COMPOSITION] [--frame N] [--frames START-END|START-] [--width N] [--height N] [--fps N] [--duration N] [--audio] [--audio-wav PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix preview INPUT [COMPOSITION] [--frame N] [--frames START-END|START-] [--scale N] [--width N] [--height N] [--fps N] [--duration N] [--audio] [--audio-wav PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
     }
     const audio = values.audio || values["audio-wav"] !== undefined;
     const frames = values.frames;
@@ -423,7 +426,7 @@ async function main(args: string[]) {
     try {
       await withPreviewServer({
         input: positionals[1]!, engine: values.engine, fonts: values.font, renderer: values.renderer as Renderer,
-        audio, audioWav: values["audio-wav"], signal: stop.signal,
+        audio, audioWav: values["audio-wav"], scale, signal: stop.signal,
         startFrame: range.startFrame, endFrame: range.endFrame, initialFrame, configOverrides,
         timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), metadataTimeoutMs,
         remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],

@@ -341,6 +341,14 @@ Both preview modes apply the overrides after composition metadata and use
 the resulting clock for frame selection. Duration is a frame count. This
 does not edit the entry or change later exports.
 
+If the layout is already correct, add `--scale 0.5` for half-resolution
+PNG frames or an audio/video MP4 without reflowing the composition or changing
+frame duration, frame numbers or audio. **Save displayed PNG** saves the
+scaled image. The scaled width and height must be whole pixels from 1 to
+8192, and the default H.264 preview requires even dimensions. The Bun host
+can also pass `scale` to `withComponentPreview`; the Player keeps the authored
+display size.
+
 ## Preview an audio/video range
 
 ```sh

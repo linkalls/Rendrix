@@ -144,7 +144,7 @@ type ComponentPlayerProps = Required<Pick<PlayerProps,
   "src" | "fps" | "durationInFrames" | "compositionWidth" | "compositionHeight">>;
 
 export type ComponentPreviewOptions<Props extends object> =
-  Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "signal" | "timeoutMs" | "startFrame" | "endFrame"> &
+  Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "signal" | "timeoutMs" | "startFrame" | "endFrame" | "scale"> &
   Omit<ComponentPlayerProps, "src"> & { component: ComponentType<Props>; inputProps: Props };
 
 /** Render a component on the Bun host and serve a synchronized video snapshot. */
@@ -157,7 +157,7 @@ export function withComponentPreview<Props extends object, Result>(
   const { component, inputProps, fps, durationInFrames, compositionWidth, compositionHeight, ...renderOptions } = options;
   const Scene = () => createElement(component, inputProps);
   const config = { fps, durationInFrames, width: compositionWidth, height: compositionHeight };
-  // Keep the full composition clock while rendering, but expose the trimmed MP4 clock.
+  // Expose the trimmed MP4 clock, but retain the authored layout size even with a scaled snapshot.
   const clipFrames = (renderOptions.endFrame ?? durationInFrames) - (renderOptions.startFrame ?? 0);
   return withPreviewSnapshot(
     out => renderLoadedComponent({ ...renderOptions, out }, Scene, config),

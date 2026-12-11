@@ -33,6 +33,15 @@ test("preview CLI rejects invalid configuration before reading the scene", () =>
   }
 });
 
+test("preview CLI rejects invalid scale before opening the entry", () => {
+  for (const value of ["0", "NaN", "Infinity", "17", "-1"]) {
+    const result = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx", `--scale=${value}`]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("greater than 0 and at most 16");
+    expect(result.stdout.toString()).toBe("");
+  }
+});
+
 test("preview CLI rejects malformed initial positions and ambiguous composition IDs", () => {
   for (const [args, diagnostic] of [
     [["--frame=-1"], "nonnegative safe integer"],
@@ -116,7 +125,7 @@ async function firstLine(source: ReadableStream<Uint8Array>) {
 }
 
 test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
-  "preview CLI applies export configuration after metadata in both PNG and audio MP4 modes",
+  "preview CLI scales native PNG and audio MP4 without changing layout or source clock",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-config-"));
     try {
@@ -143,13 +152,13 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
       const options = { input: entry, renderer: "cpu", remotionEntry: true, composition: "Dynamic" } as const;
       const configOverrides = { width: 48, height: 64, fps: 20, durationInFrames: 7 };
       const expectedPng = join(dir, "expected.png");
-      await renderStill({ ...options, configOverrides, frame: 2, out: expectedPng });
+      await renderStill({ ...options, configOverrides, scale: 0.5, frame: 2, out: expectedPng });
       expect(await selectComposition({ ...options, id: "Dynamic" })).toMatchObject({
         width: 80, height: 48, fps: 10, durationInFrames: 3,
       });
       for (const audio of [false, true]) {
         const processHandle = Bun.spawn([process.execPath, cli, "preview", entry, "Dynamic", "--renderer", "cpu", "--remotion-entry",
-          "--width", "48", "--height", "64", "--fps", "20", "--duration", "7", "--frames", "2-", "--frame", "4",
+          "--width", "48", "--height", "64", "--fps", "20", "--duration", "7", "--frames", "2-", "--frame", "4", "--scale", "0.5",
           ...(audio ? ["--audio-wav", tone] : [])], {
           stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(20_000),
         });
@@ -162,7 +171,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
             const response = await fetch(new URL("frame/2", url));
             expect(response.status).toBe(200);
             const png = Buffer.from(await response.arrayBuffer());
-            expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([48, 64]);
+            expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([24, 32]);
             expect(png.equals(await readFile(expectedPng))).toBe(true);
             expect((await fetch(new URL("frame/6", url))).status).toBe(200);
             expect((await fetch(new URL("frame/7", url))).status).toBe(400);
@@ -178,12 +187,12 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
               "-show_entries", "stream=codec_name,width,height,r_frame_rate,nb_frames,duration",
               "-of", "json", mp4])));
             expect(streams[0]).toMatchObject({
-              codec_name: "h264", width: 48, height: 64, r_frame_rate: "20/1", nb_frames: "5", duration: "0.250000",
+              codec_name: "h264", width: 24, height: 32, r_frame_rate: "20/1", nb_frames: "5", duration: "0.250000",
             });
             expect(streams[1]).toMatchObject({ codec_name: "aac", duration: "0.250000" });
             const rgb = new Uint8Array(await output([ffmpeg, "-v", "error", "-i", mp4, "-map", "0:v:0",
               "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]));
-            expect(rgb.length).toBe(48 * 64 * 3);
+            expect(rgb.length).toBe(24 * 32 * 3);
             expect(rgb[0]!).toBeLessThan(20);
             expect(rgb[1]!).toBeGreaterThan(235);
             expect(rgb[2]!).toBeLessThan(20);
@@ -222,7 +231,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
 );
 
 test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
-  "audio preview CLI serves only the requested authored frames and matching sound",
+  "scaled audio preview retains the requested authored frames and matching sound",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-range-"));
     try {
@@ -232,7 +241,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
         "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1", "-ac", "2", "-c:a", "pcm_s16le", tone]);
       for (const [range, channel] of [["10-14", 1], ["15-", 2]] as const) {
         const processHandle = Bun.spawn([process.execPath, cli, "preview", input, "--renderer", "cpu",
-          "--audio-wav", tone, "--frames", range], {
+          "--audio-wav", tone, "--frames", range, "--scale", "0.5"], {
           stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(20_000),
         });
         try {
@@ -252,7 +261,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
           expect(probe.streams[1]).toMatchObject({ codec_name: "aac", start_time: "0.000000", duration: "0.500000" });
           const rgb = new Uint8Array(await output([ffmpeg, "-v", "error", "-i", mp4, "-map", "0:v:0",
             "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]));
-          const stride = 32 * 32 * 3;
+          const stride = 16 * 16 * 3;
           expect(rgb.length).toBe(stride * 5);
           for (let i = 0; i < 5; i++) {
             expect(rgb[i * stride + channel]!).toBeGreaterThan(235);
