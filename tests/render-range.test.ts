@@ -121,16 +121,42 @@ test.skipIf(!engine)("CLI progress emits acknowledgements on stderr and retains 
     const tracked = Bun.spawnSync([...command, "--progress"]);
     if (tracked.exitCode !== 0) throw new Error(tracked.stderr.toString());
     expect(JSON.parse(tracked.stdout.toString()).probe.streams[0].nb_read_frames).toBe("2");
-    const prefix = "Rendrix progress ";
-    const progress = tracked.stderr.toString().split("\n").filter(line => line.startsWith(prefix))
+    const prefix = "Rendrix progress ", status = "Rendrix status ";
+    const phases = (stderr: string) => stderr.split(/\r?\n/).filter(line => line.startsWith(status))
+      .map(line => JSON.parse(line.slice(status.length)));
+    const log = tracked.stderr.toString();
+    const progress = log.split(/\r?\n/).filter(line => line.startsWith(prefix))
       .map(line => JSON.parse(line.slice(prefix.length)));
     expect(progress.map(event => [event.completedFrames, event.totalFrames, event.compositionFrame]))
       .toEqual([[1, 2, 1], [2, 2, 2]]);
     expect(progress.every(event => Number.isFinite(event.elapsedMs) && Number.isFinite(event.fps))).toBe(true);
+    expect(phases(log)).toEqual([{ phase: "finalizing" }, { phase: "complete" }]);
+    expect(log.lastIndexOf(prefix)).toBeLessThan(log.indexOf(status));
+
+    // Simulate a competing writer arriving during the last frame, after
+    // --no-overwrite preflight but before the native publication boundary.
+    const entry = join(dir, "race.jsx"), contested = join(dir, "contested.mp4");
+    await Bun.write(entry, `import { copyFileSync, constants } from "node:fs";
+      import { Composition, registerRoot, useCurrentFrame } from "remotion";
+      const Scene = () => {
+        if (useCurrentFrame() === 1) copyFileSync(${JSON.stringify(out)}, ${JSON.stringify(contested)}, constants.COPYFILE_EXCL);
+        return <div style={{width:64,height:48,background:"red"}}/>;
+      };
+      registerRoot(() => <Composition id="Race" component={Scene} width={64} height={48} fps={10} durationInFrames={2}/>);
+    `);
+    const failed = Bun.spawnSync([process.execPath, cli, "render", entry, "--remotion-entry", "--out", contested,
+      "--engine", engine!, "--renderer", "cpu", "--no-overwrite", "--progress"]);
+    expect(failed.exitCode, failed.stderr.toString()).toBe(1);
+    expect(failed.stdout.toString()).toBe("");
+    expect(failed.stderr.toString()).toContain("without overwriting");
+    expect(phases(failed.stderr.toString())).toEqual([{ phase: "finalizing" }]);
+    expect(await Bun.file(contested).arrayBuffer()).toEqual(await Bun.file(out).arrayBuffer());
+    expect((await readdir(dir)).sort()).toEqual(["contested.mp4", "output.mp4", "race.jsx"]);
 
     const untracked = Bun.spawnSync(command);
     if (untracked.exitCode !== 0) throw new Error(untracked.stderr.toString());
     expect(untracked.stderr.toString()).not.toContain(prefix);
+    expect(untracked.stderr.toString()).not.toContain(status);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

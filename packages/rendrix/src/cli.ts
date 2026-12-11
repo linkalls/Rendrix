@@ -5,10 +5,24 @@ import { resolve } from "node:path";
 import { combineChunks } from "./combine-chunks";
 import { withCliArtifactDirectory } from "./cli-artifacts";
 import type { OnArtifact } from "./artifact";
-import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, listCompositions, proResSettings, render, renderFrames, renderStill, renderWithDefaultOutput, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type RenderOptions, type StillFormat, type VideoAudioCodec, type X264Preset } from "./render";
+import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, listCompositions, proResSettings, render, renderFrames, renderStill, renderWithDefaultOutput, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type RenderOptions, type RenderProgress, type StillFormat, type VideoAudioCodec, type X264Preset } from "./render";
 import { withPreviewServer } from "./player";
 import type { Renderer, VideoConfig } from "./index";
 import { propsObject } from "./compositions";
+
+function reportExportPhase(phase: "finalizing" | "complete") {
+  // Keep the frame records parseable by existing clients of --progress.
+  console.error(`Rendrix status ${JSON.stringify({ phase })}`);
+}
+function reportFrameProgress(event: RenderProgress, containerExport = false) {
+  console.error(`Rendrix progress ${JSON.stringify(event)}`);
+  if (containerExport && event.completedFrames === event.totalFrames) reportExportPhase("finalizing");
+}
+function printExportResult(result: unknown, progress?: boolean) {
+  const json = JSON.stringify(result, null, 2);
+  if (progress) reportExportPhase("complete");
+  console.log(json);
+}
 
 async function readInputProps(value: string | undefined) {
   if (value === undefined) return undefined;
@@ -447,9 +461,9 @@ async function main(args: string[]) {
         renderer: values.renderer as Renderer, engine: values.engine, fonts: values.font,
         remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
         composition, inputProps, onArtifact,
-        onProgress: values.progress ? event => console.error(`Rendrix progress ${JSON.stringify(event)}`) : undefined,
+        onProgress: values.progress ? reportFrameProgress : undefined,
       }));
-      console.log(JSON.stringify(result, null, 2));
+      printExportResult(result, values.progress);
     } finally {
       process.off("SIGINT", cancel);
       process.off("SIGTERM", cancel);
@@ -570,7 +584,7 @@ async function main(args: string[]) {
     }
     return { input: positionals[1], out: renderOut, imageFormat: mediaImageFormat, scale, everyNthFrame: nth === undefined ? undefined : Number(nth), numberOfGifLoops: gifLoops === undefined ? undefined : Number(gifLoops), transparent, proResProfile: profile, proResPixelFormat, proResBitsPerMacroblock: proresBits === undefined ? undefined : Number(proresBits), hevcPixelFormat, avcChromaFormat, av1Preset: values["av1-preset"] as Av1Preset | undefined, colorSpace: values["color-space"] as ColorSpace | undefined, signal: controller.signal, timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), metadataTimeoutMs, renderer: values.renderer as Renderer,
       remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], composition, inputProps,
-      onProgress: values.progress ? event => console.error(`Rendrix progress ${JSON.stringify(event)}`) : undefined,
+      onProgress: values.progress ? event => reportFrameProgress(event, true) : undefined,
       onArtifact, overwrite, muted: values.muted, enforceAudioTrack: values["enforce-audio-track"], separateAudioTo: values["separate-audio-to"], audioBitrate: values["audio-bitrate"], sampleRate: sampleRate === undefined ? undefined : Number(sampleRate), audioCodec: values["audio-codec"] as VideoAudioCodec | undefined, crf: values.crf === undefined ? undefined : Number(values.crf), x264Preset: values["x264-preset"] as X264Preset | undefined, videoBitrate: values["video-bitrate"], encodingMaxRate: values["max-rate"], encodingBufferSize: values["buffer-size"], gopSize: gop === undefined ? undefined : Number(gop), metadata, audioWav: values["audio-wav"], encoder, fonts: values.font, rawFrames: values["raw-frames"], engine: values.engine, stills: values.stills, configOverrides, ...frameRange };
   };
   process.on("SIGINT", cancel);
@@ -582,7 +596,7 @@ async function main(args: string[]) {
       input: positionals[1]!, composition, inputProps, publicDir: values["public-dir"], signal: controller.signal, metadataTimeoutMs,
       codec: values.codec, encoder: values.encoder,
     }, makeRenderOptions);
-    console.log(JSON.stringify(result, null, 2));
+    printExportResult(result, values.progress);
   } finally {
     process.off("SIGINT", cancel);
     process.off("SIGTERM", cancel);

@@ -84,8 +84,10 @@ test.skipIf(!engine)("single-pass CLI output names choose real codecs, preserve 
   try {
     const input = await fixture(dir);
     const go = async (props: object, path: string, ...flags: string[]) => {
-      const r = await invoke(dir, input, { ...props, renderOnly:true }, ...flags);
+      const r = await invoke(dir, input, { ...props, renderOnly:true }, ...flags, "--progress");
       if (r.code !== 0) throw new Error(r.stderr);
+      expect(r.stderr.split(/\r?\n/).filter(line => line.startsWith("Rendrix status ")))
+        .toEqual(['Rendrix status {"phase":"finalizing"}', 'Rendrix status {"phase":"complete"}']);
       const expected = join(dir, path);
       expect((await Bun.file(expected).stat()).size).toBeGreaterThan(0);
       const probe = Bun.spawnSync([process.env.RENDRIX_FFPROBE || "ffprobe", "-v", "error", "-show_streams", "-of", "json", expected]);

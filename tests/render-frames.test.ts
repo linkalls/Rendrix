@@ -27,6 +27,8 @@ test.skipIf(!engine)("native PNG sequence CLI preserves composition frame number
     if (rendered.code !== 0) throw new Error(rendered.stderr);
     expect(JSON.parse(rendered.stdout)).toEqual({ out, format: "png", frames: 2, startFrame: 1, endFrame: 3, fps: 25 });
     expect([...rendered.stderr.matchAll(/"compositionFrame":(\d+)/g)].map(match => Number(match[1]))).toEqual([1, 2]);
+    expect(rendered.stderr.split(/\r?\n/).filter(line => line.startsWith("Rendrix status ")))
+      .toEqual(['Rendrix status {"phase":"complete"}']);
     expect((await readdir(out)).sort()).toEqual(["frame-000001.png", "frame-000002.png"]);
     const frames = [];
     for (const frame of [1, 2]) {
