@@ -371,11 +371,10 @@ async function main(args: string[]) {
   } else if (positionals[0] === "preview") {
     const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props", "audio", "audio-wav", "timeout-ms", "frames"];
     if (positionals.length !== 2 || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix preview INPUT [--audio [--frames START-END|START-]] [--audio-wav PATH] [--timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix preview INPUT [--frames START-END|START-] [--audio] [--audio-wav PATH] [--timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
     }
     const audio = values.audio || values["audio-wav"] !== undefined;
     const frames = values.frames;
-    if (frames !== undefined && !audio) throw new Error("Preview --frames requires --audio or --audio-wav");
     if (frames !== undefined && !/^\d+-\d*$/.test(frames)) {
       throw new Error("Preview --frames expects one contiguous range: START-END or START-");
     }

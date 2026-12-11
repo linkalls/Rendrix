@@ -305,8 +305,12 @@ bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/in
 `bun run rendrix preview examples/intro.tsx --renderer cpu` serves an interactive,
 silent loopback preview. With a compatible native engine, frame PNGs stream
 directly to the preview server without temporary image files. File-only engines
-still work through a temporary PNG fallback. The `--audio` preview below still
-builds a seekable MP4 snapshot.
+still work through a temporary PNG fallback. Add `--frames 30-89` (inclusive) or
+`--frames 30-` to inspect only that source range without building a video.
+The CLI range uses zero-based source indices; the silent player's visible
+frame numbers remain one-based, so frame 30 appears as 31. **Clear Range**
+restores the specified window, not the full composition. The `--audio`
+preview below still builds a seekable MP4 snapshot.
 
 ## Preview an audio/video range
 

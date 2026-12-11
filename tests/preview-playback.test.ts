@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { createPreviewController, createPreviewPlayback, type FrameClock, type PreviewOutcome } from "../packages/rendrix/src/preview";
+import { createPreviewController, createPreviewPlayback, type FrameClock, type PreviewOutcome, type PreviewRange } from "../packages/rendrix/src/preview";
 
-function fixture(durationInFrames = 12) {
+function fixture(durationInFrames = 12, bounds?: PreviewRange) {
   let now = 0;
   let id = 0;
   const callbacks = new Map<number, (time: number) => void>();
@@ -14,7 +14,7 @@ function fixture(durationInFrames = 12) {
   const p = createPreviewPlayback<number>({
     durationInFrames,
     request(frame) { return new Promise(finish => { sent.push({ frame, finish }); }); },
-  }, 30, clock);
+  }, 30, clock, bounds);
   const advance = (ms: number) => {
     now = ms;
     const due = [...callbacks.values()];
@@ -238,4 +238,25 @@ test("inclusive preview range replaces stale loads, wraps, and replays from In",
   expect(p.getSnapshot()).toEqual({ mode: "ended", frame: 4 });
   p.play();
   expect(sent.map(x => x.frame)).toEqual([0, 3, 4, 3, 4, 3]);
+});
+
+
+test("an authored preview window is not rebased and cannot grow beyond its fixed bounds", async () => {
+  const { p, sent, advance, complete } = fixture(20, { start: 7, end: 9 });
+  expect(sent).toEqual([]);
+  expect(p.getSnapshot()).toEqual({ mode: "paused", frame: 7 });
+  await expect(p.seek(6)).rejects.toThrow("outside");
+  expect(() => p.setRange(7, 10)).toThrow("Invalid inclusive preview range");
+  expect(() => p.setRange(6, 9)).toThrow("Invalid inclusive preview range");
+  expect(() => fixture(20, { start: 5, end: 20 })).toThrow("Invalid inclusive preview bounds");
+  p.play();
+  expect(sent.map(x => x.frame)).toEqual([7]);
+  await complete(0);
+  advance(105);
+  expect(sent.map(x => x.frame)).toEqual([7, 9]);
+  await complete(1);
+  expect(p.getSnapshot()).toEqual({ mode: "ended", frame: 9 });
+  p.play();
+  expect(sent.map(x => x.frame)).toEqual([7, 9, 7]);
+  p.dispose();
 });

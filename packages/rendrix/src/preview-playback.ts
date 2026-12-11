@@ -7,6 +7,8 @@ export type FrameClock = {
   cancel(handle: number): void;
 };
 
+export type PreviewRange = Readonly<{ start: number; end: number }>;
+
 export interface PlaybackSource<T> {
   durationInFrames: number;
   request(frame: number): Promise<PreviewOutcome<T>>;
@@ -24,17 +26,23 @@ export function createPreviewPlayback<T>(
   source: PlaybackSource<T>,
   fps: number,
   clock: FrameClock,
+  bounds?: PreviewRange,
 ) {
   const last = source.durationInFrames - 1;
   if (!Number.isSafeInteger(last) || last < 0 || !Number.isFinite(fps) || fps <= 0) {
     throw new RangeError("Playback requires a positive frame rate and frame count");
   }
 
-  let start = 0;
-  let end = last;
-  let state: PlaybackSnapshot = Object.freeze({ mode: "paused", frame: 0 });
+  const first = bounds?.start ?? 0;
+  const final = bounds?.end ?? last;
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(final) || first < 0 || final > last || first > final) {
+    throw new RangeError("Invalid inclusive preview bounds");
+  }
+  let start = first;
+  let end = final;
+  let state: PlaybackSnapshot = Object.freeze({ mode: "paused", frame: first });
   let originTime = 0;
-  let originFrame = 0;
+  let originFrame = first;
   let playbackRate = 1;
   let loop = false;
   let ticket: number | undefined;
@@ -124,13 +132,14 @@ export function createPreviewPlayback<T>(
     getPlaybackRate: () => playbackRate,
     getLoop: () => loop,
     getRange: () => ({ start, end }),
-    setRange(first: number, final: number) {
-      if (!Number.isSafeInteger(first) || !Number.isSafeInteger(final) || first < 0 || final > last || first > final) {
+    setRange(inFrame: number, outFrame: number) {
+      if (!Number.isSafeInteger(inFrame) || !Number.isSafeInteger(outFrame) ||
+          inFrame < first || outFrame > final || inFrame > outFrame) {
         throw new RangeError("Invalid inclusive preview range");
       }
-      if (state.mode === "disposed" || (start === first && end === final)) return;
-      start = first;
-      end = final;
+      if (state.mode === "disposed" || (start === inFrame && end === outFrame)) return;
+      start = inFrame;
+      end = outFrame;
       const frame = Math.max(start, Math.min(end, state.frame));
       if (frame !== state.frame || (pending && (pending.frame < start || pending.frame > end))) {
         void seek(frame);

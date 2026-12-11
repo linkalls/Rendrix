@@ -1,32 +1,69 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withPreviewServer } from "rendrix/player";
+import { renderStill } from "rendrix/render";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const input = "tests/preview-range-fixture.tsx";
 const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
 const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
 
-test("preview CLI rejects counts, disjoint or reversed ranges and frame ranges without audio", () => {
-  for (const [flags, diagnostic] of [
-    [["--frames", "10-14"], "requires --audio"],
-    [["--audio", "--frames", "10"], "one contiguous range"],
-    [["--audio", "--frames", "1-2,10-14"], "one contiguous range"],
-    [["--audio", "--frames", "14-10"], "inclusive end"],
-  ] as const) {
-    const result = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx", ...flags]);
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain(diagnostic);
+test("preview CLI rejects counts, disjoint or reversed ranges in both modes", () => {
+  for (const audio of [[], ["--audio"]]) {
+    for (const [range, diagnostic] of [
+      ["10", "one contiguous range"],
+      ["1-2,10-14", "one contiguous range"],
+      ["14-10", "inclusive end"],
+    ] as const) {
+      const result = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx", ...audio, "--frames", range]);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain(diagnostic);
+    }
   }
 });
 
-test("the API rejects range settings for a silent interactive preview", async () => {
-  await expect(withPreviewServer({ input, startFrame: 1 }, async () => {}))
-    .rejects.toThrow("Preview frame ranges require audio mode");
+test("silent preview rejects malformed bounds before opening the entry", async () => {
+  for (const range of [{ startFrame: -1 }, { startFrame: 0.5 }, { startFrame: 4, endFrame: 4 }, { endFrame: -1 }]) {
+    await expect(withPreviewServer({ input: "not-read.tsx", ...range }, async () => {}))
+      .rejects.toThrow("Preview range must be nonempty");
+  }
 });
+
+async function assertSilentClip(url: URL, first: number, end: number) {
+  expect(await (await fetch(new URL("metadata", url))).json()).toEqual({
+    fps: 10, durationInFrames: 20, startFrame: first, endFrame: end,
+  });
+  for (const frame of [first - 1, end]) {
+    expect((await fetch(new URL(`frame/${frame}`, url))).status).toBe(400);
+  }
+  const expected = await mkdtemp(join(tmpdir(), "rendrix-preview-expected-still-"));
+  try {
+    for (const frame of new Set([first, end - 1])) {
+      const out = join(expected, frame + ".png");
+      await renderStill({ input, frame, renderer: "cpu", out });
+      const response = await fetch(new URL(`frame/${frame}`, url));
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Type")).toBe("image/png");
+      expect(Buffer.from(await response.arrayBuffer()).equals(await readFile(out))).toBe(true);
+    }
+  } finally {
+    await rm(expected, { recursive: true, force: true });
+  }
+}
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("silent preview applies bounds on the authored composition clock", async () => {
+  for (const range of [{ startFrame: 9, endFrame: 16 }, { startFrame: 15 }]) {
+    await withPreviewServer({ input, renderer: "cpu", ...range }, ({ url }) =>
+      assertSilentClip(url, range.startFrame, range.endFrame ?? 20));
+  }
+  for (const range of [{ startFrame: 20 }, { endFrame: 21 }]) {
+    await expect(withPreviewServer({ input, renderer: "cpu", ...range }, async () => { throw new Error("Range accepted"); }))
+      .rejects.toThrow("Preview range must be nonempty");
+  }
+}, 20000);
 
 async function output(args: string[]) {
   const p = Bun.spawn(args, { stdout: "pipe", stderr: "inherit" });
@@ -50,6 +87,24 @@ async function firstLine(source: ReadableStream<Uint8Array>) {
     reader.releaseLock();
   }
 }
+
+test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
+  "silent preview CLI serves only the requested native PNG frames", async () => {
+    for (const [range, first, end] of [["9-15", 9, 16], ["15-", 15, 20]] as const) {
+      const processHandle = Bun.spawn([process.execPath, cli, "preview", input, "--renderer", "cpu", "--frames", range], {
+        stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(15_000),
+      });
+      try {
+        const url = new URL(await firstLine(processHandle.stdout));
+        expect(await (await fetch(url)).text()).toContain("./client.js");
+        await assertSilentClip(url, first, end);
+      } finally {
+        processHandle.kill("SIGTERM");
+        expect(await processHandle.exited).toBe(0);
+      }
+    }
+  }, 35000,
+);
 
 test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
   "audio preview CLI serves only the requested authored frames and matching sound",

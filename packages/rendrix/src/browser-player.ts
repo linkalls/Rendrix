@@ -1,4 +1,4 @@
-import {createPreviewController, createPreviewPlayback, type FrameClock} from "./preview";
+import {createPreviewController, createPreviewPlayback, type FrameClock, type PreviewRange} from "./preview";
 
 export interface BrowserPlayerOptions<T> {
   durationInFrames: number;
@@ -11,13 +11,17 @@ export interface BrowserPlayerOptions<T> {
   clock?: FrameClock;
   /** Zero-based, like seekTo(). The UI displays one-based frame numbers. */
   initialFrame?: number;
+  /** Inclusive zero-based limits. Clear Range restores these bounds. */
+  bounds?: PreviewRange;
 }
 
 /** Mounts an independent view. The host owns frame loading and painting. */
 export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerOptions<T>) {
-  const initialFrame = options.initialFrame ?? 0;
-  if (!Number.isSafeInteger(initialFrame) || initialFrame < 0 || initialFrame >= options.durationInFrames) {
-    throw new RangeError("Initial frame is outside the preview composition");
+  const first = options.bounds?.start ?? 0;
+  const last = options.bounds?.end ?? options.durationInFrames - 1;
+  const initialFrame = options.initialFrame ?? first;
+  if (!Number.isSafeInteger(initialFrame) || initialFrame < first || initialFrame > last) {
+    throw new RangeError("Initial frame is outside the preview range");
   }
   const doc = host.ownerDocument;
   const view = doc.defaultView;
@@ -29,7 +33,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   };
   const controller = createPreviewController(options.durationInFrames, options.load, options.discard);
   const playback = createPreviewPlayback(
-    {durationInFrames: options.durationInFrames, request: controller.request}, options.fps, clock,
+    {durationInFrames: options.durationInFrames, request: controller.request}, options.fps, clock, {start: first, end: last},
   );
 
   const root = doc.createElement("section");
@@ -41,8 +45,8 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   toggle.type = "button";
   const scrub = doc.createElement("input");
   scrub.type = "range";
-  scrub.min = "0";
-  scrub.max = String(options.durationInFrames - 1);
+  scrub.min = String(first);
+  scrub.max = String(last);
   scrub.step = "1";
   scrub.setAttribute("aria-label", "Frame");
   const jump = doc.createElement("form");
@@ -110,7 +114,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
     if (rangeReadout.textContent !== rangeText) rangeReadout.textContent = rangeText;
     markIn.disabled = snapshot.mode === "playing" || snapshot.frame === start;
     markOut.disabled = snapshot.mode === "playing" || snapshot.frame === end;
-    resetRange.disabled = start === 0 && end === options.durationInFrames - 1;
+    resetRange.disabled = start === first && end === last;
     scrub.setAttribute("aria-valuetext", `Frame ${snapshot.frame + 1} of ${options.durationInFrames}`);
     if (drawn === undefined) frameReadout.textContent = "No frame displayed";
     else frameReadout.textContent = `Displayed frame: ${drawn + 1} of ${options.durationInFrames}`;
@@ -174,7 +178,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   };
   const onMarkIn = () => setRange(playback.getSnapshot().frame, playback.getRange().end);
   const onMarkOut = () => setRange(playback.getRange().start, playback.getSnapshot().frame);
-  const onResetRange = () => setRange(0, options.durationInFrames - 1);
+  const onResetRange = () => setRange(first, last);
   const onKeyDown = (event: KeyboardEvent) => {
     // Leave the button and slider's native keyboard behavior alone.
     if (event.target !== root || event.defaultPrevented || event.isComposing ||

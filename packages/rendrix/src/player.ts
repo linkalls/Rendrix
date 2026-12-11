@@ -171,8 +171,12 @@ export async function withPreviewServer<T>(
   if (options.audio) return withPreviewSnapshot(out => render({ ...options, out }), use, options.startFrame ?? 0, options.signal);
   if (options.audioWav !== undefined || options.audioTracks !== undefined)
     throw new Error("Audio tracks require preview audio mode");
-  if (options.startFrame !== undefined || options.endFrame !== undefined)
-    throw new Error("Preview frame ranges require audio mode");
+  const start = options.startFrame ?? 0;
+  const stop = options.endFrame;
+  if (!Number.isSafeInteger(start) || start < 0 ||
+      (stop !== undefined && (!Number.isSafeInteger(stop) || stop <= start))) {
+    throw new RangeError("Preview range must be nonempty and inside the composition durationInFrames");
+  }
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL("./preview-server-client.ts", import.meta.url))],
     target: "browser",
@@ -181,19 +185,27 @@ export async function withPreviewServer<T>(
   if (!bundle.success || bundle.outputs.length !== 1) throw new Error("Could not bundle the browser preview client");
   const script = await bundle.outputs[0].text();
 
-  return withPreviewPlayer(options, player => withLoopbackSite(async (route, request) => {
-    if (request.method !== "GET") return new Response(null, { status: 404 });
-    if (!route) return previewPage('<script type="module" src="./client.js"></script>');
-    if (route === "client.js") return new Response(script, { headers: { "Content-Type": "text/javascript; charset=utf-8" } });
-    if (route === "metadata") return Response.json({ fps: player.fps, durationInFrames: player.durationInFrames });
-    const match = /^frame\/(\d+)$/.exec(route);
-    if (!match) return new Response(null, { status: 404 });
-    const frame = Number(match[1]);
-    if (!Number.isSafeInteger(frame) || frame >= player.durationInFrames) return new Response(null, { status: 400 });
-    const result = await player.request(frame);
-    if (result.status !== "ready") return new Response(null, { status: result.status === "error" ? 500 : 409 });
-    return new Response(new Uint8Array(result.value), {
-      headers: { "Content-Type": "image/png", "Cache-Control": "no-store" },
-    });
-  }, use));
+  return withPreviewPlayer(options, player => {
+    const end = stop ?? player.durationInFrames;
+    if (start >= end || end > player.durationInFrames) {
+      throw new RangeError("Preview range must be nonempty and inside the composition durationInFrames");
+    }
+    const metadata = { fps: player.fps, durationInFrames: player.durationInFrames,
+      ...(start !== 0 || end !== player.durationInFrames ? { startFrame: start, endFrame: end } : {}) };
+    return withLoopbackSite(async (route, request) => {
+      if (request.method !== "GET") return new Response(null, { status: 404 });
+      if (!route) return previewPage('<script type="module" src="./client.js"></script>');
+      if (route === "client.js") return new Response(script, { headers: { "Content-Type": "text/javascript; charset=utf-8" } });
+      if (route === "metadata") return Response.json(metadata);
+      const match = /^frame\/(\d+)$/.exec(route);
+      if (!match) return new Response(null, { status: 404 });
+      const frame = Number(match[1]);
+      if (!Number.isSafeInteger(frame) || frame < start || frame >= end) return new Response(null, { status: 400 });
+      const result = await player.request(frame);
+      if (result.status !== "ready") return new Response(null, { status: result.status === "error" ? 500 : 409 });
+      return new Response(new Uint8Array(result.value), {
+        headers: { "Content-Type": "image/png", "Cache-Control": "no-store" },
+      });
+    }, use);
+  });
 }

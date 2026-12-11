@@ -115,6 +115,33 @@ void (async () => {
   key(q.root,"End"); await settle();
   good(scrubQ.min==="0" && scrubQ.max==="3" && redB()===225,"clear restores the full range");
   await p.dispose();good(a.innerHTML==="<i>host</i>" && q.root.isConnected,"independent teardown");await q.dispose();
+  const clipHost = document.createElement("div");
+  document.body.append(clipHost);
+  const requested = [];
+  const clip = mountBrowserPlayer(clipHost, { label: "selected clip", durationInFrames: 20, fps: 10, clock,
+    bounds: { start: 10, end: 16 },
+    async load(frame) { requested.push(frame); return frame; },
+    display(surface, frame) { surface.dataset.painted = frame; },
+  });
+  const clipMarker = label => [...clip.root.querySelectorAll("button")].find(button => button.textContent === label);
+  const clipScrub = clip.root.querySelector("input[type=range]");
+  const clipJump = clip.root.querySelector("input[type=number]");
+  await settle();
+  good(requested.join() === "10" && clip.getCurrentFrame() === 10, "range loads only the original first frame");
+  good(clipScrub.min === "10" && clipScrub.max === "16", "slider bounds use source indices");
+  good(clipJump.min === "11" && clipJump.max === "17", "number field uses one-based source labels");
+  key(clip.root,"End"); await settle();
+  good(clipHost.querySelector("[data-painted]").dataset.painted === "16", "End paints the original last frame");
+  await clip.seekTo(13);
+  clipMarker("Set In").click();
+  good(clipScrub.min === "13", "marks can narrow the fixed range");
+  clipMarker("Clear Range").click();
+  key(clip.root,"Home"); await settle();
+  good(clipScrub.min === "10" && clipScrub.max === "16" && requested.at(-1) === 10, "clear restores fixed bounds, not full composition");
+  good(requested.every(frame => frame >= 10 && frame <= 16), "no frame is loaded outside the fixed range");
+  await clip.dispose();
+  clipHost.remove();
+
   const bitmapHost = document.createElement("div");
   document.body.append(bitmapHost);
   const pixels = new OffscreenCanvas(1, 1);
