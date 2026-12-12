@@ -2,6 +2,8 @@ import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { localProbePathSync } from "./remotion-local-asset";
 
 const mixerRate = 48_000n;
+// KSDATAFORMAT_SUBTYPE_PCM in RIFF GUID byte order.
+const pcmSubformat = Buffer.from("0100000000001000800000aa00389b71", "hex");
 type WavClock = { samples: number; rate: number };
 
 // Only classic, uncompressed PCM with a complete data chunk. Container
@@ -10,7 +12,7 @@ function wavClock(file: string): WavClock | undefined {
   const fd = openSync(file, "r");
   try {
     const size = fstatSync(fd).size;
-    const header = Buffer.alloc(16);
+    const header = Buffer.alloc(40);
     const read = (offset: number, length: number) => readSync(fd, header, 0, length, offset) === length;
     if (!read(0, 12) || header.toString("latin1", 0, 4) !== "RIFF" ||
         header.toString("latin1", 8, 12) !== "WAVE" || header.readUInt32LE(4) + 8 !== size) return;
@@ -25,12 +27,20 @@ function wavClock(file: string): WavClock | undefined {
       at = start + length + (length % 2);
       if (at > size) return;
       if (kind === "fmt ") {
-        if (stride || length !== 16 || !read(start, 16)) return;
+        if (stride || (length !== 16 && length !== 40) || !read(start, length)) return;
+        const tag = header.readUInt16LE(0);
         const channels = header.readUInt16LE(2);
         rate = header.readUInt32LE(4);
-        if (header.readUInt16LE(0) !== 1 || (channels !== 1 && channels !== 2) ||
-            (rate !== 44_100 && rate !== 48_000) || header.readUInt16LE(14) !== 16) return;
-        stride = channels * 2;
+        const bits = header.readUInt16LE(14);
+        if ((channels !== 1 && channels !== 2) || (bits !== 16 && bits !== 24) ||
+            (rate !== 44_100 && rate !== 48_000 && rate !== 96_000)) return;
+        if (length === 40) {
+          const mask = header.readUInt32LE(20);
+          if (tag !== 0xfffe || header.readUInt16LE(16) !== 22 || header.readUInt16LE(18) !== bits ||
+              (mask !== 0 && mask !== (channels === 1 ? 0x4 : 0x3)) ||
+              !header.subarray(24, 40).equals(pcmSubformat)) return;
+        } else if (tag !== 1) return;
+        stride = channels * (bits / 8);
         if (header.readUInt32LE(8) !== rate * stride || header.readUInt16LE(12) !== stride) return;
       } else if (kind === "data") {
         if (!stride || samples !== undefined || !length || length % stride) return;

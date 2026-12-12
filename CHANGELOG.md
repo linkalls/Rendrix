@@ -2,7 +2,7 @@
 
 ## Unreleased integration branch
 
-- Infer exact loop ends for repeating scoped audio volume curves on frame-aligned 44.1 kHz PCM16 WAV sources.
+- Infer exact loop ends for repeating scoped audio volume curves on frame-aligned mono/stereo PCM16 or PCM24 WAV sources at 44.1, 48, or 96 kHz, including canonical extensible PCM headers.
 
 - Show runnable CLI examples and per-command options with `--help`, without opening a project or starting the native engine.
 

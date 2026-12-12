@@ -9,33 +9,49 @@ import { createWavLoopEnd } from "../packages/rendrix/src/remotion-wav-loop";
 const engine = process.env.RENDRIX_ENGINE;
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 
-function wav(samples: number, rate = 48_000, channels = 1) {
-  const stride = 2 * channels;
-  // Include an odd-sized metadata chunk before the data and a padding byte.
-  const b = Buffer.alloc(54 + samples * stride);
+function wav(samples: number, rate = 48_000, channels = 1, bits = 16, extensible = false) {
+  const formatSize = extensible ? 40 : 16;
+  const bytesPerSample = bits / 8;
+  const stride = bytesPerSample * channels;
+  const dataSize = samples * stride;
+  const junk = 20 + formatSize;
+  const data = junk + 10;
+  // Include an odd-sized metadata chunk and a padding byte.
+  const b = Buffer.alloc(data + 8 + dataSize + dataSize % 2);
   b.write("RIFF");
   b.writeUInt32LE(b.length - 8, 4);
   b.write("WAVEfmt ", 8);
-  b.writeUInt32LE(16, 16);
-  b.writeUInt16LE(1, 20);
+  b.writeUInt32LE(formatSize, 16);
+  b.writeUInt16LE(extensible ? 0xfffe : 1, 20);
   b.writeUInt16LE(channels, 22);
   b.writeUInt32LE(rate, 24);
   b.writeUInt32LE(rate * stride, 28);
   b.writeUInt16LE(stride, 32);
-  b.writeUInt16LE(16, 34);
-  b.write("JUNK", 36);
-  b.writeUInt32LE(1, 40);
-  b.write("data", 46);
-  b.writeUInt32LE(samples * stride, 50);
+  b.writeUInt16LE(bits, 34);
+  if (extensible) {
+    b.writeUInt16LE(22, 36);
+    b.writeUInt16LE(bits, 38);
+    b.writeUInt32LE(channels === 1 ? 4 : 3, 40);
+    // Serialized KSDATAFORMAT_SUBTYPE_PCM.
+    b.writeUInt32LE(1, 44);
+    b.writeUInt16LE(0x10, 50);
+    b.writeBigUInt64BE(0x800000aa00389b71n, 52);
+  }
+  b.write("JUNK", junk);
+  b.writeUInt32LE(1, junk + 4);
+  b.write("data", data);
+  b.writeUInt32LE(dataSize, data + 4);
   for (let s = 0; s < samples; s++) {
     for (let ch = 0; ch < channels; ch++) {
-      b.writeInt16LE(Math.round(8_000 * Math.sin(2 * Math.PI * s / (64 + 16 * ch))), 54 + stride * s + 2 * ch);
+      const scale = bits === 24 ? 2_048_000 : 8_000;
+      b.writeIntLE(Math.round(scale * Math.sin(2 * Math.PI * s / (64 + 16 * ch))),
+        data + 8 + stride * s + bytesPerSample * ch, bytesPerSample);
     }
   }
   return b;
 }
 
-test("natural WAV loop accepts only a complete frame-aligned PCM16 source", async () => {
+test("natural WAV loop accepts complete frame-aligned classic and extensible PCM sources", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-wav-loop-"));
   try {
     await Bun.write(join(dir, "声.wav"), wav(19_200));
@@ -47,7 +63,28 @@ test("natural WAV loop accepts only a complete frame-aligned PCM16 source", asyn
     await Bun.write(join(dir, "mix-trim-unaligned.wav"), wav(44_100, 44_100)); // 49 frames, but a 1-frame trim splits a mixer sample.
     await Bun.write(join(dir, "wrong-rate.wav"), wav(12_800, 32_000));
     await Bun.write(join(dir, "truncated.wav"), wav(19_200).subarray(0, 120));
+    await Bun.write(join(dir, "24.wav"), wav(19_200, 48_000, 1, 24));
+    await Bun.write(join(dir, "24-stereo-ext.wav"), wav(38_400, 96_000, 2, 24, true));
+    await Bun.write(join(dir, "24-mono-ext.wav"), wav(17_640, 44_100, 1, 24, true));
+    await Bun.write(join(dir, "16-mono-ext.wav"), wav(19_200, 48_000, 1, 16, true));
+    // The mono PCM24 data chunk has an odd length and needs a pad byte.
+    await Bun.write(join(dir, "odd-data.wav"), wav(1_601, 48_000, 1, 24));
+    const malformed = [
+      ["float-guid.wav", 44, 3], ["wrong-mask.wav", 40, 1],
+      ["wrong-valid-bits.wav", 38, 20], ["wrong-extension-size.wav", 36, 21],
+      ["bad-stride.wav", 32, 7], ["bad-byte-rate.wav", 28, 0xff],
+    ] as const;
+    for (const [name, offset, value] of malformed) {
+      const file = wav(38_400, 96_000, 2, 24, true);
+      file[offset] = value;
+      await Bun.write(join(dir, name), file);
+    }
     const end = createWavLoopEnd(dir);
+    for (const name of ["24.wav", "24-stereo-ext.wav", "24-mono-ext.wav", "16-mono-ext.wav"]) {
+      expect(end(name, 30, 3)).toBe(12);
+    }
+    expect(end("odd-data.wav", 48_000, 0)).toBe(1601);
+    for (const [name] of malformed) expect(end(name, 30, 0)).toBeUndefined();
     expect(end("声.wav", 30, 3)).toBe(12);
     expect(end(pathToFileURL(join(dir, "声.wav")).href, 25, 0)).toBe(10);
     expect(end("声.wav", 30, 12)).toBeUndefined();
@@ -99,13 +136,15 @@ test.skipIf(!engine)("scoped audio aliases render the exact same PCM with natura
       if (pcm.exitCode) throw new Error(pcm.stderr.toString());
       return pcm.stdout;
     };
-    for (const [legacy, rate, cycle, samples, sampleRate, channels] of [
-      [true, 1, 9, 19_200, 48_000, 1],
-      [false, 1.5, 6, 19_200, 48_000, 1],
-      [true, 1, 9, 17_640, 44_100, 1],
-      [false, 1.5, 6, 17_640, 44_100, 2],
+    for (const [legacy, rate, cycle, samples, sampleRate, channels, bits, extensible] of [
+      [true, 1, 9, 19_200, 48_000, 1, 16, false],
+      [false, 1.5, 6, 19_200, 48_000, 1, 16, false],
+      [true, 1, 9, 17_640, 44_100, 1, 16, false],
+      [false, 1.5, 6, 17_640, 44_100, 2, 16, false],
+      [true, 1, 9, 19_200, 48_000, 1, 24, false],
+      [false, 1.5, 6, 38_400, 96_000, 2, 24, true],
     ] as const) {
-      await Bun.write(source, wav(samples, sampleRate, channels));
+      await Bun.write(source, wav(samples, sampleRate, channels, bits, extensible));
       await Bun.write(input, entry(legacy, rate, "trimAfter={12}"));
       const explicit = await run();
       await Bun.write(input, entry(legacy, rate, ""));
@@ -123,7 +162,7 @@ test.skipIf(!engine)("scoped audio aliases render the exact same PCM with natura
     }
     const previous = await Bun.file(out).arrayBuffer();
     await Bun.write(source, wav(19_201));
-    await expect(run()).rejects.toThrow("frame-aligned PCM16 WAV at 44.1 or 48 kHz");
+    await expect(run()).rejects.toThrow("frame-aligned mono/stereo PCM16 or PCM24 WAV");
     expect(await Bun.file(out).arrayBuffer()).toEqual(previous);
     await Bun.write(input, entry(false, 1, 'loopVolumeCurveBehavior="extend"'));
     expect((await run()).length).toBe(24 * 1600 * 4);
