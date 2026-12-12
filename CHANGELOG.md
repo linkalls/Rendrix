@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Decode local WOFF2 fonts, including transformed TrueType outlines, in scoped Remotion entries using the native engine.
+
 - Load local WOFF 1.0 faces in scoped entries for native text rendering and measurement, without an external font conversion step.
 
 - Add native AV1 WebM export (libaom, opaque 8-bit video and 48 kHz Opus); retain VP9 as the unconfigured WebM default and MP4 as the AV1 in-memory format.

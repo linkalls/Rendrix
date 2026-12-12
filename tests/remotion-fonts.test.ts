@@ -11,6 +11,7 @@ import { createLocalTextMeasurer } from "../packages/rendrix/src/remotion-layout
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const font = fileURLToPath(new URL("../assets/Roboto.ttf", import.meta.url));
+const woff2Fixture = fileURLToPath(new URL("./fixtures/woff2/roboto-title-subset.woff2", import.meta.url));
 
 // Pack the repository's existing Roboto face. No second copy of the font or
 // executable test dependency is needed on Windows or macOS.
@@ -64,7 +65,7 @@ test("WOFF registration validates input and keeps one temporary native face per 
     expect(native).toBe(fonts.measureFace("Same source", 400)!);
     expect((await readFile(native)).readUInt32BE(0)).toBe(0x00010000);
     expect(() => fonts.loadFont({ ...load, format: "truetype" })).toThrow("does not match");
-    expect(() => fonts.loadFont({ ...load, format: "woff2" })).toThrow("not WOFF2");
+    expect(() => fonts.loadFont({ ...load, format: "woff2" })).toThrow("does not match");
     const oversized = Buffer.from(packed);
     oversized.writeUInt32BE(32 * 1024 * 1024 + 4, 16);
     const overlapping = Buffer.from(packed);
@@ -157,11 +158,13 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped loadFont paints the selected fi
     const mapped = join(dir, "mapped.jsx");
     const woffEntry = join(dir, "woff.jsx");
     const mappedWoff = join(dir, "mapped-woff.jsx");
+    const woff2Entry = join(dir, "woff2.jsx");
     const late = join(dir, "late.jsx");
     await mkdir(assets);
     await copyFile(font, join(assets, "字体 Roboto.ttf"));
     await copyFile(font, join(dir, "bundled-copy.ttf"));
     await writeFile(join(dir, "bundled.woff"), wrapWoff(await readFile(font)));
+    await copyFile(woff2Fixture, join(dir, "bundled.woff2"));
     await writeFile(join(dir, "title.css"), ".text{color:#123456}");
     const css = 'import "./title.css";\n';
     const add = 'import {loadFont} from "@remotion/fonts";\n';
@@ -171,6 +174,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped loadFont paints the selected fi
       writeFile(fallback, body),
       writeFile(bundled, add + 'import ttf from "./bundled-copy.ttf"; loadFont({family:"Probe Alias", url:ttf, format:"truetype"});\n' + body),
       writeFile(woffEntry, add + 'import woff from "./bundled.woff"; loadFont({family:"Probe Alias", url:woff, format:"woff"});\n' + body),
+      writeFile(woff2Entry, add + 'import woff2 from "./bundled.woff2"; loadFont({family:"Probe Alias", url:woff2, format:"woff2"});\n' + body),
       writeFile(mappedWoff, add + 'loadFont({family:"Probe Alias", url:"https://example.invalid/fonts/wrapped"});\n' + body),
       writeFile(mapped, add + 'loadFont({family:"Probe Alias", url:"https://example.invalid/fonts/title", format:"truetype"});\n' + body),
       writeFile(late, add + body.replace("function Scene({family}) {",
@@ -180,11 +184,25 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped loadFont paints the selected fi
     const fonts = createLocalFontRegistry(dir, src => src, dir);
     await fonts.loadFont({ family: "Woff Face", url: "bundled.woff" });
     await fonts.loadFont({ family: "TTF Face", url: "bundled-copy.ttf" });
+    await fonts.loadFont({ family: "WOFF2 Face", url: "bundled.woff2", format: "woff2" });
+    await fonts.loadFont({ family: "Same WOFF2", url: "bundled.woff2" });
+    expect(fonts.measureFace("Same WOFF2", 400)!).toBe(fonts.measureFace("WOFF2 Face", 400)!);
+    const changed = await readFile(woff2Fixture);
+    changed.write("ttcf", 4);
+    const collection = join(dir, "collection.woff2");
+    await writeFile(collection, changed);
+    expect(() => fonts.loadFont({ family: "Collection", url: collection })).toThrow("single TrueType or OpenType");
+    changed.writeUInt32BE(0x00010000, 4);
+    changed.writeUInt32BE(32 * 1024 * 1024 + 4, 16);
+    const oversized = join(dir, "oversized.woff2");
+    await writeFile(oversized, changed);
+    expect(() => fonts.loadFont({ family: "Oversized", url: oversized })).toThrow("declared font size");
     const { measureText } = createLocalTextMeasurer(fonts.measureFace);
     const size = { text: "WiiiiMMMM 173px", fontSize: 44 };
     const ttfSize = measureText({ ...size, fontFamily: "TTF Face" });
     expect(ttfSize.width).toBeGreaterThan(0);
     expect(measureText({ ...size, fontFamily: "Woff Face" })).toEqual(ttfSize);
+    expect(measureText({ ...size, fontFamily: "WOFF2 Face" })).toEqual(ttfSize);
     const mapping = join(dir, "map.json");
     await writeFile(mapping, JSON.stringify({
       "https://example.invalid/fonts/title": join(dir, "bundled-copy.ttf"),
@@ -210,7 +228,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped loadFont paints the selected fi
     expect((await readFile(missing)).equals(expected)).toBe(false);
     for (const [entry, env] of [
       [bundled, {}], [mapped, { RENDRIX_ASSET_MAP: mapping }],
-      [woffEntry, {}], [mappedWoff, { RENDRIX_ASSET_MAP: mapping }],
+      [woffEntry, {}], [mappedWoff, { RENDRIX_ASSET_MAP: mapping }], [woff2Entry, {}],
     ] as const) {
       const out = entry + ".png";
       const r = await run(entry, "Alias", out, env);

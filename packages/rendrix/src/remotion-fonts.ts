@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, openSync, readSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { resolveEngineSync } from "./engine-path";
 import { localProbePathSync } from "./remotion-local-asset";
 import { unpackWoff1, woff1Signature, woff2Signature } from "./woff";
 
@@ -38,7 +39,22 @@ function checkedSfntFormat(header: Buffer, size: number, readDirectory: (length:
   return signature === 0x00010000 ? "truetype" : "opentype";
 }
 
-function checkedFont(file: string) {
+function unpackWoff2(bytes: Buffer, enginePath?: string) {
+  const result = Bun.spawnSync([resolveEngineSync(enginePath), "unpack-woff2"], {
+    stdin: bytes, stdout: "pipe", stderr: "pipe",
+    timeout: 20_000, killSignal: "SIGKILL", maxBuffer: maxFileBytes + 65_536,
+  });
+  if (!result.success) {
+    const detail = result.stderr.toString().trim().slice(0, 384);
+    throw new Error("loadFont: WOFF2 decode failed" + (detail ? ": " + detail : " (timeout or unavailable decoder)"));
+  }
+  if (result.stdout.length < 12 || result.stdout.length > maxFileBytes) {
+    throw new Error("loadFont: invalid or oversized decoded WOFF2 font");
+  }
+  return result.stdout;
+}
+
+function checkedFont(file: string, enginePath?: string) {
   const fd = openSync(file, "r");
   try {
     const { size } = fstatSync(fd);
@@ -50,19 +66,22 @@ function checkedFont(file: string) {
     const header = read(12, 0);
     if (header.length < 12) throw new Error("loadFont: truncated font header");
     const signature = header.readUInt32BE();
-    if (signature === woff2Signature) throw new Error("loadFont: WOFF2 is unsupported; use WOFF, TTF or OTF");
-    if (signature === woff1Signature) {
-      const unpacked = unpackWoff1(read(size, 0), maxFileBytes);
+    if (signature === woff1Signature || signature === woff2Signature) {
+      const bytes = read(size, 0);
+      if (bytes.length !== size || bytes.length < (signature === woff2Signature ? 48 : 44)) {
+        throw new Error(signature === woff2Signature ? "loadFont: truncated WOFF2 font" : "loadFont: invalid WOFF font");
+      }
+      const unpacked = signature === woff1Signature ? unpackWoff1(bytes, maxFileBytes) : unpackWoff2(bytes, enginePath);
       const format = checkedSfntFormat(unpacked, unpacked.length, length => unpacked.subarray(12, 12 + length));
-      return { format, unpacked };
+      return { format, packedFormat: signature === woff1Signature ? "woff" : "woff2", unpacked };
     }
-    return { format: checkedSfntFormat(header, size, length => read(length, 12)), unpacked: null };
+    return { format: checkedSfntFormat(header, size, length => read(length, 12)), packedFormat: null, unpacked: null };
   } finally { closeSync(fd); }
 }
 
-export function createLocalFontRegistry(directory: string, resolveSource: (src: string) => string, unpackDirectory?: string) {
+export function createLocalFontRegistry(directory: string, resolveSource: (src: string) => string, unpackDirectory?: string, enginePath?: string) {
   const rules = new Map<string, { css: string; file: string; source: string; family: string }>();
-  const unpackedFiles = new Map<string, { file: string; format: "truetype" | "opentype" }>();
+  const unpackedFiles = new Map<string, { file: string; format: "truetype" | "opentype"; packedFormat: string }>();
   let sealed = false;
   function loadFont(input: unknown): Promise<void> {
     if (sealed) throw new Error("loadFont must run while importing the Remotion entry, before registerRoot's component renders");
@@ -75,8 +94,8 @@ export function createLocalFontRegistry(directory: string, resolveSource: (src: 
       throw new Error("loadFont: family must be a nonempty name of at most 128 characters");
     }
     if (typeof url !== "string" || !url.trim()) throw new Error("loadFont: url must name a local font file");
-    if (format !== undefined && format !== "truetype" && format !== "opentype" && format !== "woff") {
-      throw new Error("loadFont: native font registration supports only truetype, opentype and woff (not WOFF2)");
+    if (format !== undefined && format !== "truetype" && format !== "opentype" && format !== "woff" && format !== "woff2") {
+      throw new Error("loadFont: native font registration supports only truetype, opentype, woff and woff2");
     }
     if (style !== "normal" && style !== "italic") throw new Error("loadFont: use normal or italic style");
     const normalizedWeight = weight === "normal" ? "400" : weight === "bold" ? "700" : String(weight);
@@ -89,18 +108,18 @@ export function createLocalFontRegistry(directory: string, resolveSource: (src: 
     const prior = rules.get(key);
     if (!prior && rules.size >= maxFaces) throw new Error("loadFont: maximum of 32 faces per scoped entry");
     const cached = unpackedFiles.get(source);
-    const checked = cached ? { format: cached.format, unpacked: null } : checkedFont(source);
-    const actualFormat = cached || checked.unpacked ? "woff" : checked.format;
+    const checked = cached ? { ...cached, unpacked: null } : checkedFont(source, enginePath);
+    const actualFormat = checked.packedFormat ?? checked.format;
     if (format !== undefined && format !== actualFormat) throw new Error("loadFont: format does not match the font signature");
     if (prior?.source === source && prior.family === family) return Promise.resolve();
     if (prior) throw new Error("loadFont: a different face already uses that family, style and weight");
     let file = cached?.file ?? source;
     if (checked.unpacked) {
-      if (!unpackDirectory) throw new Error("loadFont: a temporary entry directory is required for WOFF");
+      if (!unpackDirectory) throw new Error("loadFont: a temporary entry directory is required for WOFF fonts");
       const suffix = checked.format === "truetype" ? "ttf" : "otf";
       file = join(unpackDirectory, `rendrix-unpacked-font-${unpackedFiles.size}.${suffix}`);
       writeFileSync(file, checked.unpacked, { flag: "wx" });
-      unpackedFiles.set(source, { file, format: checked.format });
+      unpackedFiles.set(source, { file, format: checked.format, packedFormat: actualFormat });
     }
     const css = `@font-face{font-family:${cssString(family)};src:url(${cssString(pathToFileURL(file).href)}) format("${checked.format}");font-style:${style};font-weight:${normalizedWeight};}`;
     rules.set(key, { css, file, source, family });

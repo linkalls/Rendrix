@@ -3,6 +3,7 @@ mod audio_mux;
 mod gif_animation;
 mod text_metrics;
 mod video_encoder;
+mod woff2;
 
 use audio_mux::{MuxAudio, VideoFormat};
 use video_encoder::VideoEncoder;
@@ -865,6 +866,9 @@ fn static_html_eligible(html: &str) -> bool {
 }
 
 fn run() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("unpack-woff2") {
+        return woff2::run();
+    }
     if std::env::args().nth(1).as_deref() == Some("fit-text-on-n-lines") {
         return text_metrics::run_fit();
     }

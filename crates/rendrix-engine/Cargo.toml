@@ -23,6 +23,7 @@ parley = { version = "0.12", default-features = false, features = ["std", "compl
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 gif = "=0.14.2"
 data-url = "0.3"
+wuff = { version = "=0.2.10", default-features = false, features = ["brotli"] }
 url = "2"
 wgpu = { version = "30", optional = true }
 wgpu_context = { version = "=0.10.0", optional = true }
