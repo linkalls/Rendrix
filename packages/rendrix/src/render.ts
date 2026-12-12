@@ -1,4 +1,4 @@
-export { stitchFramesToVideo, type StitchFrame, type StitchFramesOptions } from "./stitch-frames";
+export { stitchFramesToVideo, type StitchChapter, type StitchFrame, type StitchFramesOptions } from "./stitch-frames";
 export { extractAudio, type ExtractAudioOptions } from "./extract-audio";
 export { getSilentParts, type GetSilentPartsOptions, type SilentPart, type SilentPartsResult } from "./silent-parts";
 export { combineChunks, type CombineChunksOptions } from "./combine-chunks";

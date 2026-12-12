@@ -387,3 +387,78 @@ test.skipIf(!ffmpegAvailable)("held stills preserve every frame and the exact WA
     expect((await readdir(dir)).filter(n => n.startsWith(".rendrix-stitch"))).toEqual([]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 40_000);
+
+test("stitch validates chapter frame indices, count and titles before opening inputs", async () => {
+  const base = { ...size, frames: [{ path: "not-needed.png", holdFrames: 5 }] };
+  const at = (startFrame: number, title = "Chapter") => ({ startFrame, title });
+  for (const chapters of [[at(1)], [at(0), at(0)], [at(0), at(4), at(3)], [at(0), at(5)],
+    [at(0), at(1.5)], [at(0), at(-1)]]) {
+    await expect(stitchFramesToVideo({ ...base, chapters })).rejects.toThrow("startFrame");
+  }
+  for (const title of [" ", "Line 1\nLine 2", "Bad\0title", "Ends in \\", "古".repeat(86), "\ud800"]) {
+    await expect(stitchFramesToVideo({ ...base, chapters: [at(0, title)] })).rejects.toThrow("UTF-8 title");
+  }
+  const chapters = Array.from({ length: 65 }, (_, n) => at(n));
+  await expect(stitchFramesToVideo({ ...base, chapters })).rejects.toThrow("at most 64");
+  const extra = { ...at(0), endFrame: 4 };
+  await expect(stitchFramesToVideo({ ...base, chapters: [extra] })).rejects.toThrow("expected { startFrame, title }");
+});
+
+test.skipIf(!ffmpegAvailable)("chaptered 29fps MP4 preserves video and AAC packets and CLI names", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-chaptered-stitch-"));
+  try {
+    const red = join(dir, "章 赤.png"), blue = join(dir, "章 青.png"), wav = join(dir, "mix.wav");
+    makeFrame(red, "red");
+    makeFrame(blue, "blue");
+    command(ffmpeg, "-hide_banner", "-v", "error", "-f", "lavfi",
+      "-i", "sine=frequency=440:sample_rate=24000:duration=0.3", "-ac", "1", "-c:a", "pcm_s16le", wav);
+    const frames = [{ path: red, holdFrames: 6 }, { path: blue, holdFrames: 8 }];
+    // The second marker starts inside a hold, not at an image-path boundary.
+    const chapters = [
+      { startFrame: 0, title: "第一章 #1; 用語=確認" },
+      { startFrame: 4, title: "第二章 \\ 比較" },
+      { startFrame: 6, title: "第三章 🎬" },
+    ];
+    const fps = 29;
+    const base = { ...size, fps, frames };
+    const probe = (path: string, ...args: string[]) =>
+      JSON.parse(command(ffprobe, "-v", "error", ...args, "-of", "json", path).toString());
+    for (const audioWav of [undefined, wav]) {
+      const kind = audioWav ? "audio" : "silent";
+      const plain = join(dir, kind + "-plain.mp4"), tagged = join(dir, kind + "-chapters.mp4");
+      await stitchFramesToVideo({ ...base, audioWav, outputLocation: plain });
+      const bytes = await stitchFramesToVideo({ ...base, audioWav, chapters, outputLocation: null });
+      await writeFile(tagged, bytes);
+      const subjects = probe(tagged, "-show_chapters").chapters as
+        { start_time: string; end_time: string; tags: { title: string } }[];
+      expect(subjects.map(ch => ch.tags.title)).toEqual(chapters.map(ch => ch.title));
+      for (const [i, actual] of subjects.entries()) {
+        expect(Number(actual.start_time)).toBeCloseTo(chapters[i]!.startFrame / fps, audioWav ? 4 : 3);
+        expect(Number(actual.end_time)).toBeCloseTo((chapters[i + 1]?.startFrame ?? 14) / fps, audioWav ? 4 : 3);
+      }
+      for (const stream of audioWav ? ["v:0", "a:0"] : ["v:0"]) {
+        const inspect = (path: string) => probe(path, "-select_streams", stream, "-show_packets", "-show_data_hash", "sha256",
+          "-show_entries", "packet=pts,dts,duration,flags,data_hash").packets;
+        const packets = inspect(plain);
+        expect(packets.length).toBeGreaterThan(0);
+        expect(inspect(tagged)).toEqual(packets);
+      }
+      if (audioWav) {
+        const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+        const manifest = join(dir, "cards.json"), out = join(dir, "cli.mp4");
+        const json = { ...base, frames: [
+          { path: "章 赤.png", holdFrames: 6 }, { path: "章 青.png", holdFrames: 8 },
+        ], chapters };
+        await writeFile(manifest, JSON.stringify(json));
+        command(process.execPath, cli, "stitch-frames", manifest, "--out", out, "--audio-wav", wav);
+        expect((await readFile(out)).equals(bytes)).toBe(true);
+        await writeFile(manifest, JSON.stringify({ ...json, chapters: [{ startFrame: 14, title: "invalid" }] }));
+        const failure = Bun.spawnSync([process.execPath, cli, "stitch-frames", manifest, "--out", out, "--force"]);
+        expect(failure.exitCode).not.toBe(0);
+        expect(failure.stderr.toString()).toContain("startFrame");
+        expect((await readFile(out)).equals(bytes)).toBe(true);
+      }
+    }
+    expect((await readdir(dir)).filter(file => file.startsWith(".rendrix-stitch-"))).toEqual([]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 25_000);

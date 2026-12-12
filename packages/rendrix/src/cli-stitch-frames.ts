@@ -2,15 +2,15 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { dirname, extname, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { resolveStitchFrames, stitchFramesToVideo, type StitchFramesOptions } from "./stitch-frames";
+import { resolveStitchChapters, resolveStitchFrames, stitchFramesToVideo, type StitchFramesOptions } from "./stitch-frames";
 
 export const stitchFramesUsage =
   "Usage: rendrix stitch-frames MANIFEST.json --out OUTPUT.mp4 [--audio-wav MIX.wav] [--timeout-ms N] [--force]";
 
 const maxManifestBytes = 16 * 1024 * 1024;
-const manifestKeys = new Set(["frames", "width", "height", "fps", "imageFormat", "crf"]);
+const manifestKeys = new Set(["frames", "chapters", "width", "height", "fps", "imageFormat", "crf"]);
 
-async function readManifest(path: string): Promise<Pick<StitchFramesOptions, "frames" | "width" | "height" | "fps" | "imageFormat" | "crf"> & { frameCount: number }> {
+async function readManifest(path: string): Promise<Pick<StitchFramesOptions, "frames" | "chapters" | "width" | "height" | "fps" | "imageFormat" | "crf"> & { frameCount: number }> {
   if (path.includes("://") || path.includes("\0") || extname(path).toLowerCase() !== ".json") {
     throw new Error("stitch-frames expects a local .json manifest");
   }
@@ -50,7 +50,8 @@ async function readManifest(path: string): Promise<Pick<StitchFramesOptions, "fr
   }
   if (m.crf !== undefined && typeof m.crf !== "number") throw new Error("The stitch manifest crf must be a number");
   const { inputs: frames, frameCount } = resolveStitchFrames(m.frames, dirname(resolve(path)));
-  return { frames, frameCount, width: m.width, height: m.height, fps: m.fps, imageFormat: m.imageFormat, crf: m.crf };
+  const chapters = resolveStitchChapters(m.chapters, frameCount);
+  return { frames, chapters, frameCount, width: m.width, height: m.height, fps: m.fps, imageFormat: m.imageFormat, crf: m.crf };
 }
 
 export async function stitchFramesCli(args: string[]) {

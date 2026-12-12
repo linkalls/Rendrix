@@ -9,7 +9,7 @@ A browserless React/TSX → Bun → Rust → MP4/WebM renderer. The initial MVP 
 
 The integration branch adds local VFR `VideoClip`, render ranges, cooperative cancellation, export progress, AudioClip, HTML export plugins, native timeline components, SRT/WebVTT captions and opt-in FFmpeg audio normalization. See the [authoring and export API](docs/integration-api.md), [integration audit](docs/integration-audit.md), [Remotion compatibility matrix](docs/compatibility-matrix.md) and [local verification results](docs/integration-results.md).
 
-Use `rendrix stitch-frames cards.json --out review.mp4` to turn pre-rendered local PNG, JPEG or WebP images into an H.264 MP4. Give each image a frame hold and optionally attach a 24, 44.1 or 48 kHz PCM16 WAV soundtrack, without rerendering the scene. [Stitching API](docs/integration-api.md#stitch-existing-frames).
+Use `rendrix stitch-frames cards.json --out review.mp4` to turn pre-rendered local PNG, JPEG or WebP images into an H.264 MP4. Give each image a frame hold, optionally attach a 24, 44.1 or 48 kHz PCM16 WAV soundtrack, and add named MP4 chapter markers at output frame indices. This does not rerender the scene. [Stitching API](docs/integration-api.md#stitch-existing-frames).
 
 Run `scripts/validate-local.sh` on Linux or `./scripts/validate.ps1` in Windows PowerShell with Bun, Rust and FFmpeg installed. The native acceptance scripts use the locally built engine. Browser fixtures use an installed Chrome/Chromium when available. They exercise the Player without adding a browser to the native renderer.
 

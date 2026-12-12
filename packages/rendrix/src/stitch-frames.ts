@@ -1,14 +1,17 @@
 import { constants } from "node:fs";
-import { link, lstat, mkdir, mkdtemp, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { waitForRenderOperation } from "./render-wait";
 
 export type StitchFrame = string | Readonly<{ path: string; holdFrames: number }>;
+export type StitchChapter = Readonly<{ startFrame: number; title: string }>;
 
 export type StitchFramesOptions = {
   /** Trusted local images in playback order. A plain path lasts exactly one output frame. */
   frames: readonly StitchFrame[];
+  /** Optional MP4 navigation chapters on the zero-based output frame clock. */
+  chapters?: readonly StitchChapter[];
   width: number;
   height: number;
   fps: number;
@@ -29,10 +32,11 @@ export type StitchFramesOptions = {
 
 const maxFrameBytes = 64 * 1024 * 1024;
 const maxFrameCount = 100_000;
+const maxChapters = 64;
 const maxBufferBytes = 256 * 1024 * 1024;
 const audioHz = 48_000;
 const keys = new Set([
-  "frames", "width", "height", "fps", "imageFormat", "codec", "pixelFormat",
+  "frames", "chapters", "width", "height", "fps", "imageFormat", "codec", "pixelFormat",
   "crf", "audioWav", "outputLocation", "force", "signal", "cancelSignal", "timeoutMs",
 ]);
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -177,7 +181,52 @@ export function resolveStitchFrames(value: unknown, base = process.cwd()) {
 }
 
 
-async function probeStreams(args: string[], description: string, timeoutMs: number, signal?: AbortSignal) {
+/** Validate a chapter list against the expanded frame count, not the number of image paths. */
+export function resolveStitchChapters(value: unknown, frameCount: number): StitchChapter[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > maxChapters) {
+    throw new Error("Provide at most 64 stitch chapters as an array of { startFrame, title }");
+  }
+  let previous = -1;
+  const chapters: StitchChapter[] = [];
+  for (const [index, entry] of value.entries()) {
+    const label = "Invalid stitch chapter " + (index + 1);
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
+        !Object.hasOwn(entry, "startFrame") || !Object.hasOwn(entry, "title") ||
+        Object.keys(entry).some(key => key !== "startFrame" && key !== "title")) {
+      throw new Error(label + ": expected { startFrame, title }");
+    }
+    const { startFrame, title } = entry as Record<string, unknown>;
+    if (typeof startFrame !== "number" || !Number.isSafeInteger(startFrame) ||
+        startFrame <= previous || startFrame >= frameCount || (index === 0 && startFrame !== 0)) {
+      throw new Error(label + ": startFrame must begin at 0 and increase within the output frames");
+    }
+    // FFmetadata treats a terminal backslash as a continuation of the next line.
+    if (typeof title !== "string" || !title.trim() || /[\u0000-\u001f\u007f]/u.test(title) || title.endsWith("\\") ||
+        Buffer.byteLength(title) > 255 || Buffer.from(title).toString() !== title) {
+      throw new Error(label + ": use a nonempty UTF-8 title up to 255 bytes, without controls or a trailing backslash");
+    }
+    chapters.push({ startFrame, title });
+    previous = startFrame;
+  }
+  return chapters;
+}
+
+function chapterMetadata(chapters: readonly StitchChapter[], fps: number, frameCount: number) {
+  const parts = [";FFMETADATA1"];
+  for (const [i, { startFrame, title }] of chapters.entries()) {
+    parts.push("[CHAPTER]", "TIMEBASE=1/" + fps, "START=" + startFrame,
+      "END=" + (chapters[i + 1]?.startFrame ?? frameCount),
+      "title=" + title.replace(/[\\#;=]/g, "\\$&"));
+  }
+  return parts.join("\n") + "\n";
+}
+
+type MediaProbe = { streams?: Record<string, unknown>[];
+  chapters?: { start_time?: string; end_time?: string; tags?: { title?: string } }[];
+};
+
+async function probeMedia(args: string[], description: string, timeoutMs: number, signal?: AbortSignal): Promise<MediaProbe> {
   signal?.throwIfAborted();
   const probe = spawnMedia(process.env.RENDRIX_FFPROBE || "ffprobe", [
     "-v", "error", "-protocol_whitelist", "file", ...args,
@@ -186,7 +235,7 @@ async function probeStreams(args: string[], description: string, timeoutMs: numb
   try {
     const [exit, json, stderr] = await waitForRenderOperation(() => work, timeoutMs, description, signal);
     if (exit !== 0 || stderr.trim()) throw new Error(`FFprobe failed during ${description}: ${stderr.trim() || exit}`);
-    return (JSON.parse(json) as { streams?: Record<string, unknown>[] }).streams ?? [];
+    return JSON.parse(json) as MediaProbe;
   } finally {
     await stop(probe);
     await work.catch(() => undefined);
@@ -197,7 +246,7 @@ async function validateSoundtrack(path: string, timeoutMs: number, signal?: Abor
   if (!(await lstat(path).catch(error => {
     throw new Error("audioWav must be a readable local WAV file", { cause: error });
   })).isFile()) throw new Error("audioWav must be a regular local WAV file");
-  const streams = await probeStreams([
+  const { streams = [] } = await probeMedia([
     "-f", "wav", "-show_entries", "stream=codec_name,codec_type,sample_rate,channels,duration_ts", "-of", "json", path,
   ], "stitch audio input verification", timeoutMs, signal);
   const audio = streams[0];
@@ -219,6 +268,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   const { frames, width, height, fps, imageFormat = "png", codec = "h264", pixelFormat = "yuv420p",
     audioWav, outputLocation, force = false, crf = 18, timeoutMs = 120_000, cancelSignal } = options;
   const { inputs, frameCount } = resolveStitchFrames(frames);
+  const chapters = resolveStitchChapters(options.chapters, frameCount);
   if (![width, height].every(n => Number.isSafeInteger(n) && n > 0 && n <= 8192 && n % 2 === 0) ||
     !Number.isSafeInteger(fps) || fps < 1 || fps > 240) {
     throw new Error("Expected even dimensions up to 8192 and integer fps from 1 to 240");
@@ -261,11 +311,16 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   const stage = join(dir, "movie.mp4");
   try {
     signal?.throwIfAborted();
+    const chapterFile = chapters.length ? join(dir, "chapters.ffmeta") : undefined;
+    if (chapterFile) await writeFile(chapterFile, chapterMetadata(chapters, fps, frameCount), { flag: "wx", signal });
+    signal?.throwIfAborted();
     const encoder = spawnMedia(process.env.RENDRIX_FFMPEG || "ffmpeg", [
       "-hide_banner", "-v", "error", "-xerror", "-err_detect", "explode", "-protocol_whitelist", "pipe",
       "-f", "image2pipe", "-c:v", inputCodec,
       "-framerate", String(fps), "-noautorotate", "-i", "pipe:0",
       ...(soundtrack === undefined ? [] : ["-protocol_whitelist", "file", "-f", "wav", "-i", soundtrack]),
+      ...(chapterFile === undefined ? [] : ["-protocol_whitelist", "file", "-f", "ffmetadata", "-i", chapterFile,
+        "-map_chapters", soundtrack === undefined ? "1" : "2"]),
       "-map", "0:v:0",
       ...(soundtrack === undefined ? ["-an"] : [
         "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-af",
@@ -313,11 +368,30 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
       await stop(encoder);
       await encoding;
     }
-    const streams = await probeStreams([
+    const { streams: tracks = [], chapters: written = [] } = await probeMedia([
       "-count_frames", "-show_entries",
-      "stream=codec_name,codec_type,width,height,pix_fmt,nb_read_frames,avg_frame_rate,duration,sample_rate,channels,start_pts,time_base,duration_ts",
+      "stream=codec_name,codec_type,codec_tag_string,width,height,pix_fmt,nb_read_frames,avg_frame_rate,duration,sample_rate,channels,start_pts,time_base,duration_ts" +
+        ":chapter=start_time,end_time:chapter_tags=title",
       "-of", "json", stage,
     ], "stitch verification", timeoutMs, signal);
+    const isChapterTrack = (track: Record<string, unknown>) =>
+      track.codec_type === "data" && track.codec_tag_string === "text";
+    const streams = tracks.filter(track => chapters.length === 0 || !isChapterTrack(track));
+    if (tracks.length - streams.length > 1 || written.length !== chapters.length) {
+      throw new Error("Stitched MP4 does not match the requested chapter count");
+    }
+    // The muxer writes chapter positions in the movie clock (1 kHz by
+    // default, 48 kHz with audio). Allow one tick plus ffprobe's rounding.
+    const chapterTolerance = 1 / (soundtrack === undefined ? 1000 : audioHz) + 0.000001;
+    for (const [i, chapter] of chapters.entries()) {
+      const actual = written[i]!;
+      const end = chapters[i + 1]?.startFrame ?? frameCount;
+      if (actual.tags?.title !== chapter.title ||
+          !(Math.abs(Number(actual.start_time) - chapter.startFrame / fps) < chapterTolerance) ||
+          !(Math.abs(Number(actual.end_time) - end / fps) < chapterTolerance)) {
+        throw new Error("Stitched MP4 chapter " + (i + 1) + " title or timing does not match");
+      }
+    }
     const video = streams[0];
     if (streams.length !== (soundtrack === undefined ? 1 : 2) || video?.codec_type !== "video" || video.codec_name !== "h264" ||
       video.pix_fmt !== "yuv420p" || video.width !== width || video.height !== height ||

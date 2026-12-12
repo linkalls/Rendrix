@@ -282,6 +282,10 @@ The CLI reads the same ordered entries from a local JSON manifest:
   "frames": [
     { "path": "stills/question.png", "holdFrames": 150 },
     { "path": "stills/answer.png", "holdFrames": 90 }
+  ],
+  "chapters": [
+    { "startFrame": 0, "title": "問題" },
+    { "startFrame": 150, "title": "解答" }
   ]
 }
 ```
@@ -293,6 +297,15 @@ bun run rendrix stitch-frames cards.json --out review.mp4 --audio-wav mix.wav
 Image paths are relative to the manifest. The output and optional WAV path are relative to the
 working directory unless absolute. The optional manifest `crf` sets H.264 quality.
 `--force` allows replacing the existing output only after the new file has been verified.
+
+Use the optional `chapters` array in the API or manifest to add up to 64 named MP4 navigation
+markers. The first starts at frame 0, and later starts increase strictly within the expanded output
+frame range, including held frames. Each chapter ends at the next marker or the end of the movie.
+Titles are UTF-8 (up to 255 bytes); blank titles, control characters and a trailing backslash are
+rejected. Titles and start/end times are verified before publication. The MP4 movie clock rounds
+chapter times to about a millisecond without audio, or to audio-clock precision with AAC. The
+picture and soundtrack use the same encoding and timelines with or without chapters. This adds
+container metadata, not a new image cut, new keyframes or an on-screen chapter menu.
 
 
 Without `audioWav`, the MP4 has no audio. Pass one premixed local 16-bit PCM WAV, mono or stereo at
