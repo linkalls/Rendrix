@@ -265,6 +265,10 @@ List the images in playback order. A plain path occupies one output frame; `{ pa
 holds one existing image for the indicated positive integer number of frames. At 30 fps, 150
 frames is five seconds. No repeated input files are needed and the image is read once for that
 entry. The output remains constant-frame-rate, and the limit of 100,000 frames applies after holds.
+With enough repeated frames and a bounded number of hold boundaries, the stitcher sends each source
+image once (plus one final timing sentinel) and repeats decoded pixels on the output clock. Short
+or overly complex hold plans use the original repeated-input path. Both paths use the same constant
+frame rate, color conversion, H.264 settings, soundtrack and chapter positions.
 It accepts static local PNG, JPEG or WebP (one format per call), with the same even dimensions.
 PNG and WebP transparency is composited onto black. The output is software
 H.264 MP4, at integer fps from 1 to 240. It verifies size, frame count and duration before publishing.
