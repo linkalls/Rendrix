@@ -711,6 +711,60 @@ void (async () => {
   good(await replaced.playResult === "AbortError" && JSON.stringify(replaced.edges.slice(2)) ===
     '[["bufferingchange",false]]', "replacement does not emit resume for the old source");
 
+  await phase("pause and end posters on real MP4");
+  const statePosters = {...posterProps, showPosterWhenUnplayed: false,
+    showPosterWhenPaused: true, muted: true};
+  renderMedia({...statePosters, outFrame: 12, playbackRate: 0.25}, "poster-states");
+  await checkDecoded(0, 0, "first frame without an unplayed poster");
+  const posterPlayer = mediaRef.current;
+  const posterVideo = mediaHost.querySelector("video");
+  good(poster() === null, "a paused poster alone does not cover an unplayed source");
+  await posterPlayer.play();
+  await untilMedia(() => posterVideo.currentTime > 0.04, "poster source failed to start");
+  good(poster() === null, "playing does not display the pause poster");
+  posterPlayer.pause();
+  await untilMedia(() => poster() !== null, "manual pause did not show its poster");
+  flushSync(() => posterPlayer.seekTo(2));
+  good(posterVideo.seeking && poster() === null, "a pending seek does not obscure the preview");
+  await checkDecoded(2, 2, "paused seek decodes the new frame");
+  await untilMedia(() => poster() !== null, "pause poster did not return after the seek");
+
+  // A range end is synthetic: the browser has not reached the end of the MP4.
+  renderMedia({...statePosters, showPosterWhenPaused: false, showPosterWhenEnded: true,
+    outFrame: 12, playbackRate: 2}, "poster-states");
+  good(poster() === null && mediaHost.querySelector("video") === posterVideo,
+    "changing poster modes preserves the original media element");
+  await posterPlayer.play();
+  await untilMedia(() => poster() !== null, "bounded end did not show its poster");
+  good(!posterVideo.ended && !posterPlayer.isPlaying() && posterPlayer.getCurrentFrame() === 12,
+    "bounded end poster holds Out without a native end");
+  posterPlayer.seekTo(1);
+  await checkDecoded(1, 1, "seek away from the ended range");
+  await untilMedia(() => poster() === null, "previous range end covered a different frame");
+  await posterPlayer.play();
+  await untilMedia(() => poster() !== null, "replay did not get a new bounded end");
+  renderMedia({...statePosters, showPosterWhenPaused: false, showPosterWhenEnded: true,
+    src: mediaProps.src + "#new-poster-source"}, "poster-states");
+  await checkDecoded(0, 0, "replacement source starts unplayed");
+  good(poster() === null, "replacement does not inherit the previous source's end");
+
+  for (const rewind of [false, true]) {
+    renderMedia({...statePosters, showPosterWhenPaused: false, showPosterWhenEnded: true,
+      moveToBeginningWhenEnded: rewind, playbackRate: 2}, "poster-tail-" + rewind);
+    await checkDecoded(0, 0, "ready for MP4 tail playback");
+    const tail = mediaRef.current;
+    const video = mediaHost.querySelector("video");
+    tail.seekTo(86);
+    await tail.play();
+    if (rewind) {
+      await untilMedia(() => !tail.isPlaying() && tail.getCurrentFrame() === 0 && !video.seeking, "tail did not rewind");
+      good(poster() === null, "rewinding does not show the ended poster");
+    } else {
+      await untilMedia(() => poster() !== null, "native MP4 end did not show its poster");
+      good(video.ended && tail.getCurrentFrame() === 89, "native end poster holds the last frame");
+    }
+  }
+
   const failed = await startWaiting("failed");
   await release("failed");
   await waitForAlert();
