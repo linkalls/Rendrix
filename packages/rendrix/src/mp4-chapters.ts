@@ -1,0 +1,63 @@
+export type Mp4Chapter = Readonly<{ startFrame: number; title: string }>;
+export type ProbedMp4Chapter = { start_time?: string; end_time?: string; tags?: { title?: string } };
+
+const maxChapters = 64;
+export const chapterProbeEntries = "chapter=start_time,end_time:chapter_tags=title";
+export const isMp4ChapterTrack = (track: Record<string, unknown>) =>
+  track.codec_type === "data" && track.codec_tag_string === "text";
+
+/** Validate chapter positions on the final, zero-based output clock. */
+export function resolveMp4Chapters(value: unknown, frameCount: number, context: string): Mp4Chapter[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > maxChapters) {
+    throw new Error("Provide at most 64 " + context + " chapters as an array of { startFrame, title }");
+  }
+  let previous = -1;
+  const chapters: Mp4Chapter[] = [];
+  for (const [index, entry] of value.entries()) {
+    const label = "Invalid " + context + " chapter " + (index + 1);
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
+        !Object.hasOwn(entry, "startFrame") || !Object.hasOwn(entry, "title") ||
+        Object.keys(entry).some(key => key !== "startFrame" && key !== "title")) {
+      throw new Error(label + ": expected { startFrame, title }");
+    }
+    const { startFrame, title } = entry as Record<string, unknown>;
+    if (typeof startFrame !== "number" || !Number.isSafeInteger(startFrame) ||
+        startFrame <= previous || startFrame >= frameCount || (index === 0 && startFrame !== 0)) {
+      throw new Error(label + ": startFrame must begin at 0 and increase within the output frames");
+    }
+    // FFmetadata treats a terminal backslash as a continuation of the next line.
+    if (typeof title !== "string" || !title.trim() || /[\u0000-\u001f\u007f]/u.test(title) || title.endsWith("\\") ||
+        Buffer.byteLength(title) > 255 || Buffer.from(title).toString() !== title) {
+      throw new Error(label + ": use a nonempty UTF-8 title up to 255 bytes, without controls or a trailing backslash");
+    }
+    chapters.push({ startFrame, title });
+    previous = startFrame;
+  }
+  return chapters;
+}
+
+export function chapterMetadata(chapters: readonly Mp4Chapter[], fps: number, frameCount: number) {
+  const parts = [";FFMETADATA1"];
+  for (const [i, { startFrame, title }] of chapters.entries()) {
+    parts.push("[CHAPTER]", "TIMEBASE=1/" + fps, "START=" + startFrame,
+      "END=" + (chapters[i + 1]?.startFrame ?? frameCount),
+      "title=" + title.replace(/[\\#;=]/g, "\\$&"));
+  }
+  return parts.join("\n") + "\n";
+}
+
+/** FFmpeg versions may quantize chapters to a millisecond. */
+export function verifyMp4Chapters(chapters: readonly Mp4Chapter[], written: readonly ProbedMp4Chapter[],
+  fps: number, frameCount: number, tolerance: number, label: string) {
+  if (written.length !== chapters.length) throw new Error(label + " does not match the requested chapter count");
+  for (const [i, chapter] of chapters.entries()) {
+    const actual = written[i]!;
+    const end = chapters[i + 1]?.startFrame ?? frameCount;
+    if (actual.tags?.title !== chapter.title ||
+        !(Math.abs(Number(actual.start_time) - chapter.startFrame / fps) < tolerance) ||
+        !(Math.abs(Number(actual.end_time) - end / fps) < tolerance)) {
+      throw new Error(label + " chapter " + (i + 1) + " title or timing does not match");
+    }
+  }
+}

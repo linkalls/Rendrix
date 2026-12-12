@@ -359,13 +359,20 @@ No script is required for this workflow:
 
 ```sh
 bun run rendrix combine-chunks --out joined.mp4 --fps 30 --frames-per-chunk 90 \
-  --duration 150 --audio-wav mix.wav -- first.mp4 second.mp4
+  --duration 150 --audio-wav mix.wav --chapters chapters.json -- first.mp4 second.mp4
 ```
 
 CLI paths may be relative to the current directory. List clips in playback order after `--`.
 `--frames 30-119` (inclusive) or `--frames 30-` limits a contiguous range; `--duration` still
 refers to the original composition. H.264 is the default; add `--codec h265` for HVC1 or `--codec av1` for AV01 chunks. Omit `--audio-wav` for a silent MP4. An existing output is
 protected unless explicitly replaced with `--force`. The command also supports `--help`.
+
+Optional `--chapters` reads a local UTF-8 JSON array, for example
+`[{"startFrame":0,"title":"はじめ"},{"startFrame":90,"title":"続き"}]`.
+Start at frame 0 and use strictly increasing frame indices relative to the joined output,
+including when the source range begins later. Chapters can start inside a chunk as well as
+at a cut. Use up to 64 entries. The output is verified for chapter names and times (within 1 ms)
+before publication, without re-encoding its video.
 
 From TypeScript:
 
@@ -380,6 +387,7 @@ await combineChunks({
   framesPerChunk: 90,
   compositionDurationInFrames: 150,
   audioWav: "/renders/mix.wav", // optional, already mixed for these frames
+  chapters: [{ startFrame: 0, title: "はじめ" }, { startFrame: 90, title: "続き" }],
 });
 ```
 

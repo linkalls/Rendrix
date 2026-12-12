@@ -1,6 +1,7 @@
 import { link, lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, extname, join, sep } from "node:path";
 import { localAudioPath, runAudioCommand as runMediaCommand, textOutput } from "./audio-command";
+import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, resolveMp4Chapters, verifyMp4Chapters, type Mp4Chapter, type ProbedMp4Chapter } from "./mp4-chapters";
 
 export type CombineChunksOptions = {
   videoFiles: readonly string[];
@@ -12,6 +13,8 @@ export type CombineChunksOptions = {
   frameRange?: readonly [number, number | null] | number | null;
   /** One premixed local PCM16 WAV at 24, 44.1 or 48 kHz, starting at the first selected frame. */
   audioWav?: string;
+  /** Optional MP4 navigation chapters, relative to the joined output (not the source composition). */
+  chapters?: readonly Mp4Chapter[];
   audioFiles?: readonly [];
   audioCodec?: null;
   preferLossless?: boolean;
@@ -23,7 +26,7 @@ export type CombineChunksOptions = {
 };
 
 const keys = new Set(["videoFiles", "outputLocation", "codec", "fps", "framesPerChunk", "compositionDurationInFrames",
-  "frameRange", "audioWav", "audioFiles", "audioCodec", "preferLossless", "everyNthFrame", "force", "timeoutMs", "signal", "cancelSignal"]);
+  "frameRange", "audioWav", "chapters", "audioFiles", "audioCodec", "preferLossless", "everyNthFrame", "force", "timeoutMs", "signal", "cancelSignal"]);
 const codecFields = ["codec_name", "codec_tag_string", "profile", "level", "width", "height", "pix_fmt", "sample_aspect_ratio",
   "field_order", "color_range", "color_space", "color_transfer", "color_primaries", "chroma_location", "extradata_hash"] as const;
 const videoFormats = {
@@ -96,13 +99,18 @@ function validateMetadata(streams: Record<string, unknown>[], video: VideoFormat
   return { scale, signature: JSON.stringify([scale, ...codecFields.map(key => stream[key] ?? null)]) };
 }
 
-async function outputMetadata(path: string, video: VideoFormat, fps: number, frames: number, audioSamples: number, timeoutMs: number,
-  signal?: AbortSignal) {
+async function outputMetadata(path: string, video: VideoFormat, fps: number, frames: number, audioSamples: number | undefined,
+  chapters: readonly Mp4Chapter[], timeoutMs: number, signal?: AbortSignal) {
   const { stdout } = await runMediaCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
-    "-v", "error", ...fixedFormat, "-show_entries", streamEntries,
+    "-v", "error", ...fixedFormat, "-show_entries", streamEntries + ":" + chapterProbeEntries,
     "-show_data_hash", "sha256", "-show_optional_fields", "always", "-of", "json", path,
   ], "MP4 output metadata verification", timeoutMs, signal, textOutput);
-  const { streams = [] } = JSON.parse(stdout) as { streams?: Record<string, unknown>[] };
+  const { streams: tracks = [], chapters: written = [] } = JSON.parse(stdout) as {
+    streams?: Record<string, unknown>[]; chapters?: ProbedMp4Chapter[];
+  };
+  const streams = chapters.length ? tracks.filter(track => !isMp4ChapterTrack(track)) : tracks;
+  if (tracks.length - streams.length > 1) throw new Error("Combined MP4 has unexpected chapter tracks");
+  verifyMp4Chapters(chapters, written, fps, frames, 0.001001, "Combined MP4");
   return validateMetadata(streams, video, fps, frames, audioSamples);
 }
 
@@ -208,6 +216,7 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
     throw new RangeError("Invalid combineChunks FPS or frame count");
   }
   const frames = selectedFrameCount(total, frameRange);
+  const chapters = resolveMp4Chapters(options.chapters, frames, "combineChunks");
   const video = videoFormats[codec];
   if (!Array.isArray(videoFiles) || videoFiles.length !== Math.ceil(frames / framesPerChunk) || videoFiles.length > 256) {
     throw new Error("Expected 1 to 256 video chunks matching the frame range and framesPerChunk");
@@ -255,6 +264,8 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
   try {
     const manifest = join(dir, "chunks.ffconcat"), staged = join(dir, "video.mp4");
     await writeFile(manifest, list);
+    const chapterFile = chapters.length ? join(dir, "chapters.ffmeta") : undefined;
+    if (chapterFile) await writeFile(chapterFile, chapterMetadata(chapters, fps, frames), { flag: "wx", signal });
     const tick = expected.scale / fps;
     // A short final chunk can have no B-frames, even with identical codec
     // settings. Keep presentation time and packet bytes; assign one continuous
@@ -266,22 +277,27 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
       "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-format_whitelist", "concat,mov",
       "-f", "concat", "-safe", "0", "-auto_convert", "0", "-i", manifest,
       ...(soundtrack === undefined ? [] : ["-protocol_whitelist", "file", "-err_detect", "explode", "-f", "wav", "-i", soundtrack]),
+      ...(chapterFile === undefined ? [] : ["-protocol_whitelist", "file", "-f", "ffmetadata", "-i", chapterFile]),
       "-map", "0:v:0",
       ...(audioSamples === undefined ? [] : [
         "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-af",
         `aformat=sample_rates=${audioHz}:channel_layouts=stereo,apad=whole_len=${audioSamples},atrim=end_sample=${audioSamples},asetpts=N/SR/TB`,
       ]),
-      "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", "copy",
+      // Strip global metadata without dropping the authored chapter titles.
+      chapterFile === undefined ? "-map_metadata" : "-map_metadata:g", "-1",
+      "-map_chapters", chapterFile === undefined ? "-1" : soundtrack === undefined ? "1" : "2", "-c:v", "copy",
       ...(codec !== "h264" ? ["-tag:v", video.tag] : []),
       "-bsf:v", timestamps, "-avoid_negative_ts", "disabled",
       "-video_track_timescale", String(expected.scale), "-movie_timescale", String(movieScale), "-movflags", "+faststart", staged,
     ], "MP4 chunk joining", timeoutMs, signal, textOutput);
     const digest = new Bun.CryptoHasher("sha256");
-    const withSound = audioSamples === undefined ? undefined : await outputMetadata(staged, video, fps, frames, audioSamples, timeoutMs, signal);
-    // When there is audio, retain the dedicated video-only scan to avoid
-    // reading or hashing every soundtrack packet during verification.
-    const scanned = await probePackets(staged, video, fps, frames, 0, digest, timeoutMs, signal, { tick: withSound ? withSound.scale / fps : undefined });
-    const result = withSound ?? scanned.meta;
+    const outputInfo = audioSamples === undefined && chapters.length === 0 ? undefined :
+      await outputMetadata(staged, video, fps, frames, audioSamples, chapters, timeoutMs, signal);
+    // Metadata has already checked audio and chapter tracks. Read only video
+    // packets here so the uninterrupted packet and timestamp checks still apply.
+    const scanned = await probePackets(staged, video, fps, frames, 0, digest, timeoutMs, signal,
+      { tick: outputInfo ? outputInfo.scale / fps : undefined });
+    const result = outputInfo ?? scanned.meta;
     if (result?.signature !== expected.signature) throw new Error("Combined MP4 encoding parameters changed");
     if (inputs.digest("hex") !== digest.digest("hex")) throw new Error("Combined MP4 changed the encoded video packets");
     signal?.throwIfAborted();

@@ -12,10 +12,10 @@ function run(binary: string, args: string[]) {
   if (proc.exitCode !== 0) throw new Error(proc.stderr.toString());
   return proc.stdout;
 }
-function makeClip(output: string, frames: number, color: string, width = 64, audio = false) {
-  run(ffmpeg, ["-f", "lavfi", "-i", `color=c=${color}:s=${width}x64:r=30`,
+function makeClip(output: string, frames: number, color: string, width = 64, audio = false, fps = 30) {
+  run(ffmpeg, ["-f", "lavfi", "-i", `color=c=${color}:s=${width}x64:r=${fps}`,
     ...(audio ? ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.2"] : []),
-    "-frames:v", String(frames), "-c:v", "libx264", "-threads", "1", "-bf", "2", "-pix_fmt", "yuv420p", "-video_track_timescale", "15360",
+    "-frames:v", String(frames), "-c:v", "libx264", "-threads", "1", "-bf", "2", "-pix_fmt", "yuv420p", "-video_track_timescale", String(512 * fps),
     ...(audio ? ["-c:a", "aac"] : ["-an"]), output]);
 }
 const frames = (file: string) => run(ffmpeg, ["-i", file, "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
@@ -165,6 +165,53 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("joins actual 29-fps native frame range
   } finally { await rm(dir, { force: true, recursive: true }); }
 }, 45_000);
 
+
+function verifyChapters(file: string, fps: number, frameCount: number, chapters: readonly { startFrame: number; title: string }[]) {
+  const data = JSON.parse(run(ffprobe, ["-show_entries", "chapter=start_time,end_time:chapter_tags=title",
+    "-of", "json", file]).toString());
+  expect(data.chapters).toHaveLength(chapters.length);
+  for (const [i, chapter] of chapters.entries()) {
+    const got = data.chapters[i];
+    expect(got.tags.title).toBe(chapter.title);
+    expect(Math.abs(Number(got.start_time) - chapter.startFrame / fps)).toBeLessThan(0.001);
+    expect(Math.abs(Number(got.end_time) - (chapters[i + 1]?.startFrame ?? frameCount) / fps)).toBeLessThan(0.001);
+  }
+}
+
+test("combines chaptered 29-fps chunks without changing encoded pictures or audio", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-chapters-"));
+  try {
+    const first = join(dir, "first.mp4"), second = join(dir, "second.mp4"), wav = join(dir, "mix.wav");
+    makeClip(first, 6, "red", 64, false, 29);
+    makeClip(second, 4, "blue", 64, false, 29);
+    makeWav(wav, 0.4, 24000);
+    const chapters = [{ startFrame: 0, title: "はじめ #1" }, { startFrame: 3, title: "中間;問=二" },
+      { startFrame: 6, title: "次のチャンク" }];
+    const common = { videoFiles: [first, second], codec: "h264", fps: 29, framesPerChunk: 6,
+      compositionDurationInFrames: 20, frameRange: [4, 13] } as const;
+    const packets = (file: string, specifier: string) => run(ffprobe, ["-select_streams", specifier,
+      "-show_packets", "-show_data_hash", "sha256", "-show_entries", "packet=pts,dts,duration,data_hash:packet_side_data=",
+      "-of", "compact", file]);
+    for (const [label, audioWav] of [["silent", undefined], ["sound", wav]] as const) {
+      const plain = join(dir, label + ".mp4"), outputLocation = join(dir, label + "-chapters.mp4");
+      await combineChunks({ ...common, outputLocation: plain, audioWav });
+      await combineChunks({ ...common, outputLocation, audioWav, chapters });
+      verifyChapters(outputLocation, 29, 10, chapters);
+      expect(packets(outputLocation, "v:0").equals(packets(plain, "v:0"))).toBe(true);
+      if (audioWav !== undefined) {
+        expect(packets(outputLocation, "a:0").equals(packets(plain, "a:0"))).toBe(true);
+        verifySoundtrack(outputLocation, Math.round(10 * 48000 / 29));
+      }
+      const before = await readFile(outputLocation);
+      for (const startFrame of [0, 10, 14]) {
+        await expect(combineChunks({ ...common, outputLocation, audioWav, force: true,
+          chapters: [chapters[0]!, { startFrame, title: "outside" }] })).rejects.toThrow("within the output frames");
+      }
+      expect((await readFile(outputLocation)).equals(before)).toBe(true);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
 test("combine-chunks CLI joins local files in argument order without clobbering", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-cli-"));
   try {
@@ -172,17 +219,21 @@ test("combine-chunks CLI joins local files in argument order without clobbering"
     makeClip(first, 4, "blue");
     makeClip(second, 2, "red");
     makeWav(join(dir, "mix.wav"), 0.3, 24000);
+    const chapters = [{ startFrame: 0, title: "はじめ" }, { startFrame: 4, title: "続き" }];
+    await writeFile(join(dir, "章.json"), JSON.stringify(chapters));
+    await writeFile(join(dir, "bad.json"), "{");
     const cli = (args: string[]) => Bun.spawnSync([
       process.execPath, fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url)), "combine-chunks", ...args,
     ], { cwd: dir });
     const flags = ["--out", "out.mp4", "--fps", "30", "--frames-per-chunk", "4", "--duration", "11",
-      "--frames", "5-", "--audio-wav", "mix.wav"];
+      "--frames", "5-", "--audio-wav", "mix.wav", "--chapters", "章.json"];
     const inputs = ["--", "-先頭.mp4", "two.mp4"];
     const wrote = cli([...flags, ...inputs]);
     if (wrote.exitCode) throw new Error(wrote.stderr.toString());
     expect(JSON.parse(wrote.stdout.toString())).toEqual({ out: output, chunks: 2, frames: 6, fps: 30 });
     expect(hashes(output)).toEqual([...hashes(first), ...hashes(second)]);
     verifySoundtrack(output, 9600);
+    verifyChapters(output, 30, 6, chapters);
     const before = await readFile(output);
     const protectedOutput = cli([...flags, ...inputs]);
     expect(protectedOutput.exitCode).not.toBe(0);
@@ -193,6 +244,7 @@ test("combine-chunks CLI joins local files in argument order without clobbering"
     expect(hashes(output)).toEqual([...hashes(first), ...hashes(second)]);
     for (const [args, error] of [
       [[...flags, "--fps", "10", ...inputs], "Pass --fps only once"],
+      [[...flags.slice(0, -1), "bad.json", "--force", ...inputs], "UTF-8 JSON"],
       [[...flags, "--renderer", "cpu", ...inputs], "--renderer"],
       [[...flags, "--", "https://example.invalid/one.mp4"], "requires local file paths"],
     ] as const) {
@@ -219,6 +271,7 @@ test("H.265 MP4 chunk joins preserve decoded picture order and exact encoded pac
     const first = join(dir, "clip one.mp4"), second = join(dir, "映像2.mp4"), wav = join(dir, "音声.wav");
     makeWav(wav, 0.36);
     const out8 = join(dir, "joined8.mp4"), out10 = join(dir, "joined10.mp4");
+    const chapters = [{ startFrame: 0, title: "H.265" }, { startFrame: 6, title: "次" }];
     const options = { videoFiles: [first, second], codec: "h265", fps: 30, framesPerChunk: 6,
       compositionDurationInFrames: 10 } as const;
     for (const [pixels, output] of [["yuv420p", out8], ["yuv420p10le", out10]] as const) {
@@ -226,7 +279,8 @@ test("H.265 MP4 chunk joins preserve decoded picture order and exact encoded pac
       makeHevcClip(second, 4, "blue", pixels);
       const expected = [...hashes(first), ...hashes(second)];
       if (pixels === "yuv420p") {
-        await combineChunks({ ...options, outputLocation: output });
+        await combineChunks({ ...options, outputLocation: output, chapters });
+        verifyChapters(output, 30, 10, chapters);
       } else {
         const r = Bun.spawnSync([process.execPath, fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url)),
           "combine-chunks", "--codec", "h265", "--out", output, "--fps", "30", "--frames-per-chunk", "6",
@@ -301,9 +355,12 @@ test("AV1 MP4 chunk join preserves AV01 payloads and adds an aligned soundtrack"
     clip(first, 4, "red");
     clip(second, 3, "blue");
     makeWav(wav, 0.3);
+    const chapters = [{ startFrame: 0, title: "AV1" }, { startFrame: 4, title: "後半" }];
+    const chapterFile = join(dir, "chapters.json");
+    await writeFile(chapterFile, JSON.stringify(chapters));
     const r = Bun.spawnSync([process.execPath, fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url)),
       "combine-chunks", "--codec", "av1", "--out", out, "--fps", "30", "--duration", "7", "--frames-per-chunk", "4",
-      "--audio-wav", wav, "--", first, second]);
+      "--audio-wav", wav, "--chapters", chapterFile, "--", first, second]);
     if (r.exitCode) throw new Error(r.stderr.toString());
     expect(JSON.parse(r.stdout.toString())).toEqual({ out, chunks: 2, frames: 7, fps: 30 });
     expect(hashes(out)).toEqual([...hashes(first), ...hashes(second)]);
@@ -311,6 +368,7 @@ test("AV1 MP4 chunk join preserves AV01 payloads and adds an aligned soundtrack"
     const metadata = run(ffprobe, ["-select_streams", "v:0", "-show_entries", "stream=codec_name,codec_tag_string,pix_fmt",
       "-of", "json", out]);
     expect(JSON.parse(metadata.toString()).streams).toEqual([{ codec_name: "av1", codec_tag_string: "av01", pix_fmt: "yuv420p" }]);
+    verifyChapters(out, 30, 7, chapters);
     const decoded = verifySoundtrack(out, 11200);
     expect(maxLeftChannel(decoded, 6000, 7300)).toBeGreaterThan(1000);
     const before = await readFile(out);

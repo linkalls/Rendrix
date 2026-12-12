@@ -3,9 +3,10 @@ import { link, lstat, mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFil
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { waitForRenderOperation } from "./render-wait";
+import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, resolveMp4Chapters, verifyMp4Chapters, type Mp4Chapter, type ProbedMp4Chapter } from "./mp4-chapters";
 
 export type StitchFrame = string | Readonly<{ path: string; holdFrames: number }>;
-export type StitchChapter = Readonly<{ startFrame: number; title: string }>;
+export type StitchChapter = Mp4Chapter;
 
 export type StitchFramesOptions = {
   /** Trusted local images in playback order. A plain path lasts exactly one output frame. */
@@ -32,7 +33,6 @@ export type StitchFramesOptions = {
 
 const maxFrameBytes = 64 * 1024 * 1024;
 const maxFrameCount = 100_000;
-const maxChapters = 64;
 const maxBufferBytes = 256 * 1024 * 1024;
 const audioHz = 48_000;
 const keys = new Set([
@@ -183,43 +183,7 @@ export function resolveStitchFrames(value: unknown, base = process.cwd()) {
 
 /** Validate a chapter list against the expanded frame count, not the number of image paths. */
 export function resolveStitchChapters(value: unknown, frameCount: number): StitchChapter[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > maxChapters) {
-    throw new Error("Provide at most 64 stitch chapters as an array of { startFrame, title }");
-  }
-  let previous = -1;
-  const chapters: StitchChapter[] = [];
-  for (const [index, entry] of value.entries()) {
-    const label = "Invalid stitch chapter " + (index + 1);
-    if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
-        !Object.hasOwn(entry, "startFrame") || !Object.hasOwn(entry, "title") ||
-        Object.keys(entry).some(key => key !== "startFrame" && key !== "title")) {
-      throw new Error(label + ": expected { startFrame, title }");
-    }
-    const { startFrame, title } = entry as Record<string, unknown>;
-    if (typeof startFrame !== "number" || !Number.isSafeInteger(startFrame) ||
-        startFrame <= previous || startFrame >= frameCount || (index === 0 && startFrame !== 0)) {
-      throw new Error(label + ": startFrame must begin at 0 and increase within the output frames");
-    }
-    // FFmetadata treats a terminal backslash as a continuation of the next line.
-    if (typeof title !== "string" || !title.trim() || /[\u0000-\u001f\u007f]/u.test(title) || title.endsWith("\\") ||
-        Buffer.byteLength(title) > 255 || Buffer.from(title).toString() !== title) {
-      throw new Error(label + ": use a nonempty UTF-8 title up to 255 bytes, without controls or a trailing backslash");
-    }
-    chapters.push({ startFrame, title });
-    previous = startFrame;
-  }
-  return chapters;
-}
-
-function chapterMetadata(chapters: readonly StitchChapter[], fps: number, frameCount: number) {
-  const parts = [";FFMETADATA1"];
-  for (const [i, { startFrame, title }] of chapters.entries()) {
-    parts.push("[CHAPTER]", "TIMEBASE=1/" + fps, "START=" + startFrame,
-      "END=" + (chapters[i + 1]?.startFrame ?? frameCount),
-      "title=" + title.replace(/[\\#;=]/g, "\\$&"));
-  }
-  return parts.join("\n") + "\n";
+  return resolveMp4Chapters(value, frameCount, "stitch");
 }
 
 // FFmpeg may rebuild a stateful filter graph when a decoded frame changes
@@ -312,7 +276,7 @@ function heldFrameFilter(inputs: readonly { holdFrames: number }[], fps: number,
 }
 
 type MediaProbe = { streams?: Record<string, unknown>[];
-  chapters?: { start_time?: string; end_time?: string; tags?: { title?: string } }[];
+  chapters?: ProbedMp4Chapter[];
 };
 
 async function probeMedia(args: string[], description: string, timeoutMs: number, signal?: AbortSignal): Promise<MediaProbe> {
@@ -468,27 +432,17 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     const { streams: tracks = [], chapters: written = [] } = await probeMedia([
       "-count_frames", "-show_entries",
       "stream=codec_name,codec_type,codec_tag_string,width,height,pix_fmt,nb_read_frames,avg_frame_rate,duration,sample_rate,channels,start_pts,time_base,duration_ts" +
-        ":chapter=start_time,end_time:chapter_tags=title",
+        ":" + chapterProbeEntries,
       "-of", "json", stage,
     ], "stitch verification", timeoutMs, signal);
-    const isChapterTrack = (track: Record<string, unknown>) =>
-      track.codec_type === "data" && track.codec_tag_string === "text";
-    const streams = tracks.filter(track => chapters.length === 0 || !isChapterTrack(track));
-    if (tracks.length - streams.length > 1 || written.length !== chapters.length) {
+    const streams = tracks.filter(track => chapters.length === 0 || !isMp4ChapterTrack(track));
+    if (tracks.length - streams.length > 1) {
       throw new Error("Stitched MP4 does not match the requested chapter count");
     }
     // The muxer writes chapter positions in the movie clock (1 kHz by
     // default, 48 kHz with audio). Allow one tick plus ffprobe's rounding.
     const chapterTolerance = 1 / (soundtrack === undefined ? 1000 : audioHz) + 0.000001;
-    for (const [i, chapter] of chapters.entries()) {
-      const actual = written[i]!;
-      const end = chapters[i + 1]?.startFrame ?? frameCount;
-      if (actual.tags?.title !== chapter.title ||
-          !(Math.abs(Number(actual.start_time) - chapter.startFrame / fps) < chapterTolerance) ||
-          !(Math.abs(Number(actual.end_time) - end / fps) < chapterTolerance)) {
-        throw new Error("Stitched MP4 chapter " + (i + 1) + " title or timing does not match");
-      }
-    }
+    verifyMp4Chapters(chapters, written, fps, frameCount, chapterTolerance, "Stitched MP4");
     const video = streams[0];
     if (streams.length !== (soundtrack === undefined ? 1 : 2) || video?.codec_type !== "video" || video.codec_name !== "h264" ||
       video.pix_fmt !== "yuv420p" || video.width !== width || video.height !== height ||
