@@ -482,11 +482,12 @@ pub(crate) enum VideoFormat {
     ProRes,
     WebmVp8,
     WebmVp9,
+    WebmAv1,
 }
 
 impl VideoFormat {
     pub fn is_webm(self) -> bool {
-        matches!(self, Self::WebmVp8 | Self::WebmVp9)
+        matches!(self, Self::WebmVp8 | Self::WebmVp9 | Self::WebmAv1)
     }
 
     pub fn is_matroska(self) -> bool {
@@ -502,7 +503,7 @@ impl VideoFormat {
     }
 
     pub fn is_av1(self) -> bool {
-        matches!(self, Self::Av1Mp4 | Self::MatroskaAv1)
+        matches!(self, Self::Av1Mp4 | Self::MatroskaAv1 | Self::WebmAv1)
     }
 
     pub fn extension(self) -> &'static str {
@@ -510,7 +511,7 @@ impl VideoFormat {
             Self::Mp4 | Self::Hevc | Self::Av1Mp4 => "mp4",
             Self::MatroskaAvc | Self::MatroskaHevc | Self::MatroskaAv1 => "mkv",
             Self::ProRes => "mov",
-            Self::WebmVp8 | Self::WebmVp9 => "webm",
+            Self::WebmVp8 | Self::WebmVp9 | Self::WebmAv1 => "webm",
         }
     }
 
@@ -518,7 +519,7 @@ impl VideoFormat {
         match self {
             Self::Mp4 | Self::MatroskaAvc => "h264",
             Self::Hevc | Self::MatroskaHevc => "hevc",
-            Self::Av1Mp4 | Self::MatroskaAv1 => "av1",
+            Self::Av1Mp4 | Self::MatroskaAv1 | Self::WebmAv1 => "av1",
             Self::ProRes => "prores",
             Self::WebmVp8 => "vp8",
             Self::WebmVp9 => "vp9",
@@ -531,7 +532,7 @@ impl VideoFormat {
             Self::ProRes | Self::MatroskaAvc | Self::MatroskaHevc | Self::MatroskaAv1 => {
                 VideoAudioCodec::Pcm16
             }
-            Self::WebmVp8 | Self::WebmVp9 => VideoAudioCodec::Opus,
+            Self::WebmVp8 | Self::WebmVp9 | Self::WebmAv1 => VideoAudioCodec::Opus,
         }
     }
 }

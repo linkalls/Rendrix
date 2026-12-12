@@ -24,7 +24,7 @@ async function checked(args: string[]) {
 
 test("AV1 refuses unsupported containers, pixel formats, audio and inconsistent rate controls", async () => {
   const common = { input, out: "unused.mp4", encoder: "libaom-av1" } as const;
-  await expect(render({...common, out: "unused.webm"})).rejects.toThrow("AV1 requires a .mp4");
+  await expect(render({...common, out: "unused.mov"})).rejects.toThrow("AV1 requires a .mp4");
   await expect(render({...common, transparent: true})).rejects.toThrow("does not support transparency");
   await expect(render({...common, x264Preset: "slow"})).rejects.toThrow("does not accept an x264 preset");
   await expect(render({...common, crf: 64})).rejects.toThrow("0 to 63");
@@ -38,10 +38,14 @@ test("AV1 refuses unsupported containers, pixel formats, audio and inconsistent 
   await expect(render({...common, videoBitrate: "1M", crf: 30})).rejects.toThrow("cannot be combined");
   await expect(render({...common, encodingMaxRate: "1M", encodingBufferSize: "2M"})).rejects.toThrow("require --video-bitrate");
   await expect(renderMedia({input, codec: "av1", composition: {id: "HevcMkv"},
-    outputLocation: "unused.webm"})).rejects.toThrow("local .mp4 or .mkv");
+    outputLocation: "unused.mov"})).rejects.toThrow("local .mp4, .mkv or .webm");
   await expect(renderMedia({input, codec: "av1", composition: {id: "HevcMkv"}, audioCodec: "opus"} as never))
     .rejects.toThrow("with Opus requires a local .mkv");
   await expect(render({...common, out: "unused.mkv", audioCodec: "aac"})).rejects.toThrow("pcm-16 or opus");
+  await expect(render({...common, out: "unused.webm", audioCodec: "pcm-16"})).rejects.toThrow("must be opus");
+  await expect(render({...common, out: "unused.webm", transparent: true})).rejects.toThrow("does not support transparency");
+  await expect(renderMedia({input, codec: "av1", composition: {id: "HevcMkv"},
+    outputLocation: "unused.webm", preferLossless: true})).rejects.toThrow("cannot prefer lossless audio");
   for (const [args, message] of [
     [["--pixel-format", "yuva420p"], "must be yuv420p"],
     [["--encoder", "libx264"], "conflicts"],
@@ -172,5 +176,57 @@ test.skipIf(!engine)("AV1 Matroska exports mapped Opus/PCM, exact cuts, and Rec.
       expect(crossings).toBeLessThan(86);
     }
     expect((await readdir(dir)).sort()).toEqual(["clip-pcm.mkv", "clip.MKV", "tones.wav"]);
+  } finally { await rm(dir, {recursive: true, force: true}); }
+}, 45000);
+
+test.skipIf(!engine)("AV1 WebM CLI and API preserve selected frames and a decodable Opus track", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-av1-webm-"));
+  try {
+    await checked([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=970:sample_rate=48000",
+      "-af", "atrim=end_sample=12800", "-ac", "2", "-c:a", "pcm_s16le", join(dir, "tones.wav")]);
+    const cliOut = join(dir, "review.webm");
+    const apiOut = join(dir, "review-api.WEBM");
+    const report = JSON.parse((await checked([process.execPath, cli, "render", input, cliOut,
+      "--remotion-entry", "--composition", "HevcMkv", "--renderer", "cpu", "--public-dir", dir,
+      "--codec", "av1", "--frames", "1-2,5-6", "--color-space", "bt709", "--video-bitrate", "350k",
+      "--max-rate", "400k", "--buffer-size", "700k", "--gop", "1", "--av1-preset", "draft", "--audio-bitrate", "96k"])).toString());
+    expect(report.encoder).toBe("libaom-av1");
+    const api = await renderMedia({input, composition: {id: "HevcMkv"}, renderer: "cpu", publicDir: dir,
+      codec: "av1", outputLocation: apiOut, audioCodec: "opus", av1Preset: "draft",
+      frameRange: [[1, 2], [5, 6]], gopSize: 1, pixelFormat: "yuv420p"});
+    expect(api).toMatchObject({ contentType: "video/webm", buffer: null });
+    for (const path of [cliOut, apiOut]) {
+      // ffprobe uses a shared Matroska/WebM demuxer. Check the actual EBML DocType.
+      const body = await readFile(path);
+      expect(body.subarray(0, 64).includes(Buffer.from([0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d]))).toBe(true);
+      const stats = JSON.parse((await checked([ffprobe, "-v", "error", "-count_frames", "-show_streams",
+        "-of", "json", path])).toString());
+      expect(stats.streams).toHaveLength(2);
+      expect(stats.streams[0]).toMatchObject({ codec_name: "av1", pix_fmt: "yuv420p",
+        width: 64, height: 64, nb_read_frames: "4" });
+      expect(stats.streams[1]).toMatchObject({ codec_name: "opus", sample_rate: "48000", channels: 2 });
+      if (path === cliOut) expect(stats.streams[0]).toMatchObject({ color_space: "bt709", color_range: "tv",
+        color_transfer: "bt709", color_primaries: "bt709" });
+      const frames = JSON.parse((await checked([ffprobe, "-v", "error", "-select_streams", "v:0",
+        "-show_frames", "-show_entries", "frame=key_frame,best_effort_timestamp_time", "-of", "json", path])).toString()).frames;
+      const start = Number(frames[0].best_effort_timestamp_time);
+      for (const [i, frame] of frames.entries()) {
+        expect(frame.key_frame).toBe(1);
+        expect(Math.abs(Number(frame.best_effort_timestamp_time) - start - i / 30)).toBeLessThan(0.0011);
+      }
+      const rgb = await checked([ffmpeg, "-v", "error", "-i", path, "-an", "-threads", "1",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
+      expect(rgb.length).toBe(4 * 64 * 64 * 3);
+      expect([0, 1, 2, 3].map(i => rgb[i * 64 * 64 * 3]! > 127)).toEqual([true, true, false, false]);
+      const decoded = await checked([ffmpeg, "-v", "error", "-i", path, "-vn", "-f", "s16le", "pipe:1"]);
+      expect(decoded.length).toBe(6_400 * 4);
+      let crossings = 0;
+      for (let s = 1201; s < 5201; s++) {
+        if (decoded.readInt16LE(s * 4) >= 0 && decoded.readInt16LE((s - 1) * 4) < 0) crossings++;
+      }
+      expect(crossings).toBeGreaterThan(74);
+      expect(crossings).toBeLessThan(86);
+    }
+    expect((await readdir(dir)).sort()).toEqual(["review-api.WEBM", "review.webm", "tones.wav"]);
   } finally { await rm(dir, {recursive: true, force: true}); }
 }, 45000);

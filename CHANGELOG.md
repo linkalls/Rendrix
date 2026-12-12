@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Add native AV1 WebM export (libaom, opaque 8-bit video and 48 kHz Opus); retain VP9 as the unconfigured WebM default and MP4 as the AV1 in-memory format.
+
 - Export AV1 to Matroska with default PCM16 or optional Opus audio, preserving the existing MP4 defaults.
 
 - Add disjoint batches to a frame directory with `--no-overwrite`, using stable filename padding and non-replacing publication.
