@@ -176,6 +176,12 @@ Use `--props='{"title":"Intro"}'` or `--props ./props.json` with `compositions`,
 
 Scoped entries can keep `getLength`, `getPointAtLength`, `getTangentAtLength`, `getBoundingBox`, and `evolvePath` imports from `@remotion/paths` to measure SVG paths, move and rotate markers, and draw strokes without a browser. Use `cutPath(path, distance)` for actual prefix geometry (rather than a dash effect), including curves and separate contours. Use `getBoundingBox(path).viewBox` to frame the path geometry; add padding for strokes or markers. Keep `translatePath`, `resetPath`, `centerPath`, and `scalePath` to reposition SVG artwork and resize it around the top-left of its bounds. Path data is reserialized, and elliptical arcs can differ slightly from Remotion’s cubic approximations. Use `interpolatePath(t, from, to)` to morph matching line and Bézier contours in a scoped entry. Relative coordinates, H/V, and quadratic and smooth curves are normalized before matching. Close commands and contour order must agree. Convert arcs to cubic curves and align the command lists before morphing; paths are not automatically subdivided or aligned.
 
+To keep a scoped project offline even when it references web assets, pass
+`--remotion-entry --asset-map ./assets.json` to discovery, preview, stills,
+frame sequences or exports. Each JSON entry maps an exact URL to a local path
+relative to that JSON file. The API option is `assetMapFile`. See
+[local asset maps](docs/integration-api.md#scoped-styles-and-remote-references).
+
 Keep top-level `loadFont({ family: "Title", url: staticFile("title.ttf") })` from `@remotion/fonts` in a scoped entry, then use `fontFamily: "Title"` in the scene. Local TTF and OTF work with no browser or network; bundled asset imports and explicit local asset mappings also work. Register faces before rendering, with an optional single weight and normal or italic style. WOFF/WOFF2, automatic Google Fonts downloads and fonts loaded via browser effects are not supported.
 
 Scoped entries can also keep `Gif` and `getGifDurationInSeconds` from `@remotion/gif`. Use a local GIF through `staticFile()` or a bundled asset import. Duration discovery needs no decoder; the first rendered frame decodes the asset once with local FFmpeg and reuses its composed transparent frames on seeks and loops. This API retains legacy GIF timing without needing a browser canvas.

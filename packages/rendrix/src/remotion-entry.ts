@@ -17,11 +17,18 @@ const outsideScope = /^(?:@?remotion\/|.*\.(?:scss|sass|less)(?:\?|$))/i;
 
 /** Evaluate an explicitly opted-in Remotion entry with a bundle-local catalog slot. */
 export async function withRemotionRoot<R>(entry: string, use: (root: ComponentType) => Promise<R> | R,
-  options: { publicDir?: string; inputProps?: InputProps; isRendering?: boolean; engine?: string } = {},
+  options: { publicDir?: string; assetMapFile?: string; inputProps?: InputProps; isRendering?: boolean; engine?: string } = {},
 ): Promise<R> {
   const initialProps = propsObject(options.inputProps, "inputProps");
   const directory = remotionPublicDirectory(entry, options.publicDir);
-  const assetMap = process.env.RENDRIX_ASSET_MAP ? readRemotionAssetMap(process.env.RENDRIX_ASSET_MAP) : {};
+  if (options.assetMapFile !== undefined &&
+      (typeof options.assetMapFile !== "string" || !options.assetMapFile.trim())) {
+    throw new Error("assetMapFile requires a nonempty local manifest path");
+  }
+  // An explicitly supplied manifest replaces the process default, even if empty.
+  // The result belongs to this entry bundle; concurrent jobs share no map state.
+  const manifest = options.assetMapFile ?? process.env.RENDRIX_ASSET_MAP;
+  const assetMap = manifest ? readRemotionAssetMap(manifest) : {};
   const plugins: Bun.BunPlugin[] = [];
   if (process.env.RENDRIX_TAILWIND === "1") {
     let pluginPath: string;
@@ -215,7 +222,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               function resolveSource(src) {
                 if (typeof src !== "string" || !/^https?:/i.test(src)) return src;
                 const file = assetMap.get(src);
-                if (!file) throw new Error("Remote media URL requires a local mapping in RENDRIX_ASSET_MAP: " + src);
+                if (!file) throw new Error("Remote media URL requires a local mapping in assetMapFile / RENDRIX_ASSET_MAP: " + src);
                 return file;
               }
               import { createLocalFontRegistry } from "rendrix-shared-remotion-fonts";

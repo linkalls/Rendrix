@@ -74,7 +74,7 @@ export type X264Preset = typeof x264Presets[number];
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
+export type RenderOptions = { input: string; out: string; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
 export { resolveEngine };
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
@@ -95,9 +95,15 @@ function adapterSignal(signal: AbortSignal | undefined, cancelSignal: AbortSigna
   return cancelSignal;
 }
 
-type CompositionEntryOptions = { remotionEntry?: boolean; publicDir?: string; inputProps?: InputProps; signal?: AbortSignal; metadataTimeoutMs?: number };
-async function loadNamedRoot(input: string, publicDir?: string): Promise<ComponentType> {
-  if (publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
+type CompositionEntryOptions = { remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; inputProps?: InputProps; signal?: AbortSignal; metadataTimeoutMs?: number };
+type ScopedLocalOptions = Pick<RenderOptions, "publicDir" | "assetMapFile">;
+function requireNativeEntryOptions(options: ScopedLocalOptions) {
+  if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
+  if (options.assetMapFile !== undefined) throw new Error("assetMapFile requires Remotion entry mode");
+}
+
+async function loadNamedRoot(input: string, options: ScopedLocalOptions): Promise<ComponentType> {
+  requireNativeEntryOptions(options);
   const module = await import(pathToFileURL(input).href);
   if (typeof module.root !== "function") throw new Error("Project must export a named Rendrix root component");
   return module.root;
@@ -109,7 +115,7 @@ export async function listCompositions(file: string, options: CompositionEntryOp
   const input = inputPath(file);
   const list = (root: ComponentType) => listRoot(root, options.inputProps, options.signal, options.metadataTimeoutMs);
   if (options.remotionEntry) return withRemotionRoot(input, list, options);
-  return list(await loadNamedRoot(input, options.publicDir));
+  return list(await loadNamedRoot(input, options));
 }
 
 /** Resolve all compositions with export-mode metadata and the supplied raw input props. */
@@ -120,7 +126,7 @@ export async function getCompositions(options: CompositionEntryOptions & CancelO
   const input = inputPath(options.input);
   const list = (root: ComponentType) => listResolvedRoot(root, options.inputProps, signal, options.metadataTimeoutMs);
   if (options.remotionEntry) return withRemotionRoot(input, list, { ...options, isRendering: true });
-  return list(await loadNamedRoot(input, options.publicDir));
+  return list(await loadNamedRoot(input, options));
 }
 
 /** Resolve one named composition's metadata for the supplied props before rendering. */
@@ -133,7 +139,7 @@ export async function selectComposition(options: CompositionEntryOptions & Cance
   const input = inputPath(options.input);
   const select = async (root: ComponentType) => (await selectRoot(root, options.id, options.inputProps, signal, options.metadataTimeoutMs)).info;
   if (options.remotionEntry) return withRemotionRoot(input, select, { ...options, isRendering: true });
-  return select(await loadNamedRoot(input, options.publicDir));
+  return select(await loadNamedRoot(input, options));
 }
 
 function resolveAudioBitrate(options: RenderOptions) {
@@ -445,7 +451,7 @@ async function renderWithProfileFallback(options: RenderOptions, proResFallback?
   if (options.remotionEntry) {
     return withRemotionRoot(input, root => renderInput(options, input, { root }, started, encoding, proResFallback), { ...options, isRendering: true });
   }
-  if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
+  requireNativeEntryOptions(options);
   return renderInput(options, input, await import(pathToFileURL(input).href), started, encoding, proResFallback);
 }
 // The auto-named CLI path is explicit about where project-authored data is
@@ -485,7 +491,7 @@ async function defaultDestination(outDir: string, scene: ResolvedScene, suffix: 
   return join(outDir, name + suffix);
 }
 
-type DefaultOutputRequest = SceneOptions & Pick<RenderOptions, "input" | "publicDir"> & { codec?: string; encoder?: string };
+type DefaultOutputRequest = SceneOptions & Pick<RenderOptions, "input" | "publicDir" | "assetMapFile"> & { codec?: string; encoder?: string };
 
 export async function renderWithDefaultOutput(
   request: DefaultOutputRequest,
@@ -545,7 +551,7 @@ type WithNullableMediaEncodingDefaults<T> = {
 };
 
 export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOptions,
-  "input" | "inputProps" | "publicDir" | "renderer" | "engine" | "scale" | "muted" |
+  "input" | "inputProps" | "publicDir" | "assetMapFile" | "renderer" | "engine" | "scale" | "muted" |
   "overwrite" | "signal" | "timeoutMs" | "metadataTimeoutMs" | "onStart" | "onArtifact" | "colorSpace" | "configOverrides"> & CancelOptions & {
   composition: { id: string };
   outputLocation?: string | null;
@@ -598,7 +604,7 @@ export function validateMediaImageFormat(format: unknown, audioOnly: boolean, op
 }
 
 const renderMediaKeys = new Set<string>([
-  "input", "inputProps", "publicDir", "renderer", "engine", "scale", "muted",
+  "input", "inputProps", "publicDir", "assetMapFile", "renderer", "engine", "scale", "muted",
   "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal", "cancelSignal", "timeoutMs", "metadataTimeoutMs",
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onStart", "onProgress", "onNativeProgress", "onArtifact",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "proResBitsPerMacroblock", "imageFormat",
@@ -835,7 +841,7 @@ export async function renderMedia(options: RenderMediaOptions) {
 
 /** Render an already loaded scene, using input as its local asset base. */
 export async function renderLoadedComponent(
-  options: Omit<RenderOptions, "composition" | "inputProps" | "remotionEntry" | "publicDir">,
+  options: Omit<RenderOptions, "composition" | "inputProps" | "remotionEntry" | "publicDir" | "assetMapFile">,
   component: ComponentType,
   config: VideoConfig,
 ) {
@@ -971,7 +977,7 @@ async function withImageSession<T, Format extends StillFormat>(
   if (options.remotionEntry) {
     return withRemotionRoot(input, root => imageSessionInput(options, input, { root }, format, jpegQuality, use, policy), { ...options, isRendering: true });
   }
-  if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
+  requireNativeEntryOptions(options);
   return imageSessionInput(options, input, await import(pathToFileURL(input).href), format, jpegQuality, use, policy);
 }
 
@@ -1040,7 +1046,7 @@ function validateImageOptions(format: StillFormat, jpegQuality: number | undefin
 }
 
 type ImageOptions = { imageFormat?: StillFormat; jpegQuality?: number };
-export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir" | "overwrite" | "timeoutMs" | "metadataTimeoutMs" | "signal" | "configOverrides" | "onArtifact"> & ImageOptions & { frame?: number; scale?: number; transparent?: boolean };
+export type RenderStillOptions = Pick<RenderOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "composition" | "inputProps" | "remotionEntry" | "publicDir" | "assetMapFile" | "overwrite" | "timeoutMs" | "metadataTimeoutMs" | "signal" | "configOverrides" | "onArtifact"> & ImageOptions & { frame?: number; scale?: number; transparent?: boolean };
 /** Local-entry counterpart of the Remotion server-side still API. */
 export type RenderStillCompositionOptions = Omit<RenderStillOptions, "composition" | "out" | "remotionEntry"> & CancelOptions & {
   composition: { id: string };
@@ -1048,7 +1054,7 @@ export type RenderStillCompositionOptions = Omit<RenderStillOptions, "compositio
 };
 
 const stillCompositionKeys = new Set([
-  "input", "composition", "output", "renderer", "engine", "fonts", "inputProps", "publicDir",
+  "input", "composition", "output", "renderer", "engine", "fonts", "inputProps", "publicDir", "assetMapFile",
   "overwrite", "timeoutMs", "metadataTimeoutMs", "signal", "cancelSignal", "configOverrides", "imageFormat", "jpegQuality", "frame", "scale", "transparent", "onArtifact",
 ]);
 const stillContentType = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp" } as const;
@@ -1114,7 +1120,7 @@ async function renderStillWorker(options: StillWorkerOptions, opaqueBlack: boole
   if (options.remotionEntry) {
     return withRemotionRoot(input, root => renderStillInput(options, input, { root }, opaqueBlack), { ...options, isRendering: true });
   }
-  if (options.publicDir !== undefined) throw new Error("publicDir requires Remotion entry mode");
+  requireNativeEntryOptions(options);
   return renderStillInput(options, input, await import(pathToFileURL(input).href), opaqueBlack);
 }
 /** @internal Use the same scoped scene for the output name and the native frame. */
@@ -1357,7 +1363,7 @@ export type RenderFramesCompositionOptions = Omit<RenderFramesOptions,
 
 const frameCompositionKeys = new Set([
   "input", "composition", "outputDir", "frames", "frameRange", "everyNthFrame", "concurrency", "onFrameUpdate", "onStart", "onFrameBuffer",
-  "renderer", "engine", "fonts", "inputProps", "publicDir", "timeoutMs", "metadataTimeoutMs", "signal", "cancelSignal", "configOverrides",
+  "renderer", "engine", "fonts", "inputProps", "publicDir", "assetMapFile", "timeoutMs", "metadataTimeoutMs", "signal", "cancelSignal", "configOverrides",
   "imageFormat", "jpegQuality", "imageSequencePattern", "scale", "transparent", "onProgress", "onArtifact",
 ]);
 

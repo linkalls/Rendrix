@@ -6,6 +6,8 @@
 
 - Open silent or A/V preview on a named composition and specific source frame without trimming its range.
 
+- Select a different local URL asset manifest for each render or preview, without changing the process environment.
+
 - Loop a selected preview range, with or without audio. Enable it at launch with `preview --loop`.
 
 - Save the currently displayed native PNG from the silent preview without re-rendering.
