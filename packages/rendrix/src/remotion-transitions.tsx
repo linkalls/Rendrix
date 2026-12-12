@@ -1,6 +1,8 @@
 import { Children, createContext, isValidElement, useContext, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from "./index";
 import { measureSpring, spring } from "./remotion-spring";
+import { addSeriesFrames, exactFrameNumber, readRetimedPosition, RetimedSequenceContext, seriesItemSpan, type ExactFrame } from "./sequence-clock";
+import { SequenceAtExactStart } from "./timeline";
 
 type Timing = {
   getDurationInFrames(options: { fps: number }): number;
@@ -199,15 +201,34 @@ const skipAtRest = new Set<unknown>([Fade, Wipe, Iris, ClockWipe, NoPresentation
 
 type SequenceProps = {
   durationInFrames: number; trimBefore?: number; offset?: number; hidden?: boolean;
-  children?: ReactNode; className?: string; style?: CSSProperties; freeze?: number | null;
+  children?: ReactNode; className?: string; style?: CSSProperties; freeze?: number | null; playbackRate?: number;
 };
 type OverlayProps = {
   durationInFrames: number; offset?: number; hidden?: boolean; children?: ReactNode;
 };
-type PositionedOverlay = OverlayProps & { from: number };
+type TimelineFrame = number | ExactFrame;
+type PositionedOverlay = OverlayProps & { from: TimelineFrame };
 type TransitionProps<P> = { timing: Timing; presentation?: Presentation<P> };
 type Boundary = TransitionProps<never> & { length: number };
-type Segment = SequenceProps & { from: number; entering?: Boundary; exiting?: Boundary };
+type Segment = SequenceProps & { from: TimelineFrame; span: TimelineFrame; entering?: Boundary; exiting?: Boundary };
+
+function sumFrames(a: TimelineFrame, b: TimelineFrame): TimelineFrame {
+  if (typeof a === "number" && typeof b === "number") {
+    const sum = a + b;
+    if (!Number.isSafeInteger(sum)) throw new Error("TransitionSeries timeline exceeds the safe integer range");
+    return sum;
+  }
+  const sum = addSeriesFrames(a, b);
+  return sum.denominator === 1n ? Number(sum.numerator) : sum;
+}
+function compareFrames(a: TimelineFrame, b: TimelineFrame) {
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  const n = (typeof a === "number" ? BigInt(a) : a.numerator) * (typeof b === "number" ? 1n : b.denominator)
+    - (typeof b === "number" ? BigInt(b) : b.numerator) * (typeof a === "number" ? 1n : a.denominator);
+  return n < 0n ? -1 : n > 0n ? 1 : 0;
+}
+const numberFrame = (frame: TimelineFrame) => typeof frame === "number" ? frame : exactFrameNumber(frame);
+const overlayFrame = (frame: TimelineFrame) => typeof frame === "number" ? frame : Number(frame.numerator / frame.denominator);
 
 function Item(_props: SequenceProps) { return null; }
 function Cut<P>(_props: TransitionProps<P>) { return null; }
@@ -230,9 +251,10 @@ export function TransitionSeries({ children, from, durationInFrames, layout, tri
 function TransitionTimeline({ children }: { children: ReactNode }) {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
+  const parent = useContext(RetimedSequenceContext);
   const segments: Segment[] = [];
   const overlays: PositionedOverlay[] = [];
-  let cursor = 0;
+  let cursor: TimelineFrame = 0;
   let pending: Boundary | undefined;
   let overlay: PositionedOverlay | undefined;
   for (const child of Children.toArray(children)) {
@@ -240,12 +262,12 @@ function TransitionTimeline({ children }: { children: ReactNode }) {
       const previous = segments.at(-1);
       if (pending || overlay) throw new Error("TransitionSeries transitions and overlays cannot be adjacent");
       const length = child.props.timing.getDurationInFrames({ fps });
-      if (!Number.isSafeInteger(length) || length <= 0 || (previous && length + (previous.entering?.length ?? 0) > previous.durationInFrames))
+      if (!Number.isSafeInteger(length) || length <= 0 || (previous && compareFrames(length, previous.span) > 0))
         throw new Error("Transition is longer than the available sequence");
       pending = { ...child.props, length };
       if (previous) {
         previous.exiting = pending;
-        cursor -= length;
+        cursor = sumFrames(cursor, -length);
       }
       continue;
     }
@@ -256,48 +278,59 @@ function TransitionTimeline({ children }: { children: ReactNode }) {
       if (Object.keys(unsupported).length) throw new Error("Unsupported TransitionSeries.Overlay props");
       if (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0 || !Number.isSafeInteger(offset))
         throw new Error("TransitionSeries.Overlay requires a positive duration and integer offset");
-      const from = cursor - Math.floor(durationInFrames / 2) + offset;
-      if (!Number.isSafeInteger(from) || from < previous.from || from < 0)
+      const from = sumFrames(sumFrames(cursor, -Math.floor(durationInFrames / 2)), offset);
+      if (compareFrames(from, previous.from) < 0 || compareFrames(from, 0) < 0)
         throw new Error("TransitionSeries.Overlay starts before its neighboring sequences");
       overlay = { durationInFrames, from, hidden, children: overlayChildren };
       continue;
     }
     if (!isValidElement<SequenceProps>(child) || child.type !== Item)
       throw new Error("TransitionSeries accepts Sequence, Transition and Overlay children");
-    const { durationInFrames, offset = 0, hidden } = child.props;
+    const { durationInFrames, offset = 0, hidden, playbackRate = 1 } = child.props;
     if (!Number.isSafeInteger(offset) || (hidden !== undefined && typeof hidden !== "boolean"))
       throw new Error("TransitionSeries.Sequence requires an integer offset and boolean hidden");
-    if (!Number.isSafeInteger(durationInFrames) || durationInFrames < (pending?.length ?? 1))
+    if (!Number.isFinite(playbackRate) || playbackRate <= 0)
+      throw new Error("TransitionSeries.Sequence playbackRate must be positive and finite");
+    if (!Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
+      throw new Error("TransitionSeries requires a positive duration covering its transition");
+    const span = playbackRate === 1 ? durationInFrames : sumFrames(seriesItemSpan(durationInFrames, playbackRate), 0);
+    if (pending && compareFrames(span, pending.length) < 0)
       throw new Error("TransitionSeries requires a positive duration covering its transition");
     if (overlay) {
-      const end = overlay.from + overlay.durationInFrames;
-      if (!Number.isSafeInteger(end) || end > cursor + durationInFrames)
+      const end = sumFrames(overlay.from, overlay.durationInFrames);
+      if (compareFrames(end, sumFrames(cursor, span)) > 0)
         throw new Error("TransitionSeries.Overlay ends after its neighboring sequences");
       overlays.push(overlay);
       overlay = undefined;
     }
     // The incoming offset shifts this slot and subsequent slots, but does
     // not change the previous scene's exit clock or the overlay's anchor.
-    const start = cursor + offset;
-    if (!Number.isSafeInteger(start)) throw new Error("TransitionSeries offset exceeds the safe integer range");
-    const from = Math.max(0, start);
-    segments.push({ ...child.props, from, entering: pending });
+    const start = sumFrames(cursor, offset);
+    const from = compareFrames(start, 0) < 0 ? 0 : start;
+    segments.push({ ...child.props, from, span, entering: pending });
     pending = undefined;
-    cursor = from + durationInFrames;
-    if (!Number.isSafeInteger(cursor)) throw new Error("TransitionSeries timeline exceeds the safe integer range");
+    cursor = sumFrames(from, span);
   }
   if (overlay) throw new Error("TransitionSeries cannot end with an overlay");
   if (pending && !segments.length) throw new Error("TransitionSeries needs a sequence next to a transition");
 
-  return <>{segments.map(({ from, durationInFrames, entering, exiting, className, style, children, trimBefore, hidden, freeze }, index) => {
-    const local = frame - from;
-    if (hidden || local < 0 || local >= durationInFrames) return null;
-    const outStart = durationInFrames - (exiting?.length ?? 0);
-    const movingIn = entering !== undefined && local < entering.length;
-    const movingOut = exiting !== undefined && local >= outStart;
+  return <>{segments.map(({ from, span, durationInFrames, entering, exiting, className, style, children, trimBefore, hidden, freeze, playbackRate }, index) => {
+    if (hidden) return null;
+    // Progress lives in series frames, not in the scene's retimed child
+    // clock. Resolve fractional cuts with the same exact position as media.
+    const exact = (typeof from !== "number" || typeof span !== "number")
+      ? readRetimedPosition(parent, frame, from, 1, Infinity, false)?.local
+      : undefined;
+    const elapsed = exact ?? frame - numberFrame(from);
+    const compare = (point: TimelineFrame) => exact ? compareFrames(exact, point) : numberFrame(elapsed) - numberFrame(point);
+    if (compare(0) < 0 || compare(span) >= 0) return null;
+    const local = numberFrame(elapsed);
+    const outStart = sumFrames(span, -(exiting?.length ?? 0));
+    const movingIn = entering !== undefined && compare(entering.length) < 0;
+    const movingOut = exiting !== undefined && compare(outStart) >= 0;
     // Timings own their endpoints: a custom easing may map 0 or 1 away from the default.
     const enterProgress = entering?.timing.getProgress({ frame: local, fps }) ?? 1;
-    const exitProgress = exiting?.timing.getProgress({ frame: local - outStart, fps }) ?? 0;
+    const exitProgress = exiting?.timing.getProgress({ frame: local - numberFrame(outStart), fps }) ?? 0;
     let content = children;
     const wrap = (boundary: Boundary | undefined, side: Direction, active: boolean, progress: number) => {
       if (!boundary) return;
@@ -324,10 +357,14 @@ function TransitionTimeline({ children }: { children: ReactNode }) {
     }
     // Compose placement outside the transition wrappers, so CSS boxes,
     // background, and clipping do not slide with their own contents.
-    return <Sequence key={index} from={from} durationInFrames={durationInFrames} trimBefore={trimBefore}
-      className={className} style={style} freeze={freeze}>{content}</Sequence>;
+    const placement = { durationInFrames, trimBefore, className, style, freeze, playbackRate };
+    return typeof from === "number"
+      ? <Sequence key={index} from={from} {...placement}>{content}</Sequence>
+      : <SequenceAtExactStart key={index} start={from} {...placement}>{content}</SequenceAtExactStart>;
   })}{overlays.map(({ from, durationInFrames, hidden, children }, index) => hidden ? null :
-    <Sequence key={`overlay-${index}`} from={from} durationInFrames={durationInFrames}>{children}</Sequence>
+    // The overlay validates its unrounded bounds, then uses a floored
+    // origin for its own local frame, independently of the scenes' rates.
+    <Sequence key={`overlay-${index}`} from={overlayFrame(from)} durationInFrames={durationInFrames}>{children}</Sequence>
   )}</>;
 }
 TransitionSeries.Sequence = Item;

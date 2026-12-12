@@ -1,5 +1,5 @@
 import { Children, isValidElement, useContext, type ReactNode, type CSSProperties } from "react";
-import { AbsoluteFill, FrameProvider, Freeze, Sequence, useCurrentFrame, useVideoConfig } from "./index";
+import { AbsoluteFill, FrameProvider, Freeze, Sequence, useCurrentFrame, usePixelDensity, useVideoConfig } from "./index";
 import { LoopIterationProvider, LoopVolumeOffset, useLoopIteration } from "./loop-clock";
 import { TrailLayerBudget } from "./trail-context";
 import {
@@ -58,7 +58,7 @@ export function Series({ children, layout = "none", playbackRate = 1 }: {
       // Stay on the exact clock even if later items add up to an integer:
       // an enclosing decimal playback rate can still put a float on the wrong side of that cut.
       exactItems ||= start.denominator !== 1n || length.denominator !== 1n;
-      if (exactItems) return <SeriesItemOnExactClock start={start} {...child.props}>{child}</SeriesItemOnExactClock>;
+      if (exactItems) return <SequenceAtExactStart start={start} {...child.props}>{child}</SequenceAtExactStart>;
       from = Number(start.numerator);
       span = Number(length.numerator);
     }
@@ -76,12 +76,14 @@ export function Series({ children, layout = "none", playbackRate = 1 }: {
   const content = layout === "absolute-fill" ? <AbsoluteFill>{sequences}</AbsoluteFill> : <>{sequences}</>;
   return playbackRate === 1 ? content : <Sequence layout="none" playbackRate={playbackRate}>{content}</Sequence>;
 }
-function SeriesItemOnExactClock({
+/** Shared exact placement for a fractional scene start in either series variant. */
+export function SequenceAtExactStart({
   start, durationInFrames, playbackRate = 1, trimBefore = 0, layout = "absolute-fill", freeze, className, style, children,
 }: SeriesItemProps & { start: ExactFrame }) {
   const frame = useCurrentFrame();
   const config = useVideoConfig();
   const parent = useContext(RetimedSequenceContext);
+  const pixelDensity = usePixelDensity();
   if (useContext(TrailLayerBudget) !== 0) {
     throw new Error("Trail does not support a Series with fractional item boundaries inside its content");
   }
@@ -95,7 +97,7 @@ function SeriesItemOnExactClock({
     throw new Error("Sequence child frame exceeds the safe range");
   }
   const content = <FrameProvider {...config} frame={Number(local.numerator) / Number(local.denominator)}
-    clipDurationInFrames={durationInFrames}>
+    pixelDensity={pixelDensity} clipDurationInFrames={durationInFrames}>
     <RetimedSequenceContext.Provider value={() => local}>
       {freeze == null ? children : <Freeze frame={freeze}>{children}</Freeze>}
     </RetimedSequenceContext.Provider>

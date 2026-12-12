@@ -261,17 +261,14 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
           if (!Number.isFinite(value) || value <= 0) {
             add(attr.name, (component.startsWith("TransitionSeries") ? "@remotion/transitions:" : "remotion:") + component + "." + prop,
               component + " playbackRate must be finite and positive.");
-          } else if (component === "TransitionSeries.Sequence" && value !== 1) {
-            add(attr.name, "@remotion/transitions:TransitionSeries.Sequence.playbackRate",
-              "Per-scene transition retiming is not supported. Use the parent playbackRate only when the whole timeline should change speed.");
-          } else if (component === "Series.Sequence" && value !== 1) {
+          } else if ((component === "Series.Sequence" || component === "TransitionSeries.Sequence") && value !== 1) {
             const durationArg = effective.get("durationInFrames")?.initializer;
             const duration = durationArg && ts.isJsxExpression(durationArg) ? literalNumber(durationArg.expression) : undefined;
             if (duration !== undefined && Number.isSafeInteger(duration) && duration > 0) {
               try {
                 seriesItemSpan(duration, value);
               } catch {
-                add(attr.name, "remotion:Series.Sequence.playbackRate",
+                add(attr.name, (component === "Series.Sequence" ? "remotion:" : "@remotion/transitions:") + component + ".playbackRate",
                   "Choose a rate and duration whose parent-frame span fits Rendrix’s rational precision limits.");
               }
             }

@@ -88,7 +88,7 @@ export function deriveSequenceClock(parent: SequenceClock | null, parentFrame: n
   };
 }
 
-export function readRetimedPosition(parent: SequenceClock | null, parentFrame: number, from: number,
+export function readRetimedPosition(parent: SequenceClock | null, parentFrame: number, from: number | ExactFrame,
   rate: number, duration: number, loop: boolean) {
   // Preserve visual-only playback for rates beyond the native precision budget.
   // A media descendant still reports the original precision error on lookup.

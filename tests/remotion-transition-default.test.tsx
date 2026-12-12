@@ -263,3 +263,154 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("CPU render retimes the slide and ends 
         [0,255,0,255], [0,255,0,255], [0,0,0,255]]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 60_000);
+
+test("per-scene transition rates match pinned scene frames, progress and fractional overlay anchors", () => {
+  const cases = [
+    { a: 2, b: 1, rate: 1, offset: 0, type: "cut" },
+    { a: 1.5, b: 2, rate: .8, offset: -1, type: "cut" },
+    { a: .5, b: 2, rate: 1.25, offset: 2, type: "cut" },
+    { a: 2, b: .5, rate: 1, offset: 0, type: "overlay" },
+    { a: 1.5, b: 2, rate: .5, offset: 1, type: "overlay" },
+    { a: 2, b: 1, rate: .5, offset: -3, type: "overlapping" },
+    { a: .5, b: 1.25, rate: .5, offset: 0, type: "bookends" },
+    { a: 2, b: .5, rate: .5, offset: 0, type: "hidden" },
+  ] as const;
+  const cfg = { ...config, durationInFrames: 38 };
+  for (const c of cases) {
+    const scene = (T: typeof TransitionSeries, timing: typeof linearTiming, frame: typeof useCurrentFrame,
+      progress: typeof useTransitionProgress) => {
+      const Signal = ({ id }: { id: string }) => {
+        const p = progress();
+        const results = [id, frame(), p.entering, p.exiting];
+        return <i data-signal={results.map(x => typeof x === "number" ? Number(x.toFixed(8)) : x).join(":")}/>;
+      };
+      const cut = () => <T.Transition timing={timing({ durationInFrames: 2 })}/>;
+      return () => <T from={1} playbackRate={c.rate}>
+        {c.type === "bookends" && cut()}
+        <T.Sequence durationInFrames={7} playbackRate={c.a} trimBefore={1}>
+          <Signal id="a"/>
+        </T.Sequence>
+        {c.type === "overlay" ? <T.Overlay durationInFrames={3} offset={1}><Signal id="overlay"/></T.Overlay> : cut()}
+        <T.Sequence durationInFrames={6} offset={c.offset} playbackRate={c.b}
+          hidden={c.type === "hidden"} freeze={c.type === "bookends" ? 1 : undefined}>
+          <Signal id="b"/>
+        </T.Sequence>
+        {c.type === "overlapping" && <T.Transition timing={timing({ durationInFrames: 5 })}/>}
+        <T.Sequence durationInFrames={5}><Signal id="c"/></T.Sequence>
+        {c.type === "bookends" && cut()}
+      </T>;
+    };
+    const native = scene(TransitionSeries, linearTiming, useCurrentFrame, useTransitionProgress);
+    const ref = scene(reference.TransitionSeries, reference.linearTiming, remotion.useCurrentFrame,
+      reference.useTransitionProgress);
+    for (let f = 0; f < cfg.durationInFrames; f++) {
+      const signals = (html: string) => html.match(/data-signal="[^"]+"/g);
+      expect(signals(frameHtml(native, cfg, f)), `${JSON.stringify(c)}, f${f}`)
+        .toEqual(signals(referenceFrame(ref, cfg, f)));
+    }
+  }
+});
+
+test("retimed transitions reject overlong cuts but allow short authored scenes slowed in series time", () => {
+  const T = TransitionSeries;
+  const duration8 = <T.Sequence durationInFrames={8}/>;
+  const short = <T.Sequence durationInFrames={9} playbackRate={3}/>;
+  const slower = <T.Sequence durationInFrames={2} playbackRate={.5}><b>slower</b></T.Sequence>;
+  const cut = (durationInFrames: number) => <T.Transition timing={linearTiming({ durationInFrames })}/>;
+  expect(() => frameHtml(() => <T>{short}{cut(4)}{duration8}</T>, config, 0)).toThrow("longer");
+  expect(() => frameHtml(() => <T>{duration8}{cut(4)}{short}</T>, config, 0)).toThrow("covering");
+  expect(frameHtml(() => <T>{slower}{cut(3)}{duration8}</T>, config, 3)).toContain("<b>slower</b>");
+  expect(frameHtml(() => <T>{duration8}{cut(3)}{slower}</T>, config, 5)).toContain("<b>slower</b>");
+  expect(() => frameHtml(() => <T>{duration8}<T.Sequence durationInFrames={4} playbackRate={0}/></T>, config, 0))
+    .toThrow("playbackRate must be positive");
+  const fractionalCuts = () => <T>
+    {Array.from({ length: 6 }, (_, i) => <T.Sequence key={i} durationInFrames={1} playbackRate={.6}><b>{i}</b></T.Sequence>)}
+    <T.Sequence durationInFrames={2}><b>end</b></T.Sequence>
+  </T>;
+  expect(frameHtml(fractionalCuts, config, 5)).toContain("<b>3</b>");
+  expect(frameHtml(fractionalCuts, config, 9)).toContain("<b>5</b>");
+  expect(frameHtml(fractionalCuts, config, 10)).toContain("<b>end</b>");
+  expect(frameHtml(fractionalCuts, config, 10)).not.toContain("<b>5</b>");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("CPU export keeps a half-frame transition cut and retimes the scene contents only", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-transition-item-speed-"));
+  try {
+    const input = join(dir, "entry.jsx"), raw = join(dir, "pixels.rgba");
+    await Bun.write(input, `
+      import React from "react";
+      import { AbsoluteFill, Composition, registerRoot, useCurrentFrame } from "remotion";
+      import { TransitionSeries as T, linearTiming } from "@remotion/transitions";
+      const Middle = () => <AbsoluteFill style={{backgroundColor: useCurrentFrame() < 2 ? "lime" : "blue"}}/>;
+      const Tail = () => <AbsoluteFill style={{backgroundColor: useCurrentFrame() === .5 ? "yellow" : "white"}}/>;
+      const Scene = () => <AbsoluteFill style={{backgroundColor:"black"}}>
+        <T>
+          <T.Sequence durationInFrames={7} playbackRate={2}><AbsoluteFill style={{backgroundColor:"red"}}/></T.Sequence>
+          <T.Transition timing={linearTiming({durationInFrames:2})}/>
+          <T.Sequence durationInFrames={6} playbackRate={2}><Middle/></T.Sequence>
+          <T.Sequence durationInFrames={2}><Tail/></T.Sequence>
+        </T>
+      </AbsoluteFill>;
+      registerRoot(() => <Composition id="ItemSpeed" component={Scene} {...${JSON.stringify(config)}}/>);
+    `);
+    const p = Bun.spawn([process.execPath, cli, "render", input, "--remotion-entry", "--renderer", "cpu",
+      "--composition", "ItemSpeed", "--out", join(dir, "speed.mp4"), "--raw-frames", raw], { stdout: "ignore", stderr: "pipe" });
+    const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]);
+    if (code) throw Error(err);
+    const bytes = await readFile(raw);
+    expect(bytes.length).toBe(config.width * config.height * 4 * config.durationInFrames);
+    const pixel = (f: number, x: number) => {
+      const i = ((f * config.height + 12) * config.width + x) * 4;
+      return [...bytes.subarray(i, i + 4)];
+    };
+    const R = [255,0,0,255], G = [0,255,0,255], B = [0,0,255,255];
+    expect([pixel(1, 6), pixel(2, 6), pixel(2, 30), pixel(3, 30), pixel(3, 58), pixel(4, 58),
+      pixel(5, 6), pixel(6, 6), pixel(7, 6)])
+      .toEqual([R, G, R, B, R, B, [255,255,0,255], [255,255,255,255], [0,0,0,255]]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("CPU audio aligns when a fractional transition cut lands on a whole output frame", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-transition-item-audio-"));
+  try {
+    const input = join(dir, "entry.jsx"), mix = join(dir, "mix.wav");
+    const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
+    const run = async (args: string[]) => {
+      const p = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" });
+      const [stdout, err, code] = await Promise.all([new Response(p.stdout).arrayBuffer(), new Response(p.stderr).text(), p.exited]);
+      if (code) throw Error(err);
+      return stdout;
+    };
+    for (const [id, hz] of [["a", 450], ["b", 660]] as const) {
+      await run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", `sine=frequency=${hz}:sample_rate=48000:duration=1`,
+        "-ac", "2", "-c:a", "pcm_s16le", join(dir, `${id}.wav`)]);
+    }
+    await Bun.write(input, `
+      import React from "react";
+      import {Composition, Html5Audio, registerRoot, staticFile} from "remotion";
+      import {TransitionSeries as T, linearTiming} from "@remotion/transitions";
+      const Scene = () => <T from={1} playbackRate={.5}>
+        <T.Sequence durationInFrames={7} playbackRate={2}><Html5Audio src={staticFile("a.wav")} trimAfter={7}/></T.Sequence>
+        <T.Transition timing={linearTiming({durationInFrames:2})}/>
+        <T.Sequence durationInFrames={6} playbackRate={2}><Html5Audio src={staticFile("b.wav")} trimAfter={6}/></T.Sequence>
+      </T>;
+      registerRoot(() => <Composition id="Aligned" component={Scene} {...${JSON.stringify(config)}}/>);
+    `);
+    await run([process.execPath, cli, "render", input, "Aligned", join(dir, "aligned.mp4"), "--remotion-entry",
+      "--renderer", "cpu", "--public-dir", dir, "--separate-audio-to", mix]);
+    const pcm = new DataView(await run([ffmpeg, "-v", "error", "-i", mix, "-c:a", "pcm_f32le", "-f", "f32le", "-"]));
+    const perFrame = 48000 / config.fps;
+    expect(pcm.byteLength).toBe(perFrame * config.durationInFrames * 8);
+    const audible = (frame: number, hz: number) => {
+      let real = 0, imag = 0;
+      for (let i = 0; i < perFrame; i++) {
+        const phase = 2 * Math.PI * hz * i / 48000, sample = pcm.getFloat32((frame * perFrame + i) * 8, true);
+        real += sample * Math.cos(phase);
+        imag += sample * Math.sin(phase);
+      }
+      return 2 * Math.hypot(real, imag) / perFrame > .03;
+    };
+    expect(Array.from({ length: config.durationInFrames }, (_, f) => [audible(f, 450), audible(f, 660)]))
+      .toEqual(Array.from({ length: config.durationInFrames }, (_, f) => [f >= 1 && f <= 7, f >= 4 && f <= 9]));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 60_000);
