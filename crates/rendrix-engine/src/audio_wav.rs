@@ -1,4 +1,4 @@
-//! Private decoder for 44.1/48 kHz stereo, 16-bit PCM RIFF/WAVE input.
+//! Private decoder for 24/44.1/48 kHz mono or stereo PCM16 RIFF/WAVE input.
 //! The mix clock remains 48 kHz; matching PCM does not invoke a subprocess.
 use crate::audio_pcm::{SAMPLE_RATE, StereoPcm};
 use crate::tool_probe::{capture, executable};
@@ -14,14 +14,37 @@ use std::{
 const MAX_WAV_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PCM16_BYTES: u32 = 32 * 1024 * 1024;
 const MAX_CHUNKS: usize = 256;
-const SECONDARY_RATE: u32 = 44_100;
+const VOICE_RATE: u32 = 24_000;
+const CD_RATE: u32 = 44_100;
 const MAX_NORMALIZED_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug)]
 struct WavData {
     sample_rate: u32,
+    channels: u16,
     offset: u64,
     size: u32,
+}
+
+impl WavData {
+    fn frame_bytes(&self) -> u32 {
+        u32::from(self.channels) * 2
+    }
+
+    fn frame_count(&self) -> u32 {
+        self.size / self.frame_bytes()
+    }
+
+    fn normalized_frame_count(&self) -> Result<usize> {
+        let frames = (u64::from(self.frame_count()) * u64::from(SAMPLE_RATE))
+            .div_ceil(u64::from(self.sample_rate));
+        let frames = usize::try_from(frames)?;
+        ensure!(
+            frames <= MAX_NORMALIZED_BYTES / 8,
+            "WAV exceeds 64 MiB of decoded stereo PCM"
+        );
+        Ok(frames)
+    }
 }
 
 pub fn decode_stereo_pcm16_wav(path: &Path) -> Result<StereoPcm> {
@@ -37,10 +60,11 @@ pub fn decode_stereo_pcm16_wav(path: &Path) -> Result<StereoPcm> {
     let mut input = io::BufReader::new(file);
     let data = inspect_wav(&mut input, metadata.len())
         .with_context(|| format!("Inspect PCM WAV {}", path.display()))?;
+    let normalized_frames = data.normalized_frame_count()?;
     if data.sample_rate == SAMPLE_RATE {
         read_pcm16(&mut input, &data)
     } else {
-        resample_pcm16(path, &data)
+        resample_pcm16(path, &data, normalized_frames)
     }
     .with_context(|| format!("Decode audio {}", path.display()))
 }
@@ -59,7 +83,7 @@ fn inspect_wav(input: &mut (impl Read + Seek), length: u64) -> Result<WavData> {
     let declared_end = 8 + u64::from(u32::from_le_bytes(header[4..8].try_into()?));
     ensure!(declared_end == length, "WAV RIFF size does not match file");
     let mut offset = 12;
-    let mut sample_rate = None;
+    let mut format = None;
     let mut data = None;
     let mut chunks = 0;
     while offset < declared_end {
@@ -75,7 +99,7 @@ fn inspect_wav(input: &mut (impl Read + Seek), length: u64) -> Result<WavData> {
         match &chunk[..4] {
             b"fmt " => {
                 ensure!(
-                    sample_rate.is_none() && size >= 16,
+                    format.is_none() && size >= 16,
                     "Invalid or duplicate WAV format"
                 );
                 let mut fmt = [0; 16];
@@ -83,22 +107,24 @@ fn inspect_wav(input: &mut (impl Read + Seek), length: u64) -> Result<WavData> {
                 let u16_at = |i| u16::from_le_bytes([fmt[i], fmt[i + 1]]);
                 let u32_at = |i| u32::from_le_bytes([fmt[i], fmt[i + 1], fmt[i + 2], fmt[i + 3]]);
                 let rate = u32_at(4);
+                let channels = u16_at(2);
+                let frame_bytes = u32::from(channels) * 2;
                 ensure!(
                     u16_at(0) == 1
-                        && u16_at(2) == 2
-                        && matches!(rate, SECONDARY_RATE | SAMPLE_RATE)
-                        && u32_at(8) == rate * 4
-                        && u16_at(12) == 4
+                        && matches!(channels, 1 | 2)
+                        && matches!(rate, VOICE_RATE | CD_RATE | SAMPLE_RATE)
+                        && u32_at(8) == rate * frame_bytes
+                        && u32::from(u16_at(12)) == frame_bytes
                         && u16_at(14) == 16,
-                    "Only 44.1 or 48 kHz stereo 16-bit PCM WAV is supported"
+                    "Only 24, 44.1 or 48 kHz mono/stereo 16-bit PCM WAV is supported"
                 );
-                sample_rate = Some(rate);
+                format = Some((rate, channels));
             }
             b"data" => {
                 ensure!(data.is_none(), "Duplicate WAV data chunk");
                 ensure!(
-                    size > 0 && size <= MAX_PCM16_BYTES && size.is_multiple_of(4),
-                    "Invalid WAV stereo sample byte count"
+                    size > 0 && size <= MAX_PCM16_BYTES,
+                    "Invalid WAV sample byte count"
                 );
                 data = Some((payload, size));
             }
@@ -106,46 +132,57 @@ fn inspect_wav(input: &mut (impl Read + Seek), length: u64) -> Result<WavData> {
         }
         input.seek(SeekFrom::Start(offset))?;
     }
-    let sample_rate = sample_rate.context("WAV format chunk is missing")?;
+    let (sample_rate, channels) = format.context("WAV format chunk is missing")?;
     let (offset, size) = data.context("WAV data chunk is missing")?;
-    Ok(WavData {
+    let parsed = WavData {
         sample_rate,
+        channels,
         offset,
         size,
-    })
+    };
+    ensure!(
+        size.is_multiple_of(parsed.frame_bytes()),
+        "Incomplete WAV sample frame"
+    );
+    Ok(parsed)
 }
 
 fn read_pcm16(input: &mut (impl Read + Seek), data: &WavData) -> Result<StereoPcm> {
     input.seek(SeekFrom::Start(data.offset))?;
-    let mut frames = Vec::with_capacity(data.size as usize / 4);
+    let frame_bytes = data.frame_bytes() as usize;
+    let frame_count = data.frame_count() as usize;
+    let mut frames = Vec::with_capacity(frame_count);
     let mut pair = [0; 4];
-    for _ in 0..data.size / 4 {
-        input.read_exact(&mut pair)?;
-        frames.push([
-            f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0,
-            f32::from(i16::from_le_bytes([pair[2], pair[3]])) / 32768.0,
-        ]);
+    for _ in 0..frame_count {
+        input.read_exact(&mut pair[..frame_bytes])?;
+        let left = f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0;
+        let right = if data.channels == 1 {
+            left
+        } else {
+            f32::from(i16::from_le_bytes([pair[2], pair[3]])) / 32768.0
+        };
+        frames.push([left, right]);
     }
     StereoPcm::new(frames)
 }
 
-fn resample_pcm16(path: &Path, data: &WavData) -> Result<StereoPcm> {
-    let source_frames = u64::from(data.size / 4);
-    let frames = (source_frames * u64::from(SAMPLE_RATE)).div_ceil(u64::from(data.sample_rate));
-    let size = usize::try_from(frames * 8)?;
-    ensure!(
-        size <= MAX_NORMALIZED_BYTES,
-        "Resampled WAV exceeds 64 MiB of decoded PCM"
-    );
+fn resample_pcm16(path: &Path, data: &WavData, frames: usize) -> Result<StereoPcm> {
+    let size = frames * 8;
     // A very short WAV may end before the filter can prime. Extend only
     // those inputs, then trim on the 48 kHz timeline as for longer audio.
-    let input_pad = if source_frames < 64 {
+    let input_pad = if data.frame_count() < 64 {
         "apad=whole_len=64,"
     } else {
         ""
     };
+    // Match the 48 kHz native path: put the same mono sample on both channels.
+    let stereo = if data.channels == 1 {
+        "pan=stereo|c0=c0|c1=c0,"
+    } else {
+        ""
+    };
     let filter = format!(
-        "{input_pad}aresample={SAMPLE_RATE},apad=whole_len={frames},atrim=end_sample={frames}"
+        "{input_pad}{stereo}aresample={SAMPLE_RATE},apad=whole_len={frames},atrim=end_sample={frames}"
     );
     let mut command = Command::new(executable("ffmpeg"));
     command
@@ -266,12 +303,57 @@ mod tests {
     }
 
     #[test]
+    fn mono_wav_preserves_odd_sample_count_and_checks_normalized_size() {
+        let bytes = riff(&[chunk(b"data", &[0, 128, 0, 64, 0, 192]), pcm_format(1)]);
+        let mut input = io::Cursor::new(&bytes);
+        let parsed = inspect_wav(&mut input, bytes.len() as u64).unwrap();
+        assert_eq!(parsed.normalized_frame_count().unwrap(), 3);
+        let pcm = read_pcm16(&mut input, &parsed).unwrap();
+        assert_eq!(pcm.sample_count(), 3);
+        let mixed = CompositionClock::new(30)
+            .unwrap()
+            .mix_frame(
+                0,
+                &[Track {
+                    source: &pcm,
+                    frame_in_clip: 0,
+                    duration_frames: 1,
+                    trim_samples: 0,
+                    repeat_frames: None,
+                    repeat_end: None,
+                    gain: 1.0,
+                    fade_in_frames: 0,
+                    fade_out_frames: 0,
+                }],
+            )
+            .unwrap();
+        assert_eq!(
+            &mixed.samples[..4],
+            &[[-1.0, -1.0], [0.5, 0.5], [-0.5, -0.5], [0.0, 0.0]]
+        );
+
+        let at_24k = WavData {
+            sample_rate: VOICE_RATE,
+            ..parsed
+        };
+        assert_eq!(at_24k.normalized_frame_count().unwrap(), 6);
+        let too_large = WavData {
+            size: MAX_PCM16_BYTES,
+            ..at_24k
+        };
+        assert!(too_large.normalized_frame_count().is_err());
+    }
+
+    #[test]
     fn wav_rejects_truncated_duplicate_and_incompatible_inputs() {
         let datum = chunk(b"data", &[0; 4]);
         let valid = riff(&[pcm_format(2), datum.clone()]);
         let bad = [
             valid[..valid.len() - 1].to_vec(),
-            riff(&[pcm_format(1), datum.clone()]),
+            riff(&[pcm_format(3), datum.clone()]),
+            riff(&[pcm_format(u16::MAX / 2), datum.clone()]),
+            riff(&[pcm_format(2), chunk(b"data", &[0; 2])]),
+            riff(&[pcm_format(1), chunk(b"data", &[0; 3])]),
             riff(&[pcm_format_rate(2, 96_000), datum.clone()]),
             riff(&[pcm_format(2), datum.clone(), datum]),
             riff(&[pcm_format(2), chunk(b"data", &[0; 3])]),

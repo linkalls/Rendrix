@@ -136,6 +136,58 @@ test.skipIf(!engine)("44.1 kHz WAV imports and mixes on the existing 48 kHz edit
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 60000);
 
+test.skipIf(!engine)("native render places mono PCM WAV narration on the 48 kHz mix clock", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-narration-"));
+  try {
+    const input = "tests/audio-timeline-fixture.tsx"; // 29 fps, 10 frames.
+    const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+    const run = (cmd: string[]) => {
+      const proc = Bun.spawnSync(cmd);
+      if (proc.exitCode !== 0) throw new Error(proc.stderr.toString());
+      return proc.stdout;
+    };
+    const decode = (file: string) => run([ffmpeg, "-v", "error", "-i", file, "-f", "s16le", "pipe:1"]);
+    const begin = Math.floor(2 * 48000 / 29);
+    const trim = 1200;
+    for (const rate of [24000, 44100, 48000] as const) {
+      const source = join(dir, `声 ${rate}.wav`);
+      const reference = join(dir, `ref-${rate}.wav`);
+      const mixed = join(dir, `mix-${rate}.wav`);
+      run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", `sine=f=997:r=${rate}:d=0.1`, "-ac", "1", "-c:a", "pcm_s16le", source]);
+      run([ffmpeg, "-v", "error", "-i", source, "-af", "pan=stereo|c0=c0|c1=c0,aresample=48000", "-c:a", "pcm_s16le", reference]);
+      const expected = decode(reference).subarray(trim * 4);
+      expect(expected.length).toBe((4800 - trim) * 4);
+      await render({ input, out: mixed, renderer: "cpu", engine, audioTracks: [
+        { path: source, startFrame: 2, durationFrames: 4, trimSamples: trim },
+      ] });
+      const pcm = decode(mixed);
+      expect(pcm.length).toBe(Math.floor(10 * 48000 / 29) * 4);
+      expect(pcm.subarray(0, begin * 4).every(byte => byte === 0)).toBe(true);
+      let error = 0;
+      for (let i = 0; i < expected.length; i += 2) {
+        error = Math.max(error, Math.abs(pcm.readInt16LE(begin * 4 + i) - expected.readInt16LE(i)));
+      }
+      expect(error).toBeLessThanOrEqual(2);
+      expect(pcm.subarray(begin * 4 + expected.length).every(byte => byte === 0)).toBe(true);
+
+      if (rate === 24000) {
+        const video = join(dir, "voice.mp4"), separate = join(dir, "voice.wav");
+        run([process.execPath, "packages/rendrix/src/cli.ts", "render", input, "--out", video,
+          "--renderer", "cpu", "--audio-wav", source, "--separate-audio-to", separate, "--frames", "0-3"]);
+        const cliPcm = decode(separate), clip = decode(reference);
+        expect(cliPcm.length).toBe(Math.floor(4 * 48000 / 29) * 4);
+        let delta = 0;
+        for (let i = 0; i < clip.length; i += 2)
+          delta = Math.max(delta, Math.abs(cliPcm.readInt16LE(i) - clip.readInt16LE(i)));
+        expect(delta).toBeLessThanOrEqual(2);
+        expect(cliPcm.subarray(clip.length).every(byte => byte === 0)).toBe(true);
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test.skipIf(!engine)("overlapping PCM tracks mix on one 29 fps clock with independent gain and silence", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-two-tracks-"));
   try {
