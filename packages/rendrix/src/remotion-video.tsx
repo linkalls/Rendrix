@@ -20,12 +20,13 @@ type Props = {
   toneFrequency?: number;
   loop?: boolean;
   loopVolumeCurveBehavior?: "repeat" | "extend";
+  className?: string;
   style?: CSSProperties;
 };
 
 /** Shared implementation for the facade's local video adapters. */
 function ScopedVideo({
-  opaqueSource, src, audioStreamIndex, muted, volume, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, playbackRate = 1, preservePitch, toneFrequency, loop = false, loopVolumeCurveBehavior = "repeat", style,
+  opaqueSource, src, audioStreamIndex, muted, volume, trimBefore, trimAfter, durationInFrames: mediaDuration, startFrom, endAt, playbackRate = 1, preservePitch, toneFrequency, loop = false, loopVolumeCurveBehavior = "repeat", className, style,
   ...unsupported
 }: Props & { opaqueSource: boolean }) {
   const { fps, durationInFrames } = useVideoConfig();
@@ -75,7 +76,7 @@ function ScopedVideo({
   const trimStart = { numerator: start, denominator: fps };
   const trimEnd = end === undefined ? undefined : { numerator: end, denominator: fps };
   return <>
-    <VideoClip src={src} durationInFrames={length} style={style} playbackRate={speed} loop={loop} opaqueSource={opaqueSource}
+    <VideoClip src={src} durationInFrames={length} className={className} style={style} playbackRate={speed} loop={loop} opaqueSource={opaqueSource}
       trimStart={trimStart} trimEnd={trimEnd} />
     {!muted && <VideoAudio src={src} audioStreamIndex={audioStreamIndex} durationInFrames={length} trimStart={trimStart} volume={nativeVolume}
       loop={loop ? { end: trimEnd, rate: processAudio ? speed : undefined } : undefined}

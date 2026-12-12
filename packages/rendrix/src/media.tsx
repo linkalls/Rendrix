@@ -14,6 +14,7 @@ export type VideoClipProps = {
   loop?: boolean;
   playbackRate?: Rational;
   opaqueSource?: boolean;
+  className?: string;
   style?: CSSProperties;
 };
 export function rationalPlaybackRate(value: number): Rational {
@@ -44,7 +45,7 @@ export function validateRational(value: Rational, allowZero = false) {
     throw new Error("Media rational requires integer numerator/denominator <=1000000 and positive denominator");
 }
 /** Silent local video. CSS on the img supports position/size/crop/transform/opacity. */
-export function VideoClip({ src, from = 0, durationInFrames, trimStart = zero, trimEnd, loop = false, playbackRate = one, opaqueSource = false, style }: VideoClipProps) {
+export function VideoClip({ src, from = 0, durationInFrames, trimStart = zero, trimEnd, loop = false, playbackRate = one, opaqueSource = false, className, style }: VideoClipProps) {
   useCheckTrailMedia("VideoClip or OffthreadVideo");
   const frame = useCurrentFrame() - from;
   const { fps } = useVideoConfig();
@@ -61,7 +62,7 @@ export function VideoClip({ src, from = 0, durationInFrames, trimStart = zero, t
     : frame < 0 || frame >= durationInFrames ? null : { frame };
   if (!position) return null;
   const query = new URLSearchParams({ request: JSON.stringify({ src, ...position, fps, speed: playbackRate, trim: trimStart, end: trimEnd ?? null, ...(loop ? { repeat_trim: true } : {}), ...(opaqueSource ? { opaque_source: true } : {}) }) });
-  return <img alt="" src={`rendrix-video:frame?${query}`} style={style} />;
+  return <img alt="" src={`rendrix-video:frame?${query}`} className={className} style={style} />;
 }
 
 export type AudioClipProps = {

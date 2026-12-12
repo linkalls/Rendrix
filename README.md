@@ -395,7 +395,9 @@ bun run rendrix preview examples/intro.tsx --renderer cpu --audio --frames 30-89
 ```
 
 This generates a seekable loopback MP4 for source frames 30–89 inclusive,
-including composition audio when present. The clip starts at playback time zero.
+including composition audio when present. The clip starts at playback time zero. Scoped video clips keep their `className` and
+inline `style` on the native frame image, as in the silent preview and final
+export. Use class-based selectors rather than browser `video` selectors.
 The snapshot uses browser-compatible opaque H.264 even when the composition
 prefers an alpha WebM, 10-bit HEVC or a different capture format for final
 export. Its scene layout, resolved props and compatible audio settings are
