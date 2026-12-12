@@ -81,6 +81,8 @@ export type PlayerProps = {
   /** Visual overlay. Supply on mount to enable poster layout without remounting the video. */
   renderPoster?: RenderPoster;
   showPosterWhenUnplayed?: boolean;
+  showPosterWhenPaused?: boolean;
+  showPosterWhenEnded?: boolean;
   showPosterWhenBuffering?: boolean;
   style?: CSSProperties;
   ref?: Ref<PlayerRef>;
@@ -103,7 +105,8 @@ export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight,
   controls = true, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
-  renderPoster, showPosterWhenUnplayed = false, showPosterWhenBuffering = false, style, ref,
+  renderPoster, showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
+  showPosterWhenBuffering = false, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
     throw new Error("Preview Player requires a positive FPS and frame count");
@@ -135,6 +138,9 @@ export function Player({
   const [posterSize, setPosterSize] = useState<{ width: number; height: number } | null>(null);
   const [playedSource, setPlayedSource] = useState<string | null>(null);
   const [posterBuffering, setPosterBuffering] = useState(false);
+  const [posterPlayback, setPosterPlayback] = useState({ paused: true, ended: false, seeking: false });
+  // A bounded range finishes without the browser's native ended flag.
+  const rangeEndFrame = useRef<number | null>(null);
   useLayoutEffect(() => {
     const element = video.current;
     if (!posterLayout || !element) return;
@@ -199,6 +205,16 @@ export function Player({
     const target = clampRange(frame);
     if (target !== frame) element.currentTime = mediaTimeForFrame(target, fps);
   };
+  const syncPosterPlayback = (element: HTMLVideoElement) => {
+    if (!posterLayout) return;
+    if (!element.paused || (rangeEndFrame.current !== null && rawFrame(element) !== rangeEndFrame.current))
+      rangeEndFrame.current = null;
+    const paused = element.paused;
+    const ended = element.ended || rangeEndFrame.current !== null;
+    const seeking = element.seeking;
+    setPosterPlayback(previous => previous.paused === paused && previous.ended === ended && previous.seeking === seeking
+      ? previous : { paused, ended, seeking });
+  };
   const eventDetail = (element: HTMLVideoElement, frame = frameAt(element)): PlayerDetail => ({
     frame, muted: element.muted, volume: element.volume, playbackRate: element.playbackRate,
   });
@@ -226,7 +242,11 @@ export function Player({
     }
     initializedSource.current = src;
     setBuffering(element, false);
-    if (posterLayout) setPlayedSource(null);
+    rangeEndFrame.current = null;
+    if (posterLayout) {
+      setPlayedSource(null);
+      setPosterPlayback({ paused: true, ended: false, seeking: false });
+    }
     playStart.current = null;
     if (failedSource.current && failedSource.current.src !== src) {
       failedSource.current = null;
@@ -293,7 +313,9 @@ export function Player({
     element.pause();
     setBuffering(element, false);
     playStart.current = null;
+    if (posterLayout && !moveToBeginningWhenEnded) rangeEndFrame.current = frame;
     element.currentTime = mediaTimeForFrame(moveToBeginningWhenEnded ? first : frame, fps);
+    syncPosterPlayback(element);
     notify("ended", element, frame);
   };
 
@@ -370,7 +392,10 @@ export function Player({
     seekTo(frame) {
       if (!Number.isSafeInteger(frame) || frame < 0 || frame >= durationInFrames)
         throw new RangeError("Player frame is outside the composition");
-      if (video.current) video.current.currentTime = mediaTimeForFrame(clampRange(frame), fps);
+      const element = video.current;
+      if (!element) return;
+      element.currentTime = mediaTimeForFrame(clampRange(frame), fps);
+      syncPosterPlayback(element);
     },
     getCurrentFrame: () => frameAt(video.current),
     isPlaying: () => wantsPlayback(video.current),
@@ -406,7 +431,10 @@ export function Player({
     style={mediaError ? { ...style, display: "none" } : posterLayout ? { verticalAlign: "top", ...style } : style}
     playsInline preload="metadata"
     onLoadStart={() => { lastFrame.current = -1; lastTimeUpdate.current = null; }}
-    onEmptied={event => setBuffering(event.currentTarget, false)}
+    onEmptied={event => {
+      setBuffering(event.currentTarget, false);
+      syncPosterPlayback(event.currentTarget);
+    }}
     onAbort={event => setBuffering(event.currentTarget, false)}
     onWaiting={event => {
       const element = event.currentTarget;
@@ -434,6 +462,7 @@ export function Player({
     onPlay={event => {
       const element = event.currentTarget;
       if (posterLayout && wantsPlayback(element)) setPlayedSource(src);
+      syncPosterPlayback(element);
       // Native controls and autoplay enter here without going through the ref.
       if (!element.paused && !element.ended && !playStart.current) {
         preparePlay(element);
@@ -453,6 +482,7 @@ export function Player({
         playStart.current = null;
         setBuffering(element, false);
       }
+      syncPosterPlayback(element);
       notify("pause", element);
     }}
     onEnded={event => {
@@ -467,6 +497,7 @@ export function Player({
         }
         if (moveToBeginningWhenEnded && !element.loop) element.currentTime = 0;
       }
+      syncPosterPlayback(element);
       // The event describes the frame that finished, even if already rewound.
       notify("ended", element, last);
     }}
@@ -483,9 +514,15 @@ export function Player({
       lastTimeUpdate.current = { frame, at: now };
       notify("timeupdate", element, frame);
     }}
-    onSeeking={event => seekWithinRange(event.currentTarget)}
+    onSeeking={event => {
+      if (posterLayout && rangeEndFrame.current !== null && rawFrame(event.currentTarget) !== rangeEndFrame.current)
+        rangeEndFrame.current = null;
+      seekWithinRange(event.currentTarget);
+      syncPosterPlayback(event.currentTarget);
+    }}
     onSeeked={event => {
       if (event.currentTarget.seeking) return;
+      syncPosterPlayback(event.currentTarget);
       updateFrame(event.currentTarget);
       notify("seeked", event.currentTarget);
     }}
@@ -515,7 +552,9 @@ export function Player({
   if (!posterLayout) return <>{picture}{alert}</>;
   const isBuffering = playedSource === src && posterBuffering;
   const showPoster = !mediaError && (isBuffering ? showPosterWhenBuffering
-    : showPosterWhenUnplayed && playedSource !== src);
+    : !posterPlayback.seeking && (playedSource !== src ? showPosterWhenUnplayed
+      : posterPlayback.ended && !moveToBeginningWhenEnded ? showPosterWhenEnded
+      : posterPlayback.paused && showPosterWhenPaused));
   return <><div style={{ display: "inline-block", position: "relative", maxWidth: "100%", verticalAlign: "top" }}>
     {picture}
     {showPoster && posterSize && renderPoster && <div style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
