@@ -621,6 +621,10 @@ The first command runs the same Intro component in Rendrix and Remotion 4.0.536,
 
 Results include JS, layout/command recording, rasterization, GPU transfer, encoding submission/drain and end-to-end times. Encoding submission/drain overlap with rendering and are not presented as isolated encoding CPU time. [Measured comparison and limitations](docs/benchmarks.md).
 
+### Standalone SVG image sizing
+
+Scoped `getImageDimensions()` accepts a standalone local SVG with a positive `viewBox` even when an axis has no fixed size. One fixed axis supplies the scale; with neither fixed, the image fits in the CSS 300×150 default object size. Derived dimensions are rounded to whole pixels. This is not a CSS stylesheet or percentage layout evaluator.
+
 ### JPEG photo orientation
 
 Native image rendering and scoped `getImageDimensions()` agree on ordinary JPEG EXIF rotation and mirroring. The primary EXIF tag must be in the first 64 KiB before the first scan. Invalid or out-of-budget metadata retains the coded orientation. This does not change standalone `stitch-frames` image decoding.

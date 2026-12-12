@@ -199,7 +199,7 @@ async function imageMetadataInput(path: string): Promise<string | { width: numbe
   } finally {
     await handle.close();
   }
-  throw new Error("getImageDimensions supports local PNG, JPEG, WebP, GIF, compatible AVIF and explicitly sized SVG images");
+  throw new Error("getImageDimensions supports local PNG, JPEG, WebP, GIF, compatible AVIF and supported standalone SVG images");
 }
 
 export async function probeLocalImageDimensions(source: string, directory: string): Promise<{ width: number; height: number }> {

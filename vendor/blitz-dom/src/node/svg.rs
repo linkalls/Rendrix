@@ -58,6 +58,54 @@ impl SvgIntrinsicDimensions {
     }
 }
 
+/// Match the browser's fixed-axis sizing when the other root axis is 100%.
+/// usvg already handles an omitted axis; it instead resolves an explicit 100%
+/// against the viewBox units, potentially baking letterboxing into the paint.
+fn derived_raster_viewport(
+    text: &str,
+    doc: &roxmltree::Document<'_>,
+    dims: SvgIntrinsicDimensions,
+) -> Option<String> {
+    use svgtypes::LengthUnit;
+    let (vw, vh) = dims.view_box_size?;
+    let fixed = |length: svgtypes::Length| matches!(length.unit, LengthUnit::None | LengthUnit::Px);
+    let (w, h) = (dims.width?, dims.height?);
+    let (axis, old, value) = if fixed(w) && h.unit == LengthUnit::Percent && h.number == 100.0 {
+        ("height", vh, w.number * f64::from(vh) / f64::from(vw))
+    } else if fixed(h) && w.unit == LengthUnit::Percent && w.number == 100.0 {
+        ("width", vw, h.number * f64::from(vw) / f64::from(vh))
+    } else {
+        return None;
+    };
+    if !(value.is_finite() && value > 0.0 && value <= f64::from(u32::MAX))
+        || value as f32 == old
+        || text.len() > 1024 * 1024
+        || text.contains("<?xml-stylesheet")
+        || text.contains("<!DOCTYPE")
+    {
+        return None;
+    }
+    let root = doc.root_element();
+    if root.tag_name().namespace() != Some("http://www.w3.org/2000/svg")
+        || root.attribute("style").is_some()
+        || root
+            .attribute("preserveAspectRatio")
+            .is_some_and(|value| value.split_ascii_whitespace().any(|word| word == "none"))
+        || doc
+            .descendants()
+            .any(|node| node.is_element() && node.tag_name().name() == "style")
+    {
+        return None;
+    }
+    let range = root.attribute_node(axis)?.range_value();
+    if text.get(range.clone())?.trim() != "100%" {
+        return None;
+    }
+    let mut normalized = text.to_owned();
+    normalized.replace_range(range, &value.to_string());
+    Some(normalized)
+}
+
 /// A parsed SVG image.
 ///
 /// usvg always resolves the root `<svg>` to a concrete [`usvg::Tree::size`],
@@ -76,8 +124,8 @@ pub struct SvgImageData {
 
 impl SvgImageData {
     /// Parse an SVG image from raw data, capturing both the rendered
-    /// [`usvg::Tree`] and the declared root dimensions from a single XML
-    /// parse.
+    /// [`usvg::Tree`] and the declared root dimensions. Ratio-only raster
+    /// normalization preserves the original attributes for CSS layout.
     ///
     /// Like [`usvg::Tree::from_data`], gzip-compressed data (SVGZ) is
     /// decompressed first.
@@ -98,10 +146,18 @@ impl SvgImageData {
         };
         let doc = roxmltree::Document::parse_with_options(text, xml_options)
             .map_err(usvg::Error::ParsingFailed)?;
-        let tree = usvg::Tree::from_xmltree(&doc, options)?;
+        let intrinsic_dimensions = SvgIntrinsicDimensions::from_xmltree(&doc);
+        let tree =
+            if let Some(normalized) = derived_raster_viewport(text, &doc, intrinsic_dimensions) {
+                let raster_doc =
+                    roxmltree::Document::parse(&normalized).map_err(usvg::Error::ParsingFailed)?;
+                usvg::Tree::from_xmltree(&raster_doc, options)?
+            } else {
+                usvg::Tree::from_xmltree(&doc, options)?
+            };
         Ok(Self {
             tree: Arc::new(tree),
-            intrinsic_dimensions: SvgIntrinsicDimensions::from_xmltree(&doc),
+            intrinsic_dimensions,
         })
     }
 

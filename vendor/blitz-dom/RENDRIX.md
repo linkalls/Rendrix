@@ -22,6 +22,8 @@ Local changes:
 - Synchronous `ImageHandler` consults the scoped decoded cache, preserving kind.
 - `jpeg_orientation.rs`: apply ordinary EXIF orientation to decoded JPEG
   rasters before layout and caching; bounded primary-directory probe.
+- `node/svg.rs`: normalize a 100% SVG raster viewport axis
+  from the fixed axis and viewBox ratio without replacing the original layout attributes.
 - Public module exports for the two additions.
 
 No crate version upgrades, renderer substitutions or Remotion source are included.
