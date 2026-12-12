@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -340,6 +340,69 @@ test.skipIf(!engine)("image sequences select and render frames with per-export c
     expect(invalid.stderr).toContain("inside the composition");
     expect(await readdir(dir)).not.toContain("bad");
   } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30000);
+
+test.skipIf(!engine)("CLI adds disjoint batches with stable names and rejects known collisions before writing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-batch-seq-"));
+  const entry = fileURLToPath(new URL("./fixtures/remotion-frames-adapter/index.jsx", import.meta.url));
+  const out = join(root, "画像");
+  const run = async (...args: string[]) => {
+    const child = Bun.spawn([process.execPath, cli, ...args, "--renderer", "cpu", "--remotion-entry",
+      "--composition", "Samples", "--image-sequence-pattern", "shot-[frame].[ext]", "--image-format", "png",
+    ], { stdout: "pipe", stderr: "pipe" });
+    const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    return { code, stdout, stderr };
+  };
+  try {
+    const first = await run("render-frames", entry, out, "--frames", "3-3", "--no-overwrite");
+    if (first.code) throw new Error(first.stderr);
+    const firstImage = await readFile(join(out, "shot-003.png"));
+    await writeFile(join(out, "notes.txt"), "keep this");
+    const next = await run("render", entry, out, "--sequence", "--frames", "110-",
+      "--overwrite=false", "--progress");
+    if (next.code) throw new Error(next.stderr);
+    expect(JSON.parse(next.stdout)).toMatchObject({ frames: 2, startFrame: 110, endFrame: 112 });
+    expect((await readdir(out)).sort()).toEqual(["notes.txt", "shot-003.png", "shot-110.png", "shot-111.png"]);
+    expect(await readFile(join(out, "shot-003.png"))).toEqual(firstImage);
+    expect((await readFile(join(out, "shot-110.png"))).subarray(1, 4).toString()).toBe("PNG");
+
+    const collision = await run("render", entry, out, "--frames", "1,110", "--no-overwrite", "--progress");
+    expect(collision.code).not.toBe(0);
+    expect(collision.stderr).toContain("Image sequence output already exists:");
+    expect(collision.stderr).toContain("shot-110.png");
+    expect(collision.stderr).not.toContain("Rendrix progress ");
+    expect(collision.stderr).not.toContain('{"phase":"complete"}');
+    expect((await readdir(out)).sort()).toEqual(["notes.txt", "shot-003.png", "shot-110.png", "shot-111.png"]);
+    expect(await readFile(join(out, "notes.txt"), "utf8")).toBe("keep this");
+
+    const defaultPolicy = await run("render-frames", entry, out, "--frames", "4-4");
+    expect(defaultPolicy.code).not.toBe(0);
+    expect(defaultPolicy.stderr).toContain("must not already exist");
+    if (process.platform !== "win32") {
+      const alias = join(root, "link");
+      await symlink(out, alias, "dir");
+      const linked = await run("render-frames", entry, alias, "--frames", "4-4", "--no-overwrite");
+      expect(linked.code).not.toBe(0);
+      expect(linked.stderr).toContain("not a file or symlink");
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30000);
+
+test.skipIf(!engine)("sequence append never replaces a competitor arriving after preflight", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-seq-collide-"));
+  try {
+    const out = join(root, "frames");
+    await mkdir(out);
+    const second = join(out, "frame-000002.png");
+    await expect(renderFrames({ input, out, composition: "Intro", renderer: "cpu",
+      startFrame: 1, endFrame: 3, reuseOutputDir: true, onProgress: ({ compositionFrame }) => {
+        if (compositionFrame === 1) writeFileSync(second, "other export", { flag: "wx" });
+      },
+    })).rejects.toThrow("without overwriting");
+    expect((await readdir(out)).sort()).toEqual(["frame-000001.png", "frame-000002.png"]);
+    expect((await readFile(join(out, "frame-000001.png"))).subarray(1, 4).toString()).toBe("PNG");
+    expect(await readFile(second, "utf8")).toBe("other export");
+  } finally { await rm(root, { recursive: true, force: true }); }
 }, 30000);
 
 test.skipIf(!engine)("composition frame export reports readiness before the first selected image", async () => {

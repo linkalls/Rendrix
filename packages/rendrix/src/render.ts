@@ -1312,6 +1312,8 @@ export type RenderFramesOptions = PreviewSessionOptions & RangeOptions & ImageOp
   frameRanges?: readonly FrameRange[];
   /** Portable basename pattern using [frame] and optionally [ext]. */
   imageSequencePattern?: string;
+  /** Allow adding distinct frames to an existing real directory, never replacing an entry. */
+  reuseOutputDir?: boolean;
 };
 
 function normalizeFrameRanges(options: RangeOptions & Pick<RenderOptions, "frameRanges">, duration: number) {
@@ -1442,6 +1444,16 @@ export async function renderFrames(options: RenderFramesOptions | RenderFramesCo
   return { ...report, frameCount: report.frames };
 }
 
+async function frameDestinationExists(path: string) {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
 async function isEmptyFrameDirectory(path: string) {
   if (!(await lstat(path)).isDirectory()) return false;
   const dir = await opendir(path);
@@ -1478,6 +1490,10 @@ async function renderFrameSequence(options: Omit<RenderFramesOptions, "out"> & {
     throw new Error("everyNthFrame must be a positive integer up to 4294967295");
   }
   const out = options.out === null ? null : resolve(options.out);
+  if (options.reuseOutputDir !== undefined && typeof options.reuseOutputDir !== "boolean") {
+    throw new Error("reuseOutputDir must be a boolean");
+  }
+  const reuseOutputDir = !adapter && options.reuseOutputDir === true;
   const started = performance.now();
   const format = options.imageFormat ?? "png";
   const { onArtifact } = options;
@@ -1493,7 +1509,8 @@ async function renderFrameSequence(options: Omit<RenderFramesOptions, "out"> & {
     const totalFrames = ranges.reduce((total, range) => total + Math.ceil((range.endFrame - range.startFrame) / step), 0);
     const lastRange = ranges.at(-1)!;
     const lastSource = lastRange.startFrame + step * Math.floor((endFrame - 1 - lastRange.startFrame) / step);
-    const filename = imageSequenceFilename(options.imageSequencePattern, format, adapter?.packed ? totalFrames - 1 : lastSource);
+    const filename = imageSequenceFilename(options.imageSequencePattern, format,
+      reuseOutputDir ? session.durationInFrames - 1 : adapter?.packed ? totalFrames - 1 : lastSource);
     if (out !== null) {
       // File mode keeps the non-clobber guarantees of the existing directory API.
       options.signal?.throwIfAborted();
@@ -1504,7 +1521,18 @@ async function renderFrameSequence(options: Omit<RenderFramesOptions, "out"> & {
         reserved = true;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        if (!adapter || !(await isEmptyFrameDirectory(out))) {
+        if (reuseOutputDir) {
+          if (!(await lstat(out)).isDirectory()) throw new Error("Image sequence output must be a real directory, not a file or symlink");
+          // Check the existing batch before publishing any new frames. The engine
+          // still uses a hard link for each image to cover races after this check.
+          for (const range of ranges) {
+            for (let frame = range.startFrame; frame < range.endFrame; frame += step) {
+              options.signal?.throwIfAborted();
+              const path = join(out, filename(frame));
+              if (await frameDestinationExists(path)) throw new Error("Image sequence output already exists: " + path);
+            }
+          }
+        } else if (!adapter || !(await isEmptyFrameDirectory(out))) {
           throw new Error(adapter
             ? "Image sequence output directory must not already exist unless it is an empty regular directory"
             : "Image sequence output directory must not already exist", { cause: error });
@@ -1551,7 +1579,7 @@ async function renderFrameSequence(options: Omit<RenderFramesOptions, "out"> & {
     return { out, format, frames: totalFrames, startFrame, endFrame, fps: session.fps };
   }, {
     opaqueBlack: adapter !== undefined,
-    noOverwrite: adapter !== undefined && out !== null,
+    noOverwrite: out !== null && (reuseOutputDir || adapter !== undefined),
     binaryImages: out === null || onArtifact !== undefined ? true : undefined,
     collectArtifact: emittedNames && (artifact => {
       if (emittedNames.has(artifact.filename)) throw new Error(`Artifact filename was already emitted: ${artifact.filename}`);

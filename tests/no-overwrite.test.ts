@@ -15,12 +15,12 @@ const run = async (...args: string[]) => {
   return { status, stdout, stderr };
 };
 
-test("overwrite arguments reject invalid values, contradictory options and sequence mode", async () => {
+test("overwrite arguments reject invalid values, contradictory options and image replacement", async () => {
   for (const [args, message] of [
     [["still", input, "frame.png", "--overwrite=maybe"], "accepts true or false"],
     [["still", input, "frame.png", "--overwrite=false", "--overwrite=true"], "only once"],
     [["render", input, "video.mp4", "--overwrite=true", "--no-overwrite"], "conflicts"],
-    [["render", input, "frames", "--sequence", "--overwrite=false"], "single-file"],
+    [["render", input, "frames", "--sequence", "--overwrite=true"], "do not support --overwrite=true"],
     [["preview", input, "--no-overwrite"], "single-file"],
   ] as const) {
     const result = await run(...args);
