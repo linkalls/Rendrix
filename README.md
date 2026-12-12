@@ -25,6 +25,10 @@ bun run render examples/intro.tsx --out artifacts/intro.mp4 --renderer cpu
 
 This produces 1280×720, 30 fps, 150 frames, five seconds of H.264/yuv420p video. Success is reported only after FFmpeg exits successfully and ffprobe verifies codec, dimensions, frame count, frame rate and duration. Output is finalized by renaming a temporary MP4. Errors remove the temporary video and return a nonzero exit status.
 
+Use `bun run rendrix --help` for commands and examples, or
+`bun run rendrix render --help` (or `render --sequence --help`) for the
+options for a specific export mode. Help does not load your project or start the engine.
+
 To enable both GPU modes:
 
 ```bash

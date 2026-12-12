@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Show runnable CLI examples and per-command options with `--help`, without opening a project or starting the native engine.
+
 - Report unsupported scoped audio and video settings from the migration checker before running the scene.
 
 - Open silent or A/V preview on a named composition and specific source frame without trimming its range.

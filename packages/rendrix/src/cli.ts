@@ -154,14 +154,82 @@ function cliConfigOverrides(values: Partial<Record<keyof typeof configFlags, str
   return overrides;
 }
 
-const combineUsage = "Usage: rendrix combine-chunks --out OUTPUT.mp4 --fps N --frames-per-chunk N --duration N [--frames START-END|START-] [--audio-wav MIX.wav] [--timeout-ms N] [--force] -- CHUNK.mp4 [CHUNK.mp4 ...]";
+const usages = {
+  "compositions": "Usage: rendrix compositions INPUT [--resolved [--composition ID] [--width N] [--height N] [--fps N] [--duration N]] [--props JSON|PATH] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
+  "preview": "Usage: rendrix preview INPUT [COMPOSITION] [--frame N] [--frames START-END|START-] [--scale N] [--width N] [--height N] [--fps N] [--duration N] [--audio] [--loop] [--audio-wav PATH | --audio-tracks PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
+  "sequence": "Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--frames 0,30-59,90-] [--every-nth-frame N] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]. Video-only flags are not supported in image sequence mode.",
+  "render-frames": "Usage: rendrix render-frames INPUT [DIR | --out DIR] [--timeout-ms N] [--metadata-timeout-ms N] [--frames N|START-END|START-|0,30-59,90-] [--image-sequence-pattern NAME] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
+  "still": "Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
+  "render": "Usage: rendrix render INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--artifacts-dir NEW_DIR] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH | --audio-tracks PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
+  "combine-chunks": "Usage: rendrix combine-chunks --out OUTPUT.mp4 --fps N --frames-per-chunk N --duration N [--frames START-END|START-] [--audio-wav MIX.wav] [--timeout-ms N] [--force] -- CHUNK.mp4 [CHUNK.mp4 ...]",
+  "doctor": "Usage: rendrix doctor [--engine PATH]",
+  "check-compatibility": "Usage: rendrix check-compatibility INPUT",
+} as const;
+
+const commands = {
+  render: "Export video, GIF or audio (use --sequence for still frames)",
+  still: "Render one source frame to an image",
+  "render-frames": "Export selected source frames to a new directory",
+  preview: "Open a local preview of a composition",
+  compositions: "List compositions and inspect effective render settings",
+  "check-compatibility": "Scan a project before migrating from Remotion",
+  "combine-chunks": "Join compatible H.264 MP4 chunks",
+  doctor: "Check the native render engine",
+} as const;
+
+const generalHelp = [
+  "Usage: rendrix COMMAND [options]",
+  "",
+  "Commands:",
+  ...Object.entries(commands).map(([name, description]) => "  " + name.padEnd(23) + description),
+  "",
+  "Use rendrix COMMAND --help for command options.",
+  "Examples:",
+  "  bun run rendrix render examples/intro.tsx --renderer cpu --out out/intro.mp4",
+  "  bun run rendrix render-frames examples/intro.tsx --out out/frames --frames 0,30-35",
+  "  bun run rendrix compositions examples/intro.tsx --resolved",
+].join("\n");
+
+function isHelpFlag(arg: string | undefined) {
+  return arg === "--help" || arg === "-h";
+}
+
+function printCliHelp(args: string[]) {
+  if (args.length === 0) return false;
+  const [command, target] = args;
+  if (args.length === 1 && (isHelpFlag(command) || command === "help")) {
+    console.log(generalHelp);
+    return true;
+  }
+  const delimiter = args.indexOf("--");
+  const flags = args.slice(1, delimiter === -1 ? undefined : delimiter);
+  if (command !== "help" && !flags.some(isHelpFlag)) return false;
+  if (command === "help" && args.length !== 2) throw new Error("Usage: rendrix help [COMMAND]");
+  const name = command === "help" ? target! : command!;
+  if (!Object.hasOwn(commands, name)) {
+    throw new Error("Unknown Rendrix command: " + name + "\n" + generalHelp);
+  }
+  const commandName = name as keyof typeof commands;
+  const isSequence = commandName === "render" && flags.includes("--sequence");
+  const usage = usages[isSequence ? "sequence" : commandName];
+  // Break at whole option groups; do not split an option from its arguments.
+  const lines: string[] = [];
+  for (const group of usage.split(/(?<=\]) (?=\[)/)) {
+    const previous = lines.at(-1);
+    if (previous && previous.length + 1 + group.length <= 100) lines[lines.length - 1] = previous + " " + group;
+    else lines.push((lines.length ? "  " : "") + group);
+  }
+  console.log([isSequence ? "Export selected source frames to a new directory" : commands[commandName], "", ...lines,
+    ...(commandName === "render" && !isSequence ? ["", "For images: rendrix render --sequence --help"] : []),
+  ].join("\n"));
+  return true;
+}
 
 async function combineChunksCli(args: string[]) {
   const { positionals, values, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
     options: { out: { type: "string" }, output: { type: "string" }, fps: { type: "string" },
       "frames-per-chunk": { type: "string" }, duration: { type: "string" }, frames: { type: "string" },
-      "audio-wav": { type: "string" }, force: { type: "boolean" }, "timeout-ms": { type: "string" }, help: { type: "boolean" } } });
-  if (values.help && tokens.length === 1) { console.log(combineUsage); return; }
+      "audio-wav": { type: "string" }, force: { type: "boolean" }, "timeout-ms": { type: "string" } } });
   const seen = new Set<string>();
   for (const token of tokens) {
     if (token.kind !== "option") continue;
@@ -170,8 +238,8 @@ async function combineChunksCli(args: string[]) {
   }
   if (values.out !== undefined && values.output !== undefined) throw new Error("Specify only one of --out and --output");
   const out = values.out ?? values.output;
-  if (values.help || !out || positionals.length === 0 || values.fps === undefined ||
-      values["frames-per-chunk"] === undefined || values.duration === undefined) throw new Error(combineUsage);
+  if (!out || positionals.length === 0 || values.fps === undefined ||
+      values["frames-per-chunk"] === undefined || values.duration === undefined) throw new Error(usages["combine-chunks"]);
   const positive = (value: string, flag: string) => {
     const n = Number(value);
     if (!/^\d+$/u.test(value) || !Number.isSafeInteger(n) || n < 1) throw new Error(flag + " requires a positive integer");
@@ -212,6 +280,8 @@ async function combineChunksCli(args: string[]) {
 }
 
 async function main(args: string[]) {
+  if (printCliHelp(args)) return;
+  if (args.length === 0) throw new Error(generalHelp);
   if (args[0] === "combine-chunks") return combineChunksCli(args.slice(1));
   if (args[0] === "still") {
     // parseArgs otherwise treats a separate negative frame as another option.
@@ -425,7 +495,7 @@ async function main(args: string[]) {
     const allowed = new Set(["renderer", "remotion-entry", "public-dir", "asset-map", "env-file", "props",
       "metadata-timeout-ms", "resolved", "composition", ...Object.keys(configFlags)]);
     if (positionals.length !== 2 || Object.keys(values).some(key => !allowed.has(key))) {
-      throw new Error("Usage: rendrix compositions INPUT [--resolved [--composition ID] [--width N] [--height N] [--fps N] [--duration N]] [--props JSON|PATH] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]");
+      throw new Error(usages["compositions"]);
     }
     if (values.composition !== undefined && (!values.resolved || values.composition.trim() === "")) {
       throw new Error("compositions --composition needs --resolved and a nonempty ID");
@@ -443,7 +513,7 @@ async function main(args: string[]) {
     }
     const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "asset-map", "env-file", "composition", "props", "audio", "loop", "audio-wav", "audio-tracks", "timeout-ms", "metadata-timeout-ms", "frames", "frame", "scale", ...Object.keys(configFlags)];
     if (positionals.length < 2 || positionals.length > 3 || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix preview INPUT [COMPOSITION] [--frame N] [--frames START-END|START-] [--scale N] [--width N] [--height N] [--fps N] [--duration N] [--audio] [--loop] [--audio-wav PATH | --audio-tracks PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]");
+      throw new Error(usages["preview"]);
     }
     const audio = values.audio || values["audio-wav"] !== undefined || tracksFile !== undefined;
     const audioTracks = tracksFile === undefined ? undefined : await readAudioTracks(tracksFile);
@@ -494,8 +564,8 @@ async function main(args: string[]) {
     }
     if (positionals.length < 2 || positionals.length > (sequence ? 4 : 3) ||
         !out || Object.keys(values).some(key => !allowed.includes(key))) {
-      if (sequence) throw new Error("Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--frames 0,30,90] [--every-nth-frame N] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--metadata-timeout-ms N]. Use --sequence for ranges like 0,30-59,90-. Video-only flags are not supported in image sequence mode.");
-      throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--timeout-ms N] [--metadata-timeout-ms N] [--frames N|START-END|START-|0,30-59,90-] [--image-sequence-pattern NAME] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]");
+      if (sequence) throw new Error(usages["sequence"]);
+      throw new Error(usages["render-frames"]);
     }
     const controller = new AbortController();
     const cancel = () => controller.abort(new Error("Image sequence cancelled"));
@@ -529,7 +599,7 @@ async function main(args: string[]) {
     const { out, composition } = cliDestination(positionals, values, true, values["remotion-entry"]);
     const allowed = ["image-format", "jpeg-quality", "scale", "transparent", "frame", "width", "height", "fps", "duration", "timeout-ms", "metadata-timeout-ms", "overwrite", "no-overwrite", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "asset-map", "env-file", "composition", "props", "artifacts-dir"];
     if (positionals.length < 2 || positionals.length > 4 || out === "" || (out === undefined && !values["remotion-entry"]) || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]");
+      throw new Error(usages["still"]);
     }
     if (frame !== undefined && !/^-?\d+$/.test(frame)) throw new Error("--frame requires a signed integer");
     const controller = new AbortController();
@@ -559,7 +629,7 @@ async function main(args: string[]) {
   if (values.audio) throw new Error("--audio is only supported by rendrix preview");
   if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still and preview; use --frames with rendrix render");
   const { out: output, composition } = cliDestination(positionals, values, true, values["remotion-entry"]);
-  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || output === "" || (output === undefined && !values["remotion-entry"])) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--artifacts-dir NEW_DIR] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH | --audio-tracks PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]; bun run rendrix compositions INPUT.tsx [--resolved [--composition ID] [--width N] [--height N] [--fps N] [--duration N]] [--metadata-timeout-ms N] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]; bun run rendrix doctor [--engine PATH]");
+  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || output === "" || (output === undefined && !values["remotion-entry"])) throw new Error(usages["render"]);
   const frameRange = /^\d+-\d*(?:,\d+-\d*)+$/.test(values.frames ?? "")
     ? sequenceRanges(values.frames, values.start, values.end)
     : cliFrameRange(values);
