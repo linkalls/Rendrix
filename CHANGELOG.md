@@ -6,6 +6,8 @@
 
 - Open silent or A/V preview on a named composition and specific source frame without trimming its range.
 
+- Support start, trim, freeze, finite loops and wrapper styles for a whole `Series`.
+
 - Let the last `Series.Sequence` run until its parent ends with `durationInFrames={Infinity}`, including after a retimed cut.
 
 - Schedule two external audio tracks from one JSON file in CLI preview and export, or directly with the `renderMedia` API.

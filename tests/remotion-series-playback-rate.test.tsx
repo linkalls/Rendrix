@@ -310,3 +310,94 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("open-ended final Series scene follows 
     await rm(dir, { recursive: true, force: true });
   }
 }, 45_000);
+
+test("Series wrapper offset, trim, freeze and loop match the pinned Remotion clock", () => {
+  const variants = [
+    { from: 4, trimBefore: 2, durationInFrames: 6 },
+    { from: -2, trimBefore: 3, durationInFrames: 5, playbackRate: .5 },
+    { from: 2, trimBefore: 1, durationInFrames: 10, freeze: 6 },
+    { from: 3, trimBefore: 2, durationInFrames: 6, loop: true, playbackRate: 2 },
+    { from: 1, trimBefore: 2, durationInFrames: 4, loop: true, playbackRate: .58 },
+    { from: 2, trimBefore: 1, durationInFrames: 8, loop: true, playbackRate: .5, freeze: 1 },
+  ];
+  for (const outer of variants) {
+    const scene = ({ Sequence, Series, useCurrentFrame }: Scope) => {
+      const Mark = ({ part }: { part: string }) => h("b", { "data-clock": part + ":" + Number(useCurrentFrame().toFixed(8)) });
+      return () => <Sequence durationInFrames={23} from={1} layout="none">
+        <Series {...outer} layout="absolute-fill" className="series-group" style={{ opacity: .75 }}>
+          <Series.Sequence durationInFrames={5} playbackRate={2} layout="none"><Mark part="a" /></Series.Sequence>
+          <Series.Sequence durationInFrames={Infinity} trimBefore={1} layout="none"><Mark part="b" /></Series.Sequence>
+        </Series>
+      </Sequence>;
+    };
+    const Render = scene(native), Ref = scene(remotion);
+    for (let f = 0; f < config.durationInFrames; f++) {
+      const actual = native.frameHtml(Render, config, f);
+      const expected = referenceFrame(Ref, config, f);
+      expect(clocks(actual), [JSON.stringify(outer), f].join(" @ ")).toEqual(clocks(expected));
+      for (const rule of ['class="series-group"', 'opacity:0.75']) expect(actual.includes(rule)).toBe(expected.includes(rule));
+    }
+  }
+  const { Series } = native;
+  expect(() => native.frameHtml(() => <Series loop><Series.Sequence durationInFrames={2} /></Series>, config, 0))
+    .toThrow("Series loop requires a positive integer durationInFrames");
+  expect(() => native.frameHtml(() => <Series style={{ opacity: .7 }}><Series.Sequence durationInFrames={2} /></Series>, config, 0))
+    .toThrow('Series style requires layout="absolute-fill"');
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("a placed looping Series repeats trimmed video and PCM together in CPU output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-series-wrapper-"));
+  try {
+    const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
+    const entry = join(dir, "entry.jsx"), out = join(dir, "loop.mp4"), wav = join(dir, "loop.wav");
+    const run = (args: string[]) => {
+      const p = Bun.spawnSync(args);
+      if (p.exitCode !== 0) throw new Error(p.stderr.toString());
+      return p.stdout;
+    };
+    for (const [name, hz] of [["a",800],["b",1400]] as const) {
+      run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", `sine=frequency=${hz}:sample_rate=48000:duration=0.6`,
+        "-ac", "2", "-c:a", "pcm_s16le", join(dir, name+".wav")]);
+    }
+    await Bun.write(entry, `
+      import {AbsoluteFill, Composition, Html5Audio, Sequence, Series, registerRoot, staticFile} from "remotion";
+      const Part=({file, color})=><AbsoluteFill style={{background:color}}>
+        <Html5Audio src={staticFile(file)} preservePitch={false}/>
+      </AbsoluteFill>;
+      const Scene=()=><AbsoluteFill style={{background:"black"}}><Sequence from={1} durationInFrames={18}>
+        <Series from={2} trimBefore={1} durationInFrames={4} playbackRate={.5} loop>
+          <Series.Sequence durationInFrames={3}><Part file="a.wav" color="red"/></Series.Sequence>
+          <Series.Sequence durationInFrames={4}><Part file="b.wav" color="lime"/></Series.Sequence>
+        </Series>
+      </Sequence></AbsoluteFill>;
+      registerRoot(()=><Composition id="Loop" component={Scene} width={40} height={24} fps={25} durationInFrames={22}/>);
+    `);
+    run([process.execPath, "packages/rendrix/src/cli.ts", "render", entry, "Loop", out, "--renderer", "cpu",
+      "--remotion-entry", "--public-dir", dir, "--separate-audio-to", wav]);
+    const pixels = run([ffmpeg, "-v", "error", "-i", out, "-f", "rawvideo", "-pix_fmt", "rgb24", "-threads", "1", "-"]);
+    expect(pixels.length).toBe(22 * 40 * 24 * 3);
+    const colors = Array.from({length: 22}, (_, i) => {
+      const at = ((i * 24 + 12) * 40 + 20) * 3;
+      return pixels[at]! > 200 ? "R" : pixels[at + 1]! > 200 ? "G" : "K";
+    }).join("");
+    expect(colors).toBe("KKKRRRRGGGGRRRRGGGGKKK");
+    const pcm = run([ffmpeg, "-v", "error", "-i", wav, "-f", "s16le", "-"]);
+    expect(pcm.length).toBe(22 * 1920 * 4);
+    expect(pcm.subarray(0, 3 * 1920 * 4).every(x => x === 0)).toBe(true);
+    expect(pcm.subarray(19 * 1920 * 4).every(x => x === 0)).toBe(true);
+    const power = (from: number, hz: number) => {
+      let re = 0, im = 0;
+      for (let i = from * 1920; i < (from + 2) * 1920; i++) {
+        const sample = pcm.readInt16LE(i * 4) / 32768, angle = 2 * Math.PI * hz * i / 48000;
+        re += sample * Math.cos(angle); im += sample * Math.sin(angle);
+      }
+      return re * re + im * im;
+    };
+    for (const [frame, right, wrong] of [[4,400,700],[8,700,400],[12,400,700],[16,700,400]] as const) {
+      expect(power(frame,right)).toBeGreaterThan(1000);
+      expect(power(frame,right)).toBeGreaterThan(50 * power(frame,wrong));
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 45_000);

@@ -257,14 +257,15 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     if (explicitLoop && component === "TransitionSeries.Sequence") {
       add(loop.name, "@remotion/transitions:TransitionSeries.Sequence.loop",
         "Use a looping Sequence inside the scene; looping the scene item itself is not supported.");
-    } else if (explicitLoop && component === "TransitionSeries") {
+    } else if (explicitLoop && (component === "TransitionSeries" || component === "Series")) {
       const duration = effective.get("durationInFrames");
       const d = jsxValue(duration);
       const value = d && !ts.isStringLiteralLike(d) ? literalNumber(d) : undefined;
       const absent = !duration && !attributes.some(ts.isJsxSpreadAttribute);
       if (absent || (duration && (!duration.initializer || d?.kind === ts.SyntaxKind.NullKeyword ||
           (d && ts.isStringLiteralLike(d)) || (value !== undefined && (!Number.isSafeInteger(value) || value <= 0))))) {
-        add(loop.name, "@remotion/transitions:TransitionSeries.loop", "Set durationInFrames to a positive integer for each loop.");
+        add(loop.name, component === "Series" ? "remotion:Series.loop" : "@remotion/transitions:TransitionSeries.loop",
+          "Set durationInFrames to a positive integer for each loop.");
       }
     }
     for (const [prop, attr] of effective) {

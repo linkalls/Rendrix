@@ -346,6 +346,10 @@ test("preflight checks the series loop boundary without guessing dynamic duratio
       'const overwritten = <T loop durationInFrames={0} {...props}/>;',
       'const unsupported = <T.Sequence durationInFrames={2} loop/>;',
       'function shadow(T: any) { return <T loop/>; }',
+      'import {Series as S} from "remotion";',
+      'const nativeSeriesBad = <S loop/>;',
+      'const nativeSeriesOk = <S loop durationInFrames={10}/>;',
+      'const nativeSeriesDynamic = <S {...props} loop/>;',
     ].join("\n"));
     const report = await checkCompatibility(source);
     expect(report.issues.map(({ line, api }) => [line, api])).toEqual([
@@ -353,6 +357,7 @@ test("preflight checks the series loop boundary without guessing dynamic duratio
       [4, "@remotion/transitions:TransitionSeries.loop"],
       [5, "@remotion/transitions:TransitionSeries.loop"],
       [10, "@remotion/transitions:TransitionSeries.Sequence.loop"],
+      [13, "remotion:Series.loop"],
     ]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

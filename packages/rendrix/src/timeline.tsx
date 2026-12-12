@@ -20,10 +20,20 @@ type SeriesItemProps = {
   children?: ReactNode;
 };
 
-export function Series({ children, layout = "none", playbackRate = 1 }: {
-  children: ReactNode; layout?: TimelineLayout; playbackRate?: number;
-}) {
+type SeriesProps = Pick<Parameters<typeof Sequence>[0],
+  "layout" | "playbackRate" | "from" | "durationInFrames" | "trimBefore" | "freeze" | "loop" | "className" | "style"> & {
+  children: ReactNode;
+};
+
+export function Series({
+  children, layout = "none", playbackRate = 1, from = 0, durationInFrames, trimBefore = 0,
+  freeze, loop = false, className, style,
+}: SeriesProps) {
   if (!Number.isFinite(playbackRate) || playbackRate <= 0) throw new Error("Series playbackRate must be positive and finite");
+  if (layout === "none" && style != null) throw new Error('Series style requires layout="absolute-fill"');
+  if (loop && (durationInFrames === undefined || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)) {
+    throw new Error("Series loop requires a positive integer durationInFrames");
+  }
   let cursor: number | ExactFrame = 0;
   let exactItems = false;
   let openEnded = false;
@@ -89,8 +99,15 @@ export function Series({ children, layout = "none", playbackRate = 1 }: {
     return <Sequence from={from} durationInFrames={durationInFrames} trimBefore={trimBefore}
       layout={itemLayout} className={className} style={style} freeze={freeze}>{child}</Sequence>;
   });
-  const content = layout === "absolute-fill" ? <AbsoluteFill>{sequences}</AbsoluteFill> : <>{sequences}</>;
-  return playbackRate === 1 ? content : <Sequence layout="none" playbackRate={playbackRate}>{content}</Sequence>;
+  if (from !== 0 || trimBefore !== 0 || durationInFrames !== undefined || freeze != null || loop || playbackRate !== 1) {
+    return <Sequence layout={layout} from={from} durationInFrames={durationInFrames} trimBefore={trimBefore}
+      freeze={freeze} loop={loop} playbackRate={playbackRate} className={className} style={style}>
+      {sequences}
+    </Sequence>;
+  }
+  // No extra timeline provider for a simple sequence list. Its layout box
+  // is identical to a timed Series wrapper using the same style.
+  return layout === "absolute-fill" ? <AbsoluteFill className={className} style={style}>{sequences}</AbsoluteFill> : <>{sequences}</>;
 }
 /** Shared exact placement for a fractional scene start in either series variant. */
 export function SequenceAtExactStart({
