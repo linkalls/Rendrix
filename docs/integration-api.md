@@ -98,7 +98,20 @@ The opt-in covers CPU MP4 exports, including jobs where auto selects CPU. GPU, h
 
 Local CSS side-effect imports and bundled image, SVG, font and media files are resolved by Bun. CSS is applied to the selected Composition for export, stills and preview. Renderer support follows native CSS and SVG capabilities. To compile Tailwind v4 sources at bundle time, install `tailwindcss` and `bun-plugin-tailwind` in the entry project and run with `RENDRIX_TAILWIND=1`.
 
-Set `RENDRIX_ASSET_MAP` to the path of a JSON object for scoped `Img`, `Audio` and `Video` HTTP(S) references. Each key is the complete URL, including any query, and each value is a local file path relative to the manifest. Resolve or download the asset before invoking Rendrix. The renderer opens the mapped local file.
+Use `--asset-map PATH` with `--remotion-entry` or pass `assetMapFile: PATH` to a
+scoped API call to resolve HTTP(S) assets locally. The manifest must be a JSON
+object, such as `{"https://example.com/logo.png?rev=2":"./media/logo.png"}`.
+Keys are complete, exact URLs; values are local files relative to the manifest.
+The renderer never fetches the mapped URLs. Supply trusted files that are already
+on disk. The explicit manifest replaces the `RENDRIX_ASSET_MAP` environment
+fallback for that invocation; an empty object disables the fallback. A missing
+mapping is an error rather than a network request. Separate jobs in the same Bun
+process may use different manifests for the same URL.
+
+This applies to composition discovery and metadata, preview sessions in either
+mode, still and frame outputs, and video/audio exports, including the
+Remotion-style adapters. For `getCompositions` and `selectComposition`, pass
+`remotionEntry: true` as well.
 
 ## Local preview Player
 
