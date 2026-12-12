@@ -53,7 +53,7 @@ function ScopedAudio({
   if (repeatVolume && end === undefined) {
     if (audioStreamIndex === undefined || audioStreamIndex === 0) end = wavLoopEnd?.(src, fps, start);
     if (end === undefined) {
-      throw new Error('Remotion Audio needs trimAfter or endAt (or durationInFrames) for a repeating volume callback unless the source is a frame-aligned 48 kHz PCM16 WAV; or use loopVolumeCurveBehavior="extend"');
+      throw new Error('Remotion Audio needs trimAfter or endAt (or durationInFrames) for a repeating volume callback unless the source is a frame-aligned PCM16 WAV at 44.1 or 48 kHz; or use loopVolumeCurveBehavior="extend"');
     }
   }
   const trimEnd = end === undefined ? undefined : { numerator: end, denominator: fps };

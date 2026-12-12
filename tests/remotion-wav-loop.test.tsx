@@ -9,24 +9,29 @@ import { createWavLoopEnd } from "../packages/rendrix/src/remotion-wav-loop";
 const engine = process.env.RENDRIX_ENGINE;
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 
-function wav(samples: number, rate = 48_000) {
+function wav(samples: number, rate = 48_000, channels = 1) {
+  const stride = 2 * channels;
   // Include an odd-sized metadata chunk before the data and a padding byte.
-  const b = Buffer.alloc(54 + samples * 2);
+  const b = Buffer.alloc(54 + samples * stride);
   b.write("RIFF");
   b.writeUInt32LE(b.length - 8, 4);
   b.write("WAVEfmt ", 8);
   b.writeUInt32LE(16, 16);
   b.writeUInt16LE(1, 20);
-  b.writeUInt16LE(1, 22);
+  b.writeUInt16LE(channels, 22);
   b.writeUInt32LE(rate, 24);
-  b.writeUInt32LE(rate * 2, 28);
-  b.writeUInt16LE(2, 32);
+  b.writeUInt32LE(rate * stride, 28);
+  b.writeUInt16LE(stride, 32);
   b.writeUInt16LE(16, 34);
   b.write("JUNK", 36);
   b.writeUInt32LE(1, 40);
   b.write("data", 46);
-  b.writeUInt32LE(samples * 2, 50);
-  for (let s = 0; s < samples; s++) b.writeInt16LE(Math.round(8_000 * Math.sin(2 * Math.PI * s / 64)), 54 + 2 * s);
+  b.writeUInt32LE(samples * stride, 50);
+  for (let s = 0; s < samples; s++) {
+    for (let ch = 0; ch < channels; ch++) {
+      b.writeInt16LE(Math.round(8_000 * Math.sin(2 * Math.PI * s / (64 + 16 * ch))), 54 + stride * s + 2 * ch);
+    }
+  }
   return b;
 }
 
@@ -35,7 +40,12 @@ test("natural WAV loop accepts only a complete frame-aligned PCM16 source", asyn
   try {
     await Bun.write(join(dir, "声.wav"), wav(19_200));
     await Bun.write(join(dir, "fraction.wav"), wav(19_201));
-    await Bun.write(join(dir, "rate.wav"), wav(19_200, 44_100));
+    await Bun.write(join(dir, "cd.wav"), wav(17_640, 44_100));
+    await Bun.write(join(dir, "cd-unaligned.wav"), wav(19_200, 44_100));
+    await Bun.write(join(dir, "mix-unaligned.wav"), wav(900, 44_100)); // 1 frame at 49 fps, but not a mixer sample.
+    await Bun.write(join(dir, "trim-unaligned.wav"), wav(1_470, 44_100)); // 4 frames at 120 fps, odd trims split a source sample.
+    await Bun.write(join(dir, "mix-trim-unaligned.wav"), wav(44_100, 44_100)); // 49 frames, but a 1-frame trim splits a mixer sample.
+    await Bun.write(join(dir, "wrong-rate.wav"), wav(12_800, 32_000));
     await Bun.write(join(dir, "truncated.wav"), wav(19_200).subarray(0, 120));
     const end = createWavLoopEnd(dir);
     expect(end("声.wav", 30, 3)).toBe(12);
@@ -44,7 +54,15 @@ test("natural WAV loop accepts only a complete frame-aligned PCM16 source", asyn
     expect(end("声.wav", 29, 0)).toBeUndefined();
     expect(end("声.wav", 35, 1)).toBeUndefined();
     expect(end("fraction.wav", 30, 0)).toBeUndefined();
-    expect(end("rate.wav", 30, 0)).toBeUndefined();
+    expect(end("cd.wav", 30, 3)).toBe(12);
+    expect(end("cd-unaligned.wav", 30, 0)).toBeUndefined();
+    expect(end("mix-unaligned.wav", 49, 0)).toBeUndefined();
+    expect(end("trim-unaligned.wav", 120, 2)).toBe(4);
+    expect(end("trim-unaligned.wav", 120, 1)).toBeUndefined();
+    expect(end("mix-trim-unaligned.wav", 49, 0)).toBe(49);
+    expect(end("mix-trim-unaligned.wav", 49, 1)).toBeUndefined();
+    expect(end("wrong-rate.wav", 30, 0)).toBeUndefined();
+    expect(end("cd.wav", 30, 0.5)).toBeUndefined();
     expect(end("truncated.wav", 30, 0)).toBeUndefined();
     expect(() => end("https://example.invalid/voice.wav", 30, 0)).toThrow("local");
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -58,7 +76,6 @@ test.skipIf(!engine)("scoped audio aliases render the exact same PCM with natura
     const input = join(dir, "input.jsx");
     const out = join(dir, "result.wav");
     await mkdir(assets);
-    await Bun.write(source, wav(19_200));
     const entry = (legacy: boolean, rate: number, trim: string) => `
       import React from "react";
       import { Html5Audio, Composition, Sequence, registerRoot, staticFile } from "remotion";
@@ -82,7 +99,13 @@ test.skipIf(!engine)("scoped audio aliases render the exact same PCM with natura
       if (pcm.exitCode) throw new Error(pcm.stderr.toString());
       return pcm.stdout;
     };
-    for (const [legacy, rate, cycle] of [[true, 1, 9], [false, 1.5, 6]] as const) {
+    for (const [legacy, rate, cycle, samples, sampleRate, channels] of [
+      [true, 1, 9, 19_200, 48_000, 1],
+      [false, 1.5, 6, 19_200, 48_000, 1],
+      [true, 1, 9, 17_640, 44_100, 1],
+      [false, 1.5, 6, 17_640, 44_100, 2],
+    ] as const) {
+      await Bun.write(source, wav(samples, sampleRate, channels));
       await Bun.write(input, entry(legacy, rate, "trimAfter={12}"));
       const explicit = await run();
       await Bun.write(input, entry(legacy, rate, ""));
@@ -100,7 +123,7 @@ test.skipIf(!engine)("scoped audio aliases render the exact same PCM with natura
     }
     const previous = await Bun.file(out).arrayBuffer();
     await Bun.write(source, wav(19_201));
-    await expect(run()).rejects.toThrow("frame-aligned 48 kHz PCM16 WAV");
+    await expect(run()).rejects.toThrow("frame-aligned PCM16 WAV at 44.1 or 48 kHz");
     expect(await Bun.file(out).arrayBuffer()).toEqual(previous);
     await Bun.write(input, entry(false, 1, 'loopVolumeCurveBehavior="extend"'));
     expect((await run()).length).toBe(24 * 1600 * 4);

@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Infer exact loop ends for repeating scoped audio volume curves on frame-aligned 44.1 kHz PCM16 WAV sources.
+
 - Show runnable CLI examples and per-command options with `--help`, without opening a project or starting the native engine.
 
 - Report unsupported scoped audio and video settings from the migration checker before running the scene.
