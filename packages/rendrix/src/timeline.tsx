@@ -26,10 +26,12 @@ export function Series({ children, layout = "none", playbackRate = 1 }: {
   if (!Number.isFinite(playbackRate) || playbackRate <= 0) throw new Error("Series playbackRate must be positive and finite");
   let cursor: number | ExactFrame = 0;
   let exactItems = false;
+  let openEnded = false;
   const sequences = Children.map(children, child => {
     if (child === null) return null;
     if (!isValidElement<SeriesItemProps>(child) || child.type !== SeriesItem)
       throw new Error("Series accepts only Series.Sequence or Series.Item children");
+    if (openEnded) throw new Error("Only the final Series.Sequence may have durationInFrames={Infinity}");
     const {
       durationInFrames, offset = 0, trimBefore, layout: itemLayout,
       className, style, freeze, playbackRate = 1,
@@ -38,8 +40,22 @@ export function Series({ children, layout = "none", playbackRate = 1 }: {
       throw new Error('Series.Sequence style and className require layout="absolute-fill"');
     }
     if (!Number.isFinite(playbackRate) || playbackRate <= 0) throw new Error("Series.Sequence playbackRate must be positive and finite");
-    if (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0 || !Number.isSafeInteger(offset))
+    if (!Number.isSafeInteger(offset) ||
+        (durationInFrames !== Infinity && (!Number.isSafeInteger(durationInFrames) || durationInFrames <= 0))) {
       throw new Error("Series requires a positive integer duration and integer offset");
+    }
+    // The tail never advances the cursor. Reuse the normal Sequence clock
+    // for integer starts and preserve exact previous cuts for fractional ones.
+    if (durationInFrames === Infinity) {
+      openEnded = true;
+      if (exactItems || typeof cursor !== "number") {
+        return <SequenceAtExactStart start={addSeriesFrames(cursor, offset)} {...child.props}>{child}</SequenceAtExactStart>;
+      }
+      const from = cursor + offset;
+      if (!Number.isSafeInteger(from)) throw new Error("Series timeline exceeds the safe integer range");
+      return <Sequence from={from} trimBefore={trimBefore} layout={itemLayout}
+        className={className} style={style} freeze={freeze} playbackRate={playbackRate}>{child}</Sequence>;
+    }
     // Keep ordinary integer Series on the number-only path. Retimed items
     // accumulate rational spans so a fractional cut never rounds a sibling.
     let from: number, span: number;
@@ -91,13 +107,14 @@ export function SequenceAtExactStart({
     throw new Error("Sequence trimBefore requires a nonnegative integer");
   }
   const elapsed = deriveSequenceClock(parent, frame, start, playbackRate, durationInFrames, false, 0)();
-  if (elapsed.numerator < 0n || elapsed.numerator >= BigInt(durationInFrames) * elapsed.denominator) return null;
+  if (elapsed.numerator < 0n ||
+      (durationInFrames !== Infinity && elapsed.numerator >= BigInt(durationInFrames) * elapsed.denominator)) return null;
   const local = shiftExactSequenceClock(elapsed, trimBefore);
   if (local.numerator > BigInt(Number.MAX_SAFE_INTEGER) * local.denominator) {
     throw new Error("Sequence child frame exceeds the safe range");
   }
   const content = <FrameProvider {...config} frame={Number(local.numerator) / Number(local.denominator)}
-    pixelDensity={pixelDensity} clipDurationInFrames={durationInFrames}>
+    pixelDensity={pixelDensity} clipDurationInFrames={durationInFrames === Infinity ? config.durationInFrames : durationInFrames}>
     <RetimedSequenceContext.Provider value={() => local}>
       {freeze == null ? children : <Freeze frame={freeze}>{children}</Freeze>}
     </RetimedSequenceContext.Provider>

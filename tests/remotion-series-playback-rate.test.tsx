@@ -208,3 +208,105 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native muted video starts at the PTS o
     await rm(dir, { recursive: true, force: true });
   }
 }, 45_000);
+
+test("a final open-ended Series item matches the pinned Remotion clock and parent cut", () => {
+  const variants = [
+    { firstRate: 1, tailRate: 1, group: 1, offset: 0, end: undefined },
+    { firstRate: 2, tailRate: 1, group: 1, offset: 0, end: undefined },
+    { firstRate: 2, tailRate: 2, group: 1, offset: 2, end: 16 },
+    { firstRate: 2, tailRate: .5, group: .8, offset: -1, end: 17 },
+    { firstRate: 2, tailRate: 2, group: 1.25, offset: 1, end: 19 },
+    { firstRate: 2, tailRate: .5, group: .58, offset: -1, end: undefined },
+  ];
+  for (const { firstRate, tailRate, group, offset, end } of variants) {
+    const scene = ({ Sequence, Series, useCurrentFrame, useVideoConfig }: Scope & Pick<typeof native, "useVideoConfig">) => {
+      const Mark = () => h("i", { "data-clock": Number(useCurrentFrame().toFixed(8)) + ":" + useVideoConfig().durationInFrames });
+      return () => <Sequence from={2} durationInFrames={end} layout="none">
+        <Series playbackRate={group}>
+          <Series.Sequence durationInFrames={5} playbackRate={firstRate} />
+          <Series.Sequence durationInFrames={Infinity} offset={offset} trimBefore={3}
+            playbackRate={tailRate} className="tail" style={{ opacity: .7 }}>
+            <Mark />
+          </Series.Sequence>
+          {false}
+        </Series>
+      </Sequence>;
+    };
+    const Native = scene({ ...native, useVideoConfig: native.useRemotionVideoConfig });
+    const Ref = scene(remotion);
+    let active = 0;
+    for (let f = 0; f < config.durationInFrames; f++) {
+      const real = native.frameHtml(Native, config, f);
+      const expected = referenceFrame(Ref, config, f);
+      expect(clocks(real), [firstRate, tailRate, group, offset, end, f].join("/")).toEqual(clocks(expected));
+      expect(real.includes('class="tail"')).toBe(expected.includes('class="tail"'));
+      if (clocks(real).length) active++;
+    }
+    expect(active).toBeGreaterThan(5);
+  }
+  const { Series } = native;
+  const invalid = () => <Series>
+    <Series.Sequence durationInFrames={Infinity}>Cannot be first</Series.Sequence>
+    <Series.Sequence durationInFrames={3} />
+  </Series>;
+  expect(() => native.frameHtml(invalid, config, 0)).toThrow("Only the final Series.Sequence");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("open-ended final Series scene follows exact cuts into native CPU video and PCM", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-series-tail-"));
+  try {
+    const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
+    const input = join(dir, "entry.jsx"), video = join(dir, "series.mp4"), wav = join(dir, "sound.wav");
+    const run = (args: string[]) => {
+      const p = Bun.spawnSync(args);
+      if (p.exitCode !== 0) throw new Error(p.stderr.toString());
+      return p.stdout;
+    };
+    run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=800:sample_rate=48000:duration=0.8",
+      "-ac", "2", "-c:a", "pcm_s16le", join(dir, "tone.wav")]);
+    await Bun.write(input, `
+      import {AbsoluteFill, Composition, Html5Audio, Sequence, Series, registerRoot, staticFile} from "remotion";
+      function Scene() {
+        return <AbsoluteFill style={{background:"black"}}>
+          <Sequence from={1} durationInFrames={10}>
+            <Series>
+              <Series.Sequence durationInFrames={5} playbackRate={2}><AbsoluteFill style={{background:"red"}}/></Series.Sequence>
+              <Series.Sequence durationInFrames={7} playbackRate={2}><AbsoluteFill style={{background:"lime"}}/></Series.Sequence>
+              <Series.Sequence durationInFrames={Infinity} trimBefore={1} playbackRate={.5}>
+                <AbsoluteFill style={{background:"blue"}}/>
+                <Html5Audio src={staticFile("tone.wav")} preservePitch={false}/>
+              </Series.Sequence>
+            </Series>
+          </Sequence>
+        </AbsoluteFill>;
+      }
+      registerRoot(()=><Composition id="Tail" component={Scene} width={40} height={24} fps={25} durationInFrames={13}/>);
+    `);
+    run([process.execPath, "packages/rendrix/src/cli.ts", "render", input, "Tail", video, "--renderer", "cpu",
+      "--remotion-entry", "--public-dir", dir, "--separate-audio-to", wav]);
+    const pixels = run([ffmpeg, "-v", "error", "-i", video, "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", "-threads", "1", "-"]);
+    expect(pixels.length).toBe(13 * 40 * 24 * 3);
+    const colors = Array.from({ length: 13 }, (_, f) => {
+      const i = ((f * 24 + 12) * 40 + 20) * 3;
+      return pixels[i]! > 200 ? "R" : pixels[i + 1]! > 200 ? "G" : pixels[i + 2]! > 200 ? "B" : "K";
+    }).join("");
+    expect(colors).toBe("KRRRGGGBBBBKK");
+    const pcm = run([ffmpeg, "-v", "error", "-i", wav, "-f", "s16le", "-"]);
+    const frameBytes = 1920 * 4;
+    expect(pcm.length).toBe(13 * frameBytes);
+    expect(pcm.subarray(0, 7 * frameBytes).every(x => x === 0)).toBe(true);
+    expect(pcm.subarray(11 * frameBytes).every(x => x === 0)).toBe(true);
+    const power = (hz: number) => {
+      let re = 0, im = 0;
+      for (let s = 8 * 1920; s < 10 * 1920; s++) {
+        const v = pcm.readInt16LE(s * 4) / 32768, phase = s * hz * 2 * Math.PI / 48000;
+        re += v * Math.cos(phase); im += v * Math.sin(phase);
+      }
+      return re * re + im * im;
+    };
+    expect(power(400)).toBeGreaterThan(1_000);
+    expect(power(400)).toBeGreaterThan(50 * power(800));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 45_000);
