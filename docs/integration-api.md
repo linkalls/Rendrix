@@ -323,6 +323,12 @@ in one step.
 
 ## Extract audio without re-encoding
 
+```sh
+bun run rendrix extract-audio interview.mp4 --out narration.m4a --audio-stream-index 1
+```
+
+The CLI accepts local relative paths, defaults to the first audio track (index 0), and prints the completed output path and track index as JSON on stdout. Use `--force` to replace an existing output or `--timeout-ms` to bound each copy or probe.
+
 ```ts
 import { extractAudio } from "rendrix/render";
 
@@ -340,6 +346,12 @@ Output is protected unless `force: true`. A failed or canceled copy leaves the p
 On FFmpeg versions with the [Opus end-of-stream parser diagnostic](https://github.com/FFmpeg/FFmpeg/commit/618fc15e65), Rendrix only accepts a clean exit with that single diagnostic if the selected input and output packet fingerprints match and the output decodes without errors.
 
 ## Find silent intervals
+
+```sh
+bun run rendrix silent-parts narration.m4a --threshold-db -35 --min-duration 0.3
+```
+
+The CLI returns `silentParts`, `audibleParts`, and `durationInSeconds` as JSON on stdout, without producing or modifying media files. It accepts optional `--audio-stream-index` and `--timeout-ms`. The threshold is in dBFS and the minimum interval is in seconds.
 
 ```ts
 import { getSilentParts } from "rendrix/render";

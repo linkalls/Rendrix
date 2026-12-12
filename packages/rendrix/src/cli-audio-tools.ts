@@ -1,0 +1,89 @@
+import { resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { extractAudio } from "./extract-audio";
+import { getSilentParts } from "./silent-parts";
+
+export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--audio-stream-index N] [--timeout-ms N] [--force]";
+export const silentPartsUsage = "Usage: rendrix silent-parts INPUT [--threshold-db N] [--min-duration SECONDS] [--audio-stream-index N] [--timeout-ms N]";
+
+const sharedOptions = { "audio-stream-index": { type: "string" }, "timeout-ms": { type: "string" } } as const;
+const decimal = /^-?(?:\d+(?:\.\d*)?|\.\d+)$/u;
+
+function local(value: string) {
+  if (!value || value.includes("://") || value.includes("\0") || value.startsWith("//") || value.startsWith("\\\\")) {
+    throw new Error("Audio commands require local file paths");
+  }
+  return resolve(value);
+}
+
+function numberFlag(value: string | undefined, flag: string, integer = false) {
+  if (value === undefined) return;
+  const number = Number(value);
+  if (!(integer ? /^\d+$/u : decimal).test(value) || !Number.isFinite(number) ||
+      (integer && !Number.isSafeInteger(number))) {
+    throw new Error(flag + (integer ? " requires a nonnegative integer" : " requires a finite decimal"));
+  }
+  return number;
+}
+
+function checkInput(positionals: string[], tokens: readonly { kind: string; name?: string }[], usage: string) {
+  if (positionals.length !== 1) throw new Error(usage);
+  const seen = new Set<string>();
+  for (const token of tokens) {
+    if (token.kind !== "option" || token.name === undefined) continue;
+    if (seen.has(token.name)) throw new Error("Pass --" + token.name + " only once");
+    seen.add(token.name);
+  }
+  return local(positionals[0]!);
+}
+
+async function withCancellation(label: string, run: (signal: AbortSignal) => Promise<void>) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort(new Error(label + " cancelled"));
+  process.on("SIGINT", cancel);
+  process.on("SIGTERM", cancel);
+  try { await run(controller.signal); }
+  finally {
+    process.off("SIGINT", cancel);
+    process.off("SIGTERM", cancel);
+  }
+}
+
+export async function extractAudioCli(args: string[]) {
+  const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
+    options: { ...sharedOptions, out: { type: "string" }, force: { type: "boolean" } } });
+  const videoSource = checkInput(positionals, tokens, extractAudioUsage);
+  if (values.out === undefined) throw new Error(extractAudioUsage);
+  const audioOutput = local(values.out);
+  const audioStreamIndex = numberFlag(values["audio-stream-index"], "--audio-stream-index", true);
+  const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
+  await withCancellation("extract-audio", async signal => {
+    await extractAudio({ videoSource, audioOutput, audioStreamIndex, timeoutMs, force: values.force, signal });
+    console.log(JSON.stringify({ out: audioOutput, audioStreamIndex: audioStreamIndex ?? 0 }));
+  });
+}
+
+export async function silentPartsCli(args: string[]) {
+  // parseArgs treats a separate negative decimal as another flag; accept both
+  // "--threshold-db -35" and "--threshold-db=-35" before the end of options.
+  const normalized: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!, next = args[i + 1];
+    if (arg === "--") { normalized.push(...args.slice(i)); break; }
+    if (arg === "--threshold-db" && next?.startsWith("-") && decimal.test(next)) {
+      normalized.push(arg + "=" + next);
+      i++;
+    } else normalized.push(arg);
+  }
+  const { values, positionals, tokens } = parseArgs({ args: normalized, allowPositionals: true, strict: true, tokens: true,
+    options: { ...sharedOptions, "threshold-db": { type: "string" }, "min-duration": { type: "string" } } });
+  const src = checkInput(positionals, tokens, silentPartsUsage);
+  const audioStreamIndex = numberFlag(values["audio-stream-index"], "--audio-stream-index", true);
+  const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
+  const noiseThresholdInDecibels = numberFlag(values["threshold-db"], "--threshold-db");
+  const minDurationInSeconds = numberFlag(values["min-duration"], "--min-duration");
+  await withCancellation("silent-parts", async signal => {
+    const result = await getSilentParts({ src, audioStreamIndex, timeoutMs, noiseThresholdInDecibels, minDurationInSeconds, signal });
+    console.log(JSON.stringify(result));
+  });
+}

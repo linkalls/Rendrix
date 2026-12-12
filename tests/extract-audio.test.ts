@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { extractAudio as referenceExtractAudio } from "@remotion/renderer";
 import { extractAudio, makeCancelSignal } from "../packages/rendrix/src/render";
 
@@ -33,6 +34,25 @@ test("extractAudio selects either AAC track without changing compressed packets"
     expect(second).not.toEqual(first);
     await extractAudio({ videoSource, audioOutput });
     expect(packets(audioOutput)).toEqual(first);
+    const cliFile = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const command = (...args: string[]) => Bun.spawnSync([process.execPath, cliFile, "extract-audio", ...args], { cwd: dir });
+    expect(command("--help").stdout.toString()).toContain("rendrix extract-audio INPUT");
+    const flags = ["二重音声 clip.mp4", "--out", "音声 output.M4A", "--audio-stream-index", "1"];
+    const refused = command(...flags);
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.stderr.toString()).toContain("already exists");
+    expect(packets(audioOutput)).toEqual(first);
+    const wrote = command(...flags, "--force");
+    if (wrote.exitCode) throw new Error(wrote.stderr.toString());
+    expect(JSON.parse(wrote.stdout.toString())).toEqual({ out: audioOutput, audioStreamIndex: 1 });
+    expect(packets(audioOutput)).toEqual(second);
+    const invalid = command(...flags, "--audio-stream-index", "0");
+    expect(invalid.exitCode).not.toBe(0);
+    expect(invalid.stderr.toString()).toContain("only once");
+    const remote = command("https://example.invalid/video.mp4", "--out", "never.m4a");
+    expect(remote.exitCode).not.toBe(0);
+    expect(remote.stderr.toString()).toContain("local file paths");
+    await extractAudio({ videoSource, audioOutput, force: true });
     const aac = join(dir, "rendrix.aac"), reference = join(dir, "remotion.aac");
     await extractAudio({ videoSource, audioOutput: aac });
     // The reference may select a different track in a multitrack source.

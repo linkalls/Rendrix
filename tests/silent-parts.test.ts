@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { getSilentParts, makeCancelSignal, type SilentPartsResult } from "../packages/rendrix/src/render";
 
 const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
@@ -55,6 +56,22 @@ test("detects leading, interior, and trailing silence; returns the complement", 
     check(scanned.silentParts, [[0, .2], [.6, .9], [1.2, 1.6]]);
     check(scanned.audibleParts, [[.2, .6], [.9, 1.2]]);
     check((await getSilentParts({ src, ...settings, minDurationInSeconds: .35 })).silentParts, [[1.2, 1.6]]);
+    const cliFile = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const cli = (...args: string[]) => Bun.spawnSync([process.execPath, cliFile, "silent-parts", ...args], { cwd: dir });
+    const before = await readFile(src);
+    for (const flags of [["--threshold-db", "-35"], ["--threshold-db=-35"]]) {
+      const result = cli("音声 steps.wav", ...flags, "--min-duration", ".15", "--timeout-ms", "8000");
+      if (result.exitCode) throw new Error(result.stderr.toString());
+      expect(JSON.parse(result.stdout.toString())).toEqual(scanned);
+    }
+    const invalid = cli("音声 steps.wav", "--threshold-db=NaN");
+    expect(invalid.exitCode).not.toBe(0);
+    expect(invalid.stderr.toString()).toContain("finite decimal");
+    const noTrack = cli("音声 steps.wav", "--audio-stream-index", "1");
+    expect(noTrack.exitCode).not.toBe(0);
+    expect(noTrack.stderr.toString()).toContain("No audio stream at index 1");
+    expect(await readdir(dir)).toEqual(["音声 steps.wav"]);
+    expect((await readFile(src)).equals(before)).toBe(true);
 
     const quiet = join(dir, "quiet.wav");
     await wav(quiet, 12_000, () => false);
