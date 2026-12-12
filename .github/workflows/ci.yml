@@ -180,6 +180,24 @@ jobs:
           name: paired-cpu-av1-chunks
           path: artifacts/av1-chunks.json
           retention-days: 14
+      - name: Compare Rendrix and Remotion using the same AV1 encoder
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/cpu-av1-remotion-')
+        timeout-minutes: 8
+        shell: bash
+        env:
+          RENDRIX_ENGINE: target/release/rendrix-engine
+          VK_DRIVER_FILES: /nonexistent/no-gpu.json
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          export REMOTION_BROWSER="$(command -v google-chrome)"
+          bun benchmarks/av1-remotion.ts artifacts/av1-remotion.json | tee "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/cpu-av1-remotion-')
+        with:
+          name: paired-cpu-av1-remotion
+          path: artifacts/av1-remotion.json
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: cpu-video
