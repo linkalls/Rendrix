@@ -697,7 +697,7 @@ async function main(args: string[]) {
       if (encoder !== undefined && encoder !== "libx265") throw new Error(`--codec h265 conflicts with --encoder ${encoder}`);
       encoder = "libx265";
     } else if (codec === "av1" && renderOut) {
-      if (!isMp4Output(renderOut)) throw new Error("--codec av1 requires a .mp4 output filename");
+      if (!isMp4Output(renderOut) && !isMkvOutput(renderOut)) throw new Error("--codec av1 requires a .mp4 or .mkv output filename");
       if (encoder !== undefined && encoder !== "libaom-av1") throw new Error(`--codec av1 conflicts with --encoder ${encoder}`);
       encoder = "libaom-av1";
     } else if (codec === "prores" && renderOut) {

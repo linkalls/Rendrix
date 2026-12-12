@@ -272,7 +272,7 @@ Use `renderMedia({ …, onProgress: ({ phase, progress, renderedDoneIn }) => { �
 
 Pass `onNativeProgress: ({ completedFrames, totalFrames, compositionFrame }) => { … }` to observe native frame acknowledgements. `compositionFrame` is the original source frame, including with disjoint ranges. The last acknowledgement can arrive before MP4 finalization; use the resolved render promise to announce a ready file. This is not Remotion's `onProgress` payload and does not report encoded frame counts or muxing progress.
 
-For H.264/H.265/AV1 MP4, H.264 MKV, or VP8/VP9 WebM, pass `videoBitrate: "2M"` instead of `crf`, and optionally pair `encodingMaxRate: "3M"` with `encodingBufferSize: "6M"`. Use `audioBitrate: "128k"` for compressed audio in MP4/WebM, Opus in MKV, AAC in ProRes MOV, or MP3/AAC-only output. WAV, PCM in MOV or MKV, GIF, and muted exports do not accept an audio bitrate. These are encoder targets, not guaranteed measured bitrates.
+For H.264/H.265/AV1 MP4 or MKV, or VP8/VP9 WebM, pass `videoBitrate: "2M"` instead of `crf`, and optionally pair `encodingMaxRate: "3M"` with `encodingBufferSize: "6M"`. Use `audioBitrate: "128k"` for compressed audio in MP4/WebM, Opus in MKV, AAC in ProRes MOV, or MP3/AAC-only output. WAV, PCM in MOV or MKV, GIF, and muted exports do not accept an audio bitrate. These are encoder targets, not guaranteed measured bitrates.
 
 Select embedded sound with `audioCodec`: H.264 MP4 accepts AAC, MP3 or PCM16, H.265 MP4 accepts AAC or PCM16, WebM accepts Opus, H.264 and H.265 MKV accept PCM16 (default) or Opus, and ProRes MOV accepts PCM16 (`"pcm-16"`, default) or AAC. Use `sampleRate: 44100` with AAC or MP3, including audio-only exports; the output falls back to the composition's default rate, then to 48 kHz. PCM and Opus stay at 48 kHz. For audio-only export, `codec` selects the format instead of `audioCodec`.
 
@@ -286,7 +286,7 @@ For audio only, pass `codec: "wav"`, `"mp3"`, or `"aac"` and a matching local fi
 
 When migrating a video or GIF render that specifies `imageFormat: "png"` (CLI: `--image-format png`), keep that setting. Rendrix passes uncompressed RGBA frames to its native encoder path rather than writing intermediate PNG files. The video codec and output pixel format still determine compression and alpha; PNG capture does not make an MP4 lossless or transparent. For audio-only exports, `imageFormat: "none"` / `--image-format none` is accepted. Lossy JPEG capture is not supported for native video; use image-sequence output if you need separate JPEG files.
 
-For opaque software H.264/H.265 MP4 or MKV, H.264 MPEG-TS, AV1 MP4, or VP9 WebM, use `--color-space bt709` (API: `colorSpace: "bt709"`) to encode limited-range Rec.709 YCbCr and write matching color metadata. This sets the actual RGB-to-YCbCr matrix, not just stream tags. The existing output path is unchanged if you omit the option or pass `default` / `bt601`. This handles SDR video export, not HDR, ICC display conversion, or retagging source clips. Hardware encoders and other video codecs do not accept the BT.709 override.
+For opaque software H.264/H.265/AV1 MP4 or MKV, H.264 MPEG-TS, or VP9 WebM, use `--color-space bt709` (API: `colorSpace: "bt709"`) to encode limited-range Rec.709 YCbCr and write matching color metadata. This sets the actual RGB-to-YCbCr matrix, not just stream tags. The existing output path is unchanged if you omit the option or pass `default` / `bt601`. This handles SDR video export, not HDR, ICC display conversion, or retagging source clips. Hardware encoders and other video codecs do not accept the BT.709 override.
 
 The scoped `renderMedia` adapter accepts `codec: "prores"` with a local `.mov` output. For transparent editing clips, use `proResProfile: "4444"` and `pixelFormat: "yuva444p10le"`; `imageFormat: "png"` is also accepted when migrating an existing call. Opaque programmatic exports without an explicit or calculated profile default to HQ.
 
@@ -327,7 +327,7 @@ This needs FFmpeg with `libx265`. MP4 uses the `hvc1` tag and defaults to stereo
 
 For HEVC with 48 kHz stereo PCM in Matroska, use the same command with an `.mkv` filename or `renderMedia({ …, codec: "h265", outputLocation: "intro.mkv", audioCodec: "pcm-16" })`. PCM is the MKV default. Use `--audio-codec opus --audio-bitrate 96k` (API: `audioCodec: "opus", audioBitrate: "96k"`) with a local `.mkv` destination for compressed stereo audio at 48 kHz; this requires FFmpeg with `libopus`. Selecting HEVC is explicit: a bare `.mkv` filename still selects H.264. In-memory `h265` output remains MP4.
 
-## Export AV1 MP4
+## Export AV1 MP4 or MKV
 
 ```sh
 bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/intro.mp4 \
@@ -342,10 +342,9 @@ target bitrate. `--av1-preset` (API: `av1Preset`) accepts `balanced`
 (the existing default), `quality` (more encoder effort), or `draft`
 (realtime encoding for quick reviews). These settings can change quality and
 file size at the same CRF; compare before delivery.
-The Remotion-style API accepts `codec: "av1"` and writes a
-local `.mp4` or returns a finalized buffer. Native calls can set
-`encoder: "libaom-av1"`. AV1 WebM/MKV, other embedded audio codecs,
-alpha, 10-bit and hardware encoding are outside this route.
+For Matroska, use an `.mkv` filename with `--codec av1`. Sound is stereo 48 kHz PCM16 by default when present; use `--audio-codec opus --audio-bitrate 96k` for compressed stereo audio in MKV. A bare `.mkv` filename still selects H.264 unless the composition supplies a compatible codec or the caller selects another encoder.
+
+The Remotion-style API accepts `codec: "av1"` with a local `.mp4` or `.mkv` file. Omitted or null `outputLocation` still returns MP4 bytes. Native calls can set `encoder: "libaom-av1"`. AV1 WebM, mismatched embedded audio codecs, alpha, 10-bit and hardware encoding are outside this route.
 
 ## Export WebM
 
@@ -511,11 +510,11 @@ scrubber. Call `await player.dispose()` before releasing the host's frame resour
 The browser module does not start a renderer or server, fetch frames itself,
 or synchronize audio. In particular it is not the Remotion Player API.
 
-For a target video bitrate instead of CRF, use `--video-bitrate 2.5M` (API: `videoBitrate: "2.5M"`) with software H.264/H.265/AV1 MP4, H.264 MKV, or VP8/VP9 WebM. Accepted targets are 64k–200M in bits per second, with optional decimal K/M suffixes. This is average bitrate control, not an exact filesize or a CBR guarantee. Do not combine it with `--crf`. Audio bitrate, the renderer and default encoder settings are unchanged.
+For a target video bitrate instead of CRF, use `--video-bitrate 2.5M` (API: `videoBitrate: "2.5M"`) with software H.264/H.265/AV1 MP4 or MKV, or VP8/VP9 WebM. Accepted targets are 64k–200M in bits per second, with optional decimal K/M suffixes. This is average bitrate control, not an exact filesize or a CBR guarantee. Do not combine it with `--crf`. Audio bitrate, the renderer and default encoder settings are unchanged.
 
-For an encoder rate limit, pair `--max-rate 4M --buffer-size 8M` (API: `encodingMaxRate: "4M", encodingBufferSize: "8M"`). The first value is bits per second and the second is buffer size in bits. For software H.264/H.265 MP4 and H.264 MKV this works with CRF or a target not above the limit. For AV1 MP4 and VP8/VP9 WebM, a target video bitrate is required. This configures the encoder buffer model, not a fixed output bitrate or a cap on every packet. Omitting both retains the original behavior.
+For an encoder rate limit, pair `--max-rate 4M --buffer-size 8M` (API: `encodingMaxRate: "4M", encodingBufferSize: "8M"`). The first value is bits per second and the second is buffer size in bits. For software H.264/H.265 MP4 and H.264 MKV this works with CRF or a target not above the limit. For AV1 MP4/MKV and VP8/VP9 WebM, a target video bitrate is required. This configures the encoder buffer model, not a fixed output bitrate or a cap on every packet. Omitting both retains the original behavior.
 
-Use `--gop 60` (API: `gopSize: 60`) to cap the interval between video keyframes, in frames. Supported encoders are software H.264 in MP4 and MKV, software H.265 and AV1 in MP4, and VP8 and VP9 in WebM. Scene changes can still insert earlier keyframes; `--gop 1` makes every frame independently seekable. Omitting the flag leaves the encoder's defaults unchanged. Short intervals can increase file size.
+Use `--gop 60` (API: `gopSize: 60`) to cap the interval between video keyframes, in frames. Supported encoders are software H.264, H.265 and AV1 in MP4 and MKV, and VP8 and VP9 in WebM. Scene changes can still insert earlier keyframes; `--gop 1` makes every frame independently seekable. Omitting the flag leaves the encoder's defaults unchanged. Short intervals can increase file size.
 
 For AAC, MP3 or standalone WAV, use `--sample-rate 44100` (API: `sampleRate: 44100`) for a 44.1 kHz soundtrack. An explicit rate overrides `defaultSampleRate` from `calculateMetadata`; when neither is set the output remains 48 kHz. The metadata default is ignored for muted video and GIF. If the selected audio codec cannot use the declared 44.1 kHz rate, select a supported codec or explicitly export at 48 kHz. This applies to embedded AAC/MP3 and standalone or separate WAV/MP3/AAC/M4A exports. Rendrix mixes at 48 kHz and resamples the final track when needed; 44.1 kHz WAV uses local FFmpeg and remains stereo PCM16. Embedded PCM and Opus stay at 48 kHz. The direct `--audio-wav` input also accepts 44.1 kHz PCM16 stereo sources. A silent video still omits audio unless you use `--enforce-audio-track`.
 

@@ -38,7 +38,10 @@ test("AV1 refuses unsupported containers, pixel formats, audio and inconsistent 
   await expect(render({...common, videoBitrate: "1M", crf: 30})).rejects.toThrow("cannot be combined");
   await expect(render({...common, encodingMaxRate: "1M", encodingBufferSize: "2M"})).rejects.toThrow("require --video-bitrate");
   await expect(renderMedia({input, codec: "av1", composition: {id: "HevcMkv"},
-    outputLocation: "unused.mkv"})).rejects.toThrow("local .mp4");
+    outputLocation: "unused.webm"})).rejects.toThrow("local .mp4 or .mkv");
+  await expect(renderMedia({input, codec: "av1", composition: {id: "HevcMkv"}, audioCodec: "opus"} as never))
+    .rejects.toThrow("with Opus requires a local .mkv");
+  await expect(render({...common, out: "unused.mkv", audioCodec: "aac"})).rejects.toThrow("pcm-16 or opus");
   for (const [args, message] of [
     [["--pixel-format", "yuva420p"], "must be yuv420p"],
     [["--encoder", "libx264"], "conflicts"],
@@ -119,4 +122,55 @@ test.skipIf(!engine)("AV1 CLI and Remotion-style API produce decodable av01 MP4 
   } finally {
     await rm(dir, {recursive: true, force: true});
   }
+}, 45000);
+
+
+test.skipIf(!engine)("AV1 Matroska exports mapped Opus/PCM, exact cuts, and Rec.709 tags", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-av1-matroska-"));
+  try {
+    await checked([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=970:sample_rate=48000",
+      "-af", "atrim=end_sample=12800", "-ac", "2", "-c:a", "pcm_s16le", join(dir, "tones.wav")]);
+    const opusOut = join(dir, "clip.MKV");
+    const pcmOut = join(dir, "clip-pcm.mkv");
+    const cut = (await checked([process.execPath, cli, "render", input, opusOut,
+      "--remotion-entry", "--composition", "HevcMkv", "--renderer", "cpu", "--public-dir", dir,
+      "--codec", "av1", "--frames", "1-2,5-6", "--color-space", "bt709",
+      "--video-bitrate", "350k", "--max-rate", "400k", "--buffer-size", "700k",
+      "--gop", "1", "--audio-codec", "opus", "--audio-bitrate", "96k", "--av1-preset", "draft"])).toString();
+    expect(JSON.parse(cut)).toMatchObject({ encoder: "libaom-av1", probe: { format: { format_name: "matroska,webm" } } });
+    const pcm = await renderMedia({input, composition: {id: "HevcMkv"}, renderer: "cpu", publicDir: dir,
+      codec: "av1", outputLocation: pcmOut, preferLossless: true, pixelFormat: "yuv420p",
+      frameRange: [[1, 2], [5, 6]], gopSize: 1, av1Preset: "draft"});
+    expect(pcm).toMatchObject({ contentType: "video/x-matroska", buffer: null });
+    for (const [path, audioCodec] of [[opusOut, "opus"], [pcmOut, "pcm_s16le"]] as const) {
+      const stats = JSON.parse((await checked([ffprobe, "-v", "error", "-count_frames", "-show_streams",
+        "-show_format", "-of", "json", path])).toString());
+      expect(stats.format.format_name).toBe("matroska,webm");
+      expect(stats.streams[0]).toMatchObject({ codec_name: "av1", pix_fmt: "yuv420p", nb_read_frames: "4",
+        width: 64, height: 64, r_frame_rate: "30/1" });
+      expect(stats.streams[1]).toMatchObject({ codec_name: audioCodec, sample_rate: "48000", channels: 2 });
+      if (audioCodec === "opus") expect(stats.streams[0]).toMatchObject({
+        color_space: "bt709", color_transfer: "bt709", color_primaries: "bt709", color_range: "tv",
+      });
+      const frames = JSON.parse((await checked([ffprobe, "-v", "error", "-select_streams", "v:0",
+        "-show_frames", "-show_entries", "frame=key_frame,best_effort_timestamp_time", "-of", "json", path])).toString()).frames;
+      for (const [i, frame] of frames.entries()) {
+        expect(frame.key_frame).toBe(1);
+        expect(Math.abs(Number(frame.best_effort_timestamp_time) - i / 30)).toBeLessThan(0.0011);
+      }
+      const rgb = await checked([ffmpeg, "-v", "error", "-i", path, "-an", "-threads", "1",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
+      expect(rgb.length).toBe(4 * 64 * 64 * 3);
+      expect([0, 1, 2, 3].map(i => rgb[i * 64 * 64 * 3]! > 127)).toEqual([true, true, false, false]);
+      const decoded = await checked([ffmpeg, "-v", "error", "-i", path, "-vn", "-f", "s16le", "pipe:1"]);
+      expect(decoded.length).toBe(6_400 * 4);
+      let crossings = 0;
+      for (let s = 1201; s < 5201; s++) {
+        if (decoded.readInt16LE(s * 4) >= 0 && decoded.readInt16LE((s - 1) * 4) < 0) crossings++;
+      }
+      expect(crossings).toBeGreaterThan(74);
+      expect(crossings).toBeLessThan(86);
+    }
+    expect((await readdir(dir)).sort()).toEqual(["clip-pcm.mkv", "clip.MKV", "tones.wav"]);
+  } finally { await rm(dir, {recursive: true, force: true}); }
 }, 45000);
