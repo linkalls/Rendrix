@@ -1057,9 +1057,9 @@ test("CLI rejects malformed audio track manifests before evaluating the scene", 
     for (const [contents, fragment] of [
       ["not JSON", "does not contain valid JSON"],
       [" ".repeat(65537), "up to 64 KiB"],
-      ["{}", "one or two tracks"],
-      ["[]", "one or two tracks"],
-      ["[{}, {}, {}]", "one or two tracks"],
+      ["{}", "1 to 64 tracks"],
+      ["[]", "1 to 64 tracks"],
+      [JSON.stringify(Array.from({ length: 65 }, () => ({ path: "voice.wav" }))), "1 to 64 tracks"],
       ["[42]", "expected an object"],
       ['[{"path":"https://example.invalid/audio.wav"}]', "local filesystem path"],
       ['[{"path":"voice.wav","gain":2,"fadeInFrame":4}]', "unknown field fadeInFrame"],
@@ -1085,6 +1085,37 @@ test("CLI rejects malformed audio track manifests before evaluating the scene", 
   }
 });
 
+test.skipIf(!engine)("native CLI schedules 64 audio cues from 16 decoded WAV sources", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-many-cues-"));
+  try {
+    const fps = 24, samplesPerCue = 2000, totalFrames = 66;
+    const manifest = join(dir, "cues.json"), output = join(dir, "sound.wav");
+    const sources = Array.from({ length: 16 }, (_, i) => toneInChannel((i % 2) as 0 | 1, 330 + i * 40, 2200));
+    await Promise.all(sources.map((wav, i) => Bun.write(join(dir, `声 ${i}.wav`), wav)));
+    const pcm = Buffer.alloc(totalFrames * samplesPerCue * 4);
+    const cues = Array.from({ length: 64 }, (_, i) => {
+      const startFrame = i + 1, trimSamples = (i % 4) * 20, source = i % sources.length;
+      sources[source]!.copy(pcm, startFrame * samplesPerCue * 4,
+        44 + trimSamples * 4, 44 + (trimSamples + samplesPerCue) * 4);
+      return { path: `声 ${source}.wav`, startFrame, durationFrames: 1, trimSamples };
+    });
+    await Bun.write(manifest, JSON.stringify(cues));
+    const run = Bun.spawnSync([process.execPath, "packages/rendrix/src/cli.ts", "render", "tests/audio-timeline-fixture.tsx",
+      "--fps", String(fps), "--duration", String(totalFrames), "--audio-tracks", manifest, "--out", output]);
+    if (run.exitCode !== 0) throw new Error(run.stderr.toString());
+    const wav = Buffer.from(await Bun.file(output).arrayBuffer());
+    expect(wav.readUInt32LE(24)).toBe(48000);
+    expect(wav.readUInt32LE(40)).toBe(pcm.length);
+    expect(wav.subarray(44).equals(pcm)).toBe(true);
+    const audioTracks = [...cues, cues[0]!].map(cue => ({ ...cue, path: join(dir, cue.path) }));
+    await expect(render({ input: "tests/audio-timeline-fixture.tsx", out: output, renderer: "cpu", engine,
+      configOverrides: { fps, durationInFrames: totalFrames }, audioTracks })).rejects.toThrow("at most 64 tracks");
+    expect(Buffer.from(await Bun.file(output).arrayBuffer()).equals(wav)).toBe(true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test.skipIf(!engine)("external audio track manifest keeps the same native mix in CLI, renderMedia and audio preview", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-track-manifest-"));
   try {
@@ -1102,6 +1133,7 @@ test.skipIf(!engine)("external audio track manifest keeps the same native mix in
     const tracks = [
       { path: "音 声.wav", startFrame: 1, durationFrames: 7, trimSamples: 500, gain: 0.65, fadeInFrames: 2, fadeOutFrames: 2 },
       { path: "music.wav", startFrame: 5, durationFrames: 5, normalize: true, gain: 0.55 },
+      { path: "音 声.wav", startFrame: 8, durationFrames: 1, gain: 0.7, trimSamples: 400 },
     ];
     const native = tracks.map(track => ({ ...track, path: path(track.path) }));
     const manifest = path("mix.json");
@@ -1129,6 +1161,8 @@ test.skipIf(!engine)("external audio track manifest keeps the same native mix in
     expect(power(700, 1600, 0, mix, false)).toBeLessThan(power(4100, 5400, 0, mix, false) * 0.8);
     expect(power(8200, 9500, 1, mix, false)).toBeGreaterThan(0.009);
     expect(power(400, 1800, 1, mix, false)).toBe(0);
+    expect(power(14900, 16200, 0, mix, false)).toBeGreaterThan(0.025);
+    expect(power(17200, 18500, 0, mix, false)).toBe(0);
 
     if (process.platform === "win32") return; // Portable test cleanup below uses SIGTERM.
     const preview = Bun.spawn([...cli, "preview", ...args, "--engine", resolve(engine!)],
@@ -1153,6 +1187,8 @@ test.skipIf(!engine)("external audio track manifest keeps the same native mix in
       const sound = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       expect(power(8200, 9500, 1, sound, true)).toBeGreaterThan(0.009);
       expect(power(400, 1800, 1, sound, true)).toBeLessThan(0.001);
+      expect(power(14900, 16200, 0, sound, true)).toBeGreaterThan(0.025);
+      expect(power(17200, 18500, 0, sound, true)).toBeLessThan(0.001);
       expect(power(700, 1600, 0, sound, true)).toBeLessThan(power(4100, 5400, 0, sound, true) * 0.8);
     } finally {
       reader.releaseLock();

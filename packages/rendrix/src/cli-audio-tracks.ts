@@ -1,6 +1,7 @@
 import { open, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { AudioTrackOptions } from "./render";
+import { maxExternalAudioTracks } from "./audio-track-limits";
 
 const maxBytes = 64 * 1024;
 const integerFields = ["startFrame", "durationFrames", "trimSamples", "fadeInFrames", "fadeOutFrames"] as const;
@@ -29,8 +30,8 @@ export async function readAudioTracks(file: string): Promise<AudioTrackOptions[]
   } finally {
     await handle.close();
   }
-  if (!Array.isArray(value) || value.length < 1 || value.length > 2) {
-    throw new Error("--audio-tracks expects a JSON array with one or two tracks");
+  if (!Array.isArray(value) || value.length < 1 || value.length > maxExternalAudioTracks) {
+    throw new Error(`--audio-tracks expects a JSON array with 1 to ${maxExternalAudioTracks} tracks`);
   }
   return value.map((track, index) => {
     const reject = (message: string): never => { throw new Error("--audio-tracks track " + (index + 1) + ": " + message); };

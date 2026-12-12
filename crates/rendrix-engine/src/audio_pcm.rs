@@ -3,7 +3,7 @@
 use anyhow::{Result, ensure};
 
 pub const SAMPLE_RATE: u32 = 48_000;
-const MAX_TRACKS: usize = 64;
+pub const MAX_TRACKS: usize = 64;
 const MAX_SOURCE_FRAMES: usize = 64 * 1024 * 1024 / 8;
 
 pub struct StereoPcm(Vec<[f32; 2]>);

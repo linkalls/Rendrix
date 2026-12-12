@@ -416,7 +416,7 @@ can also pass `scale` to `withComponentPreview`; the Player keeps the authored
 display size.
 
 Use `--audio-tracks ./soundtrack.json` instead of `--audio-wav` to add
-one or two external tracks without changing the composition. A JSON array
+up to 64 external audio cues without changing the composition. A JSON array
 can set each track’s start frame, gain, source trim and timeline fades.
 Use the same manifest with `render` or `preview` (it enables audio preview).
 The `renderMedia` API accepts `audioTracks` directly.
@@ -542,7 +542,7 @@ Pass `--audio-wav ./music.wav` (or `audioWav` in programmatic render options) to
 Use `--enforce-audio-track` (API: `enforceAudioTrack: true`) to keep one stereo 48 kHz audio stream even on a silent MP4, WebM or ProRes MOV. This is useful when a workflow requires a consistent stream layout. The option keeps existing sound and fills a missing track with silence for the selected frame range. `--muted` takes precedence; GIF cannot carry audio. Audio-only exports already produce a track.
 
 
-With Bun from this repository, call the native renderer directly for up to two clips:
+With Bun from this repository, call the native renderer directly for up to 64 scheduled clips:
 
 ```ts
 import { render } from "./packages/rendrix/src/render.ts";
@@ -557,7 +557,7 @@ await render({
 });
 ```
 
-Paths are local or `file:` URLs; relative paths resolve from the working directory. `startFrame` defaults to zero, `durationFrames` to the remaining authored composition, and `gain` to 1. `audioTracks` and `audioWav` are mutually exclusive. Tracks use local 24, 44.1 or 48 kHz mono or stereo PCM16 WAV input. `trimSamples` is measured after conversion to the 48 kHz mix clock, independently of `startFrame`. For example, 24,000 skips half a second at any supported source rate. `fadeInFrames` and `fadeOutFrames` set linear fades at the clip boundaries; each defaults to zero and cannot exceed `durationFrames`. Where fades overlap their gains multiply. A trim at or beyond the source length is rejected. Compressed audio, audio from video clips, and component-declared tracks are not supported yet.
+Paths are local or `file:` URLs; relative paths resolve from the working directory. Cues can reuse a source with different trims. The mix still allows up to 16 decoded source variants, 128 MiB of decoded PCM, and 64 simultaneous tracks including scene audio. `startFrame` defaults to zero, `durationFrames` to the remaining authored composition, and `gain` to 1. `audioTracks` and `audioWav` are mutually exclusive. Tracks use local 24, 44.1 or 48 kHz mono or stereo PCM16 WAV input. `trimSamples` is measured after conversion to the 48 kHz mix clock, independently of `startFrame`. For example, 24,000 skips half a second at any supported source rate. `fadeInFrames` and `fadeOutFrames` set linear fades at the clip boundaries; each defaults to zero and cannot exceed `durationFrames`. Where fades overlap their gains multiply. A trim at or beyond the source length is rejected. Compressed audio, audio from video clips, and component-declared tracks are not supported yet.
 
 Override the selected video at export with `--width N --height N --fps N --duration N` or API `configOverrides`. Duration is in frames. Overrides are applied after composition metadata and before frame-range selection and scene layout. H.264 dimensions must be even; FPS must be an integer.
 

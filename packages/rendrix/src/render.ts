@@ -4,6 +4,7 @@ export { getSilentParts, type GetSilentPartsOptions, type SilentPart, type Silen
 export { combineChunks, type CombineChunksOptions } from "./combine-chunks";
 import { ArtifactThumbnail, type ArtifactProps, type EmittedArtifact, type OnArtifact } from "./artifact";
 import { withCliArtifactDirectory } from "./cli-artifacts";
+import { maxExternalAudioTracks } from "./audio-track-limits";
 export type { EmittedArtifact, OnArtifact } from "./artifact";
 import { stopRenderWorker } from "./render-process.ts";
 import { waitForRenderOperation } from "./render-wait.ts";
@@ -1698,8 +1699,8 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
   if (tracksInput !== undefined && wavInput !== undefined) {
     throw new Error("Choose either audioWav or audioTracks");
   }
-  if (tracksInput !== undefined && (!Array.isArray(tracksInput) || tracksInput.length > 2)) {
-    throw new Error("audioTracks must contain at most two tracks");
+  if (tracksInput !== undefined && (!Array.isArray(tracksInput) || tracksInput.length > maxExternalAudioTracks)) {
+    throw new Error(`audioTracks must contain at most ${maxExternalAudioTracks} tracks`);
   }
   const audioTracks = tracksInput?.map(({
     path, normalize = false, startFrame = 0, durationFrames, gain = 1, trimSamples = 0, fadeInFrames = 0, fadeOutFrames = 0,

@@ -9,7 +9,7 @@ use audio_mux::{MuxAudio, VideoFormat};
 use video_encoder::VideoEncoder;
 
 use anyhow::{Context, Result, ensure};
-use rendrix_engine::audio_pcm::{CompositionClock, SAMPLE_RATE, Track};
+use rendrix_engine::audio_pcm::{CompositionClock, MAX_TRACKS, SAMPLE_RATE, Track};
 use rendrix_engine::tool_probe::{executable, short_probe};
 use rendrix_engine::{Backend, Layout, Mode};
 use serde::Deserialize;
@@ -932,8 +932,8 @@ fn run() -> Result<()> {
         "Choose either audio_wav or audio_tracks"
     );
     ensure!(
-        config.audio_tracks.len() <= 2,
-        "At most two audio tracks are supported"
+        config.audio_tracks.len() <= MAX_TRACKS,
+        "At most {MAX_TRACKS} external audio tracks are supported"
     );
     let suffix = config
         .out
