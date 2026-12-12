@@ -34,6 +34,24 @@ impl Transform {
     }
 }
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum NumericSpacing {
+    #[default]
+    Normal,
+    TabularNums,
+    ProportionalNums,
+}
+impl NumericSpacing {
+    fn css(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::TabularNums => "tabular-nums",
+            Self::ProportionalNums => "proportional-nums",
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Request {
@@ -44,6 +62,8 @@ struct Request {
     line_height: Option<f64>,
     #[serde(default)]
     text_transform: Transform,
+    #[serde(default)]
+    font_variant_numeric: NumericSpacing,
 }
 
 #[derive(Debug, Serialize)]
@@ -175,11 +195,12 @@ fn measure_span(
     // Only validated numbers and a fixed keyword become CSS. Text cannot
     // add nodes, styles or resource requests to this measurement document.
     let html = format!(
-        "<!doctype html><body><span id='measure' style='position:absolute;display:inline-block;white-space:pre;font-family:RendrixMeasurementFont;font-size:{}px;letter-spacing:{}px;line-height:{};text-transform:{}'>{}</span>",
+        "<!doctype html><body><span id='measure' style='position:absolute;display:inline-block;white-space:pre;font-family:RendrixMeasurementFont;font-size:{}px;letter-spacing:{}px;line-height:{};text-transform:{};font-variant-numeric:{}'>{}</span>",
         font_size,
         request.letter_spacing,
         line_height,
         request.text_transform.css(),
+        request.font_variant_numeric.css(),
         escape_text(text),
     );
     DocumentHtmlParser::parse_into_mutator(&mut doc.mutate(), &html);
@@ -241,6 +262,8 @@ struct Fit {
     line_height: Option<f64>,
     #[serde(default)]
     text_transform: Transform,
+    #[serde(default)]
+    font_variant_numeric: NumericSpacing,
 }
 
 #[derive(Serialize)]
@@ -292,12 +315,13 @@ fn measure_fit_spans<'a>(
         return Ok(widths);
     }
     let mut html = format!(
-        "<!doctype html><head><style>span{{position:absolute;display:inline-block;white-space:pre;font-family:RendrixMeasurementFont;font-size:{size}px;letter-spacing:{}px;line-height:{};text-transform:{}}}</style></head><body>",
+        "<!doctype html><head><style>span{{position:absolute;display:inline-block;white-space:pre;font-family:RendrixMeasurementFont;font-size:{size}px;letter-spacing:{}px;line-height:{};text-transform:{};font-variant-numeric:{}}}</style></head><body>",
         style.letter_spacing,
         style
             .line_height
             .map_or_else(|| "normal".into(), |h| format!("{h}px")),
         style.text_transform.css(),
+        style.font_variant_numeric.css(),
     );
     for (i, token) in parts.iter().enumerate() {
         write!(html, "<span id='m{i}'>{}</span>", escape_text(token))?;
@@ -379,6 +403,7 @@ fn fit(req: Fit) -> Result<FitResult> {
         letter_spacing: req.letter_spacing,
         line_height: req.line_height,
         text_transform: req.text_transform,
+        font_variant_numeric: req.font_variant_numeric,
     };
     validate(&style, 0.1, 2000.0)?;
     let words: Vec<String> = style

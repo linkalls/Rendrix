@@ -274,6 +274,7 @@ jobs:
           test -x "$RENDRIX_ENGINE"
           bun test tests/remotion-image-metadata.test.ts tests/remotion-fonts.test.ts tests/transparent-png.test.ts tests/remotion-angular-paths.test.tsx tests/remotion-still-default-output.test.ts tests/remotion-animated-crop.test.ts tests/remotion-alpha-video.test.ts tests/remotion-video-style.test.tsx tests/remotion-audio-metadata.test.ts tests/remotion-video-metadata.test.ts tests/encoder-diagnostics.test.ts tests/video-cover-art.test.ts tests/video-sampling-grid.test.ts tests/remotion-colors.test.ts tests/remotion-transform.test.ts tests/remotion-pixel-density.test.ts tests/frame-lookahead.test.ts tests/remotion-wav-loop.test.tsx tests/remotion-transition-default.test.tsx
           bun test tests/render-config.test.ts --test-name-pattern 'metadata sample rate reaches real CLI|CLI and renderMedia share config overrides'
+          bun test tests/remotion-layout-utils.test.ts --test-name-pattern 'numeric spacing|digit measurements'
   browser-player:
     runs-on: ubuntu-latest
     timeout-minutes: 4

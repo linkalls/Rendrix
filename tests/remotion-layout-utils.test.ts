@@ -30,7 +30,9 @@ test("text measurement rejects unsupported styles, fonts and malformed inputs be
   expect(() => measureText({ ...options, text: "a".repeat(4097) })).toThrow("4096");
   expect(() => measureText({ ...options, text: "\n".repeat(129) })).toThrow("128");
   expect(() => measureText({ ...options, fontSize: "1em" })).toThrow("CSS pixels");
-  expect(() => measureText({ ...options, fontVariantNumeric: "tabular-nums" })).toThrow("unsupported option");
+  for (const fontVariantNumeric of ["ordinal", "tabular-nums proportional-nums", "tabular-nums;color:red", null, 1]) {
+    expect(() => measureText({ ...options, fontVariantNumeric })).toThrow("fontVariantNumeric");
+  }
   expect(() => measureText({ ...options, additionalStyles: { backgroundImage: "url(file:///etc/hosts)" } }))
     .toThrow("unsupported additional style");
   for (const lineHeight of [NaN, Infinity, -1, "0x12", "1.2em", "125%", "1;color:red", null, 100]) {
@@ -237,6 +239,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native worker rejects unexpected JSON 
   const engine = resolveEngineSync();
   for (const data of [
     JSON.stringify({ text: "hello", fontSize: 28, letterSpacing: 0, rawHTML: "<img>" }),
+    JSON.stringify({ text: "1111", fontSize: 28, letterSpacing: 0, fontVariantNumeric: "tabular-nums;color:red" }),
     JSON.stringify({ text: "a", fontSize: 28, letterSpacing: 0, font: "relative.ttf" }),
     Buffer.alloc(32769, 32),
   ]) {
@@ -281,4 +284,90 @@ registerRoot(()=><Composition id="Measured" component={Frame} width={480} height
     expect(png.readUInt32BE(16)).toBe(112);
     expect(png.readUInt32BE(20)).toBe(28);
   } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("numeric spacing affects all four local text layout APIs", () => {
+  const { measureText, fitText, fillTextBox, fitTextOnNLines } = createLocalTextMeasurer(() => undefined);
+  const base = { text: "1111", fontFamily: "Roboto", fontSize: 64 };
+  const tabular = { fontVariantNumeric: "tabular-nums" };
+  const proportional = { fontVariantNumeric: "proportional-nums" };
+  const tab = measureText({ ...base, ...tabular });
+  const prop = measureText({ ...base, ...proportional });
+  // Advance widths come from the selected face, not from a monospaced
+  // fallback or a hardcoded width. Bundled Roboto's tnum is 1150/2048 em
+  // for 1 (8 differs by one design unit), pnum is 889/2048 em for 1.
+  expect(Math.abs(tab.width - 143.75)).toBeLessThanOrEqual(0.125);
+  expect(Math.abs(prop.width - 111.125)).toBeLessThanOrEqual(0.125);
+  expect(Math.abs(measureText({ ...base, ...tabular, text: "8888" }).width - tab.width)).toBeLessThanOrEqual(0.125);
+  expect(measureText({ ...base, ...proportional, text: "8888" }).width).toBeGreaterThan(140);
+  expect(measureText({ ...base, fontVariantNumeric: " TABULAR-NUMS " })).toEqual(tab);
+  expect(measureText({ ...base, ...proportional })).toEqual(prop);
+  const fit = { text: base.text, fontFamily: base.fontFamily, withinWidth: 120 };
+  expect(fitText({ ...fit, ...tabular }).fontSize).toBeLessThan(64);
+  expect(fitText({ ...fit, ...proportional }).fontSize).toBeGreaterThan(64);
+  const box = { maxLines: 1, maxBoxWidth: 120 };
+  expect(fillTextBox(box).add({ ...base, ...tabular }).exceedsBox).toBe(true);
+  expect(fillTextBox(box).add({ ...base, ...proportional }).exceedsBox).toBe(false);
+  const multiline = { ...box, text: "1111", fontFamily: "Roboto", maxFontSize: 64 };
+  expect(fitTextOnNLines({ ...multiline, ...tabular })).toMatchObject({ lines: ["1111"] });
+  expect(fitTextOnNLines({ ...multiline, ...tabular }).fontSize).toBeLessThan(64);
+  expect(fitTextOnNLines({ ...multiline, ...proportional })).toEqual({ fontSize: 64, lines: ["1111"] });
+  const wrap = { ...multiline, text: "111 111", maxLines: 2, maxBoxWidth: 190 };
+  expect(fitTextOnNLines({ ...wrap, ...tabular })).toEqual({ fontSize: 64, lines: ["111", "111"] });
+  expect(fitTextOnNLines({ ...wrap, ...proportional })).toEqual({ fontSize: 64, lines: ["111 111"] });
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("scoped digit measurements track the rendered native CSS advance", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-layout-numeric-"));
+  const width = 200, height = 82;
+  try {
+    await copyFile(font, join(dir, "digits.ttf"));
+    const input = join(dir, "digits.jsx");
+    await writeFile(input, `
+import React from "react";
+import { Composition, registerRoot, useCurrentFrame } from "remotion";
+import { loadFont } from "@remotion/fonts";
+import { measureText } from "@remotion/layout-utils";
+import font from "./digits.ttf";
+const fontFamily = "Counter Font", fontSize = 64;
+await loadFont({family: fontFamily, url: font});
+function Counter() {
+ const fontVariantNumeric = useCurrentFrame() === 0 ? "tabular-nums" : "proportional-nums";
+ const text = "1111";
+ const measured = measureText({fontFamily,fontSize,text,fontVariantNumeric}).width;
+ return <div style={{width:"100%",height:"100%",background:"white"}}>
+   <div style={{display:"flex", alignItems:"flex-start", fontFamily, fontSize, fontVariantNumeric}}>
+     <span>{text}</span><div style={{width:4,height:4,backgroundColor:"red"}} />
+   </div>
+   <div style={{position:"absolute",left:Math.round(measured),top:75,width:4,height:4,backgroundColor:"blue"}} />
+ </div>;
+}
+registerRoot(() => <Composition id="Counter" component={Counter} width={${width}} height={${height}}
+ fps={10} durationInFrames={2}/>);`);
+    const frames = join(dir, "counter.rgba");
+    const result = Bun.spawnSync([process.execPath, cli, "render", input, "Counter", join(dir, "counter.mp4"),
+      "--remotion-entry", "--renderer", "cpu", "--muted", "--raw-frames", frames]);
+    if (!result.success) throw new Error(result.stderr.toString());
+    const bytes = await readFile(frames);
+    const stride = width * height * 4;
+    expect(bytes.length).toBe(2 * stride);
+    const firstMatch = (frame: number, row: number, color: number[]) => {
+      for (let x = 0; x < width; x++) {
+        const i = frame * stride + 4 * (row * width + x);
+        if (color.every((c, n) => bytes[i + n] === c)) return x;
+      }
+      return -1;
+    };
+    const advances = [0, 1].map(f => {
+      const red = firstMatch(f, 2, [255, 0, 0, 255]);
+      const blue = firstMatch(f, 77, [0, 0, 255, 255]);
+      expect(red).toBeGreaterThan(0);
+      expect(blue).toBeGreaterThan(0);
+      expect(Math.abs(red - blue)).toBeLessThanOrEqual(1);
+      return red;
+    });
+    expect(advances[0]! - advances[1]!).toBeGreaterThan(29);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }, 30_000);

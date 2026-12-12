@@ -8,6 +8,7 @@ const keys = new Set(["text", "fontFamily", "fontSize", "fontWeight", "letterSpa
 const px = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)px$/i;
 const unitless = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const transforms = new Set(["none", "uppercase", "lowercase", "capitalize"]);
+const numericSpacing = new Set(["normal", "tabular-nums", "proportional-nums"]);
 
 function pixels(label: string, value: unknown, lo: number, hi: number, method: string) {
   const result = typeof value === "number" ? value : typeof value === "string" && px.test(value.trim())
@@ -57,8 +58,9 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
     if (typeof textTransform !== "string" || !transforms.has(textTransform)) {
       throw new Error(`${method}: unsupported textTransform`);
     }
-    if (fontVariantNumeric !== "normal") {
-      throw new Error(`${method}: unsupported option fontVariantNumeric (only normal is supported)`);
+    const numeric = typeof fontVariantNumeric === "string" ? fontVariantNumeric.trim().toLowerCase() : "";
+    if (!numericSpacing.has(numeric)) {
+      throw new Error(`${method}: fontVariantNumeric must be normal, tabular-nums or proportional-nums`);
     }
     const size = pixels("fontSize", fontSize, minSize, maxSize, method);
     let lineHeight: number | undefined;
@@ -87,7 +89,7 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
     }
     return { text, font, fontSize: size,
       letterSpacing: letterSpacing === "normal" ? 0 : pixels("letterSpacing", letterSpacing, -64, 64, method),
-      lineHeight, textTransform };
+      lineHeight, textTransform, fontVariantNumeric: numeric === "normal" ? undefined : numeric };
   }
 
   function measureText(input: unknown): TextMetrics {
