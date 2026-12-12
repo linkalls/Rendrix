@@ -134,13 +134,16 @@ function cliDestination(positionals: string[], values: { composition?: string; o
 }
 
 const configFlags = { width: "width", height: "height", fps: "fps", duration: "durationInFrames" } as const;
-function cliConfigOverrides(values: Partial<Record<keyof typeof configFlags, string>>, command: string | undefined) {
+function cliConfigOverrides(values: Partial<Record<keyof typeof configFlags, string>>, command: string | undefined, resolved?: boolean) {
   const overrides: Partial<VideoConfig> = {};
   for (const flag of Object.keys(configFlags) as (keyof typeof configFlags)[]) {
     const value = values[flag];
     if (value === undefined) continue;
-    if (command !== "render" && command !== "still" && command !== "render-frames" && command !== "preview") {
-      throw new Error("--" + flag + " is only supported by rendrix render, still, render-frames, and preview");
+    if (command === "compositions" && !resolved) {
+      throw new Error("--" + flag + " needs compositions --resolved");
+    }
+    if (!["render", "still", "render-frames", "preview", "compositions"].includes(command ?? "")) {
+      throw new Error("--" + flag + " is only supported by rendrix render, still, render-frames, preview, and compositions --resolved");
     }
     const number = Number(value);
     if (!/^\d+$/.test(value) || !Number.isSafeInteger(number) || number < 1) {
@@ -380,7 +383,7 @@ async function main(args: string[]) {
     if (values.transparent && !pixelFormat.startsWith("yuva")) throw new Error(`--transparent conflicts with --pixel-format ${pixelFormat}`);
   }
   const scale = values.scale === undefined ? undefined : Number(values.scale);
-  const configOverrides = cliConfigOverrides(values, positionals[0]);
+  const configOverrides = cliConfigOverrides(values, positionals[0], values.resolved);
   const metadataTimeout = values["metadata-timeout-ms"];
   let metadataTimeoutMs: number | undefined;
   if (metadataTimeout !== undefined) {
@@ -418,9 +421,9 @@ async function main(args: string[]) {
     process.exitCode = report.issues.length ? 1 : 0;
   } else if (positionals[0] === "compositions") {
     const allowed = new Set(["renderer", "remotion-entry", "public-dir", "asset-map", "env-file", "props",
-      "metadata-timeout-ms", "resolved", "composition"]);
+      "metadata-timeout-ms", "resolved", "composition", ...Object.keys(configFlags)]);
     if (positionals.length !== 2 || Object.keys(values).some(key => !allowed.has(key))) {
-      throw new Error("Usage: rendrix compositions INPUT [--resolved [--composition ID]] [--props JSON|PATH] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]");
+      throw new Error("Usage: rendrix compositions INPUT [--resolved [--composition ID] [--width N] [--height N] [--fps N] [--duration N]] [--props JSON|PATH] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]");
     }
     if (values.composition !== undefined && (!values.resolved || values.composition.trim() === "")) {
       throw new Error("compositions --composition needs --resolved and a nonempty ID");
@@ -429,7 +432,7 @@ async function main(args: string[]) {
     const options = { remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
       assetMapFile, inputProps: await readInputProps(values.props), metadataTimeoutMs };
     const result = values.resolved
-      ? await getCompositions({ ...options, input, compositionId: values.composition })
+      ? await getCompositions({ ...options, input, compositionId: values.composition, configOverrides })
       : await listCompositions(input, options);
     console.log(JSON.stringify(result, null, 2));
   } else if (positionals[0] === "preview") {
@@ -552,7 +555,7 @@ async function main(args: string[]) {
   if (values.audio) throw new Error("--audio is only supported by rendrix preview");
   if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still and preview; use --frames with rendrix render");
   const { out: output, composition } = cliDestination(positionals, values, true, values["remotion-entry"]);
-  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || output === "" || (output === undefined && !values["remotion-entry"])) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--artifacts-dir NEW_DIR] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH | --audio-tracks PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]; bun run rendrix compositions INPUT.tsx [--resolved [--composition ID]] [--metadata-timeout-ms N] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]; bun run rendrix doctor [--engine PATH]");
+  if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || output === "" || (output === undefined && !values["remotion-entry"])) throw new Error("Usage: bun run render INPUT.tsx [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--artifacts-dir NEW_DIR] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH | --audio-tracks PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]; bun run rendrix compositions INPUT.tsx [--resolved [--composition ID] [--width N] [--height N] [--fps N] [--duration N]] [--metadata-timeout-ms N] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]; bun run rendrix doctor [--engine PATH]");
   const frameRange = /^\d+-\d*(?:,\d+-\d*)+$/.test(values.frames ?? "")
     ? sequenceRanges(values.frames, values.start, values.end)
     : cliFrameRange(values);

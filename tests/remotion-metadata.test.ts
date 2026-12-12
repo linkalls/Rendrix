@@ -319,13 +319,21 @@ test("CLI --resolved reports export-mode metadata in the catalog without executi
       { id: "Other", defaultProps: {} },
     ]);
     expect(runCli(...args, "--resolved", "--composition", "Good")).toEqual([resolved[0]]);
+    const overrides = { width: 96, height: 54, fps: 30, durationInFrames: 5 };
+    expect(runCli(...args, "--resolved", "--composition", "Good", "--width", "96", "--height", "54",
+      "--fps", "30", "--duration", "5")).toEqual([{ ...resolved[0], ...overrides }]);
     const selection = { input: entry, remotionEntry: true, inputProps: { count: 7, bad: true } };
+    expect(await getCompositions({ ...selection, compositionId: "Good" })).toEqual([resolved[0]]);
+    expect(await getCompositions({ ...selection, compositionId: "Good", configOverrides: overrides }))
+      .toEqual([{ ...resolved[0], ...overrides }]);
     expect(await getCompositions({ ...selection, compositionId: "Good" })).toEqual([resolved[0]]);
     await expect(getCompositions(selection)).rejects.toThrow("Unselected composition metadata ran");
     expect(runCli("compositions", entry, "--remotion-entry", "--resolved", "--composition", "Good",
       "--props", '{"count":7,"bad":true}')).toEqual([resolved[0]]);
     for (const [commands, reason] of [
       [[...args, "--composition", "Good"], "needs --resolved"],
+      [[...args, "--width", "96"], "needs compositions --resolved"],
+      [[...args, "--resolved", "--width", "0"], "requires a positive integer"],
       [[...args, "--resolved", "--composition", ""], "nonempty ID"],
       [[...args, "--resolved", "--composition", "Missing"], "Unknown composition"],
       [["still", entry, "--resolved"], "--resolved only applies to rendrix compositions"],
@@ -340,7 +348,7 @@ test("CLI --resolved reports export-mode metadata in the catalog without executi
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test.skipIf(!process.env.RENDRIX_ENGINE)("CLI resolved catalog dimensions and duration agree with actual CPU MP4", async () => {
+test.skipIf(!process.env.RENDRIX_ENGINE)("CLI resolved catalog dimensions and duration agree with actual CPU MP4, with and without overrides", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-catalog-output-"));
   const entry = join(dir, "entry.jsx"), out = join(dir, "movie.mp4");
   try {
@@ -360,5 +368,15 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("CLI resolved catalog dimensions and du
       r_frame_rate: info.fps + "/1", nb_read_frames: String(info.durationInFrames),
     });
     expect((await readFile(out)).subarray(4, 8).toString()).toBe("ftyp");
+    const overrideOut = join(dir, "overrides.mp4");
+    const flags = ["--width", "96", "--height", "54", "--fps", "30", "--duration", "5"];
+    const [effective] = runCli("compositions", ...common, "--resolved", ...flags);
+    const override = runCli("render", ...common, ...flags, "--out", overrideOut, "--renderer", "cpu");
+    expect(effective).toMatchObject({ width: 96, height: 54, durationInFrames: 5, fps: 30 });
+    expect(override.probe.streams[0]).toMatchObject({
+      width: effective.width, height: effective.height,
+      r_frame_rate: effective.fps + "/1", nb_read_frames: String(effective.durationInFrames),
+    });
+    expect((await readFile(overrideOut)).subarray(4, 8).toString()).toBe("ftyp");
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

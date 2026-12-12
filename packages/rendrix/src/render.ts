@@ -118,13 +118,22 @@ export async function listCompositions(file: string, options: CompositionEntryOp
   return list(await loadNamedRoot(input, options));
 }
 
-/** Resolve an export-mode catalog. Pass compositionId to resolve only one composition's metadata. */
-export async function getCompositions(options: CompositionEntryOptions & CancelOptions & { input: string; compositionId?: string }) {
+/** Resolve an export-mode catalog, optionally with the same config overrides as an export. */
+export async function getCompositions(options: CompositionEntryOptions & CancelOptions & {
+  input: string; compositionId?: string; configOverrides?: Partial<VideoConfig>;
+}) {
   const signal = adapterSignal(options.signal, options.cancelSignal);
   signal?.throwIfAborted();
   validateMetadataTimeout(options.metadataTimeoutMs);
   const input = inputPath(options.input);
-  const list = (root: ComponentType) => listResolvedRoot(root, options.inputProps, signal, options.metadataTimeoutMs, options.compositionId);
+  const list = async (root: ComponentType) => {
+    const entries = await listResolvedRoot(root, options.inputProps, signal, options.metadataTimeoutMs, options.compositionId);
+    if (options.configOverrides === undefined) return entries;
+    return entries.map(entry => {
+      const { width, height, fps, durationInFrames } = entry;
+      return { ...entry, ...exportConfig({ width, height, fps, durationInFrames }, options.configOverrides) };
+    });
+  };
   if (options.remotionEntry) return withRemotionRoot(input, list, { ...options, isRendering: true });
   return list(await loadNamedRoot(input, options));
 }
@@ -890,7 +899,7 @@ async function selectRenderScene(options: SceneOptions, module: InputModule) {
   }
   return { Component, config, props, defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat, defaultOutName, defaultVideoImageFormat, compositionId };
 }
-// Apply per-job overrides after calculateMetadata, without altering the catalog.
+// Apply per-job overrides after calculateMetadata, without altering the authored config.
 function exportConfig(authored: VideoConfig, overrides?: Partial<VideoConfig>): VideoConfig {
   const config = { ...authored };
   for (const key of ["width", "height", "fps", "durationInFrames"] as const) {
