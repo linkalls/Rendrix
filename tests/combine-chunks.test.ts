@@ -198,3 +198,85 @@ test("combine-chunks CLI joins local files in argument order without clobbering"
     expect(help.stdout.toString()).toContain("Usage: rendrix combine-chunks");
   } finally { await rm(dir, { force: true, recursive: true }); }
 }, 30_000);
+
+function makeHevcClip(output: string, count: number, color: string, pixelFormat: string, tag = "hvc1") {
+  run(ffmpeg, ["-f", "lavfi", "-i", `color=c=${color}:s=64x64:r=30,format=${pixelFormat}`,
+    "-frames:v", String(count), "-c:v", "libx265", "-preset", "ultrafast",
+    "-x265-params", "pools=1:frame-threads=1:bframes=2:open-gop=0:log-level=error",
+    "-tag:v", tag, "-video_track_timescale", "15360", "-an", output]);
+}
+
+test("H.265 MP4 chunk joins preserve decoded picture order and exact encoded packets", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-hevc-"));
+  try {
+    const first = join(dir, "clip one.mp4"), second = join(dir, "映像2.mp4"), wav = join(dir, "音声.wav");
+    makeWav(wav, 0.36);
+    const out8 = join(dir, "joined8.mp4"), out10 = join(dir, "joined10.mp4");
+    const options = { videoFiles: [first, second], codec: "h265", fps: 30, framesPerChunk: 6,
+      compositionDurationInFrames: 10 } as const;
+    for (const [pixels, output] of [["yuv420p", out8], ["yuv420p10le", out10]] as const) {
+      makeHevcClip(first, 6, "red", pixels);
+      makeHevcClip(second, 4, "blue", pixels);
+      const expected = [...hashes(first), ...hashes(second)];
+      if (pixels === "yuv420p") {
+        await combineChunks({ ...options, outputLocation: output });
+      } else {
+        const r = Bun.spawnSync([process.execPath, fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url)),
+          "combine-chunks", "--codec", "h265", "--out", output, "--fps", "30", "--frames-per-chunk", "6",
+          "--duration", "10", "--audio-wav", wav, "--", first, second]);
+        if (r.exitCode) throw new Error(r.stderr.toString());
+        expect(JSON.parse(r.stdout.toString())).toEqual({ out: output, chunks: 2, frames: 10, fps: 30 });
+        const pcm = verifySoundtrack(output, 16000);
+        expect(maxLeftChannel(pcm, 8500, 9500)).toBeGreaterThan(1000);
+      }
+      expect(JSON.parse(run(ffprobe, ["-select_streams", "v:0", "-show_entries",
+        "stream=codec_name,codec_tag_string,pix_fmt", "-of", "json", output]).toString()).streams)
+        .toEqual([{ codec_name: "hevc", codec_tag_string: "hvc1", pix_fmt: pixels }]);
+      expect(hashes(output)).toEqual(expected);
+      expect(frames(output).equals(Buffer.concat([frames(first), frames(second)]))).toBe(true);
+      await rm(first);
+      await rm(second);
+    }
+    makeHevcClip(first, 6, "red", "yuv420p10le");
+    makeHevcClip(second, 4, "blue", "yuv420p");
+    const saved = await readFile(out10);
+    await expect(combineChunks({ ...options, outputLocation: out10, force: true })).rejects.toThrow("mismatched encoding parameters");
+    await expect(combineChunks({ ...options, codec: "h264", outputLocation: out10, force: true })).rejects.toThrow("H.264 AVC1");
+    await rm(second);
+    makeHevcClip(second, 4, "blue", "yuv420p10le", "hev1");
+    await expect(combineChunks({ ...options, outputLocation: out10, force: true })).rejects.toThrow("H.265 HVC1");
+    expect((await readFile(out10)).equals(saved)).toBe(true);
+    expect((await readdir(dir)).some(name => name.startsWith(".rendrix-combine-"))).toBe(false);
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, 40_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("joins native 10-bit H.265 exports with a one-frame final chunk at 29 fps", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-native-hevc-chunks-"));
+  try {
+    const input = join(dir, "scene.js");
+    await Bun.write(input, `
+      import { useCurrentFrame } from ${JSON.stringify(new URL("../packages/rendrix/src/index.tsx", import.meta.url).href)};
+      import React from ${JSON.stringify(import.meta.resolve("react"))};
+      export const config = {width:64, height:64, fps:29, durationInFrames:8};
+      export default function Scene() {
+        const f = useCurrentFrame();
+        return React.createElement("div", {style:{width:64,height:64,backgroundColor:"rgb(" + (f * 37) + ",20,100)"}});
+      }
+    `);
+    const videoFiles: string[] = [];
+    for (const [startFrame, endFrame] of [[1, 3], [3, 5], [5, 6]] as const) {
+      const out = join(dir, `chunk-${startFrame}.mp4`);
+      await render({ input, out, renderer: "cpu", encoder: "libx265", hevcPixelFormat: "yuv420p10le",
+        muted: true, startFrame, endFrame });
+      videoFiles.push(out);
+    }
+    const outputLocation = join(dir, "joined.mp4");
+    await combineChunks({ videoFiles, outputLocation, codec: "h265", fps: 29, framesPerChunk: 2,
+      compositionDurationInFrames: 8, frameRange: [1, 5] });
+    expect(hashes(outputLocation)).toEqual(videoFiles.flatMap(hashes));
+    expect(frames(outputLocation).equals(Buffer.concat(videoFiles.map(frames)))).toBe(true);
+    const metadata = run(ffprobe, ["-select_streams", "v:0", "-show_entries",
+      "stream=r_frame_rate,start_pts,nb_frames", "-of", "json", outputLocation]);
+    expect(JSON.parse(metadata.toString()).streams).toEqual([{ r_frame_rate: "29/1", start_pts: 0, nb_frames: "5" }]);
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, 35_000);

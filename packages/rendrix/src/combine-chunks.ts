@@ -5,7 +5,7 @@ import { localAudioPath, runAudioCommand as runMediaCommand, textOutput } from "
 export type CombineChunksOptions = {
   videoFiles: readonly string[];
   outputLocation: string;
-  codec: "h264";
+  codec: "h264" | "h265";
   fps: number;
   framesPerChunk: number;
   compositionDurationInFrames: number;
@@ -26,6 +26,12 @@ const keys = new Set(["videoFiles", "outputLocation", "codec", "fps", "framesPer
   "frameRange", "audioWav", "audioFiles", "audioCodec", "preferLossless", "everyNthFrame", "force", "timeoutMs", "signal", "cancelSignal"]);
 const codecFields = ["codec_name", "codec_tag_string", "profile", "level", "width", "height", "pix_fmt", "sample_aspect_ratio",
   "field_order", "color_range", "color_space", "color_transfer", "color_primaries", "chroma_location", "extradata_hash"] as const;
+const videoFormats = {
+  h264: { name: "h264", tag: "avc1", pixels: ["yuv420p"], label: "H.264 AVC1 yuv420p" },
+  h265: { name: "hevc", tag: "hvc1", pixels: ["yuv420p", "yuv420p10le"], label: "H.265 HVC1 yuv420p or yuv420p10le" },
+} as const;
+type VideoFormat = typeof videoFormats[keyof typeof videoFormats];
+const videoOnlyError = (video: VideoFormat) => `Expected an audio-free MP4 chunk containing only one ${video.label} video track`;
 const audioHz = 48_000;
 const streamEntries = `stream=index,codec_type,${codecFields.join(",")},start_pts,duration_ts,time_base,sample_rate,channels,nb_frames:stream_side_data=rotation:stream_disposition=:stream_tags=`;
 const packetEntries = "packet=stream_index,pts,dts,duration,flags,data_hash:packet_side_data=";
@@ -54,15 +60,15 @@ function selectedFrameCount(total: number, range: CombineChunksOptions["frameRan
   return last - start + 1;
 }
 
-function validateMetadata(streams: Record<string, unknown>[], fps: number, outputFrames?: number, audioSamples?: number) {
+function validateMetadata(streams: Record<string, unknown>[], video: VideoFormat, fps: number, outputFrames?: number, audioSamples?: number) {
   const stream = streams[0];
-  if (streams.length !== (audioSamples === undefined ? 1 : 2) || stream.codec_type !== "video" || stream.codec_name !== "h264" ||
-      stream.codec_tag_string !== "avc1" || stream.pix_fmt !== "yuv420p" ||
+  if (streams.length !== (audioSamples === undefined ? 1 : 2) || stream.codec_type !== "video" || stream.codec_name !== video.name ||
+      stream.codec_tag_string !== video.tag || !video.pixels.some(pixel => pixel === stream.pix_fmt) ||
       !integer(stream.width, 2, 8192) || stream.width % 2 || !integer(stream.height, 2, 8192) || stream.height % 2 ||
       typeof stream.extradata_hash !== "string" || !/^SHA256:[\da-f]{64}$/iu.test(stream.extradata_hash)) {
     throw new Error(audioSamples === undefined
-      ? "Expected an audio-free MP4 chunk containing only one H.264 AVC1 yuv420p video track"
-      : "Expected a combined MP4 with one H.264 AVC1 yuv420p video track and one audio track");
+      ? videoOnlyError(video)
+      : `Expected a combined MP4 with one ${video.label} video track and one audio track`);
   }
   if (Array.isArray(stream.side_data_list) && stream.side_data_list.some(entry => entry.rotation !== 0)) {
     throw new Error("Video chunks must not use display rotation or other display transforms");
@@ -89,17 +95,17 @@ function validateMetadata(streams: Record<string, unknown>[], fps: number, outpu
   return { scale, signature: JSON.stringify([scale, ...codecFields.map(key => stream[key] ?? null)]) };
 }
 
-async function outputMetadata(path: string, fps: number, frames: number, audioSamples: number, timeoutMs: number,
+async function outputMetadata(path: string, video: VideoFormat, fps: number, frames: number, audioSamples: number, timeoutMs: number,
   signal?: AbortSignal) {
   const { stdout } = await runMediaCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
     "-v", "error", ...fixedFormat, "-show_entries", streamEntries,
     "-show_data_hash", "sha256", "-show_optional_fields", "always", "-of", "json", path,
   ], "MP4 output metadata verification", timeoutMs, signal, textOutput);
   const { streams = [] } = JSON.parse(stdout) as { streams?: Record<string, unknown>[] };
-  return validateMetadata(streams, fps, frames, audioSamples);
+  return validateMetadata(streams, video, fps, frames, audioSamples);
 }
 
-async function probePackets(path: string, fps: number, frames: number, offset: number, digest: Digest,
+async function probePackets(path: string, video: VideoFormat, fps: number, frames: number, offset: number, digest: Digest,
   timeoutMs: number, signal?: AbortSignal, verifyOutput?: { tick?: number }) {
   const combinedMetadata = verifyOutput?.tick === undefined;
   const { stdout } = await runMediaCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
@@ -117,7 +123,7 @@ async function probePackets(path: string, fps: number, frames: number, offset: n
       if (kind === "stream" && combinedMetadata) {
         // ffprobe prints streams after packets in the compact writer. Numeric
         // fields are strings here, unlike the JSON writer.
-        if (streams.length) throw new Error("Expected an audio-free MP4 chunk containing only one H.264 AVC1 yuv420p video track");
+        if (streams.length) throw new Error(videoOnlyError(video));
         const sideData = parts.filter(part => part.startsWith("side_datum") || part === "side_data");
         if (sideData.length && (sideData.length !== 1 || !/(?:^|:)rotation=0$/u.test(sideData[0]!))) {
           throw new Error("Video chunks must not use display rotation or other display transforms");
@@ -127,7 +133,7 @@ async function probePackets(path: string, fps: number, frames: number, offset: n
         return;
       }
       if (kind !== "packet") throw new Error("Unexpected MP4 probe record");
-      if (fields.stream_index !== "0") throw new Error("Expected an audio-free MP4 chunk containing only one H.264 AVC1 yuv420p video track");
+      if (fields.stream_index !== "0") throw new Error(videoOnlyError(video));
       const pts = Number(fields.pts), dts = Number(fields.dts), duration = Number(fields.duration);
       // The first packet's duration gives a provisional tick. The actual
       // MP4 time base is required to confirm it below.
@@ -155,7 +161,7 @@ async function probePackets(path: string, fps: number, frames: number, offset: n
     pending += decoder.decode();
     if (pending) record(pending);
     if (count !== frames) throw new Error(`Expected ${frames} video packets but found ${count}`);
-    const meta = combinedMetadata ? validateMetadata(streams, fps, verifyOutput ? frames : undefined) : undefined;
+    const meta = combinedMetadata ? validateMetadata(streams, video, fps, verifyOutput ? frames : undefined) : undefined;
     if (meta && meta.scale / fps !== tick) throw new Error("MP4 packet duration does not match the video time base");
     return { meta, reorderDelay };
   });
@@ -188,19 +194,20 @@ function gcd(a: number, b: number): number {
   return b === 0 ? a : gcd(b, a % b);
 }
 
-/** Verify and join already encoded, matching silent AVC MP4 chunks, with an optional single soundtrack. */
+/** Verify and join already encoded, matching silent AVC or HEVC MP4 chunks, with an optional single soundtrack. */
 export async function combineChunks(options: CombineChunksOptions): Promise<void> {
   for (const key of Object.keys(options)) if (!keys.has(key)) throw new Error(`Unsupported native combineChunks option: ${key}`);
   const { videoFiles, outputLocation, codec, fps, framesPerChunk, compositionDurationInFrames: total,
     frameRange, audioWav, audioFiles, audioCodec, preferLossless, everyNthFrame = 1, force = false, timeoutMs = 120_000, cancelSignal } = options;
-  if (codec !== "h264" || (audioFiles !== undefined && (!Array.isArray(audioFiles) || audioFiles.length !== 0)) || audioCodec != null ||
+  if ((codec !== "h264" && codec !== "h265") || (audioFiles !== undefined && (!Array.isArray(audioFiles) || audioFiles.length !== 0)) || audioCodec != null ||
       everyNthFrame !== 1 || (preferLossless !== undefined && typeof preferLossless !== "boolean")) {
-    throw new Error("Native combineChunks requires H.264 MP4 video chunks without audio chunks or frame sampling; use audioWav for a soundtrack");
+    throw new Error("Native combineChunks requires H.264 or H.265 MP4 video chunks without audio chunks or frame sampling; use audioWav for a soundtrack");
   }
   if (!integer(fps, 1, 240) || !integer(total, 1, 1_000_000) || !integer(framesPerChunk, 1, 1_000_000)) {
     throw new RangeError("Invalid combineChunks FPS or frame count");
   }
   const frames = selectedFrameCount(total, frameRange);
+  const video = videoFormats[codec];
   if (!Array.isArray(videoFiles) || videoFiles.length !== Math.ceil(frames / framesPerChunk) || videoFiles.length > 256) {
     throw new Error("Expected 1 to 256 video chunks matching the frame range and framesPerChunk");
   }
@@ -228,7 +235,7 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
     if (!info.isFile()) throw new Error("Video chunks must be regular local files");
     if (path === output || (target && info.dev === target.dev && info.ino === target.ino)) throw new Error("Video output must differ from chunks");
     const begin = i * framesPerChunk, end = Math.min(begin + framesPerChunk, frames);
-    const scanned = await probePackets(path, fps, end - begin, begin, inputs, timeoutMs, signal);
+    const scanned = await probePackets(path, video, fps, end - begin, begin, inputs, timeoutMs, signal);
     const head = scanned.meta;
     if (!head) throw new Error("No video chunk metadata found");
     if (expected && expected.signature !== head.signature) throw new Error("Video chunks have mismatched encoding parameters");
@@ -264,14 +271,15 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
         `aformat=sample_rates=${audioHz}:channel_layouts=stereo,apad=whole_len=${audioSamples},atrim=end_sample=${audioSamples},asetpts=N/SR/TB`,
       ]),
       "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", "copy",
+      ...(codec === "h265" ? ["-tag:v", video.tag] : []),
       "-bsf:v", timestamps, "-avoid_negative_ts", "disabled",
       "-video_track_timescale", String(expected.scale), "-movie_timescale", String(movieScale), "-movflags", "+faststart", staged,
     ], "MP4 chunk joining", timeoutMs, signal, textOutput);
     const digest = new Bun.CryptoHasher("sha256");
-    const withSound = audioSamples === undefined ? undefined : await outputMetadata(staged, fps, frames, audioSamples, timeoutMs, signal);
+    const withSound = audioSamples === undefined ? undefined : await outputMetadata(staged, video, fps, frames, audioSamples, timeoutMs, signal);
     // When there is audio, retain the dedicated video-only scan to avoid
     // reading or hashing every soundtrack packet during verification.
-    const scanned = await probePackets(staged, fps, frames, 0, digest, timeoutMs, signal, { tick: withSound ? withSound.scale / fps : undefined });
+    const scanned = await probePackets(staged, video, fps, frames, 0, digest, timeoutMs, signal, { tick: withSound ? withSound.scale / fps : undefined });
     const result = withSound ?? scanned.meta;
     if (result?.signature !== expected.signature) throw new Error("Combined MP4 encoding parameters changed");
     if (inputs.digest("hex") !== digest.digest("hex")) throw new Error("Combined MP4 changed the encoded video packets");

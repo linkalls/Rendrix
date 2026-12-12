@@ -161,7 +161,7 @@ const usages = {
   "render-frames": "Usage: rendrix render-frames INPUT [DIR | --out DIR] [--no-overwrite] [--timeout-ms N] [--metadata-timeout-ms N] [--frames N|START-END|START-|0,30-59,90-] [--image-sequence-pattern NAME] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "still": "Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "render": "Usage: rendrix render INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--artifacts-dir NEW_DIR] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH | --audio-tracks PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
-  "combine-chunks": "Usage: rendrix combine-chunks --out OUTPUT.mp4 --fps N --frames-per-chunk N --duration N [--frames START-END|START-] [--audio-wav MIX.wav] [--timeout-ms N] [--force] -- CHUNK.mp4 [CHUNK.mp4 ...]",
+  "combine-chunks": "Usage: rendrix combine-chunks --out OUTPUT.mp4 [--codec h264|h265] --fps N --frames-per-chunk N --duration N [--frames START-END|START-] [--audio-wav MIX.wav] [--timeout-ms N] [--force] -- CHUNK.mp4 [CHUNK.mp4 ...]",
   "doctor": "Usage: rendrix doctor [--engine PATH]",
   "check-compatibility": "Usage: rendrix check-compatibility INPUT",
 } as const;
@@ -173,7 +173,7 @@ const commands = {
   preview: "Open a local preview of a composition",
   compositions: "List compositions and inspect effective render settings",
   "check-compatibility": "Scan a project before migrating from Remotion",
-  "combine-chunks": "Join compatible H.264 MP4 chunks",
+  "combine-chunks": "Join compatible H.264 or H.265 MP4 chunks",
   doctor: "Check the native render engine",
 } as const;
 
@@ -227,7 +227,7 @@ function printCliHelp(args: string[]) {
 
 async function combineChunksCli(args: string[]) {
   const { positionals, values, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
-    options: { out: { type: "string" }, output: { type: "string" }, fps: { type: "string" },
+    options: { out: { type: "string" }, output: { type: "string" }, fps: { type: "string" }, codec: { type: "string" },
       "frames-per-chunk": { type: "string" }, duration: { type: "string" }, frames: { type: "string" },
       "audio-wav": { type: "string" }, force: { type: "boolean" }, "timeout-ms": { type: "string" } } });
   const seen = new Set<string>();
@@ -251,6 +251,8 @@ async function combineChunksCli(args: string[]) {
     }
     return resolve(path);
   };
+  const codec = values.codec ?? "h264";
+  if (codec !== "h264" && codec !== "h265") throw new Error("combine-chunks --codec accepts h264 or h265");
   const total = positive(values.duration, "--duration");
   const fps = positive(values.fps, "--fps");
   const frames = values.frames;
@@ -266,7 +268,7 @@ async function combineChunksCli(args: string[]) {
   process.on("SIGINT", cancel);
   process.on("SIGTERM", cancel);
   try {
-    await combineChunks({ videoFiles: positionals.map(local), outputLocation, codec: "h264", fps,
+    await combineChunks({ videoFiles: positionals.map(local), outputLocation, codec, fps,
       compositionDurationInFrames: total, framesPerChunk: positive(values["frames-per-chunk"], "--frames-per-chunk"),
       frameRange, audioWav: values["audio-wav"] === undefined ? undefined : local(values["audio-wav"]),
       force: values.force, timeoutMs: values["timeout-ms"] === undefined ? undefined : positive(values["timeout-ms"], "--timeout-ms"),
