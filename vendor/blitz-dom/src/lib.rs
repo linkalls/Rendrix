@@ -77,6 +77,7 @@ pub use resolved_style::{
 };
 pub use stylo_to_kurbo::resolve_2d_transform;
 
+mod jpeg_orientation;
 pub mod net;
 pub mod util;
 

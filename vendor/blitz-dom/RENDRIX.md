@@ -20,6 +20,8 @@ Local changes:
 - `DocumentConfig::resources`, document shared lock/default-UA reuse;
   iframe documents retain independent resources.
 - Synchronous `ImageHandler` consults the scoped decoded cache, preserving kind.
+- `jpeg_orientation.rs`: apply ordinary EXIF orientation to decoded JPEG
+  rasters before layout and caching; bounded primary-directory probe.
 - Public module exports for the two additions.
 
 No crate version upgrades, renderer substitutions or Remotion source are included.

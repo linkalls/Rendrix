@@ -128,7 +128,22 @@ test("PNG dimensions validate the canvas header without FFprobe", async () => {
   }
 });
 
-test("JPEG frame headers are read without FFprobe and ignore APP payloads and EXIF orientation", async () => {
+function jpegSegment(data: Buffer, marker: number, payload: Buffer, at = 2) {
+  const segment = Buffer.from([0xff, marker, 0, 0]);
+  segment.writeUInt16BE(payload.length + 2, 2);
+  return Buffer.concat([data.subarray(0, at), segment, payload, data.subarray(at)]);
+}
+
+function exifApp(orientation: number, little = true) {
+  const exif = Buffer.from(little
+    ? "45786966000049492a0008000000010012010300010000000100000000000000"
+    : "4578696600004d4d002a00000008000101120003000000010001000000000000", "hex");
+  if (little) exif.writeUInt16LE(orientation, 24);
+  else exif.writeUInt16BE(orientation, 24);
+  return exif;
+}
+
+test("JPEG frame headers are read without FFprobe and apply ordinary EXIF orientation", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-jpeg-header-"));
   const file = join(dir, "写真%03d.bin");
   const old = process.env.RENDRIX_FFPROBE;
@@ -137,20 +152,22 @@ test("JPEG frame headers are read without FFprobe and ignore APP payloads and EX
   try {
     const frame = jpeg.indexOf(Buffer.from([0xff, 0xc0]));
     expect(frame).toBeGreaterThan(0);
-    const withSegment = (data: Buffer, marker: number, payload: Buffer) => {
-      const segment = Buffer.from([0xff, marker, 0, 0]);
-      segment.writeUInt16BE(payload.length + 2, 2);
-      return Buffer.concat([data.subarray(0, 2), segment, payload, data.subarray(2)]);
-    };
-    // EXIF orientation 6 (90° CW) must not swap the encoded dimensions.
-    const exif = Buffer.from("45786966000049492a0008000000010012010300010000000600000000000000", "hex");
+    const exif = exifApp(6);
+    const bigEndian = exifApp(8, false);
+    const malformed = exifApp(6);
+    malformed.writeUInt32LE(0xfffffff8, 10);
+    const afterFrame = frame + 2 + jpeg.readUInt16BE(frame + 2);
     const otherFrame = Buffer.from([0xff, 0xc0, 0, 11, 8, 0, 66, 0, 55, 1, 1, 17, 0]);
     const markerFill = Buffer.concat([jpeg.subarray(0, frame), Buffer.from([0xff, 0xff]), jpeg.subarray(frame)]);
     for (const [bytes, width, height] of [
       [jpeg, 20, 14],
       [progressiveJpeg, 27, 15],
-      [withSegment(jpeg, 0xe1, exif), 20, 14],
-      [withSegment(jpeg, 0xe2, otherFrame), 20, 14],
+      [jpegSegment(jpeg, 0xe1, exif), 14, 20],
+      [jpegSegment(jpeg, 0xe1, bigEndian, afterFrame), 14, 20],
+      [jpegSegment(jpeg, 0xe1, malformed), 20, 14],
+      [jpegSegment(jpeg, 0xe1, exifApp(2)), 20, 14],
+      [jpegSegment(jpeg, 0xe1, exifApp(255)), 20, 14],
+      [jpegSegment(jpeg, 0xe2, otherFrame), 20, 14],
       [markerFill, 20, 14],
     ] as const) {
       await writeFile(file, bytes);
@@ -160,7 +177,7 @@ test("JPEG frame headers are read without FFprobe and ignore APP payloads and EX
     deferredRows.writeUInt16BE(0, frame + 5);
     const badFrameSize = Buffer.from(jpeg);
     badFrameSize.writeUInt16BE(8, frame + 2);
-    const largeHeader = withSegment(jpeg, 0xfe, Buffer.alloc(65533));
+    const largeHeader = jpegSegment(jpeg, 0xfe, Buffer.alloc(65533));
     for (const bytes of [jpeg.subarray(0, frame + 8), deferredRows, badFrameSize, largeHeader]) {
       await writeFile(file, bytes);
       // The fast path must not report fabricated sizes when it cannot decide.
@@ -462,3 +479,68 @@ registerRoot(() => <Composition id="Photo" component={Picture}
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("scoped JPEG EXIF orientations match the actual native pixels and dimensions", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-jpeg-orientation-"));
+  const width = 24, height = 16;
+  const rgb = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const at = (y * width + x) * 3;
+      rgb[at] = x * 9;
+      rgb[at + 1] = y * 14;
+      rgb[at + 2] = (x * 7 + y * 11) % 213;
+    }
+  }
+  try {
+    const encode = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error",
+      "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", "24x16", "-i", "pipe:0",
+      "-frames:v", "1", "-c:v", "mjpeg", "-threads", "1", "-f", "image2pipe", "pipe:1"], { stdin: rgb });
+    if (encode.exitCode !== 0) throw new Error(encode.stderr.toString());
+    const entry = join(dir, "entry.jsx");
+    await writeFile(entry, `
+import React from "react";
+import { AbsoluteFill, Composition, Img, staticFile, registerRoot } from "remotion";
+import { getImageDimensions } from "@remotion/media-utils";
+const Photo = ({ file }) => <AbsoluteFill>
+  <Img src={staticFile(file)} style={{width: "100%", height: "100%"}} />
+</AbsoluteFill>;
+registerRoot(() => <Composition id="Photo" component={Photo}
+  defaultProps={{file:"original.jpg"}} width={24} height={16} fps={10} durationInFrames={1}
+  calculateMetadata={({props}) => getImageDimensions(staticFile(props.file))} />);
+`);
+    await writeFile(join(dir, "original.jpg"), encode.stdout);
+    const run = async (file: string, w: number, h: number) => {
+      const out = join(dir, file + ".mp4"), raw = join(dir, file + ".rgba");
+      const result = Bun.spawnSync([process.execPath, cli, "render", entry, "--remotion-entry", "--public-dir", dir,
+        "--renderer", "cpu", "--composition", "Photo", "--props", JSON.stringify({ file }), "--out", out, "--raw-frames", raw]);
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      expect(JSON.parse(result.stdout.toString()).probe.streams[0]).toMatchObject({ width: w, height: h, nb_read_frames: "1" });
+      const rgba = await readFile(raw);
+      expect(rgba.length).toBe(w * h * 4);
+      return rgba;
+    };
+    const source = await run("original.jpg", width, height);
+    expect(source.subarray(0, 4).equals(source.subarray(-4))).toBe(false);
+    const scan = encode.stdout.indexOf(Buffer.from([0xff, 0xda]));
+    expect(scan).toBeGreaterThan(0);
+    for (let id = 1; id <= 8; id++) {
+      const file = `写真-${id}.jpg`;
+      await writeFile(join(dir, file), jpegSegment(encode.stdout, 0xe1, exifApp(id, id % 2 === 0), id === 8 ? scan : 2));
+      const w = id >= 5 ? height : width, h = id >= 5 ? width : height;
+      const actual = await run(file, w, h);
+      const expected = Buffer.alloc(w * h * 4);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const coordinates = [[x, y], [width - 1 - x, y],
+            [width - 1 - x, height - 1 - y], [x, height - 1 - y],
+            [y, x], [y, height - 1 - x], [width - 1 - y, height - 1 - x], [width - 1 - y, x]];
+          const [sx, sy] = coordinates[id - 1]!;
+          const from = (sy! * width + sx!) * 4;
+          source.copy(expected, (y * w + x) * 4, from, from + 4);
+        }
+      }
+      expect(actual.equals(expected), `EXIF orientation ${id}`).toBe(true);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 60_000);

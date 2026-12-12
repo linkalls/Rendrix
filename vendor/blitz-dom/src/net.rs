@@ -619,7 +619,9 @@ impl ImageHandler {
             .expect("IO errors impossible with Cursor")
             .decode()
         {
-            Ok(image) => {
+            Ok(mut image) => {
+                // Apply the photo's intrinsic orientation before layout or cache insertion.
+                image.apply_orientation(crate::jpeg_orientation::jpeg_orientation(&bytes));
                 let width = image.width();
                 let height = image.height();
                 let raw_rgba8_data = image.into_rgba8().into_raw();

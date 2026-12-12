@@ -621,6 +621,10 @@ The first command runs the same Intro component in Rendrix and Remotion 4.0.536,
 
 Results include JS, layout/command recording, rasterization, GPU transfer, encoding submission/drain and end-to-end times. Encoding submission/drain overlap with rendering and are not presented as isolated encoding CPU time. [Measured comparison and limitations](docs/benchmarks.md).
 
+### JPEG photo orientation
+
+Native image rendering and scoped `getImageDimensions()` agree on ordinary JPEG EXIF rotation and mirroring. The primary EXIF tag must be in the first 64 KiB before the first scan. Invalid or out-of-budget metadata retains the coded orientation. This does not change standalone `stitch-frames` image decoding.
+
 ### MP4 navigation chapters
 
 ```sh

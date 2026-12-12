@@ -83,38 +83,68 @@ function webpDimensions(header: Buffer, bytesRead: number, fileSize: number) {
   throw invalid();
 }
 
-// ITU-T T.81, B.2.2: SOF0/SOF1/SOF2 carry the encoded pixel dimensions.
-// Don't scan entropy-coded data, interpret EXIF rotation, or validate pixels.
-// A deferred height (DNL), unfamiliar marker or over-budget header keeps the
-// previous single-image FFprobe path rather than guessing.
+// CIPA EXIF Orientation (0x0112), a single unsigned SHORT in the primary
+// TIFF directory. Never follow nested offsets, thumbnails, XMP or pointers.
+function exifOrientation(tiff: Buffer): number {
+  if (tiff.length < 8) return 1;
+  const marker = tiff.readUInt16BE(0);
+  if (marker !== 0x4949 && marker !== 0x4d4d) return 1;
+  const u16 = (offset: number) => marker === 0x4949 ? tiff.readUInt16LE(offset) : tiff.readUInt16BE(offset);
+  const u32 = (offset: number) => marker === 0x4949 ? tiff.readUInt32LE(offset) : tiff.readUInt32BE(offset);
+  if (u16(2) !== 42) return 1;
+  const first = u32(4);
+  if (first < 8 || first + 2 > tiff.length) return 1;
+  const count = u16(first), end = first + 2 + count * 12;
+  if (end + 4 > tiff.length) return 1;
+  let orientation: number | undefined;
+  for (let offset = first + 2; offset < end; offset += 12) {
+    if (u16(offset) !== 0x0112) continue;
+    if (orientation !== undefined || u16(offset + 2) !== 3 || u32(offset + 4) !== 1) return 1;
+    orientation = u16(offset + 8);
+  }
+  return orientation !== undefined && orientation >= 1 && orientation <= 8 ? orientation : 1;
+}
+
+// ITU-T T.81: SOF0/SOF1/SOF2 supply coded dimensions. Read ordinary EXIF
+// before the first scan, in the same 64 KiB budget as native JPEG rendering.
+// Incomplete/unfamiliar later metadata leaves the original coded size intact.
 async function jpegDimensions(handle: FileHandle) {
   const header = Buffer.alloc(Math.min((await handle.stat()).size, 64 * 1024));
   const read = await readPrefix(handle, header);
   if (read < 4 || header.readUInt16BE(0) !== 0xffd8) return;
-  let offset = 2;
+  let offset = 2, orientation: number | undefined;
+  let coded: { width: number; height: number } | undefined;
   while (offset < read && header[offset++] === 0xff) {
-    while (offset < read && header[offset] === 0xff) offset++; // Marker fill.
-    if (offset + 3 > read) return;
+    while (offset < read && header[offset] === 0xff) offset++;
+    if (offset + 3 > read) break;
     const code = header[offset++]!;
     const frame = code === 0xc0 || code === 0xc1 || code === 0xc2;
-    // APPn, COM, DHT, DAC, DQT, DRI all have a two-byte segment length.
-    if (!frame && !(code >= 0xe0 && code <= 0xef) &&
-        code !== 0xfe && code !== 0xc4 && code !== 0xcc && code !== 0xdb && code !== 0xdd) return;
+    if (!frame && !(code >= 0xe0 && code <= 0xef) && ![0xda, 0xfe, 0xc4, 0xcc, 0xdb, 0xdd].includes(code)) break;
     const length = header.readUInt16BE(offset);
-    if (length < 2 || offset + length > read) return;
+    if (length < 2 || offset + length > read) break;
+    if (code === 0xda) {
+      return coded && orientation !== undefined && orientation >= 5
+        ? { width: coded.height, height: coded.width }
+        : coded;
+    }
     if (frame) {
-      if (length < 11) return;
+      if (coded || length < 11) break;
       const depth = header[offset + 2]!;
       const height = header.readUInt16BE(offset + 3);
       const width = header.readUInt16BE(offset + 5);
       const components = header[offset + 7]!;
       const supportedDepth = depth === 8 || (code !== 0xc0 && depth === 12);
       if (!width || !height || !supportedDepth ||
-          components < 1 || components > 4 || length !== 8 + 3 * components) return;
-      return { width, height };
+          components < 1 || components > 4 || length !== 8 + 3 * components) break;
+      coded = { width, height };
+    }
+    if (code === 0xe1 && orientation === undefined && length >= 8 &&
+        header.toString("latin1", offset + 2, offset + 8) === "Exif\0\0") {
+      orientation = exifOrientation(header.subarray(offset + 8, offset + length));
     }
     offset += length;
   }
+  return coded;
 }
 
 // AVIF and ordinary MP4 share the same container. Read only a bounded brand
