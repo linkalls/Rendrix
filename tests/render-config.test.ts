@@ -94,7 +94,7 @@ test("invalid render overrides are rejected before creating output", async () =>
     }
     const catalog = await cli(["compositions", "tests/fixture.tsx", "--fps", "20"]);
     expect(catalog.exit).not.toBe(0);
-    expect(catalog.stderr).toContain("--fps is only supported by rendrix render, still, render-frames, and preview");
+    expect(catalog.stderr).toContain("--fps needs compositions --resolved");
     expect(await readdir(dir)).toEqual([]);
   } finally {
     await rm(dir, { recursive: true, force: true });
