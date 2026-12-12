@@ -1,9 +1,9 @@
-import { mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { maxAnimatedDecodedBytes, maxAnimatedDimension, maxAnimatedFrames, type AnimatedTimeline } from "./remotion-apng";
 
-const maxInputBytes = 16 * 1024 * 1024;
+export const maxAvifInputBytes = 16 * 1024 * 1024;
 const alphaType = Buffer.from("urn:mpeg:mpegB:cicp:systems:auxiliary:alpha\0", "ascii");
 const identityMatrix = Buffer.from("000100000000000000000000000000000001000000000000000000000000000040000000", "hex");
 const testedColor = Buffer.from("6e636c780001000d000680", "hex"); // nclx 1/13/6, full range
@@ -44,11 +44,16 @@ export function looksLikeAvif(bytes: Buffer) {
 
 /** Read declared AVIF dimensions, not the validity of the compressed pixels. */
 export function inspectAvifDimensions(bytes: Buffer): { width: number; height: number } {
-  if (bytes.length > maxInputBytes || !looksLikeAvif(bytes)) throw invalid("requires bounded local AVIF metadata");
+  return inspectImageDimensions(bytes, false);
+}
+
+function inspectImageDimensions(bytes: Buffer, opaqueStill: boolean): { width: number; height: number } {
+  if (bytes.length > maxAvifInputBytes || !looksLikeAvif(bytes)) throw invalid("requires bounded local AVIF metadata");
   const top = boxes(bytes);
   const ftyp = only(top, "ftyp")!;
   for (let i = 0; i + 4 <= ftyp.length; i += 4) {
     if (i !== 4 && ftyp.toString("latin1", i, i + 4) === "avis") {
+      if (opaqueStill) throw invalid("use AnimatedImage for AVIF sequences");
       const { color } = inspectAvif(bytes, maxAnimatedDecodedBytes);
       return { width: color.width, height: color.height };
     }
@@ -71,6 +76,9 @@ export function inspectAvifDimensions(bytes: Buffer): { width: number; height: n
   }
   const descriptions = boxes(info.subarray(4 + countBytes));
   if (descriptions.length !== info.readUIntBE(4, countBytes)) throw invalid("invalid image item count");
+  if (opaqueStill && descriptions.length !== 1) {
+    throw invalid("Img supports only a single opaque AV1 item, without auxiliaries or thumbnails");
+  }
   const primary = descriptions.flatMap(({ type, body }) => {
     const width = body[0] === 2 ? 2 : body[0] === 3 ? 4 : 0;
     if (type !== "infe" || !width || body.length < 11 + width) throw invalid("unsupported image item description");
@@ -244,7 +252,7 @@ function inspectTrack(bytes: Buffer, movieScale: number): Track {
 }
 
 export function inspectAvif(bytes: Buffer, budget: number): AvifLayout {
-  if (bytes.length > maxInputBytes || !looksLikeAvif(bytes)) throw invalid("requires a bounded local animated AVIF");
+  if (bytes.length > maxAvifInputBytes || !looksLikeAvif(bytes)) throw invalid("requires a bounded local animated AVIF");
   const top = boxes(bytes);
   const ftyp = only(top, "ftyp")!;
   const brands = Array.from({ length: ftyp.length / 4 }, (_, i) => ftyp.toString("latin1", i * 4, i * 4 + 4));
@@ -312,7 +320,7 @@ export function verifyAvifStreams(layout: AvifLayout, probe: Probe) {
 const movInput = ["-max_alloc", "134217728", "-protocol_whitelist", "file", "-f", "mov",
   "-enable_drefs", "0", "-use_absolute_path", "0", "-ignore_editlist", "1"];
 
-function avifCommand(tool: "ffprobe" | "ffmpeg", args: string[], dir: string) {
+function avifCommand(tool: "ffprobe" | "ffmpeg", args: string[], dir: string, error = invalid) {
   const binary = process.env[tool === "ffprobe" ? "RENDRIX_FFPROBE" : "RENDRIX_FFMPEG"] || tool;
   const exe = Bun.which(binary) ?? binary;
   let result;
@@ -320,11 +328,11 @@ function avifCommand(tool: "ffprobe" | "ffmpeg", args: string[], dir: string) {
     result = Bun.spawnSync([exe, ...args], { cwd: dir, stdin: "ignore", stdout: "pipe", stderr: "pipe",
       maxBuffer: 1_048_576, timeout: 20_000, killSignal: "SIGKILL" });
   } catch {
-    throw invalid("could not start " + tool);
+    throw error("could not start " + tool);
   }
   if (!result.success) {
     const detail = result.stderr.toString().trim().slice(0, 512);
-    throw invalid(tool + " failed" + (detail ? ": " + detail : " (timeout or unsupported file)"));
+    throw error(tool + " failed" + (detail ? ": " + detail : " (timeout or unsupported file)"));
   }
   return result.stdout.toString();
 }
@@ -356,5 +364,71 @@ export function decodeAvif(bytes: Buffer, tempDir: string, budget: number) {
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
+  }
+}
+
+const invalidStill = (reason: string) => new Error("Img: AVIF " + reason);
+const maxStillDimension = 8192;
+const maxStillPixels = 16_777_216;
+const sdrTransfers = new Set(["unknown", "bt709", "smpte170m", "smpte240m", "iec61966-2-1",
+  "bt470m", "bt470bg", "bt2020-10", "bt2020-12", "gamma22", "gamma28"]);
+
+/** Decode a single opaque, untransformed 8-bit SDR AVIF item for native Img. */
+export function decodeStillAvif(bytes: Buffer, tempDir: string, remainingDecodedBytes: number) {
+  let size;
+  try {
+    size = inspectImageDimensions(bytes, true);
+  } catch (cause) {
+    if (cause instanceof Error && cause.message.startsWith(prefix)) {
+      throw invalidStill(cause.message.slice(prefix.length));
+    }
+    throw cause;
+  }
+  const { width, height } = size;
+  const pixels = width * height;
+  const decodedBytes = pixels * 4;
+  if (width > maxStillDimension || height > maxStillDimension || pixels > maxStillPixels ||
+      decodedBytes > remainingDecodedBytes) throw invalidStill("exceeds the decoded-pixel budget");
+
+  const folder = mkdtempSync(join(tempDir, "still-avif-"));
+  const source = join(folder, "source.avif");
+  const image = join(folder, "picture.png");
+  try {
+    writeFileSync(source, bytes, { flag: "wx" });
+    const data = avifCommand("ffprobe", ["-v", "error", ...movInput, "-max_pixels", String(maxStillPixels), "-show_entries",
+      "stream=index,codec_name,codec_type,width,height,pix_fmt,color_transfer", "-of", "json", "source.avif"],
+      folder, invalidStill);
+    const { streams } = JSON.parse(data) as { streams?: Array<{
+      index: number; codec_name: string; codec_type: string; width: number; height: number;
+      pix_fmt?: string; color_transfer?: string;
+    }> };
+    const stream = streams?.[0];
+    if (streams?.length !== 1 || !stream || stream.index !== 0 || stream.codec_name !== "av1" ||
+        stream.codec_type !== "video" || stream.width !== width || stream.height !== height ||
+        stream.pix_fmt !== "yuv420p" || !sdrTransfers.has(stream.color_transfer ?? "unknown")) {
+      throw invalidStill("requires a single opaque 8-bit SDR 4:2:0 image matching the declared dimensions");
+    }
+    avifCommand("ffmpeg", ["-hide_banner", "-v", "error", "-xerror", "-nostdin", ...movInput,
+      "-threads", "1", "-max_pixels", String(maxStillPixels), "-i", "source.avif", "-map", "0:0", "-frames:v", "1",
+      "-threads", "1", "-filter_threads", "1", "-pix_fmt", "rgba", "-c:v", "png", "-f", "image2",
+      "-update", "1", "picture.png"], folder, invalidStill);
+
+    // Confirm dimensions on the decoded intermediate, not just the container.
+    const fd = openSync(image, "r");
+    try {
+      const header = Buffer.alloc(24);
+      if (readSync(fd, header) !== header.length || header.toString("hex", 0, 8) !== "89504e470d0a1a0a" ||
+          header.toString("ascii", 12, 16) !== "IHDR" ||
+          header.readUInt32BE(16) !== width || header.readUInt32BE(20) !== height) {
+        throw invalidStill("decoded dimensions do not match the primary item");
+      }
+    } finally {
+      closeSync(fd);
+    }
+    unlinkSync(source);
+    return { url: pathToFileURL(image).href, decodedBytes };
+  } catch (cause) {
+    rmSync(folder, { recursive: true, force: true });
+    throw cause;
   }
 }

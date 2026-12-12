@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { checkCompatibility } from "../packages/rendrix/src/check-compatibility";
+import { decodeStillAvif } from "../packages/rendrix/src/remotion-avif";
+import { createLocalStillImageAdapter } from "../packages/rendrix/src/remotion-still-image";
 import { probeLocalImageDimensions } from "../packages/rendrix/src/remotion-image-metadata";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
@@ -371,3 +373,92 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("a local SVG drives actual native MP4 d
     expect(at(48, 24)).toEqual([0, 0, 255, 255]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
+
+test("native Img converts local still AVIF once and reports unsupported input", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-still-avif-cache-"));
+  try {
+    await writeFile(join(dir, "写真 #1.AVIF"), stillAvif);
+    const resolveImage = createLocalStillImageAdapter(dir, dir);
+    expect(resolveImage("./image.png")).toBe("./image.png");
+    const result = resolveImage("写真 #1.AVIF") as string;
+    const pixels = await readFile(fileURLToPath(result));
+    expect(pixels.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect([pixels.readUInt32BE(16), pixels.readUInt32BE(20)]).toEqual([54, 22]);
+    expect(resolveImage("写真 #1.AVIF")).toBe(result);
+    expect((await readdir(dir)).filter(name => name.startsWith("still-avif-"))).toHaveLength(1);
+    expect(await readdir(dirname(fileURLToPath(result)))).toEqual(["picture.png"]);
+
+    expect(() => decodeStillAvif(stillAvif, dir, 54 * 22 * 4 - 1)).toThrow("decoded-pixel budget");
+    const animated = Buffer.from(stillAvif);
+    animated.write("avis", 8);
+    expect(() => decodeStillAvif(animated, dir, 64 * 1024)).toThrow("use AnimatedImage");
+    const tooBig = Buffer.from(stillAvif);
+    tooBig.writeUInt32BE(9000, tooBig.indexOf("ispe") + 8);
+    expect(() => decodeStillAvif(tooBig, dir, Number.MAX_SAFE_INTEGER)).toThrow("decoded-pixel budget");
+    expect(() => decodeStillAvif(stillAvif.subarray(0, -1), dir, 64 * 1024)).toThrow("truncated");
+    const corrupt = Buffer.from(stillAvif);
+    corrupt.fill(0, corrupt.indexOf("mdat") + 4);
+    expect(() => decodeStillAvif(corrupt, dir, 64 * 1024)).toThrow("AVIF");
+    expect((await readdir(dir)).filter(name => name.startsWith("still-avif-"))).toHaveLength(1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Img draws staticFile, bundled import and mapped static AVIF in native output", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-img-avif-output-"));
+  try {
+    const assets = join(dir, "public");
+    await mkdir(assets);
+    await Promise.all([
+      writeFile(join(assets, "写真 #1.avif"), stillAvif),
+      writeFile(join(dir, "写真 #2.avif"), stillAvif),
+      writeFile(join(dir, "map.json"), JSON.stringify({ "https://example.invalid/photo": "写真 #2.avif" })),
+    ]);
+    const input = join(dir, "scene.jsx");
+    await writeFile(input, `
+import React from "react";
+import { Composition, Img, registerRoot, staticFile, useCurrentFrame } from "remotion";
+import src from "./写真 #2.avif";
+const sources = [staticFile("写真 #1.avif"), src, "https://example.invalid/photo"];
+function Picture() {
+  const frame = useCurrentFrame();
+  return <div style={{width:"100%",height:"100%",backgroundColor:"blue"}}>
+    {sources.map((url, i) => <Img key={url} src={url} style={{position:"absolute",left:4 + i * 60,top:3 + frame}}/>)}
+  </div>;
+}
+registerRoot(() => <Composition id="Photo" component={Picture}
+  width={184} height={34} fps={5} durationInFrames={2}/>);`);
+    const run = (...argv: string[]) => {
+      const child = Bun.spawnSync([process.execPath, cli, ...argv], { env: process.env });
+      if (!child.success) throw new Error(child.stderr.toString());
+    };
+    const base = [input, "Photo", "--remotion-entry", "--renderer", "cpu", "--asset-map", join(dir, "map.json")];
+    const out = join(dir, "still.png");
+    const frames = join(dir, "raw");
+    run("still", ...base, "--out", out);
+    run("render", ...base, "--out", join(dir, "photo.mp4"), "--raw-frames", frames);
+    const raw = await readFile(frames);
+    const stride = 184 * 34 * 4;
+    expect(raw.length).toBe(2 * stride);
+    const still = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error",
+      "-i", out, "-pix_fmt", "rgba", "-threads", "1", "-f", "rawvideo", "-"]);
+    if (!still.success) throw new Error(still.stderr.toString());
+    expect(still.stdout.length).toBe(stride);
+    expect(Buffer.compare(still.stdout, raw.subarray(0, stride))).toBe(0);
+    for (const [f, rgba] of [raw.subarray(0, stride), raw.subarray(stride)].entries()) {
+      const pixel = (x: number, y: number) => [...rgba.subarray((y * 184 + x) * 4, (y * 184 + x) * 4 + 4)];
+      expect(pixel(0, 0)).toEqual([0, 0, 255, 255]);
+      const reference = pixel(8, 10);
+      expect(reference[0]).toBeGreaterThan(230);
+      expect(reference[1]).toBeLessThan(3);
+      expect(reference[2]).toBeLessThan(3);
+      expect(reference[3]).toBe(255);
+      expect(pixel(68, 10)).toEqual(reference);
+      expect(pixel(128, 10)).toEqual(reference);
+      expect(pixel(8, 3)).toEqual(f === 1 ? [0, 0, 255, 255] : reference);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

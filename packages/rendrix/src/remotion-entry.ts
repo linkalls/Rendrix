@@ -77,6 +77,9 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
           build.onResolve({ filter: /^rendrix-shared-entry-runtime$/ }, () => ({
             path: import.meta.resolve("./index.tsx"), external: true,
           }));
+          build.onResolve({ filter: /^rendrix-shared-remotion-still-image$/ }, () => ({
+            path: import.meta.resolve("./remotion-still-image.ts"), external: true,
+          }));
           build.onResolve({ filter: /^rendrix-shared-remotion-interpolation$/ }, () => ({
             path: import.meta.resolve("./interpolation.ts"), external: true,
           }));
@@ -314,7 +317,11 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               import { createScopedAudioAdapters } from ${JSON.stringify(audio)};
               const audioAdapters = createScopedAudioAdapters(${JSON.stringify(dirname(entry))});
               import { RemotionVideo, RemotionOffthreadVideo } from ${JSON.stringify(video)};
-              export const Img = withSource("img");
+              import { createLocalStillImageAdapter } from "rendrix-shared-remotion-still-image";
+              const stillImage = createLocalStillImageAdapter(${JSON.stringify(dirname(entry))}, ${JSON.stringify(dir)});
+              export function Img({ src, ...props }) {
+                return createElement("img", { ...props, src: stillImage(resolveSource(src)) });
+              }
               export const Audio = withSource(audioAdapters.Audio);
               export const MediaAudio = withSource(audioAdapters.MediaAudio);
               export const Video = withSource(RemotionVideo);
