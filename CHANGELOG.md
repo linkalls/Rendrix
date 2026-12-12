@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Join matching opaque AV1 MP4 chunks by verified video packet copy, with an optional aligned WAV soundtrack.
+
 - Join matching 8-bit or 10-bit H.265 MP4 chunks without re-encoding video, with the same optional premixed WAV soundtrack as H.264.
 
 - Decode local WOFF2 fonts, including transformed TrueType outlines, in scoped Remotion entries using the native engine.

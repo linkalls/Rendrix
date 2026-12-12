@@ -5,7 +5,7 @@ import { localAudioPath, runAudioCommand as runMediaCommand, textOutput } from "
 export type CombineChunksOptions = {
   videoFiles: readonly string[];
   outputLocation: string;
-  codec: "h264" | "h265";
+  codec: "h264" | "h265" | "av1";
   fps: number;
   framesPerChunk: number;
   compositionDurationInFrames: number;
@@ -29,6 +29,7 @@ const codecFields = ["codec_name", "codec_tag_string", "profile", "level", "widt
 const videoFormats = {
   h264: { name: "h264", tag: "avc1", pixels: ["yuv420p"], label: "H.264 AVC1 yuv420p" },
   h265: { name: "hevc", tag: "hvc1", pixels: ["yuv420p", "yuv420p10le"], label: "H.265 HVC1 yuv420p or yuv420p10le" },
+  av1: { name: "av1", tag: "av01", pixels: ["yuv420p"], label: "AV1 AV01 yuv420p" },
 } as const;
 type VideoFormat = typeof videoFormats[keyof typeof videoFormats];
 const videoOnlyError = (video: VideoFormat) => `Expected an audio-free MP4 chunk containing only one ${video.label} video track`;
@@ -194,14 +195,14 @@ function gcd(a: number, b: number): number {
   return b === 0 ? a : gcd(b, a % b);
 }
 
-/** Verify and join already encoded, matching silent AVC or HEVC MP4 chunks, with an optional single soundtrack. */
+/** Verify and join already encoded, matching silent AVC, HEVC or AV1 MP4 chunks, with an optional single soundtrack. */
 export async function combineChunks(options: CombineChunksOptions): Promise<void> {
   for (const key of Object.keys(options)) if (!keys.has(key)) throw new Error(`Unsupported native combineChunks option: ${key}`);
   const { videoFiles, outputLocation, codec, fps, framesPerChunk, compositionDurationInFrames: total,
     frameRange, audioWav, audioFiles, audioCodec, preferLossless, everyNthFrame = 1, force = false, timeoutMs = 120_000, cancelSignal } = options;
-  if ((codec !== "h264" && codec !== "h265") || (audioFiles !== undefined && (!Array.isArray(audioFiles) || audioFiles.length !== 0)) || audioCodec != null ||
+  if ((codec !== "h264" && codec !== "h265" && codec !== "av1") || (audioFiles !== undefined && (!Array.isArray(audioFiles) || audioFiles.length !== 0)) || audioCodec != null ||
       everyNthFrame !== 1 || (preferLossless !== undefined && typeof preferLossless !== "boolean")) {
-    throw new Error("Native combineChunks requires H.264 or H.265 MP4 video chunks without audio chunks or frame sampling; use audioWav for a soundtrack");
+    throw new Error("Native combineChunks requires H.264, H.265 or AV1 MP4 video chunks without audio chunks or frame sampling; use audioWav for a soundtrack");
   }
   if (!integer(fps, 1, 240) || !integer(total, 1, 1_000_000) || !integer(framesPerChunk, 1, 1_000_000)) {
     throw new RangeError("Invalid combineChunks FPS or frame count");
@@ -271,7 +272,7 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
         `aformat=sample_rates=${audioHz}:channel_layouts=stereo,apad=whole_len=${audioSamples},atrim=end_sample=${audioSamples},asetpts=N/SR/TB`,
       ]),
       "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", "copy",
-      ...(codec === "h265" ? ["-tag:v", video.tag] : []),
+      ...(codec !== "h264" ? ["-tag:v", video.tag] : []),
       "-bsf:v", timestamps, "-avoid_negative_ts", "disabled",
       "-video_track_timescale", String(expected.scale), "-movie_timescale", String(movieScale), "-movflags", "+faststart", staged,
     ], "MP4 chunk joining", timeoutMs, signal, textOutput);

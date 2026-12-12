@@ -315,7 +315,7 @@ bun run rendrix combine-chunks --out joined.mp4 --fps 30 --frames-per-chunk 90 \
 
 CLI paths may be relative to the current directory. List clips in playback order after `--`.
 `--frames 30-119` (inclusive) or `--frames 30-` limits a contiguous range; `--duration` still
-refers to the original composition. H.264 is the default; add `--codec h265` for HVC1 chunks. Omit `--audio-wav` for a silent MP4. An existing output is
+refers to the original composition. H.264 is the default; add `--codec h265` for HVC1 or `--codec av1` for AV01 chunks. Omit `--audio-wav` for a silent MP4. An existing output is
 protected unless explicitly replaced with `--force`. The command also supports `--help`.
 
 From TypeScript:
@@ -334,7 +334,7 @@ await combineChunks({
 });
 ```
 
-Render each part separately at the same integer FPS, with no audio and identical encoding settings. Use H.264 AVC1 with `yuv420p`, or set `codec: "h265"` for H.265 HVC1 with consistent `yuv420p` or `yuv420p10le`. You cannot mix codecs, bit depths, or mismatched codec headers. Pass absolute local paths in order. Chunks start at zero and have exactly `framesPerChunk` frames except the last. When the files cover only a selected contiguous range, also pass its inclusive `frameRange`, keeping `compositionDurationInFrames` equal to the original composition duration.
+Render each part separately at the same integer FPS, with no audio and identical encoding settings. Use H.264 AVC1 with `yuv420p`, or set `codec: "h265"` for H.265 HVC1 with consistent `yuv420p` or `yuv420p10le`, or set `codec: "av1"` for AV1 AV01 with `yuv420p`. You cannot mix codecs, bit depths, or mismatched codec headers. WebM and MKV are outside the MP4 join workflow. Pass absolute local paths in order. Chunks start at zero and have exactly `framesPerChunk` frames except the last. When the files cover only a selected contiguous range, also pass its inclusive `frameRange`, keeping `compositionDurationInFrames` equal to the original composition duration.
 
 The join preserves encoded video packet bytes and builds a consistent decode clock across cuts, including a short final chunk. It verifies the output frame timestamps, packet count, and packet fingerprints before publishing. The previous output is protected unless `force: true`; errors and cancellation leave it untouched.
 

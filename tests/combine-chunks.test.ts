@@ -280,3 +280,36 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("joins native 10-bit H.265 exports with
     expect(JSON.parse(metadata.toString()).streams).toEqual([{ r_frame_rate: "29/1", start_pts: 0, nb_frames: "5" }]);
   } finally { await rm(dir, { force: true, recursive: true }); }
 }, 35_000);
+
+test("AV1 MP4 chunk join preserves AV01 payloads and adds an aligned soundtrack", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-av1-"));
+  try {
+    const first = join(dir, "part 0.mp4"), second = join(dir, "part 1.mp4"), another = join(dir, "different.mp4");
+    const wav = join(dir, "stream.wav"), out = join(dir, "joined.mp4");
+    const clip = (file: string, count: number, color: string, pixelFormat = "yuv420p") => run(ffmpeg, [
+      "-f", "lavfi", "-i", `color=c=${color}:s=64x64:r=30,format=${pixelFormat}`,
+      "-frames:v", String(count), "-c:v", "libaom-av1", "-cpu-used", "8", "-lag-in-frames", "0", "-threads", "1",
+      "-tag:v", "av01", "-video_track_timescale", "15360", "-an", file,
+    ]);
+    clip(first, 4, "red");
+    clip(second, 3, "blue");
+    makeWav(wav, 0.3);
+    const r = Bun.spawnSync([process.execPath, fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url)),
+      "combine-chunks", "--codec", "av1", "--out", out, "--fps", "30", "--duration", "7", "--frames-per-chunk", "4",
+      "--audio-wav", wav, "--", first, second]);
+    if (r.exitCode) throw new Error(r.stderr.toString());
+    expect(JSON.parse(r.stdout.toString())).toEqual({ out, chunks: 2, frames: 7, fps: 30 });
+    expect(hashes(out)).toEqual([...hashes(first), ...hashes(second)]);
+    expect(frames(out).equals(Buffer.concat([frames(first), frames(second)]))).toBe(true);
+    const metadata = run(ffprobe, ["-select_streams", "v:0", "-show_entries", "stream=codec_name,codec_tag_string,pix_fmt",
+      "-of", "json", out]);
+    expect(JSON.parse(metadata.toString()).streams).toEqual([{ codec_name: "av1", codec_tag_string: "av01", pix_fmt: "yuv420p" }]);
+    const decoded = verifySoundtrack(out, 11200);
+    expect(maxLeftChannel(decoded, 6000, 7300)).toBeGreaterThan(1000);
+    const before = await readFile(out);
+    clip(another, 3, "blue", "yuv420p10le");
+    await expect(combineChunks({ videoFiles: [first, another], outputLocation: out, codec: "av1", fps: 30,
+      framesPerChunk: 4, compositionDurationInFrames: 7, force: true })).rejects.toThrow("AV1 AV01 yuv420p");
+    expect((await readFile(out)).equals(before)).toBe(true);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 35_000);

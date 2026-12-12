@@ -15,7 +15,7 @@ async function run(args: string[]) {
 // Exactly three contiguous chunks; the final chunk may be shorter. Use the
 // production CLI for both the render and the verified packet-copy join.
 export async function chunkExport(kind: ChunkVariant, input: string, out: string, fps: number, frames: number,
-  flags: string[]) {
+  flags: string[], codec: "h264" | "av1" = "h264") {
   const framesPerChunk = Math.ceil(frames / 3);
   const workers = kind === "rendrix-serial-chunks" ? 1 : 2;
   const dir = await mkdtemp(join(dirname(out), ".split-"));
@@ -32,7 +32,7 @@ export async function chunkExport(kind: ChunkVariant, input: string, out: string
         const first = i * framesPerChunk, last = Math.min(first + framesPerChunk, frames) - 1;
         const t = performance.now();
         try {
-          const metrics = await run(["render", input, "--renderer", "cpu", "--encoder", "libx264",
+          const metrics = await run(["render", input, "--renderer", "cpu", "--codec", codec,
             ...flags, "--out", paths[i]!, "--frames", `${first}-${last}`]);
           perChunk[i] = { wall_ms: performance.now() - t, metrics };
         } catch (error) { failure ??= error; }
@@ -41,7 +41,7 @@ export async function chunkExport(kind: ChunkVariant, input: string, out: string
     if (failure) throw failure;
     const split_wall_ms = performance.now() - start;
     const t = performance.now();
-    await run(["combine-chunks", "--out", out, "--fps", String(fps), "--duration", String(frames),
+    await run(["combine-chunks", "--out", out, "--codec", codec, "--fps", String(fps), "--duration", String(frames),
       "--frames-per-chunk", String(framesPerChunk), "--", ...paths]);
     return { workers, frames_per_chunk: framesPerChunk, split_wall_ms, join_wall_ms: performance.now() - t, chunks: perChunk };
   } finally {
