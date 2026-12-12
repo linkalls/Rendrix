@@ -219,7 +219,7 @@ async function main(args: string[]) {
     }
   }
   const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true,
-    options: { "artifacts-dir": { type: "string", multiple: true }, sequence: { type: "boolean" }, "image-sequence-pattern": { type: "string" }, transparent: { type: "boolean" }, "number-of-gif-loops": { type: "string" }, "prores-profile": { type: "string" }, "prores-bits-per-macroblock": { type: "string" }, "every-nth-frame": { type: "string" }, "pixel-format": { type: "string" }, scale: { type: "string" }, codec: { type: "string" }, output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "video-bitrate": { type: "string" }, "max-rate": { type: "string" }, "buffer-size": { type: "string" }, gop: { type: "string" }, metadata: { type: "string", multiple: true }, "x264-preset": { type: "string" }, "av1-preset": { type: "string" }, "color-space": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, "enforce-audio-track": { type: "boolean" }, "separate-audio-to": { type: "string" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, overwrite: { type: "string", multiple: true }, audio: { type: "boolean" }, "audio-bitrate": { type: "string" }, "audio-codec": { type: "string" }, "sample-rate": { type: "string" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, "env-file": { type: "string", multiple: true }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, "metadata-timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
+    options: { "artifacts-dir": { type: "string", multiple: true }, sequence: { type: "boolean" }, "image-sequence-pattern": { type: "string" }, transparent: { type: "boolean" }, "number-of-gif-loops": { type: "string" }, "prores-profile": { type: "string" }, "prores-bits-per-macroblock": { type: "string" }, "every-nth-frame": { type: "string" }, "pixel-format": { type: "string" }, scale: { type: "string" }, codec: { type: "string" }, output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "video-bitrate": { type: "string" }, "max-rate": { type: "string" }, "buffer-size": { type: "string" }, gop: { type: "string" }, metadata: { type: "string", multiple: true }, "x264-preset": { type: "string" }, "av1-preset": { type: "string" }, "color-space": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, "enforce-audio-track": { type: "boolean" }, "separate-audio-to": { type: "string" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, overwrite: { type: "string", multiple: true }, audio: { type: "boolean" }, loop: { type: "boolean" }, "audio-bitrate": { type: "string" }, "audio-codec": { type: "string" }, "sample-rate": { type: "string" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, "env-file": { type: "string", multiple: true }, composition: { type: "string" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, "metadata-timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
   const envFiles = values["env-file"] ?? [];
   if (envFiles.length > 1) throw new Error("Pass --env-file only once");
   if (envFiles[0] !== undefined) {
@@ -326,6 +326,9 @@ async function main(args: string[]) {
   if (!["render", "still"].includes(positionals[0] ?? "") && values.output !== undefined) {
     throw new Error("--output is only supported by rendrix render and still");
   }
+  if (values.loop !== undefined && positionals[0] !== "preview") {
+    throw new Error("--loop is only supported by rendrix preview");
+  }
   const imageCommand = sequence || ["still", "render-frames"].includes(positionals[0] ?? "");
   if (!imageCommand && values["image-format"] !== undefined && positionals[0] !== "render") {
     throw new Error("--image-format is only supported by rendrix render, still and render-frames");
@@ -402,9 +405,9 @@ async function main(args: string[]) {
     if (scale !== undefined && !(scale > 0 && scale <= 16)) {
       throw new Error("Preview scale must be greater than 0 and at most 16");
     }
-    const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props", "audio", "audio-wav", "timeout-ms", "metadata-timeout-ms", "frames", "frame", "scale", ...Object.keys(configFlags)];
+    const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "env-file", "composition", "props", "audio", "loop", "audio-wav", "timeout-ms", "metadata-timeout-ms", "frames", "frame", "scale", ...Object.keys(configFlags)];
     if (positionals.length < 2 || positionals.length > 3 || Object.keys(values).some(key => !allowed.includes(key))) {
-      throw new Error("Usage: rendrix preview INPUT [COMPOSITION] [--frame N] [--frames START-END|START-] [--scale N] [--width N] [--height N] [--fps N] [--duration N] [--audio] [--audio-wav PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
+      throw new Error("Usage: rendrix preview INPUT [COMPOSITION] [--frame N] [--frames START-END|START-] [--scale N] [--width N] [--height N] [--fps N] [--duration N] [--audio] [--loop] [--audio-wav PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH]");
     }
     const audio = values.audio || values["audio-wav"] !== undefined;
     const frames = values.frames;
@@ -427,7 +430,7 @@ async function main(args: string[]) {
       await withPreviewServer({
         input: positionals[1]!, engine: values.engine, fonts: values.font, renderer: values.renderer as Renderer,
         audio, audioWav: values["audio-wav"], scale, signal: stop.signal,
-        startFrame: range.startFrame, endFrame: range.endFrame, initialFrame, configOverrides,
+        startFrame: range.startFrame, endFrame: range.endFrame, initialFrame, initialLoop: values.loop, configOverrides,
         timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), metadataTimeoutMs,
         remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
         composition: positionals[2] ?? values.composition, inputProps: await readInputProps(values.props),

@@ -56,6 +56,8 @@ export type PreviewServerOptions = PreviewSessionOptions &
     audio?: boolean;
     /** Zero-based authored frame; changes the starting position, not the range. */
     initialFrame?: number;
+    /** Start with the preview loop enabled, without auto-playing. */
+    initialLoop?: boolean;
   };
 
 type PreviewSite = { readonly url: URL };
@@ -116,7 +118,7 @@ async function withPreviewSnapshot<T>(
   use: (preview: PreviewSite) => Promise<T>,
   firstFrame: number,
   signal?: AbortSignal,
-  initialFrame?: number,
+  playback: Pick<PreviewServerOptions, "initialFrame" | "initialLoop"> = {},
 ): Promise<T> {
   const scratch = await mkdtemp(join(tmpdir(), "rendrix-audio-preview-"));
   try {
@@ -126,7 +128,7 @@ async function withPreviewSnapshot<T>(
     // The native MP4 path already verifies an integer frame rate and actual
     // frame count with FFprobe. Use that result, without opening the file again.
     const fps = Number(/^(\d+)\/1$/.exec(result.probe?.streams?.[0]?.r_frame_rate ?? "")?.[1]);
-    const body = snapshotPageBody(fps, firstFrame, result.frames, initialFrame);
+    const body = snapshotPageBody(fps, firstFrame, result.frames, playback.initialFrame, playback.initialLoop);
     const file = Bun.file(out);
     return await withLoopbackSite((route, request) => {
       if (!route && request.method === "GET") {
@@ -179,7 +181,7 @@ export async function withPreviewServer<T>(
   options: PreviewServerOptions,
   use: (preview: PreviewSite) => Promise<T>,
 ): Promise<T> {
-  const { initialFrame, ...renderOptions } = options;
+  const { initialFrame, initialLoop, ...renderOptions } = options;
   const start = options.startFrame ?? 0;
   const stop = options.endFrame;
   if (!Number.isSafeInteger(start) || start < 0 ||
@@ -196,7 +198,7 @@ export async function withPreviewServer<T>(
     // output-only codec, alpha/chroma or frame-capture defaults into the MP4.
     return withPreviewSnapshot(out => render({
       ...renderOptions, out, encoder: "libx264", transparent: false, imageFormat: "png",
-    }), use, start, options.signal, initialFrame);
+    }), use, start, options.signal, { initialFrame, initialLoop });
   }
   if (options.audioWav !== undefined || options.audioTracks !== undefined)
     throw new Error("Audio tracks require preview audio mode");
@@ -216,7 +218,7 @@ export async function withPreviewServer<T>(
     validatePreviewInitialFrame(initialFrame, start, end);
     const metadata = { fps: player.fps, durationInFrames: player.durationInFrames,
       ...(start !== 0 || end !== player.durationInFrames ? { startFrame: start, endFrame: end } : {}),
-      ...(initialFrame !== undefined ? { initialFrame } : {}) };
+      ...(initialFrame !== undefined ? { initialFrame } : {}), ...(initialLoop ? { initialLoop: true } : {}) };
     return withLoopbackSite(async (route, request) => {
       if (request.method !== "GET") return new Response(null, { status: 404 });
       if (!route) return previewPage('<script type="module" src="./client.js"></script>');

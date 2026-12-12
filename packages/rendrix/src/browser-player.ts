@@ -11,6 +11,7 @@ export interface BrowserPlayerOptions<T> {
   clock?: FrameClock;
   /** Zero-based, like seekTo(). The UI displays one-based frame numbers. */
   initialFrame?: number;
+  initialLoop?: boolean;
   /** Inclusive zero-based limits. Clear Range restores these bounds. */
   bounds?: PreviewRange;
 }
@@ -35,6 +36,8 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   const playback = createPreviewPlayback(
     {durationInFrames: options.durationInFrames, request: controller.request}, options.fps, clock, {start: first, end: last},
   );
+
+  playback.setLoop(options.initialLoop === true);
 
   const root = doc.createElement("section");
   root.setAttribute("aria-label", options.label);

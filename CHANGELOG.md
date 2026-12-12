@@ -6,6 +6,8 @@
 
 - Open silent or A/V preview on a named composition and specific source frame without trimming its range.
 
+- Loop a selected preview range, with or without audio. Enable it at launch with `preview --loop`.
+
 - Save the currently displayed native PNG from the silent preview without re-rendering.
 
 - Let scoped CLI stills use automatic filenames with the selected image format. Accept a bare positional composition ID for automatic still, video, and audio export.

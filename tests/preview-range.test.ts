@@ -42,6 +42,12 @@ test("preview CLI rejects invalid scale before opening the entry", () => {
   }
 });
 
+test("preview-only loop is rejected for an export", () => {
+  const result = Bun.spawnSync([process.execPath, cli, "render", "not-read.tsx", "--out", "unused.mp4", "--loop"]);
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr.toString()).toContain("--loop is only supported by rendrix preview");
+});
+
 test("preview CLI rejects malformed initial positions and ambiguous composition IDs", () => {
   for (const [args, diagnostic] of [
     [["--frame=-1"], "nonnegative safe integer"],
@@ -161,7 +167,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
       });
       for (const audio of [false, true]) {
         const processHandle = Bun.spawn([process.execPath, cli, "preview", entry, "Dynamic", "--renderer", "cpu", "--remotion-entry",
-          "--width", "48", "--height", "64", "--fps", "20", "--duration", "7", "--frames", "2-", "--frame", "4", "--scale", "0.5",
+          "--width", "48", "--height", "64", "--fps", "20", "--duration", "7", "--frames", "2-", "--frame", "4", "--scale", "0.5", "--loop",
           ...(audio ? ["--audio-wav", tone] : [])], {
           stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(20_000),
         });
@@ -169,7 +175,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
           const url = new URL(await firstLine(processHandle.stdout));
           if (!audio) {
             expect(await (await fetch(new URL("metadata", url))).json()).toEqual({
-              fps: 20, durationInFrames: 7, startFrame: 2, endFrame: 7, initialFrame: 4,
+              fps: 20, durationInFrames: 7, startFrame: 2, endFrame: 7, initialFrame: 4, initialLoop: true,
             });
             const response = await fetch(new URL("frame/2", url));
             expect(response.status).toBe(200);
@@ -182,6 +188,8 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
             const page = await (await fetch(url)).text();
             expect(page).toContain("const fps = 20, first = 2, last = 6;");
             expect(page).toContain("const initial = 4;");
+            expect(page).toContain('<input id="loop-range" type="checkbox" checked>');
+            expect(page).toContain('<video controls playsinline preload="metadata" loop src="./preview.mp4"');
             const response = await fetch(new URL("preview.mp4", url));
             expect(response.status).toBe(200);
             const mp4 = join(dir, "preview.mp4");
@@ -255,6 +263,8 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
           expect(page).toContain(`<input type="number" min="${first}" max="${first + 4}" step="1"`);
           expect(page).toContain(`const fps = 10, first = ${first}, last = ${first + 4};`);
           expect(page).toContain("Playback speed");
+          expect(page).toContain('<input id="loop-range" type="checkbox">');
+          expect(page).not.toContain('preload="metadata" loop');
           const mp4 = join(dir, range + ".mp4");
           const response = await fetch(new URL("preview.mp4", url));
           expect(response.status).toBe(200);

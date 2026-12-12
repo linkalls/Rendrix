@@ -105,6 +105,10 @@ async function checkSnapshot(url: string, profile: string) {
       }, "Did not paint the expected source frame and RGB color: " + frame + "/" + rgbIndex);
     }
 
+    assert.deepEqual(await evaluate(`(() => {
+      const video = document.querySelector("video");
+      return [document.querySelector("#loop-range").checked, video.loop, video.paused];
+    })()`), [true, true, true], "Loop is enabled at launch but does not start playback");
     await assertFrame(10, 1);
     await evaluate("document.querySelector('#snapshot').focus()");
     await key("Home", 36);
@@ -148,6 +152,31 @@ async function checkSnapshot(url: string, profile: string) {
     await key("ArrowRight", 39);
     assert.equal(await evaluate("document.querySelector('video').paused"), true);
     assert.equal(await evaluate("document.querySelector('video').playbackRate"), 1.5);
+    await evaluate(`(() => {
+      const video = document.querySelector("video");
+      // Start near the end, not at the first frame. Count only native wraps to
+      // the start of this already-trimmed MP4, never a preview reconstruction.
+      window.previewLoop = { video, src: video.currentSrc, wraps: 0, ended: 0 };
+      video.addEventListener("seeked", () => {
+        if (!video.paused && video.currentTime < 0.12) window.previewLoop.wraps++;
+      });
+      video.addEventListener("ended", () => { window.previewLoop.ended++; });
+      video.currentTime = 0.75;
+    })()`);
+    await until(async () => await evaluate("!document.querySelector('video').seeking") ? true : null,
+      "Could not seek near the loop boundary");
+    await evaluate("document.querySelector('video').play()", true);
+    await until(async () => await evaluate("window.previewLoop.wraps >= 2") ? true : null,
+      "The native audio/video range did not wrap twice");
+    assert.deepEqual(await evaluate(`(() => {
+      const { video, src, ended } = window.previewLoop;
+      return [video === document.querySelector("video"), video.currentSrc === src, video.paused, ended];
+    })()`), [true, true, false, 0], "Loop must reuse the same media and not emit an end");
+    await evaluate('document.querySelector("#loop-range").click()');
+    await until(async () => await evaluate("window.previewLoop.ended === 1") ? true : null,
+      "Turning loop off did not let the range finish normally");
+    assert.equal(await evaluate("document.querySelector('video').loop"), false);
+    await assertFrame(16, 2);
   });
 }
 
@@ -198,6 +227,8 @@ async function checkSilentPng(url: string, profile: string, downloads: string, e
         assert.deepEqual(data, source, "Download bytes differ from the native PNG");
       }
 
+      assert.equal(await evaluate('document.querySelector("input[type=checkbox]")?.checked'), true,
+        "Silent preview did not initialize its loop from launch settings");
       gates.get(9)!.resolve();
       await waitDisplayed(10);
       await evaluate(`(() => {
@@ -227,15 +258,15 @@ try {
     "-ac", "2", "-c:a", "pcm_s16le", tone], { stderr: "inherit" });
   assert.equal(generate.exitCode, 0);
   await withPreviewServer({ input: "tests/preview-range-fixture.tsx", renderer: "cpu",
-    audio: true, audioWav: tone, startFrame: 8, endFrame: 17, initialFrame: 10 }, ({ url }) => checkSnapshot(url.href, join(dir, "chrome")));
-  console.log("PASS: native A/V preview opens on source frame 10, then steps and paints frames 8–16 in Chrome");
+    audio: true, audioWav: tone, startFrame: 8, endFrame: 17, initialFrame: 10, initialLoop: true }, ({ url }) => checkSnapshot(url.href, join(dir, "chrome")));
+  console.log("PASS: native A/V preview opens on source frame 10, steps, and loops frames 8–16 on the same MP4 in Chrome");
   const expected = await Promise.all([9, 10].map(async frame => {
     const out = join(dir, `native-${frame}.png`);
     await renderStill({ input: "tests/preview-range-fixture.tsx", renderer: "cpu", frame, out });
     return readFile(out);
   }));
   await withPreviewServer({ input: "tests/preview-range-fixture.tsx", renderer: "cpu",
-    startFrame: 8, endFrame: 12, initialFrame: 9 }, ({ url }) => checkSilentPng(url.href, join(dir, "chrome-silent"), join(dir, "downloads"), expected));
+    startFrame: 8, endFrame: 12, initialFrame: 9, initialLoop: true }, ({ url }) => checkSilentPng(url.href, join(dir, "chrome-silent"), join(dir, "downloads"), expected));
   console.log("PASS: browser downloads the exact displayed native PNG, even during a pending seek, without another render");
 } finally {
   await rm(dir, { recursive: true, force: true });

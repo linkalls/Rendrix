@@ -5,7 +5,7 @@ try {
   const data = await fetch("./metadata");
   if (!data.ok) throw new Error("Could not load preview metadata");
   const { fps, durationInFrames, startFrame = 0, endFrame = durationInFrames,
-    initialFrame: configuredFrame = startFrame } = await data.json();
+    initialFrame: configuredFrame = startFrame, initialLoop = false } = await data.json();
   const frameArg = new URL(location.href).searchParams.get("frame");
   const sourceFrame = frameArg && /^[1-9][0-9]*$/.test(frameArg) ? Number(frameArg) - 1 : NaN;
   const initialFrame = Number.isSafeInteger(sourceFrame) && sourceFrame >= startFrame && sourceFrame < endFrame ?
@@ -39,7 +39,7 @@ try {
     download = { blob, url, timer };
   });
   const player = mountBrowserPlayer(host, {
-    fps, durationInFrames, initialFrame, bounds: { start: startFrame, end: endFrame - 1 }, label: "Rendrix preview",
+    fps, durationInFrames, initialFrame, initialLoop, bounds: { start: startFrame, end: endFrame - 1 }, label: "Rendrix preview",
     async load(frame, signal) {
       const response = await fetch(`./frame/${frame}`, { signal });
       if (!response.ok) throw new Error(`Could not load frame ${frame}`);

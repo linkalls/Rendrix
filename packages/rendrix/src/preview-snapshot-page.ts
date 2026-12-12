@@ -1,5 +1,5 @@
 /** A/V snapshots let the browser play the already-muxed audio and video together. */
-export function snapshotPageBody(fps: number, firstFrame: number, frameCount: number, initialFrame = firstFrame): string {
+export function snapshotPageBody(fps: number, firstFrame: number, frameCount: number, initialFrame = firstFrame, initialLoop = false): string {
   const lastFrame = firstFrame + frameCount - 1;
   if (!Number.isSafeInteger(fps) || fps < 1 || !Number.isSafeInteger(firstFrame) || firstFrame < 0 ||
     !Number.isSafeInteger(frameCount) || frameCount < 1 || !Number.isSafeInteger(lastFrame)) {
@@ -11,13 +11,14 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
     .map(rate => `<option value="${rate}"${rate === 1 ? " selected" : ""}>${rate}×</option>`).join("");
   return '<section id="snapshot" tabindex="0" aria-label="Audio and video preview" aria-describedby="snapshot-shortcuts">' +
-    '<video controls playsinline preload="metadata" src="./preview.mp4" style="max-width:100%"></video>' +
+    `<video controls playsinline preload="metadata"${initialLoop ? " loop" : ""} src="./preview.mp4" style="max-width:100%"></video>` +
     `<p id="frame-position">Source frame ${firstFrame} (range ${firstFrame}–${lastFrame})</p>` +
     '<p><button id="previous-frame" type="button" disabled>Previous frame</button> ' +
     '<button id="next-frame" type="button" disabled>Next frame</button></p>' +
     `<form id="jump"><label>Jump to source frame <input type="number" min="${firstFrame}" max="${lastFrame}" step="1" required disabled></label> ` +
     '<button type="submit" disabled>Go</button></form>' +
     `<p><label>Playback speed <select id="speed">${speeds}</select></label></p>` +
+    `<p><label><input id="loop-range" type="checkbox"${initialLoop ? " checked" : ""}> Loop range</label></p>` +
     '<p id="snapshot-shortcuts">Focus this preview: Space plays or pauses, Left/Right steps one frame, Home/End jumps to the range edges.</p></section>' +
     `<script>
 (() => {
@@ -29,6 +30,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const previous = document.querySelector("#previous-frame");
   const next = document.querySelector("#next-frame");
   const speed = document.querySelector("#speed");
+  const loop = document.querySelector("#loop-range");
   const position = document.querySelector("#frame-position");
   const fps = ${fps}, first = ${firstFrame}, last = ${lastFrame};
   const initial = ${initialFrame};
@@ -43,7 +45,8 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     field.placeholder = String(frame);
   }
   function updateAvailability() {
-    field.disabled = go.disabled = previous.disabled = next.disabled = video.readyState < 1 || video.error !== null;
+    field.disabled = go.disabled = previous.disabled = next.disabled = loop.disabled = video.readyState < 1 || video.error !== null;
+    loop.checked = video.loop;
     showPosition();
   }
   function seekFrame(frame) {
@@ -100,6 +103,9 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     if (field.disabled || !Number.isInteger(frame) || frame < first || frame > last) return;
     seekFrame(frame);
   });
+  // Play the same already-trimmed MP4, so its audio follows the picture.
+  // The checkbox is not a request to render or change the bounds.
+  loop.addEventListener("change", () => { video.loop = loop.checked; });
   speed.addEventListener("change", () => {
     const selected = Number(speed.value);
     if (selected >= 0.25 && selected <= 2) video.playbackRate = selected;

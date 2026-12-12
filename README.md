@@ -391,7 +391,7 @@ display size.
 ## Preview an audio/video range
 
 ```sh
-bun run rendrix preview examples/intro.tsx --renderer cpu --audio --frames 30-89
+bun run rendrix preview examples/intro.tsx --renderer cpu --audio --frames 30-89 --loop
 ```
 
 This generates a seekable loopback MP4 for source frames 30–89 inclusive,
@@ -404,6 +404,10 @@ export. Its scene layout, resolved props and compatible audio settings are
 unchanged. Use the silent PNG preview API with `transparent: true` to inspect
 alpha. The preview does not change final export defaults.
 Omit the end (`--frames 30-`) to preview through the composition end.
+`--loop` enables repeating before you press Play in either preview mode. The A/V
+page’s **Loop range** checkbox repeats that same MP4, including audio, without
+another render. It does not change export settings or guarantee a gapless join.
+Pass `initialLoop: true` to `withPreviewServer` for the same initial setting.
 In the preview page, enter a zero-based source frame and press **Go** to jump
 directly to it. For the example above, frame 30 is the first frame, not frame 0.
 The **Playback speed** picker changes audio and video together from 0.25× to 2×
