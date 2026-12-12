@@ -462,3 +462,62 @@ test.skipIf(!ffmpegAvailable)("chaptered 29fps MP4 preserves video and AAC packe
     expect((await readdir(dir)).filter(file => file.startsWith(".rendrix-stitch-"))).toEqual([]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 25_000);
+
+test.skipIf(!ffmpegAvailable)("sparse holds preserve every encoded frame, audio and chapters across still formats", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-sparse-held-stills-"));
+  try {
+    const wav = join(dir, "sound.wav");
+    command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=d=0.17:r=24000", "-c:a", "pcm_s16le", wav);
+    for (const [imageFormat, fps] of [["png", 29], ["jpeg", 240], ["webp", 7]] as const) {
+      const suffix = imageFormat === "jpeg" ? "jpg" : imageFormat;
+      const files = ["red", "green", "blue"].map((color, i) => {
+        const file = join(dir, color + "." + suffix);
+        makeFrame(file, i === 0 && imageFormat !== "jpeg" ? color + "@0.37" : color, undefined, imageFormat !== "jpeg");
+        return file;
+      });
+      const frames = [
+        { path: files[0]!, holdFrames: 18 }, files[1]!, { path: files[2]!, holdFrames: 32 },
+      ];
+      const expanded = frames.flatMap(frame => typeof frame === "string" ? [frame] : Array(frame.holdFrames).fill(frame.path));
+      const chapters = [{ startFrame: 0, title: "冒頭" }, { startFrame: 19, title: "後半" }];
+      const opts = { ...size, fps, audioWav: wav, chapters, imageFormat };
+      const expected = await stitchFramesToVideo({ ...opts, frames: expanded });
+      expect((await stitchFramesToVideo({ ...opts, frames })).equals(expected)).toBe(true);
+    }
+    // FFmpeg can reset filter state on input pixel-format changes. Such a
+    // mixed PNG sequence must take the same repeated-input path as before.
+    const rgb = join(dir, "non-rgba.png");
+    makeFrame(rgb, "yellow");
+    const mixed = [join(dir, "red.png"), rgb, join(dir, "blue.png")];
+    const comparison = await stitchFramesToVideo({ ...size, frames: [mixed[0]!, ...Array(25).fill(rgb), mixed[2]!] });
+    expect((await stitchFramesToVideo({ ...size, frames: [mixed[0]!, { path: rgb, holdFrames: 25 }, mixed[2]!] }))
+      .equals(comparison)).toBe(true);
+    const bad = join(dir, "two-jpegs.jpg");
+    const first = await readFile(join(dir, "red.jpg")), second = await readFile(join(dir, "green.jpg"));
+    await writeFile(bad, Buffer.concat([first, second]));
+    const out = join(dir, "untouched.mp4");
+    const previous = await stitchFramesToVideo({ ...size, imageFormat: "jpeg", frames: [join(dir, "red.jpg")] });
+    await writeFile(out, previous);
+    await expect(stitchFramesToVideo({ ...size, imageFormat: "jpeg",
+      frames: [{ path: bad, holdFrames: 40 }], outputLocation: out, force: true })).rejects.toThrow();
+    expect((await readFile(out)).equals(previous)).toBe(true);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 25_000);
+
+test.skipIf(!ffmpegAvailable)("sparse hold timing remains exact across hundreds of boundaries", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-many-still-boundaries-"));
+  try {
+    const colors = ["red", "blue"].map(color => {
+      const path = join(dir, color + ".png");
+      makeFrame(path, color, "16x16", true);
+      return path;
+    });
+    const frames = Array.from({ length: 301 }, (_, i) => ({
+      path: colors[i % 2]!, holdFrames: 1 + (i * 7) % 5,
+    }));
+    const expanded = frames.flatMap(({ path, holdFrames }) => Array<string>(holdFrames).fill(path));
+    const opts = { width: 16, height: 16, fps: 59 };
+    const original = await stitchFramesToVideo({ ...opts, frames: expanded });
+    expect((await stitchFramesToVideo({ ...opts, frames })).equals(original)).toBe(true);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 25_000);

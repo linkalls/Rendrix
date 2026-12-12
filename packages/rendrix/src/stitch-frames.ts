@@ -222,6 +222,95 @@ function chapterMetadata(chapters: readonly StitchChapter[], fps: number, frameC
   return parts.join("\n") + "\n";
 }
 
+// FFmpeg may rebuild a stateful filter graph when a decoded frame changes
+// format, color properties or aspect ratio. Only the ordinary RGBA PNGs
+// emitted by a render (and equivalent square-pixel files) use held timestamps.
+async function stableHoldPng(size: number, read: (offset: number, length: number) => Promise<Buffer>) {
+  if (size < 45 || size > maxFrameBytes) return undefined;
+  const header = await read(0, 33);
+  if (header.length !== 33 || !header.subarray(0, 8).equals(pngSignature) ||
+      header.readUInt32BE(8) !== 13 || header.toString("ascii", 12, 16) !== "IHDR" ||
+      !header.subarray(24, 29).equals(Buffer.from([8, 6, 0, 0, 0]))) return undefined;
+  let sawData = false, aspectKey = "none";
+  // Only need chunk headers; skip compressed payload without reading twice.
+  for (let offset = 33, inspected = 0; offset + 12 <= size && inspected < 4096; inspected++) {
+    const head = await read(offset, 8);
+    if (head.length !== 8) return undefined;
+    const length = head.readUInt32BE(0);
+    const next = offset + 12 + length;
+    if (next > size) return undefined;
+    const kind = head.toString("ascii", 4);
+    if (kind === "IEND") return length === 0 && next === size && sawData ? aspectKey : undefined;
+    if (kind === "IDAT") sawData = true;
+    else if (kind === "pHYs" && !sawData && aspectKey === "none" && length === 9) {
+      const aspect = await read(offset + 8, 9);
+      if (aspect.length !== 9 || aspect.readUInt32BE(0) !== aspect.readUInt32BE(4)) return undefined;
+      aspectKey = aspect.toString("hex");
+    } else return undefined;
+    offset = next;
+  }
+  return undefined;
+}
+
+async function stableHoldInputs(inputs: readonly { path: string }[], signal?: AbortSignal) {
+  const checked = new Set<string>();
+  let profile: string | undefined;
+  for (const { path } of inputs) {
+    signal?.throwIfAborted();
+    if (checked.has(path)) continue;
+    checked.add(path);
+    if (checked.size > 4096) return undefined;
+    try {
+      if (!(await lstat(path)).isFile()) return undefined;
+      const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      try {
+        const info = await file.stat();
+        if (!info.isFile()) return undefined;
+        const source = await stableHoldPng(info.size, async (offset, length) => {
+          const bytes = Buffer.allocUnsafe(length);
+          const { bytesRead } = await file.read(bytes, 0, length, offset);
+          return bytes.subarray(0, bytesRead);
+        });
+        if (source === undefined || (profile !== undefined && source !== profile)) return undefined;
+        profile = source;
+      } finally { await file.close(); }
+    } catch {
+      // Fall back to the existing path, which supplies the normal source error.
+      signal?.throwIfAborted();
+      return undefined;
+    }
+  }
+  return profile;
+}
+
+// For substantial holds, let FFmpeg repeat an already-decoded image on the
+// output frame clock. A bounded, balanced expression converts source-image
+// indices into presentation frames without scanning every previous hold.
+function heldFrameFilter(inputs: readonly { holdFrames: number }[], fps: number, frameCount: number) {
+  // Avoid a header pass when it is unlikely to pay for itself.
+  if (frameCount - inputs.length < Math.max(17, inputs.length)) return undefined;
+  const offsets = [{ index: 0, offset: 0 }];
+  let offset = 0;
+  for (const [i, { holdFrames }] of inputs.entries()) {
+    if (holdFrames === 1) continue;
+    offset += holdFrames - 1;
+    offsets.push({ index: i + 1, offset });
+    if (offsets.length > 513) return undefined;
+  }
+  const expression = (lo: number, hi: number): string => {
+    if (lo + 1 === hi) return String(offsets[lo]!.offset);
+    const mid = (lo + hi) >>> 1;
+    return "if(lt(N," + offsets[mid]!.index + ")," + expression(lo, mid) + "," + expression(mid, hi) + ")";
+  };
+  const pts = expression(0, offsets.length);
+  if (pts.length > 12_000) return undefined;
+  // The last still is sent once more at frameCount so the fps filter knows
+  // exactly where its hold ends. Drop that sentinel alone, not later frames:
+  // excess decoded images must still fail the normal output-count check.
+  return "settb=1/" + fps + ",setpts='N+" + pts + "',fps=" + fps +
+    ":start_time=0:round=near,select='not(eq(n," + frameCount + "))'";
+}
+
 type MediaProbe = { streams?: Record<string, unknown>[];
   chapters?: { start_time?: string; end_time?: string; tags?: { title?: string } }[];
 };
@@ -295,6 +384,11 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   const soundtrack = audioWav === undefined ? undefined : resolve(audioWav);
   const audioSamples = Math.round(frameCount * audioHz / fps);
   if (soundtrack !== undefined) await validateSoundtrack(soundtrack, timeoutMs, signal);
+  const schedule = imageFormat === "png" ? heldFrameFilter(inputs, fps, frameCount) : undefined;
+  const holdProfile = schedule ? await stableHoldInputs(inputs, signal) : undefined;
+  const held = holdProfile !== undefined ? schedule : undefined;
+  const colorFilter = imageFormat === "jpeg" ? "scale=out_range=tv,format=yuv420p"
+    : "format=gbrap,premultiply=inplace=1:planes=7,format=yuv420p";
   const parent = out === null ? tmpdir() : dirname(out);
   if (out !== null) {
     const exists = await lstat(out).then(info => info, error => {
@@ -328,9 +422,8 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
         // The default 1 kHz movie clock would round the AAC edit list to milliseconds.
         "-movie_timescale", String(audioHz),
       ]),
-      "-filter_threads", "1", "-vf", imageFormat !== "jpeg"
-        ? "format=gbrap,premultiply=inplace=1:planes=7,format=yuv420p"
-        : "scale=out_range=tv,format=yuv420p",
+      "-filter_threads", "1", "-vf", held ? colorFilter + "," + held : colorFilter,
+      ...(held ? ["-fps_mode", "passthrough"] : []),
       "-color_range", "tv",
       "-c:v", "libx264", "-preset", "veryfast", "-crf", String(crf), "-pix_fmt", "yuv420p",
       "-movflags", "+faststart", "-f", "mp4", stage,
@@ -347,8 +440,12 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
             signal?.throwIfAborted();
             const [w, h] = dimensions(bytes);
             if (w !== width || h !== height) throw new Error(`expected ${width}x${height}, got ${w}x${h}`);
-            // Read and validate a held image once; keep the encoder on the same CFR grid.
-            for (let frame = 0; frame < holdFrames; frame++) {
+            if (held) {
+              const profile = await stableHoldPng(bytes.length, async (offset, length) => bytes.subarray(offset, offset + length));
+              if (profile !== holdProfile) throw new Error("PNG layout changed during stitch");
+            }
+            const copies = held ? (index === inputs.length - 1 ? 2 : 1) : holdFrames;
+            for (let frame = 0; frame < copies; frame++) {
               if (stopped) return;
               signal?.throwIfAborted();
               await input.write(bytes);
