@@ -56,7 +56,7 @@ test("AVIF stream selection ignores still thumbnails and rejects a wrong alpha c
     .toThrow("picture stream");
 });
 
-test("animated AVIF dimensions use the picture canvas, without FFprobe", async () => {
+test("AVIF dimensions use the animation picture canvas or still primary item without FFprobe", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-avif-dimensions-"));
   const path = join(dir, "動画 #1.bin");
   const oldProbe = process.env.RENDRIX_FFPROBE;
@@ -75,7 +75,7 @@ test("animated AVIF dimensions use the picture canvas, without FFprobe", async (
       expect(await probeLocalImageDimensions(path, dir)).toEqual({ width: 80, height: 40 });
     }
     await writeFile(path, still);
-    await expect(probeLocalImageDimensions(path, dir)).rejects.toThrow("requires a non-fragmented AVIF animation");
+    expect(await probeLocalImageDimensions(path, dir)).toEqual({ width: 80, height: 40 });
     await writeFile(path, rgba.subarray(0, -1));
     await expect(probeLocalImageDimensions(path, dir)).rejects.toThrow("container box");
     const ordinaryContainer = Buffer.from("00000014667479706d7034320000000069736f6d", "hex");

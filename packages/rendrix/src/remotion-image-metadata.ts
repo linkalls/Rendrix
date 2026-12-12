@@ -1,6 +1,6 @@
 import { open, type FileHandle } from "node:fs/promises";
-import { maxAnimatedDecodedBytes, maxAnimatedSourceBytes, pngSignature } from "./remotion-apng";
-import { inspectAvif, looksLikeAvif } from "./remotion-avif";
+import { maxAnimatedSourceBytes, pngSignature } from "./remotion-apng";
+import { inspectAvifDimensions, looksLikeAvif } from "./remotion-avif";
 import { gifTimeline, looksLikeGif } from "./remotion-gif-timeline";
 import { declaredSvgDimensions } from "./remotion-svg-dimensions";
 import { localProbePath } from "./remotion-local-asset";
@@ -119,7 +119,7 @@ async function jpegDimensions(handle: FileHandle) {
 
 // AVIF and ordinary MP4 share the same container. Read only a bounded brand
 // box before deciding whether to inspect the rest of the file.
-async function animatedAvifDimensions(handle: FileHandle, head: Buffer, bytesRead: number) {
+async function avifDimensions(handle: FileHandle, head: Buffer, bytesRead: number) {
   if (bytesRead < 16 || head.toString("latin1", 4, 8) !== "ftyp") return;
   const size = head.readUInt32BE(0);
   if (size < 16 || size > 4096 || size % 4) return;
@@ -131,8 +131,7 @@ async function animatedAvifDimensions(handle: FileHandle, head: Buffer, bytesRea
   if (!looksLikeAvif(brandBox)) return;
   const data = await readMetadataBytes(handle, "AVIF", maxAnimatedSourceBytes, "16 MiB");
   try {
-    const { color: { width, height } } = inspectAvif(data, maxAnimatedDecodedBytes);
-    return { width, height };
+    return inspectAvifDimensions(data);
   } catch (cause) {
     throw new Error(`getImageDimensions: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
   }
@@ -159,7 +158,7 @@ async function imageMetadataInput(path: string): Promise<string | { width: numbe
       const { width, height } = gifTimeline(await readMetadataBytes(handle, "GIF", maxAnimatedSourceBytes, "16 MiB"));
       return { width, height };
     }
-    const avif = await animatedAvifDimensions(handle, head, bytesRead);
+    const avif = await avifDimensions(handle, head, bytesRead);
     if (avif) return avif;
     const first = head.toString("utf8", 0, bytesRead).trimStart();
     if (first.startsWith("<") || /\.svg$/i.test(path)) {
@@ -170,7 +169,7 @@ async function imageMetadataInput(path: string): Promise<string | { width: numbe
   } finally {
     await handle.close();
   }
-  throw new Error("getImageDimensions supports local PNG, JPEG, WebP, GIF, compatible animated AVIF and explicitly sized SVG images");
+  throw new Error("getImageDimensions supports local PNG, JPEG, WebP, GIF, compatible AVIF and explicitly sized SVG images");
 }
 
 export async function probeLocalImageDimensions(source: string, directory: string): Promise<{ width: number; height: number }> {
