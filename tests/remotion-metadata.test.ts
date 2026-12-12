@@ -283,3 +283,82 @@ test("renderer catalog discovers all compositions in registration order with fol
     expect(results.map(({ id }) => id)).toEqual(["A", "B"]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("CLI --resolved reports export-mode metadata in the catalog without executing scene components", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-export-catalog-"));
+  const entry = join(dir, "entry.jsx");
+  try {
+    await Bun.write(entry, `
+      import { Composition, getRemotionEnvironment, registerRoot } from "remotion";
+      const Scene = () => { throw Error("Do not render a scene for metadata"); };
+      const Good = async ({ isRendering, props }) => {
+        if (getRemotionEnvironment().isRendering !== isRendering) throw Error("Wrong environment mode");
+        return { width: isRendering ? 64 : 32, durationInFrames: isRendering ? props.count : 1,
+          props: { kind: isRendering ? "render" : "preview" },
+          defaultOutName: isRendering ? "episode" : "draft", defaultCodec: isRendering ? "av1" : "h264" };
+      };
+      registerRoot(() => <>
+        <Composition id="Good" component={Scene} width={16} height={16} fps={25} durationInFrames={2}
+          defaultProps={{ count: 4 }} calculateMetadata={Good}/>
+        <Composition id="Other" component={Scene} width={32} height={32} fps={25} durationInFrames={1}
+          calculateMetadata={({ props, isRendering }) => {
+            if (props.bad && isRendering) throw Error("Unselected composition metadata ran");
+            if (props.stall) return new Promise(() => {});
+            return {};
+          }}/>
+      </>);
+    `);
+    const args = ["compositions", entry, "--remotion-entry", "--props", '{"count":7}'];
+    const discovery = runCli(...args);
+    expect(discovery[0]).toMatchObject({ id: "Good", width: 32, durationInFrames: 1, defaultOutName: "draft" });
+    expect(discovery[0]).not.toHaveProperty("props");
+    const resolved = runCli(...args, "--resolved");
+    expect(resolved).toMatchObject([
+      { id: "Good", width: 64, durationInFrames: 7, fps: 25,
+        defaultOutName: "episode", defaultCodec: "av1", props: { kind: "render" }, defaultProps: { count: 4 } },
+      { id: "Other", defaultProps: {} },
+    ]);
+    expect(runCli(...args, "--resolved", "--composition", "Good")).toEqual([resolved[0]]);
+    const selection = { input: entry, remotionEntry: true, inputProps: { count: 7, bad: true } };
+    expect(await getCompositions({ ...selection, compositionId: "Good" })).toEqual([resolved[0]]);
+    await expect(getCompositions(selection)).rejects.toThrow("Unselected composition metadata ran");
+    expect(runCli("compositions", entry, "--remotion-entry", "--resolved", "--composition", "Good",
+      "--props", '{"count":7,"bad":true}')).toEqual([resolved[0]]);
+    for (const [commands, reason] of [
+      [[...args, "--composition", "Good"], "needs --resolved"],
+      [[...args, "--resolved", "--composition", ""], "nonempty ID"],
+      [[...args, "--resolved", "--composition", "Missing"], "Unknown composition"],
+      [["still", entry, "--resolved"], "--resolved only applies to rendrix compositions"],
+      [["compositions", entry, "--remotion-entry", "--resolved", "--composition", "Other",
+        "--props", '{"stall":true}', "--metadata-timeout-ms", "40"], "timed out"],
+    ] as const) {
+      const proc = Bun.spawnSync([process.execPath, cli, ...commands]);
+      expect(proc.exitCode).toBe(1);
+      expect(proc.stdout.toString()).toBe("");
+      expect(proc.stderr.toString()).toContain(reason);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("CLI resolved catalog dimensions and duration agree with actual CPU MP4", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-catalog-output-"));
+  const entry = join(dir, "entry.jsx"), out = join(dir, "movie.mp4");
+  try {
+    await Bun.write(entry, `
+      import { Composition, AbsoluteFill, registerRoot } from "remotion";
+      registerRoot(() => <Composition id="Clip" component={() => <AbsoluteFill style={{background:"green"}}/>}
+        width={32} height={32} fps={25} durationInFrames={2}
+        calculateMetadata={({props,isRendering}) => isRendering ?
+          { width: props.width, height: 64, fps: 24, durationInFrames: props.frames } : { width: 32 } } />);
+    `);
+    const common = [entry, "--remotion-entry", "--composition", "Clip", "--props", '{"width":84,"frames":6}'];
+    const [info] = runCli("compositions", ...common, "--resolved");
+    const report = runCli("render", ...common, "--out", out, "--renderer", "cpu");
+    expect(info).toMatchObject({ width: 84, height: 64, durationInFrames: 6, fps: 24 });
+    expect(report.probe.streams[0]).toMatchObject({
+      width: info.width, height: info.height,
+      r_frame_rate: info.fps + "/1", nb_read_frames: String(info.durationInFrames),
+    });
+    expect((await readFile(out)).subarray(4, 8).toString()).toBe("ftyp");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

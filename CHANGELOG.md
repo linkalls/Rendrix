@@ -6,6 +6,8 @@
 
 - Open silent or A/V preview on a named composition and specific source frame without trimming its range.
 
+- Inspect export-mode composition metadata on the CLI without rendering, optionally for just one composition.
+
 - Support start, trim, freeze, finite loops and wrapper styles for a whole `Series`.
 
 - Let the last `Series.Sequence` run until its parent ends with `durationInFrames={Infinity}`, including after a retimed cut.

@@ -134,7 +134,19 @@ The programmatic equivalents are `listCompositions(file, { remotionEntry: true }
 To migrate a local H.264, H.265, AV1, VP8, VP9, ProRes MOV, GIF or audio-only WAV, MP3 or AAC server export, use `renderMedia` from `rendrix/render` rather than bundling for Chromium:
 
 
-To inspect all compositions before batch export, use `getCompositions({ input, remotionEntry: true, inputProps })` from `rendrix/render`. Unlike the CLI catalog, it resolves metadata in export mode and returns computed `props` separately from declared `defaultProps`. Pass the original `inputProps` to each render.
+To inspect actual export-mode metadata before rendering, use:
+
+```sh
+bun run rendrix compositions src/index.tsx --remotion-entry --resolved --composition Intro --props input.json
+```
+
+This lists resolved composition dimensions, frame count, FPS and declared
+encoder defaults without rendering frames. Omit `--composition` for all
+compositions. A selected ID runs only its metadata callback, not callbacks for
+other entries. The output remains an array and includes computed `props` and
+declared `defaultProps`; the catalog without `--resolved` is unchanged. The API
+equivalent is `getCompositions({ input, remotionEntry: true, inputProps, compositionId })`.
+Pass the original `inputProps` to the render, not the already computed props.
 
 ```ts
 import { renderMedia, selectComposition } from "rendrix/render";

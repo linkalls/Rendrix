@@ -118,13 +118,13 @@ export async function listCompositions(file: string, options: CompositionEntryOp
   return list(await loadNamedRoot(input, options));
 }
 
-/** Resolve all compositions with export-mode metadata and the supplied raw input props. */
-export async function getCompositions(options: CompositionEntryOptions & CancelOptions & { input: string }) {
+/** Resolve an export-mode catalog. Pass compositionId to resolve only one composition's metadata. */
+export async function getCompositions(options: CompositionEntryOptions & CancelOptions & { input: string; compositionId?: string }) {
   const signal = adapterSignal(options.signal, options.cancelSignal);
   signal?.throwIfAborted();
   validateMetadataTimeout(options.metadataTimeoutMs);
   const input = inputPath(options.input);
-  const list = (root: ComponentType) => listResolvedRoot(root, options.inputProps, signal, options.metadataTimeoutMs);
+  const list = (root: ComponentType) => listResolvedRoot(root, options.inputProps, signal, options.metadataTimeoutMs, options.compositionId);
   if (options.remotionEntry) return withRemotionRoot(input, list, { ...options, isRendering: true });
   return list(await loadNamedRoot(input, options));
 }

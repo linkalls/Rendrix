@@ -187,10 +187,14 @@ export async function listRoot(Root: ComponentType, inputProps?: InputProps, sig
 }
 
 /** Enumerate metadata in export mode without rendering a frame. */
-export async function listResolvedRoot(Root: ComponentType, inputProps?: InputProps, signal?: AbortSignal, timeoutMs?: number) {
+export async function listResolvedRoot(Root: ComponentType, inputProps?: InputProps, signal?: AbortSignal,
+  timeoutMs?: number, id?: string) {
   signal?.throwIfAborted();
+  const entries = discoverRoot(Root);
+  const selected = id === undefined ? undefined : entries.get(id);
+  if (id !== undefined && selected === undefined) throw new Error("Unknown composition: " + id);
   const result: (CompositionInfo & { props: InputProps; defaultProps: InputProps })[] = [];
-  for (const entry of discoverRoot(Root).values()) {
+  for (const entry of selected ? [selected] : entries.values()) {
     const { info, props } = await resolveEntry(entry, true, inputProps, signal, timeoutMs);
     result.push({ ...info, props, defaultProps: { ...entry.defaults } });
   }
