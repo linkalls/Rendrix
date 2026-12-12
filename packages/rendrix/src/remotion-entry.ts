@@ -226,7 +226,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
                 return file;
               }
               import { createLocalFontRegistry } from "rendrix-shared-remotion-fonts";
-              const fontFaces = createLocalFontRegistry(${JSON.stringify(dirname(entry))}, resolveSource);
+              const fontFaces = createLocalFontRegistry(${JSON.stringify(dirname(entry))}, resolveSource, ${JSON.stringify(dir)});
               export const loadFont = fontFaces.loadFont;
               import { createLocalTextMeasurer } from "rendrix-shared-remotion-layout-utils";
               export const { measureText, fitText, fillTextBox, fitTextOnNLines } = createLocalTextMeasurer(fontFaces.measureFace,
