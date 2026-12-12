@@ -594,6 +594,13 @@ The backend policy process test and optional software adapter setup are document
 
 ## Benchmarks
 
+The [Japanese quiz benchmark](.github/workflows/cpu-quiz-benchmark.yml) compares
+a 21-second captioned quiz, animated countdown and audio cues on one Linux CPU.
+It uses the same system FFmpeg, font, H.264 settings and source cues for both
+Rendrix and Remotion. Each of three timed pairs is checked for picture similarity
+and cue timing. It does not benchmark speech synthesis or pure encoding speed.
+
+
 The current profiling/resource-cache work is described in
 [performance results](docs/performance-results.md) and
 [architectural decisions](docs/performance-decisions.md). `Layout` retains the
