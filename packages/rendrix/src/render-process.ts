@@ -1,4 +1,4 @@
-import { readFile, readdir, rm } from "node:fs/promises";
+import { lstat, readFile, readdir, unlink } from "node:fs/promises";
 import { extname } from "node:path";
 import { within } from "./render-wait.ts";
 
@@ -15,6 +15,29 @@ async function stopLinuxGroupChildren(group: number): Promise<void> {
     const [state, , pgid] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
     if (state === "Z" || Number(pgid) !== group) continue;
     try { process.kill(Number(entry), "SIGKILL"); } catch { /* Group member exited first. */ }
+  }
+}
+
+const windowsDeleteRetryMs = [25, 50, 100, 200, 400] as const;
+
+// A Windows file handle can briefly remain busy during encoder teardown.
+// Do not use force/recursive deletion: a stage is a file, and only a missing
+// path is success. Check visibility after unlink on Windows as well.
+async function removeWorkerStage(path: string): Promise<void> {
+  for (let retry = 0; ; retry++) {
+    try {
+      await unlink(path);
+      if (process.platform !== "win32") return;
+      await lstat(path);
+      throw Object.assign(new Error(`Render staging file is still visible: ${path}`), { code: "EBUSY" });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return;
+      const delay = windowsDeleteRetryMs[retry];
+      if (process.platform !== "win32" || delay === undefined ||
+          (code !== "EBUSY" && code !== "EPERM" && code !== "EACCES")) throw error;
+      await Bun.sleep(delay);
+    }
   }
 }
 
@@ -43,15 +66,18 @@ export async function stopRenderWorker(child: Worker, out: string | null, rawFra
   if (out === null) return;
   const removeStage = (path: string, suffix: string) => {
     const stem = path.slice(0, path.length - extname(path).length);
-    return rm(`${stem}.${child.pid}.partial.${suffix}`, { force: true });
+    return removeWorkerStage(`${stem}.${child.pid}.partial.${suffix}`);
   };
   if (stillFormat !== undefined) {
     await removeStage(out, stillFormat);
     return;
   }
-  await Promise.all([
+  const results = await Promise.allSettled([
     ...["mp4", "mux.mp4", "ts", "mkv", "mux.mkv", "webm", "mux.webm", "mov", "mux.mov", "gif", "pcm", "wav", "audio"].map(suffix => removeStage(out, suffix)),
     ...(rawFrames ? [removeStage(rawFrames, "rgba")] : []),
     ...(separateAudioTo ? ["sidecar.wav", "sidecar.audio"].map(suffix => removeStage(separateAudioTo, suffix)) : []),
   ]);
+  const errors = results.flatMap(result => result.status === "rejected" ? [result.reason] : []);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length) throw new AggregateError(errors, "Could not remove render staging files");
 }
