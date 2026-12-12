@@ -17,6 +17,71 @@ const losslessWebp = Buffer.from("UklGRiwAAABXRUJQVlA4TB8AAAAvEgADAA+w//Mf8x8VyK
 const alphaWebp = Buffer.from("UklGRsAAAABXRUJQVlA4WAoAAAAQAAAAFgAAEgAAQUxQSBgAAAABDzD/ERGCTNqmX/07nYpRCRH9nwDuWcVWUDggggAAALAFAJ0BKhcAEwA+bS6SRqQioaEoDVCADYlAF2OYC5AN4Auf/0AP8BvKv/A/wHwgeQABNFxMAAD+8JtDITT6eNL04WvftzdNxjHHhSYDu8/+PheLWO/Tnxo/On2oMFOuJCNv7XXM92rh+MKxvB9ol8XsusZD/nqosp/+erQ1AAAAAAA=", "base64");
 const animatedWebp = Buffer.from("UklGRoQAAABXRUJQVlA4WAoAAAACAAAAHQAAEQAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAIAAAIAAAYAAAcAACgAAAJWUDhMDwAAAC8GwAEABxD9j/4HIqL/AQBBTk1GKAAAAAcAAAMAAAUAAAUAAFAAAABWUDhMDwAAAC8FQAEABxDR//4HIqL/AQA=", "base64");
 
+// FFmpeg/libaom still: color=c=red:s=54x22; 1 frame, libaom-av1.
+const stillAvif = Buffer.from("AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAD5bWV0YQAAAAAAAAAvaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAFBpY3R1cmVIYW5kbGVyAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAASEAAAAiAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAAGppcHJwAAAAS2lwY28AAAAUaXNwZQAAAAAAAAA2AAAAFgAAABBwaXhpAAAAAAMICAgAAAAMYXYxQ4EADAAAAAATY29scm5jbHgAAgACAAIAAAAAF2lwbWEAAAAAAAAAAQABBAECgwQAAAAqbWRhdAoKAAAAAqa1Nr5gEDIUEADAAAACgAAACzz8u0QBL7ZmtKA=", "base64");
+const sizedBox = (type: string, ...parts: Buffer[]) => {
+  const header = Buffer.alloc(8);
+  header.writeUInt32BE(8 + parts.reduce((n, part) => n + part.length, 0));
+  header.write(type, 4, 4, "latin1");
+  return Buffer.concat([header, ...parts]);
+};
+
+test("static AVIF dimensions follow the primary item instead of the first spatial extent", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-avif-primary-"));
+  const file = join(dir, "写真.bin");
+  const old = process.env.RENDRIX_FFPROBE;
+  process.env.RENDRIX_FFPROBE = join(dir, "unavailable-ffprobe");
+  try {
+    await writeFile(file, stillAvif);
+    expect(await probeLocalImageDimensions(file, dir)).toEqual({ width: 54, height: 22 });
+
+    // Metadata-only variants: wider IDs and indices, with a thumbnail first.
+    // No coded AV1 payload is needed to test the declared spatial extent.
+    const full = Buffer.alloc(4);
+    const hex = (text: string) => Buffer.from(text, "hex");
+    const spatial = (w: number, h: number) => {
+      const size = Buffer.alloc(8);
+      size.writeUInt32BE(w);
+      size.writeUInt32BE(h, 4);
+      return sizedBox("ispe", full, size);
+    };
+    const item = (id: Buffer, type: string) => sizedBox("infe", hex("03000000"), id,
+      hex("0000"), Buffer.from(type), hex("00"));
+    const thumbnail = hex("00000012");
+    const primary = hex("00010002");
+    const ac = sizedBox("av1C", hex("81000c00"));
+    const ipco = (type: string, width = 54) => sizedBox("ipco", spatial(8, 6),
+      sizedBox(type, spatial(width, 22).subarray(8)), ac);
+    const build = (options: { aspect?: string; type?: string; attrs?: string; width?: number } = {}) =>
+      Buffer.concat([stillAvif.subarray(0, 32), sizedBox("meta", full,
+        sizedBox("pitm", hex("01000000"), primary),
+        sizedBox("iinf", hex("0100000000000002"), item(thumbnail, "av01"), item(primary, options.type ?? "av01")),
+        sizedBox("iprp", ipco(options.aspect ?? "ispe", options.width),
+          sizedBox("ipma", hex("0100000100000002"), thumbnail, hex("0200018003"),
+            primary, hex(options.attrs ?? "0200028003"))))]);
+    await writeFile(file, build());
+    expect(await probeLocalImageDimensions(file, dir)).toEqual({ width: 54, height: 22 });
+
+    for (const [bytes, reason] of [
+      [stillAvif.subarray(0, stillAvif.length - 1), "truncated"],
+      [build({ type: "grid" }), "direct AV1 primary image item"],
+      [build({ aspect: "irot" }), "unsupported primary image properties"],
+      [build({ attrs: "0200098003" }), "out of bounds"],
+      [build({ attrs: "020002" }), "truncated image property list"],
+      [build({ attrs: "0200020002" }), "duplicate"],
+      [build({ attrs: "010003" }), "missing or duplicate ispe"],
+      [build({ width: 0 }), "invalid primary image dimensions"],
+    ] as const) {
+      await writeFile(file, bytes);
+      await expect(probeLocalImageDimensions(file, dir)).rejects.toThrow(reason);
+    }
+  } finally {
+    if (old === undefined) delete process.env.RENDRIX_FFPROBE;
+    else process.env.RENDRIX_FFPROBE = old;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("dimensions reject remote and non-file inputs before starting FFprobe", async () => {
   for (const src of ["https://localhost/image.png", "pipe:0", "//server/image.png", "file:///tmp/image.png?x=1"]) {
     await expect(probeLocalImageDimensions(src, tmpdir())).rejects.toThrow("local");
@@ -242,18 +307,19 @@ registerRoot(() => <Composition id="Png" component={Scene}
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
-test("animated WebP and progressive JPEG set native composition dimensions without FFprobe", async () => {
+test("animated WebP, progressive JPEG and static AVIF set native composition dimensions without FFprobe", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-webp-jpeg-layout-"));
   try {
     const input = join(dir, "entry.jsx");
     const out = join(dir, "still.png");
     await writeFile(join(dir, "animated.webp"), animatedWebp);
     await writeFile(join(dir, "progressive.jpg"), progressiveJpeg);
+    await writeFile(join(dir, "static.avif"), stillAvif);
     await writeFile(input, `
 import React from "react";
 import { AbsoluteFill, Composition, registerRoot, staticFile } from "remotion";
 import { getImageDimensions } from "@remotion/media-utils";
-registerRoot(() => <>{[["Webp", "animated.webp"], ["Jpeg", "progressive.jpg"]].map(([id, file]) =>
+registerRoot(() => <>{[["Webp", "animated.webp"], ["Jpeg", "progressive.jpg"], ["Avif", "static.avif"]].map(([id, file]) =>
   <Composition key={id} id={id} component={() => <AbsoluteFill style={{backgroundColor:"blue"}}/>}
     width={32} height={32} fps={20} durationInFrames={2}
     calculateMetadata={() => getImageDimensions(staticFile(file))} />)}</>);
@@ -268,9 +334,10 @@ registerRoot(() => <>{[["Webp", "animated.webp"], ["Jpeg", "progressive.jpg"]].m
     expect(JSON.parse(run(["compositions", ...common]).toString())).toEqual([
       { id: "Webp", folder: [], width: 30, height: 18, fps: 20, durationInFrames: 2 },
       { id: "Jpeg", folder: [], width: 27, height: 15, fps: 20, durationInFrames: 2 },
+      { id: "Avif", folder: [], width: 54, height: 22, fps: 20, durationInFrames: 2 },
     ]);
     if (process.env.RENDRIX_ENGINE) {
-      for (const [id, width, height] of [["Webp", 30, 18], ["Jpeg", 27, 15]] as const) {
+      for (const [id, width, height] of [["Webp", 30, 18], ["Jpeg", 27, 15], ["Avif", 54, 22]] as const) {
         run(["still", ...common, "--renderer", "cpu", "--composition", id, "--out", out]);
         const png = await readFile(out);
         expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([width, height]);

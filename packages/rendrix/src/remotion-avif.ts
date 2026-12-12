@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { maxAnimatedDimension, maxAnimatedFrames, type AnimatedTimeline } from "./remotion-apng";
+import { maxAnimatedDecodedBytes, maxAnimatedDimension, maxAnimatedFrames, type AnimatedTimeline } from "./remotion-apng";
 
 const maxInputBytes = 16 * 1024 * 1024;
 const alphaType = Buffer.from("urn:mpeg:mpegB:cicp:systems:auxiliary:alpha\0", "ascii");
@@ -40,6 +40,95 @@ export function looksLikeAvif(bytes: Buffer) {
     if (brand === "avis" || brand === "avif") return true;
   }
   return false;
+}
+
+/** Read declared AVIF dimensions, not the validity of the compressed pixels. */
+export function inspectAvifDimensions(bytes: Buffer): { width: number; height: number } {
+  if (bytes.length > maxInputBytes || !looksLikeAvif(bytes)) throw invalid("requires bounded local AVIF metadata");
+  const top = boxes(bytes);
+  const ftyp = only(top, "ftyp")!;
+  for (let i = 0; i + 4 <= ftyp.length; i += 4) {
+    if (i !== 4 && ftyp.toString("latin1", i, i + 4) === "avis") {
+      const { color } = inspectAvif(bytes, maxAnimatedDecodedBytes);
+      return { width: color.width, height: color.height };
+    }
+  }
+  if (top.some(box => box.type === "moov" || box.type === "moof")) throw invalid("unsupported static AVIF track layout");
+  const meta = only(top, "meta")!;
+  if (meta.length < 4 || meta.readUInt32BE(0) !== 0) throw invalid("unsupported static AVIF metadata version");
+  const entries = boxes(meta.subarray(4));
+  const pitm = only(entries, "pitm")!;
+  if (pitm.length < 6 || pitm.readUIntBE(1, 3) !== 0 ||
+      !((pitm[0] === 0 && pitm.length === 6) || (pitm[0] === 1 && pitm.length === 8))) {
+    throw invalid("invalid primary image item");
+  }
+  const id = pitm[0] === 0 ? pitm.readUInt16BE(4) : pitm.readUInt32BE(4);
+  if (!id) throw invalid("invalid primary image item");
+  const info = only(entries, "iinf")!;
+  const countBytes = info[0] === 0 ? 2 : info[0] === 1 ? 4 : 0;
+  if (!countBytes || info.length < 4 + countBytes || info.readUIntBE(1, 3) !== 0) {
+    throw invalid("invalid image item information");
+  }
+  const descriptions = boxes(info.subarray(4 + countBytes));
+  if (descriptions.length !== info.readUIntBE(4, countBytes)) throw invalid("invalid image item count");
+  const primary = descriptions.flatMap(({ type, body }) => {
+    const width = body[0] === 2 ? 2 : body[0] === 3 ? 4 : 0;
+    if (type !== "infe" || !width || body.length < 11 + width) throw invalid("unsupported image item description");
+    return body.readUIntBE(4, width) === id ? [body.subarray(4 + width)] : [];
+  });
+  if (primary.length !== 1 || primary[0]!.readUInt16BE(0) !== 0 || primary[0]!.toString("latin1", 2, 6) !== "av01") {
+    throw invalid("static AVIF requires a direct AV1 primary image item");
+  }
+
+  const propertyBoxes = boxes(only(entries, "iprp")!);
+  const properties = boxes(only(propertyBoxes, "ipco")!);
+  const associated: Box[] = [];
+  const seen = new Set<number>();
+  for (const box of propertyBoxes) {
+    if (box.type !== "ipma") continue;
+    const b = box.body;
+    if (b.length < 8 || (b[0] !== 0 && b[0] !== 1) || b.readUIntBE(1, 3) > 1) {
+      throw invalid("invalid image property associations");
+    }
+    const idBytes = b[0] === 0 ? 2 : 4, indexBytes = b[3] === 0 ? 1 : 2;
+    const count = b.readUInt32BE(4);
+    if (count > descriptions.length) throw invalid("invalid image property association count");
+    const mask = indexBytes === 1 ? 0x7f : 0x7fff;
+    let at = 8;
+    const itemIds = new Set<number>();
+    for (let n = 0; n < count; n++) {
+      if (at + idBytes + 1 > b.length) throw invalid("truncated image property associations");
+      const item = b.readUIntBE(at, idBytes);
+      if (!item || itemIds.has(item)) throw invalid("invalid or duplicate image item association");
+      itemIds.add(item);
+      const length = b[at + idBytes]!;
+      at += idBytes + 1;
+      if (at + length * indexBytes > b.length) throw invalid("truncated image property list");
+      for (let j = 0; j < length; j++, at += indexBytes) {
+        const value = b.readUIntBE(at, indexBytes);
+        const index = value & mask; // The high bit flags an essential property.
+        if (!index && value === 0) continue;
+        const property = properties[index - 1];
+        if (!property) throw invalid("image property association out of bounds");
+        if (item !== id) continue;
+        if (seen.has(index)) throw invalid("duplicate primary image property association");
+        seen.add(index);
+        if (["irot", "imir", "clap", "pasp", "lsel", "a1lx", "a1op", "auxC"].includes(property.type) ||
+            ((value & ~mask) !== 0 && !["ispe", "av1C", "pixi", "colr", "clli", "mdcv"].includes(property.type))) {
+          throw invalid("transformed, layered or unsupported primary image properties");
+        }
+        associated.push(property);
+      }
+    }
+    if (at !== b.length) throw invalid("invalid image property association length");
+  }
+  const config = only(associated, "av1C")!;
+  if (config.length < 4 || config[0] !== 0x81) throw invalid("invalid AV1 image configuration");
+  const spatial = only(associated, "ispe")!;
+  if (spatial.length !== 12 || spatial.readUInt32BE(0) !== 0) throw invalid("invalid image spatial extent");
+  const width = spatial.readUInt32BE(4), height = spatial.readUInt32BE(8);
+  if (!width || !height || width > 0x7fffffff || height > 0x7fffffff) throw invalid("invalid primary image dimensions");
+  return { width, height };
 }
 
 function timescale(header: Buffer) {
