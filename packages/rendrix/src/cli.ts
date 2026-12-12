@@ -235,7 +235,9 @@ async function main(args: string[]) {
   if (values.resolved !== undefined && positionals[0] !== "compositions") {
     throw new Error("--resolved only applies to rendrix compositions");
   }
-  const implicitSequence = positionals[0] === "render" && /^\d+(?:,\d+)+$/.test(values.frames ?? "");
+  const nativeSequence = positionals[0] === "render-frames";
+  const individualFrameList = /^\d+(?:,\d+)+$/.test(values.frames ?? "");
+  const implicitSequence = positionals[0] === "render" && individualFrameList;
   const sequence = positionals[0] === "render" && (values.sequence === true || implicitSequence);
   const tracksFile = values["audio-tracks"];
   if (tracksFile !== undefined) {
@@ -286,8 +288,8 @@ async function main(args: string[]) {
     }
   }
   if (values.sequence && !sequence) throw new Error("--sequence is only supported by rendrix render");
-  if (values["image-sequence-pattern"] !== undefined && !sequence) {
-    throw new Error("--image-sequence-pattern requires image sequence mode (--sequence or a comma-separated frame list)");
+  if (values["image-sequence-pattern"] !== undefined && !sequence && !nativeSequence) {
+    throw new Error("--image-sequence-pattern requires render-frames or render image sequence mode");
   }
   const sampleRate = values["sample-rate"];
   if (sampleRate !== undefined && (positionals[0] !== "render" || sequence)) {
@@ -332,7 +334,7 @@ async function main(args: string[]) {
       !/^\d+$/.test(nth) || Number(nth) < 1 || Number(nth) > 0xffffffff)) {
     throw new Error("--every-nth-frame requires rendrix render or render-frames and a positive integer up to 4294967295");
   }
-  if (nth !== undefined && implicitSequence) {
+  if (nth !== undefined && (implicitSequence || (nativeSequence && individualFrameList))) {
     throw new Error("Do not combine --every-nth-frame with a list of individual frames");
   }
   if (values.codec !== undefined && positionals[0] !== "render") {
@@ -479,11 +481,11 @@ async function main(args: string[]) {
       process.off("SIGINT", cancel);
       process.off("SIGTERM", cancel);
     }
-  } else if (positionals[0] === "render-frames" || sequence) {
+  } else if (nativeSequence || sequence) {
     const { out, composition } = cliDestination(positionals, values, sequence);
     const allowed = ["out", "renderer", "engine", "font", "remotion-entry", "public-dir", "asset-map", "env-file",
-      "composition", "props", "timeout-ms", "metadata-timeout-ms", "start", "end", "frames", "every-nth-frame", "scale", "progress", "transparent", "image-format", "jpeg-quality", "artifacts-dir", ...Object.keys(configFlags)];
-    if (sequence) allowed.push("sequence", "output", "image-sequence-pattern");
+      "composition", "props", "timeout-ms", "metadata-timeout-ms", "start", "end", "frames", "every-nth-frame", "scale", "progress", "transparent", "image-format", "jpeg-quality", "artifacts-dir", "image-sequence-pattern", ...Object.keys(configFlags)];
+    if (sequence) allowed.push("sequence", "output");
     if (artifactDir !== undefined && !out) throw new Error("--artifacts-dir requires an explicit image output directory");
     if (implicitSequence && !values.sequence && out &&
         (isMp4Output(out) || isMkvOutput(out) || isMovOutput(out) || isWebmOutput(out) || isGifOutput(out) ||
@@ -493,20 +495,22 @@ async function main(args: string[]) {
     if (positionals.length < 2 || positionals.length > (sequence ? 4 : 3) ||
         !out || Object.keys(values).some(key => !allowed.includes(key))) {
       if (sequence) throw new Error("Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--frames 0,30,90] [--every-nth-frame N] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--metadata-timeout-ms N]. Use --sequence for ranges like 0,30-59,90-. Video-only flags are not supported in image sequence mode.");
-      throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--metadata-timeout-ms N] [--frames N|START-END|START-] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]");
+      throw new Error("Usage: rendrix render-frames INPUT [DIR | --out DIR] [--timeout-ms N] [--metadata-timeout-ms N] [--frames N|START-END|START-|0,30-59,90-] [--image-sequence-pattern NAME] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--renderer auto|cpu|gpu|hybrid] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]");
     }
     const controller = new AbortController();
     const cancel = () => controller.abort(new Error("Image sequence cancelled"));
     process.on("SIGINT", cancel);
     process.on("SIGTERM", cancel);
     try {
-      const selection = sequence ? sequenceRanges(values.frames, values.start, values.end) : cliFrameRange(values);
+      // Keep the dedicated command's historical single-number frame count.
+      const selection = sequence || values.frames?.includes(",")
+        ? sequenceRanges(values.frames, values.start, values.end) : cliFrameRange(values);
       const inputProps = await readInputProps(values.props);
       const result = await withCliArtifactDirectory(artifactDir, { files: [], folders: [out] }, onArtifact => renderFrames({
         input: positionals[1]!, out, scale, configOverrides, transparent: values.transparent,
         everyNthFrame: nth === undefined ? undefined : Number(nth),
         imageFormat: imageFormat ?? (sequence ? (implicitSequence && !values.sequence ? "png" : "jpeg") : undefined),
-        imageSequencePattern: sequence ? (values["image-sequence-pattern"] ?? "element-[frame].[ext]") : undefined,
+        imageSequencePattern: values["image-sequence-pattern"] ?? (sequence ? "element-[frame].[ext]" : undefined),
         jpegQuality: jpegQuality === undefined ? undefined : Number(jpegQuality),
         ...selection, signal: controller.signal,
         timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), metadataTimeoutMs,

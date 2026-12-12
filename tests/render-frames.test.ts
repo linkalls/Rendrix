@@ -43,6 +43,35 @@ test.skipIf(!engine)("native PNG sequence CLI preserves composition frame number
     }
     expect(frames[0]!.equals(frames[1]!)).toBe(false);
 
+    const sparse = join(dir, "sparse");
+    const skipped = await invoke("render-frames", input, "--out", sparse,
+      "--frames", "2-2,0", "--image-sequence-pattern", "shot-[frame].[ext]", "--progress", ...args);
+    if (skipped.code !== 0) throw new Error(skipped.stderr);
+    expect(JSON.parse(skipped.stdout)).toEqual({ out: sparse, format: "png", frames: 2, startFrame: 0, endFrame: 3, fps: 25 });
+    expect([...skipped.stderr.matchAll(/"compositionFrame":(\d+)/g)].map(match => Number(match[1]))).toEqual([0, 2]);
+    expect((await readdir(sparse)).sort()).toEqual(["shot-0.png", "shot-2.png"]);
+    expect(await readFile(join(sparse, "shot-2.png"))).toEqual(frames[1]!);
+
+    const counted = join(dir, "counted");
+    const legacyCount = await invoke("render-frames", input, counted, "--frames", "2", ...args);
+    if (legacyCount.code !== 0) throw new Error(legacyCount.stderr);
+    expect(JSON.parse(legacyCount.stdout)).toMatchObject({ frames: 2, startFrame: 0, endFrame: 2, format: "png" });
+    expect((await readdir(counted)).sort()).toEqual(["frame-000000.png", "frame-000001.png"]);
+    expect(await readFile(join(sparse, "shot-0.png"))).toEqual(await readFile(join(counted, "frame-000000.png")));
+
+    for (const [flags, reason] of [
+      [["--frames", "0,0-1"], "must not overlap"],
+      [["--frames", "0,2", "--start", "0"], "Do not combine a frame range list"],
+      [["--frames", "0,2", "--every-nth-frame", "2"], "list of individual frames"],
+      [["--frames", "0,2", "--image-sequence-pattern", "../shot-[frame].[ext]"], "portable filename"],
+    ] as const) {
+      const bad = join(dir, "invalid-sparse");
+      const rejected = await invoke("render-frames", input, bad, ...args, ...flags);
+      expect(rejected.code).toBe(1);
+      expect(rejected.stderr).toContain(reason);
+      expect(await readdir(dir)).not.toContain("invalid-sparse");
+    }
+
     await writeFile(join(out, "frame-000001.png"), "keep original");
     const repeated = await invoke("render-frames", input, out, "--frames", "1-2", ...args);
     expect(repeated.code).toBe(1);

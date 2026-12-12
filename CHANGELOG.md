@@ -8,6 +8,8 @@
 
 - Inspect export-mode composition metadata on the CLI without rendering, optionally for just one composition.
 
+- Select sparse source frames and set image naming patterns in the dedicated `render-frames` command.
+
 - Support start, trim, freeze, finite loops and wrapper styles for a whole `Series`.
 
 - Let the last `Series.Sequence` run until its parent ends with `durationInFrames={Infinity}`, including after a retimed cut.

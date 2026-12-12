@@ -466,15 +466,19 @@ This writes `frame-000010.png` through `frame-000029.png` into a **new** directo
 
 PNG is the default for sequences. Use `--image-format jpeg --jpeg-quality 80` to write numbered `.jpg` files. The quality range is 0–100 (default 80); JPEG is lossy. Use `--image-format webp` for lossless `.webp` sequences.
 
+With `render-frames`, choose sparse images with `--frames 0,30-35,90-` and
+optionally name them with `--image-sequence-pattern 'shot-[frame].[ext]'`.
+The list is written in source-frame order. A bare `--frames 2` still means two frames, not frame 2.
+
 For Remotion CLI migration, `render --sequence` also accepts a positional composition ID and output directory:
 
 ```sh
 bun run rendrix render src/index.tsx MyComposition artifacts/frames --remotion-entry --sequence --frames 0,30-35,90- --image-format png --image-sequence-pattern 'shot-[frame].[ext]'
 ```
 
-A list of individual frames, such as `--frames=0,30,90`, also selects image-sequence mode without `--sequence` and defaults to PNG. Pass a new output directory, not a media filename. A list containing ranges still requires explicit `--sequence` for image output.
+A list of individual frames, such as `--frames=0,30,90`, also selects image-sequence mode in `render` without `--sequence` and defaults to PNG. Pass a new output directory, not a media filename. If you use `render` with a list containing ranges, add explicit `--sequence` for image output.
 
-The explicit `--sequence` form keeps its JPEG default (`element-[frame].jpeg`); use PNG or WebP with `--transparent` for alpha. The source frame number is padded to the width of the last selected frame. With `--sequence`, a bare `--frames N` means a single source frame; outside image-sequence mode, Rendrix's existing single-number count syntax is unchanged. Ranges are inclusive, nonoverlapping, and written in source order. Patterns must be portable basenames with a frame token and a matching extension. The image destination must be new.
+The explicit `--sequence` form keeps its JPEG default (`element-[frame].jpeg`); use PNG or WebP with `--transparent` for alpha. The source frame number is padded to the width of the last selected frame. With `--sequence`, a bare `--frames N` means a single source frame; with the dedicated `render-frames` command or ordinary video export, that syntax still counts frames. Ranges are inclusive, nonoverlapping, and written in source order. Patterns must be portable basenames with a frame token and a matching extension. The image destination must be new.
 
 Use `--every-nth-frame 3` with a frame range to write every third image, starting at each range’s first frame. For example, `--frames 10-19 --every-nth-frame 3` writes source frames 10, 13, 16 and 19. CLI image names preserve source numbers. The composition adapter `renderFrames({ composition, outputDir, everyNthFrame: 3, … })` uses consecutive filenames when sampling, while callbacks still report the actual source frame. Do not combine sampling with an explicit list of individual frames. The composition adapter accepts `signal` or the `cancelSignal` from Rendrix’s `makeCancelSignal()`, including while an asynchronous frame callback is pending. Its `outputDir` can be a new path or a caller-created empty directory. It never replaces an existing frame filename, even if another writer creates it during export. Preexisting nonempty directories and directory symlinks are rejected. CLI and native `out` destinations still require a new directory. Use `outputDir: null` with an awaited `onFrameBuffer(buffer, sourceFrame)` to receive encoded images one at a time directly from the native engine. No intermediate image files are written in this mode. Use the matching Rendrix engine build.
 
