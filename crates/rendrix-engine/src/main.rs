@@ -1,6 +1,7 @@
 mod animated_webp;
 mod audio_mux;
 mod gif_animation;
+mod mp4_chapters;
 mod text_metrics;
 mod video_encoder;
 mod woff2;
@@ -75,6 +76,8 @@ struct Config {
     gop_size: Option<u32>,
     #[serde(default)]
     metadata: BTreeMap<String, String>,
+    #[serde(default)]
+    chapters: Vec<mp4_chapters::Chapter>,
     #[serde(default)]
     x264_preset: Option<X264Preset>,
     #[serde(default)]
@@ -1225,6 +1228,19 @@ fn run() -> Result<()> {
         !is_gif || !config.enforce_audio_track,
         "GIF cannot contain an audio track"
     );
+    if !config.chapters.is_empty() {
+        ensure!(
+            !audio_only
+                && !is_gif
+                && suffix.eq_ignore_ascii_case("mp4")
+                && matches!(
+                    video_format,
+                    VideoFormat::Mp4 | VideoFormat::Hevc | VideoFormat::Av1Mp4
+                ),
+            "Chapters require MP4 video output"
+        );
+        mp4_chapters::validate(&config.chapters, config.frames)?;
+    }
     if !config.metadata.is_empty() {
         ensure!(!is_gif && !audio_only, "Metadata requires video output");
         validate_metadata(&config.metadata)?;
@@ -1503,6 +1519,16 @@ fn run() -> Result<()> {
         .out
         .with_extension(format!("{}.partial.ts", std::process::id()));
     let _pending_transport = transport.then(|| PendingOutput(transport_output.clone()));
+    let _chapter_stage = if config.chapters.is_empty() {
+        None
+    } else {
+        let path = chapter_stage_path(&config.out);
+        let mut file = fs::File::create_new(&path).context("Could not stage MP4 chapters")?;
+        let guard = PendingOutput(path);
+        mp4_chapters::write(&mut file, &config.chapters, config.fps, config.frames)?;
+        drop(file);
+        Some(guard)
+    };
     let mut encoder = if audio_only || is_gif {
         None
     } else {
@@ -2033,6 +2059,11 @@ fn run() -> Result<()> {
                 } else {
                     &["-show_entries", "format_tags"][..]
                 })
+                .args(if config.chapters.is_empty() {
+                    &[][..]
+                } else {
+                    &["-show_entries", mp4_chapters::PROBE_ENTRIES][..]
+                })
                 .args(if rec709 {
                     &["-show_entries", "stream=color_range,color_space,color_transfer,color_primaries"][..]
                 } else {
@@ -2059,9 +2090,27 @@ fn run() -> Result<()> {
                     );
                 }
             }
-            let streams = metadata["streams"]
+            let tracks = metadata["streams"]
                 .as_array()
                 .context("ffprobe returned no stream list")?;
+            let filtered;
+            let streams = if config.chapters.is_empty() {
+                tracks.as_slice()
+            } else {
+                mp4_chapters::verify(
+                    &metadata["chapters"],
+                    &config.chapters,
+                    config.fps,
+                    config.frames,
+                )?;
+                // FFmpeg may expose the generated chapter atom as a text/data stream.
+                filtered = tracks
+                    .iter()
+                    .filter(|stream| !mp4_chapters::is_chapter_track(stream))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                filtered.as_slice()
+            };
             ensure!(
                 streams.len() == if has_audio { 2 } else { 1 },
                 "Unexpected stream count: {metadata}"
@@ -2422,6 +2471,10 @@ fn video_pixel_format(transparent: bool) -> &'static str {
     if transparent { "yuva420p" } else { "yuv420p" }
 }
 
+fn chapter_stage_path(out: &Path) -> PathBuf {
+    out.with_extension(format!("{}.partial.ffmeta", std::process::id()))
+}
+
 fn spawn_video_encoder(
     config: &Config,
     (width, height): (u32, u32),
@@ -2447,6 +2500,21 @@ fn spawn_video_encoder(
         &config.fps.to_string(),
         "-i",
         "pipe:0",
+    ]);
+    if !config.chapters.is_empty() {
+        command
+            .args(["-f", "ffmetadata", "-i"])
+            .arg(chapter_stage_path(&config.out))
+            .args([
+                "-map",
+                "0:v:0",
+                "-map_metadata",
+                "0:g",
+                "-map_chapters",
+                "1",
+            ]);
+    }
+    command.args([
         "-an",
         "-c:v",
         selected_encoder,
