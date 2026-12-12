@@ -188,3 +188,78 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native styled slide retains the scene 
     ]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 60_000);
+
+test("whole TransitionSeries speed matches pinned Remotion for scenes, shifts, holds and overlays", () => {
+  const cfg = { ...config, durationInFrames: 32 };
+  for (const rate of [.5, 1, 1.25, 2]) {
+    for (const joining of ["cut", "overlay"] as const) {
+      const scene = (T: typeof TransitionSeries, timing: typeof linearTiming, frame: typeof useCurrentFrame,
+        progress: typeof useTransitionProgress) => {
+        const State = ({ id }: { id: string }) => {
+          const p = progress();
+          return <i data-test={[id, frame(), p.entering, p.exiting].map(v =>
+            typeof v === "number" ? Number(v.toFixed(8)) : v).join(":")}/>;
+        };
+        return () => <T from={2} durationInFrames={10} trimBefore={1} playbackRate={rate}>
+          <T.Sequence durationInFrames={6} offset={-1}><State id="first"/></T.Sequence>
+          {joining === "cut"
+            ? <T.Transition timing={timing({ durationInFrames: 2 })}/>
+            : <T.Overlay durationInFrames={3} offset={-1}><State id="overlay"/></T.Overlay>}
+          <T.Sequence durationInFrames={5} freeze={3} offset={1}><State id="next"/></T.Sequence>
+          <T.Sequence durationInFrames={3}><State id="last"/></T.Sequence>
+        </T>;
+      };
+      const native = scene(TransitionSeries, linearTiming, useCurrentFrame, useTransitionProgress);
+      const pinned = scene(reference.TransitionSeries, reference.linearTiming, remotion.useCurrentFrame, reference.useTransitionProgress);
+      for (let f = 0; f < cfg.durationInFrames; f++) {
+        const signals = (html: string) => html.match(/data-test="[^"]+"/g);
+        expect(signals(frameHtml(native, cfg, f)), `${rate} / ${joining}, frame ${f}`)
+          .toEqual(signals(referenceFrame(pinned, cfg, f)));
+      }
+    }
+  }
+  const decimal = () => <TransitionSeries playbackRate={.58}>
+    <TransitionSeries.Sequence durationInFrames={29}><b>before</b></TransitionSeries.Sequence>
+    <TransitionSeries.Sequence durationInFrames={5}><b>after</b></TransitionSeries.Sequence>
+  </TransitionSeries>;
+  const exact = { ...cfg, durationInFrames: 60 };
+  expect(frameHtml(decimal, exact, 49)).toContain("<b>before</b>");
+  expect(frameHtml(decimal, exact, 50)).not.toContain("<b>before</b>");
+  expect(frameHtml(decimal, exact, 50)).toContain("<b>after</b>");
+  expect(() => frameHtml(() => <TransitionSeries playbackRate={0}>{null}</TransitionSeries>, cfg, 0))
+    .toThrow("playbackRate must be positive and finite");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("CPU render retimes the slide and ends the wrapper without changing the export length", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-transition-speed-"));
+  try {
+    const input = join(dir, "entry.jsx"), raw = join(dir, "pixels.rgba"), output = join(dir, "speed.mp4");
+    await Bun.write(input, `
+      import React from "react";
+      import { AbsoluteFill, Composition, registerRoot, useCurrentFrame } from "remotion";
+      import { TransitionSeries as T, linearTiming } from "@remotion/transitions";
+      const Incoming = () => <AbsoluteFill style={{backgroundColor: useCurrentFrame() < 2 ? "blue" : "lime"}}/>;
+      const Scene = () => <AbsoluteFill style={{backgroundColor:"black"}}>
+        <T from={1} durationInFrames={10} playbackRate={2}>
+          <T.Sequence durationInFrames={6}><AbsoluteFill style={{backgroundColor:"red"}}/></T.Sequence>
+          <T.Transition timing={linearTiming({durationInFrames:4})}/>
+          <T.Sequence durationInFrames={9}><Incoming/></T.Sequence>
+        </T>
+      </AbsoluteFill>;
+      registerRoot(() => <Composition id="Speed" component={Scene} {...${JSON.stringify(config)}}/>);
+    `);
+    const proc = Bun.spawn([process.execPath, cli, "render", input, "--remotion-entry", "--renderer", "cpu",
+      "--composition", "Speed", "--out", output, "--raw-frames", raw], { stdout: "ignore", stderr: "pipe" });
+    const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+    if (code) throw Error(err);
+    const bytes = await readFile(raw);
+    expect(bytes.length).toBe(config.width * config.height * 4 * config.durationInFrames);
+    const pixel = (f: number, x: number) => {
+      const i = ((f * config.height + 12) * config.width + x) * 4;
+      return [...bytes.subarray(i, i + 4)];
+    };
+    expect([pixel(0, 10), pixel(1, 10), pixel(2, 10), pixel(3, 10), pixel(3, 52), pixel(4, 52), pixel(5, 52), pixel(6, 10)])
+      .toEqual([[0,0,0,255], [255,0,0,255], [255,0,0,255], [0,255,0,255], [255,0,0,255],
+        [0,255,0,255], [0,255,0,255], [0,0,0,255]]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 60_000);

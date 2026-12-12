@@ -305,3 +305,26 @@ test("preflight reports native media incompatibilities without importing or rend
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("preflight distinguishes supported series speed from unsupported per-scene transition speed", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-transition-rate-"));
+  try {
+    const source = join(root, "scene.tsx");
+    await Bun.write(source, [
+      'import { TransitionSeries as T } from "@remotion/transitions";',
+      'import * as Tr from "@remotion/transitions";',
+      'const ok = <T playbackRate={0.5}><T.Sequence playbackRate={1}/></T>;',
+      'const unsupported = <T.Sequence playbackRate={2}/>;',
+      'const invalid = <Tr.TransitionSeries playbackRate={-1}/>;',
+      'const overridden = <Tr.TransitionSeries.Sequence playbackRate={2} {...props}/>;',
+      'const bad = <Tr.TransitionSeries.Sequence {...props} playbackRate={0}/>;',
+      'function shadow(T: any) { return <T.Sequence playbackRate={2}/>; }',
+    ].join("\n"));
+    const report = await checkCompatibility(source);
+    expect(report.issues.map(({ line, api }) => [line, api])).toEqual([
+      [4, "@remotion/transitions:TransitionSeries.Sequence.playbackRate"],
+      [5, "@remotion/transitions:TransitionSeries.playbackRate"],
+      [7, "@remotion/transitions:TransitionSeries.Sequence.playbackRate"],
+    ]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

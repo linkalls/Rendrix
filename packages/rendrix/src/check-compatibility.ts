@@ -201,13 +201,15 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
         !ts.isStringLiteralLike(clause.parent.moduleSpecifier)) return undefined;
     return { module: clause.parent.moduleSpecifier.text, name: (declaration.propertyName ?? declaration.name).text };
   }
-  function remotionTimelineTag(tag: ts.JsxTagNameExpression): "Sequence" | "Series" | "Series.Sequence" | "Loop" | undefined {
+  function remotionTimelineTag(tag: ts.JsxTagNameExpression): "Sequence" | "Series" | "Series.Sequence" | "Loop" | "TransitionSeries" | "TransitionSeries.Sequence" | undefined {
     if (ts.isJsxNamespacedName(tag)) return undefined;
     if (ts.isPropertyAccessExpression(tag) && tag.name.text === "Sequence") {
       const parent = importedExport(tag.expression);
       if (parent?.module === "remotion" && parent.name === "Series") return "Series.Sequence";
+      if (parent?.module === "@remotion/transitions" && parent.name === "TransitionSeries") return "TransitionSeries.Sequence";
     }
     const match = importedExport(tag);
+    if (match?.module === "@remotion/transitions" && match.name === "TransitionSeries") return "TransitionSeries";
     if (match?.module !== "remotion") return undefined;
     if (match.name === "Sequence" || match.name === "Series" || match.name === "Loop") return match.name;
     return undefined;
@@ -257,7 +259,11 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
         if (value === undefined) continue;
         if (prop === "playbackRate") {
           if (!Number.isFinite(value) || value <= 0) {
-            add(attr.name, "remotion:" + component + "." + prop, component + " playbackRate must be finite and positive.");
+            add(attr.name, (component.startsWith("TransitionSeries") ? "@remotion/transitions:" : "remotion:") + component + "." + prop,
+              component + " playbackRate must be finite and positive.");
+          } else if (component === "TransitionSeries.Sequence" && value !== 1) {
+            add(attr.name, "@remotion/transitions:TransitionSeries.Sequence.playbackRate",
+              "Per-scene transition retiming is not supported. Use the parent playbackRate only when the whole timeline should change speed.");
           } else if (component === "Series.Sequence" && value !== 1) {
             const durationArg = effective.get("durationInFrames")?.initializer;
             const duration = durationArg && ts.isJsxExpression(durationArg) ? literalNumber(durationArg.expression) : undefined;

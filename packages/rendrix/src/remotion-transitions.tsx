@@ -213,13 +213,15 @@ function Item(_props: SequenceProps) { return null; }
 function Cut<P>(_props: TransitionProps<P>) { return null; }
 function Overlay(_props: OverlayProps) { return null; }
 
-export function TransitionSeries({ children, from, durationInFrames, layout, trimBefore, className, style, hidden, freeze }: {
+export function TransitionSeries({ children, from, durationInFrames, layout, trimBefore, className, style, hidden, freeze, playbackRate }: {
   children: ReactNode; from?: number; durationInFrames?: number; layout?: "absolute-fill" | "none";
-  trimBefore?: number; className?: string; style?: CSSProperties; hidden?: boolean; freeze?: number | null;
+  trimBefore?: number; className?: string; style?: CSSProperties; hidden?: boolean; freeze?: number | null; playbackRate?: number;
 }) {
   if (layout === "none" && style !== undefined) throw new Error('TransitionSeries style requires layout="absolute-fill"');
   if (hidden) return null;
-  return <Sequence from={from} durationInFrames={durationInFrames} trimBefore={trimBefore}
+  // Retime the parent clock once: slots, overlays, transition timing, and
+  // children (including native media) then read it at the same position.
+  return <Sequence from={from} durationInFrames={durationInFrames} trimBefore={trimBefore} playbackRate={playbackRate}
     layout={layout} className={className} style={style} freeze={freeze}>
     <TransitionTimeline>{children}</TransitionTimeline>
   </Sequence>;
