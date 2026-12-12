@@ -633,7 +633,12 @@ Native image rendering and scoped `getImageDimensions()` agree on ordinary JPEG 
 
 ```sh
 bun run rendrix render examples/intro.tsx --renderer cpu --out out/intro.mp4 --chapters chapters.json
+bun run rendrix preview examples/intro.tsx --renderer cpu --audio --chapters chapters.json
 ```
+
+The audio preview adds a chapter picker to the already-rendered MP4. With
+`--frames 30-89`, a chapter at `startFrame: 0` navigates to source frame 30:
+chapter offsets use the zero-based output clip clock.
 
 For example, `chapters.json` can contain `[{"startFrame":0,"title":"Introduction"},{"startFrame":60,"title":"Demo"}]`.
 `render()` and `renderMedia()` also accept the array directly. Use up to 64 ordered starts, beginning at zero, in the final output's frame clock (after any cuts). Supported for H.264, H.265 and AV1 MP4. A native engine rebuild is required by this option.

@@ -42,6 +42,31 @@ test("preview CLI rejects invalid scale before opening the entry", () => {
   }
 });
 
+test("preview chapters require audio mode and a single manifest", () => {
+  for (const [args, diagnostic] of [
+    [["--chapters", "not-read.json"], "requires audio preview mode"],
+    [["--audio", "--chapters", "one.json", "--chapters", "two.json"], "Pass --chapters only once"],
+  ] as const) {
+    const result = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx", ...args]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain(diagnostic);
+    expect(result.stdout.toString()).toBe("");
+  }
+});
+
+test("audio preview rejects invalid or out-of-window chapters before loading the scene", async () => {
+  await expect(withPreviewServer({ input: "not-read.tsx", chapters: [] }, async () => {}))
+    .rejects.toThrow("Chapters require audio preview mode");
+  for (const chapters of [
+    [{ startFrame: 1, title: "Not starting at zero" }],
+    [{ startFrame: 0, title: "Start" }, { startFrame: 5, title: "Out of range" }],
+  ]) {
+    await expect(withPreviewServer({ input: "not-read.tsx", audio: true, startFrame: 7, endFrame: 12, chapters },
+      async () => { throw new Error("Invalid chapters were accepted"); }))
+      .rejects.toThrow("startFrame must begin at 0 and increase within the output frames");
+  }
+});
+
 test("preview-only loop is rejected for an export", () => {
   const result = Bun.spawnSync([process.execPath, cli, "render", "not-read.tsx", "--out", "unused.mp4", "--loop"]);
   expect(result.exitCode).toBe(1);
@@ -165,10 +190,13 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
         width: 80, height: 48, fps: 10, durationInFrames: 3,
         defaultCodec: "h265", defaultPixelFormat: "yuv420p10le", defaultVideoImageFormat: "jpeg", defaultSampleRate: 44100,
       });
+      const chapterPath = join(dir, "chapters.json");
+      const title = '答え <近代> & 解説';
+      await Bun.write(chapterPath, JSON.stringify([{ startFrame: 0, title: "問題" }, { startFrame: 3, title }]));
       for (const audio of [false, true]) {
         const processHandle = Bun.spawn([process.execPath, cli, "preview", entry, "Dynamic", "--renderer", "cpu", "--remotion-entry",
           "--width", "48", "--height", "64", "--fps", "20", "--duration", "7", "--frames", "2-", "--frame", "4", "--scale", "0.5", "--loop",
-          ...(audio ? ["--audio-wav", tone] : [])], {
+          ...(audio ? ["--audio-wav", tone, "--chapters", chapterPath] : [])], {
           stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(20_000),
         });
         try {
@@ -189,14 +217,19 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
             expect(page).toContain("const fps = 20, first = 2, last = 6;");
             expect(page).toContain("const initial = 4;");
             expect(page).toContain('<input id="loop-range" type="checkbox" checked>');
+            expect(page).toContain('<option value="2">問題</option><option value="5">答え &lt;近代&gt; &amp; 解説</option>');
             expect(page).toContain('<video controls playsinline preload="metadata" loop src="./preview.mp4"');
             const response = await fetch(new URL("preview.mp4", url));
             expect(response.status).toBe(200);
             const mp4 = join(dir, "preview.mp4");
             await Bun.write(mp4, response);
-            const { streams } = JSON.parse(new TextDecoder().decode(await output([ffprobe, "-v", "error",
-              "-show_entries", "stream=codec_name,pix_fmt,sample_rate,width,height,r_frame_rate,nb_frames,duration",
+            const { streams, chapters } = JSON.parse(new TextDecoder().decode(await output([ffprobe, "-v", "error",
+              "-show_entries", "stream=codec_name,pix_fmt,sample_rate,width,height,r_frame_rate,nb_frames,duration:chapter=start_time,end_time:chapter_tags=title",
               "-of", "json", mp4])));
+            expect(chapters).toEqual([
+              { start_time: "0.000000", end_time: "0.150000", tags: { title: "問題" } },
+              { start_time: "0.150000", end_time: "0.250000", tags: { title } },
+            ]);
             expect(streams[0]).toMatchObject({
               codec_name: "h264", pix_fmt: "yuv420p", width: 24, height: 32, r_frame_rate: "20/1", nb_frames: "5", duration: "0.250000",
             });

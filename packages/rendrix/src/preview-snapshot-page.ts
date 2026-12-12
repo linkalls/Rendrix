@@ -1,5 +1,11 @@
+import type { Mp4Chapter } from "./mp4-chapters";
+
+function optionText(value: string) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
 /** A/V snapshots let the browser play the already-muxed audio and video together. */
-export function snapshotPageBody(fps: number, firstFrame: number, frameCount: number, initialFrame = firstFrame, initialLoop = false): string {
+export function snapshotPageBody(fps: number, firstFrame: number, frameCount: number, initialFrame = firstFrame, initialLoop = false, chapters: readonly Mp4Chapter[] = []): string {
   const lastFrame = firstFrame + frameCount - 1;
   if (!Number.isSafeInteger(fps) || fps < 1 || !Number.isSafeInteger(firstFrame) || firstFrame < 0 ||
     !Number.isSafeInteger(frameCount) || frameCount < 1 || !Number.isSafeInteger(lastFrame)) {
@@ -10,6 +16,11 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   }
   const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
     .map(rate => `<option value="${rate}"${rate === 1 ? " selected" : ""}>${rate}×</option>`).join("");
+  const chapterOptions = chapters.map(({ startFrame, title }) =>
+    `<option value="${firstFrame + startFrame}">${optionText(title)}</option>`).join("");
+  const chapterPicker = !chapterOptions ? "" :
+    '<form id="chapter-jump"><label>Jump to chapter <select disabled>' + chapterOptions +
+    '</select></label> <button type="submit" disabled>Go to chapter</button></form>';
   return '<section id="snapshot" tabindex="0" aria-label="Audio and video preview" aria-describedby="snapshot-shortcuts">' +
     `<video controls playsinline preload="metadata"${initialLoop ? " loop" : ""} src="./preview.mp4" style="max-width:100%"></video>` +
     `<p id="frame-position">Source frame ${firstFrame} (range ${firstFrame}–${lastFrame})</p>` +
@@ -17,6 +28,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     '<button id="next-frame" type="button" disabled>Next frame</button></p>' +
     `<form id="jump"><label>Jump to source frame <input type="number" min="${firstFrame}" max="${lastFrame}" step="1" required disabled></label> ` +
     '<button type="submit" disabled>Go</button></form>' +
+    chapterPicker +
     `<p><label>Playback speed <select id="speed">${speeds}</select></label></p>` +
     `<p><label><input id="loop-range" type="checkbox"${initialLoop ? " checked" : ""}> Loop range</label></p>` +
     '<p id="snapshot-shortcuts">Focus this preview: Space plays or pauses, Left/Right steps one frame, Home/End jumps to the range edges.</p></section>' +
@@ -32,6 +44,9 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const speed = document.querySelector("#speed");
   const loop = document.querySelector("#loop-range");
   const position = document.querySelector("#frame-position");
+  const chapterForm = document.querySelector("#chapter-jump");
+  const chapterSelect = chapterForm?.querySelector("select");
+  const chapterGo = chapterForm?.querySelector("button");
   const fps = ${fps}, first = ${firstFrame}, last = ${lastFrame};
   const initial = ${initialFrame};
   let initialSeekDone = false;
@@ -46,6 +61,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   }
   function updateAvailability() {
     field.disabled = go.disabled = previous.disabled = next.disabled = loop.disabled = video.readyState < 1 || video.error !== null;
+    if (chapterSelect) chapterSelect.disabled = chapterGo.disabled = field.disabled;
     loop.checked = video.loop;
     showPosition();
   }
@@ -101,6 +117,12 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     event.preventDefault();
     const frame = field.valueAsNumber;
     if (field.disabled || !Number.isInteger(frame) || frame < first || frame > last) return;
+    seekFrame(frame);
+  });
+  chapterForm?.addEventListener("submit", event => {
+    event.preventDefault();
+    const frame = Number(chapterSelect.value);
+    if (chapterSelect.disabled || !Number.isInteger(frame) || frame < first || frame > last) return;
     seekFrame(frame);
   });
   // Play the same already-trimmed MP4, so its audio follows the picture.

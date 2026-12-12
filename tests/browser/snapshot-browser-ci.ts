@@ -133,6 +133,23 @@ async function checkSnapshot(url: string, profile: string) {
       return [document.querySelector("#loop-range").checked, video.loop, video.paused];
     })()`), [true, true, true], "Loop is enabled at launch but does not start playback");
     await assertFrame(10, 1);
+    assert.deepEqual(await evaluate(`(() => {
+      const select = document.querySelector("#chapter-jump select");
+      return Array.from(select.options, option => [option.value, option.text, option.childElementCount]);
+    })()`), [["8", "飛鳥", 0], ["15", "東山 <資料> & 確認", 0]]);
+    await evaluate(`(() => {
+      const video = document.querySelector("video");
+      window.chapterVideo = [video, video.currentSrc, video.duration];
+      const select = document.querySelector("#chapter-jump select");
+      select.value = "15";
+      select.form.requestSubmit();
+    })()`);
+    await assertFrame(15, 2);
+    assert.deepEqual(await evaluate(`(() => {
+      const video = document.querySelector("video");
+      return [video === window.chapterVideo[0], video.currentSrc === window.chapterVideo[1],
+        video.duration === window.chapterVideo[2], video.paused, video.loop];
+    })()`), [true, true, true, true, true], "Chapter selection must not rebuild or restart playback");
     await evaluate("document.querySelector('#snapshot').focus()");
     await key("Home", 36);
     await assertFrame(8, 0);
@@ -281,8 +298,9 @@ try {
     "-ac", "2", "-c:a", "pcm_s16le", tone], { stderr: "inherit" });
   assert.equal(generate.exitCode, 0);
   await withPreviewServer({ input: "tests/preview-range-fixture.tsx", renderer: "cpu",
-    audio: true, audioWav: tone, startFrame: 8, endFrame: 17, initialFrame: 10, initialLoop: true }, ({ url }) => checkSnapshot(url.href, join(dir, "chrome")));
-  console.log("PASS: native A/V preview opens on source frame 10, steps, and loops frames 8–16 on the same MP4 in Chrome");
+    audio: true, audioWav: tone, startFrame: 8, endFrame: 17, initialFrame: 10, initialLoop: true,
+    chapters: [{ startFrame: 0, title: "飛鳥" }, { startFrame: 7, title: "東山 <資料> & 確認" }] }, ({ url }) => checkSnapshot(url.href, join(dir, "chrome")));
+  console.log("PASS: native A/V preview opens on source frame 10, jumps by chapter, steps, and loops frames 8–16 on the same MP4 in Chrome");
   const expected = await Promise.all([9, 10].map(async frame => {
     const out = join(dir, `native-${frame}.png`);
     await renderStill({ input: "tests/preview-range-fixture.tsx", renderer: "cpu", frame, out });
