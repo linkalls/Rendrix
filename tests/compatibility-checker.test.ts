@@ -329,3 +329,30 @@ test("preflight accepts finite transition speeds and diagnoses invalid or out-of
     ]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test("preflight checks the series loop boundary without guessing dynamic duration or spreads", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-transition-loop-"));
+  try {
+    const source = join(root, "scene.tsx");
+    await Bun.write(source, [
+      'import { TransitionSeries as T } from "@remotion/transitions";',
+      'const valid = <T durationInFrames={8} loop playbackRate={1.5}/>;',
+      'const noLimit = <T loop/>;',
+      'const fractional = <T loop={true} durationInFrames={1.5}/>;',
+      'const zero = <T loop durationInFrames={0}/>;',
+      'const noLoop = <T loop={false}/>;',
+      'const unknown = <T {...props} loop/>;',
+      'const dynamic = <T loop durationInFrames={duration}/>;',
+      'const overwritten = <T loop durationInFrames={0} {...props}/>;',
+      'const unsupported = <T.Sequence durationInFrames={2} loop/>;',
+      'function shadow(T: any) { return <T loop/>; }',
+    ].join("\n"));
+    const report = await checkCompatibility(source);
+    expect(report.issues.map(({ line, api }) => [line, api])).toEqual([
+      [3, "@remotion/transitions:TransitionSeries.loop"],
+      [4, "@remotion/transitions:TransitionSeries.loop"],
+      [5, "@remotion/transitions:TransitionSeries.loop"],
+      [10, "@remotion/transitions:TransitionSeries.Sequence.loop"],
+    ]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

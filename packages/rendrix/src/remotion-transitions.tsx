@@ -234,15 +234,17 @@ function Item(_props: SequenceProps) { return null; }
 function Cut<P>(_props: TransitionProps<P>) { return null; }
 function Overlay(_props: OverlayProps) { return null; }
 
-export function TransitionSeries({ children, from, durationInFrames, layout, trimBefore, className, style, hidden, freeze, playbackRate }: {
+export function TransitionSeries({ children, from, durationInFrames, layout, trimBefore, className, style, hidden, freeze, playbackRate, loop = false }: {
   children: ReactNode; from?: number; durationInFrames?: number; layout?: "absolute-fill" | "none";
-  trimBefore?: number; className?: string; style?: CSSProperties; hidden?: boolean; freeze?: number | null; playbackRate?: number;
+  trimBefore?: number; className?: string; style?: CSSProperties; hidden?: boolean; freeze?: number | null; playbackRate?: number; loop?: boolean;
 }) {
   if (layout === "none" && style !== undefined) throw new Error('TransitionSeries style requires layout="absolute-fill"');
   if (hidden) return null;
+  if (loop && (durationInFrames === undefined || !Number.isSafeInteger(durationInFrames) || durationInFrames <= 0))
+    throw new Error("TransitionSeries loop requires durationInFrames to be a positive integer");
   // Retime the parent clock once: slots, overlays, transition timing, and
   // children (including native media) then read it at the same position.
-  return <Sequence from={from} durationInFrames={durationInFrames} trimBefore={trimBefore} playbackRate={playbackRate}
+  return <Sequence from={from} durationInFrames={durationInFrames} trimBefore={trimBefore} playbackRate={playbackRate} loop={loop}
     layout={layout} className={className} style={style} freeze={freeze}>
     <TransitionTimeline>{children}</TransitionTimeline>
   </Sequence>;
@@ -286,6 +288,8 @@ function TransitionTimeline({ children }: { children: ReactNode }) {
     }
     if (!isValidElement<SequenceProps>(child) || child.type !== Item)
       throw new Error("TransitionSeries accepts Sequence, Transition and Overlay children");
+    if ("loop" in child.props && child.props.loop)
+      throw new Error("TransitionSeries.Sequence does not accept loop; put a looping Sequence inside the scene");
     const { durationInFrames, offset = 0, hidden, playbackRate = 1 } = child.props;
     if (!Number.isSafeInteger(offset) || (hidden !== undefined && typeof hidden !== "boolean"))
       throw new Error("TransitionSeries.Sequence requires an integer offset and boolean hidden");

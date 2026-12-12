@@ -246,11 +246,27 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
   function checkTimelineProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
     const attributes = node.attributes.properties;
     if (!attributes.some(attr => ts.isJsxAttribute(attr) && ts.isIdentifier(attr.name) &&
-        /^(playbackRate|premountFor|postmountFor|layout)$/.test(attr.name.text))) return;
+        /^(playbackRate|premountFor|postmountFor|layout|loop)$/.test(attr.name.text))) return;
     const component = remotionTimelineTag(node.tagName);
     if (!component) return;
     const effective = effectiveJsxProps(attributes);
     const layout = jsxValue(effective.get("layout"));
+    const loop = effective.get("loop");
+    const loopValue = jsxValue(loop);
+    const explicitLoop = loop && (!loop.initializer || loopValue?.kind === ts.SyntaxKind.TrueKeyword);
+    if (explicitLoop && component === "TransitionSeries.Sequence") {
+      add(loop.name, "@remotion/transitions:TransitionSeries.Sequence.loop",
+        "Use a looping Sequence inside the scene; looping the scene item itself is not supported.");
+    } else if (explicitLoop && component === "TransitionSeries") {
+      const duration = effective.get("durationInFrames");
+      const d = jsxValue(duration);
+      const value = d && !ts.isStringLiteralLike(d) ? literalNumber(d) : undefined;
+      const absent = !duration && !attributes.some(ts.isJsxSpreadAttribute);
+      if (absent || (duration && (!duration.initializer || d?.kind === ts.SyntaxKind.NullKeyword ||
+          (d && ts.isStringLiteralLike(d)) || (value !== undefined && (!Number.isSafeInteger(value) || value <= 0))))) {
+        add(loop.name, "@remotion/transitions:TransitionSeries.loop", "Set durationInFrames to a positive integer for each loop.");
+      }
+    }
     for (const [prop, attr] of effective) {
       const initializer = attr.initializer;
       if (prop === "playbackRate" || ((component === "Sequence" || component === "Loop") && (prop === "premountFor" || prop === "postmountFor"))) {

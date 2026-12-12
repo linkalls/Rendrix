@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { frameHtml, useCurrentFrame, useRemotionVideoConfig } from "rendrix";
+import { frameHtml, Sequence, useCurrentFrame, useRemotionVideoConfig } from "rendrix";
 import { linearTiming, TransitionSeries, useTransitionProgress } from "../packages/rendrix/src/remotion-transitions";
 import { referenceFrame, remotion } from "./reference-remotion-ssr";
 
@@ -412,5 +412,115 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("CPU audio aligns when a fractional tra
     };
     expect(Array.from({ length: config.durationInFrames }, (_, f) => [audible(f, 450), audible(f, 660)]))
       .toEqual(Array.from({ length: config.durationInFrames }, (_, f) => [f >= 1 && f <= 7, f >= 4 && f <= 9]));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 60_000);
+
+test("TransitionSeries wrapper loops match pinned Remotion after trimming and retiming", () => {
+  const cfg = { ...config, durationInFrames: 40 };
+  const cases = [
+    { from: 2, trimBefore: 0, playbackRate: 1, joining: "cut", nested: false },
+    { from: -2, trimBefore: 2, playbackRate: 1, joining: "cut", nested: false },
+    { from: 1, trimBefore: 1, playbackRate: 1.5, joining: "cut", nested: true },
+    { from: 1, trimBefore: 0, playbackRate: .5, joining: "overlay", nested: true },
+    { from: 0, trimBefore: 2, playbackRate: 2, joining: "overlay", nested: false },
+    { from: 1, trimBefore: 0, playbackRate: 1, joining: "cut", nested: true, freeze: 4 },
+  ];
+  for (const { joining, nested, ...params } of cases) {
+    const scene = (T: typeof TransitionSeries, S: typeof Sequence, timing: typeof linearTiming,
+      frame: typeof useCurrentFrame, progress: typeof useTransitionProgress) => {
+      const State = ({ id }: { id: string }) => {
+        const { entering, exiting } = progress();
+        const phase = [frame(), entering, exiting].map(v => Number(v.toFixed(8))).join(":");
+        return <i data-phase={id + ":" + phase}/>;
+      };
+      const series = <T durationInFrames={8} {...params} loop>
+        <T.Sequence durationInFrames={6}><State id="a"/></T.Sequence>
+        {joining === "cut" ? <T.Transition timing={timing({ durationInFrames: 2 })}/>
+          : <T.Overlay durationInFrames={3} offset={-1}><State id="ol"/></T.Overlay>}
+        <T.Sequence durationInFrames={6} trimBefore={1}><State id="b"/></T.Sequence>
+      </T>;
+      return () => nested ? <S from={4} durationInFrames={24}>{series}</S> : series;
+    };
+    const native = scene(TransitionSeries, Sequence, linearTiming, useCurrentFrame, useTransitionProgress);
+    const pinned = scene(reference.TransitionSeries, remotion.Sequence, reference.linearTiming,
+      remotion.useCurrentFrame, reference.useTransitionProgress);
+    const signals = (html: string) => html.match(/data-phase="[^"]+"/g);
+    for (let f = 0; f < cfg.durationInFrames; f++) {
+      expect(signals(frameHtml(native, cfg, f)), JSON.stringify({ ...params, joining, nested, frame: f }))
+        .toEqual(signals(referenceFrame(pinned, cfg, f)));
+    }
+  }
+  expect(() => frameHtml(() => <TransitionSeries loop>{null}</TransitionSeries>, cfg, 0))
+    .toThrow("TransitionSeries loop requires durationInFrames");
+  const itemLoop = { loop: true };
+  expect(() => frameHtml(() => <TransitionSeries>
+    <TransitionSeries.Sequence durationInFrames={3} {...itemLoop}/>
+  </TransitionSeries>, cfg, 0)).toThrow("does not accept loop");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("CPU export repeats transition pixels and audio together and stops at the parent edge", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-transition-loop-"));
+  const run = async (args: string[]) => {
+    const proc = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" });
+    const [bytes, err, code] = await Promise.all([new Response(proc.stdout).arrayBuffer(), new Response(proc.stderr).text(), proc.exited]);
+    if (code) throw Error(err);
+    return bytes;
+  };
+  try {
+    const input = join(dir, "entry.jsx"), raw = join(dir, "pixels.rgba"), mix = join(dir, "mix.wav");
+    const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
+    for (const [name, hz] of [["a", 450], ["b", 660]] as const) {
+      await run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", `sine=frequency=${hz}:sample_rate=48000:duration=1`,
+        "-ac", "2", "-c:a", "pcm_s16le", join(dir, name + ".wav")]);
+    }
+    await Bun.write(input, `
+      import React from "react";
+      import {AbsoluteFill, Composition, Html5Audio, Sequence, registerRoot, staticFile, useCurrentFrame} from "remotion";
+      import {TransitionSeries as T, linearTiming} from "@remotion/transitions";
+      const Incoming = () => <AbsoluteFill style={{backgroundColor:useCurrentFrame() < 2 ? "blue" : "lime"}}/>;
+      const Scene = () => <AbsoluteFill style={{backgroundColor:"black"}}>
+        <Sequence from={1} durationInFrames={11}>
+          <T from={1} durationInFrames={8} playbackRate={2} loop>
+            <T.Sequence durationInFrames={6}>
+              <AbsoluteFill style={{backgroundColor:"red"}}/><Html5Audio src={staticFile("a.wav")} trimAfter={6}/>
+            </T.Sequence>
+            <T.Transition timing={linearTiming({durationInFrames:2})}/>
+            <T.Sequence durationInFrames={6}>
+              <Incoming/><Html5Audio src={staticFile("b.wav")} trimAfter={6}/>
+            </T.Sequence>
+          </T>
+        </Sequence>
+      </AbsoluteFill>;
+      registerRoot(() => <Composition id="Cycle" component={Scene} {...${JSON.stringify(config)}}/>);
+    `);
+    const render = (name: string) => [process.execPath, cli, "render", input, "Cycle", join(dir, name + ".mp4"),
+      "--remotion-entry", "--renderer", "cpu", "--public-dir", dir];
+    await run([...render("pixels"), "--raw-frames", raw]);
+    await run([...render("sound"), "--separate-audio-to", mix]);
+    const bytes = await readFile(raw);
+    expect(bytes.length).toBe(config.width * config.height * 4 * config.durationInFrames);
+    const frames = Array.from({ length: config.durationInFrames }, (_, f) => {
+      const i = ((f * config.height + 12) * config.width + 32) * 4;
+      return [...bytes.subarray(i, i + 4)];
+    });
+    const R = [255,0,0,255], G = [0,255,0,255], K = [0,0,0,255];
+    expect(frames).toEqual([K,K,R,R,R,G,R,R,R,G,R,R,K,K]);
+    const pcm = new DataView(await run([ffmpeg, "-v", "error", "-i", mix, "-c:a", "pcm_f32le", "-f", "f32le", "-"]));
+    const perFrame = 48000 / config.fps;
+    expect(pcm.byteLength).toBe(perFrame * config.durationInFrames * 8);
+    const audible = (f: number, hz: number) => {
+      let a = 0, b = 0;
+      for (let i = 0; i < perFrame; i++) {
+        const phase = 2 * Math.PI * hz * i / 48000;
+        const v = pcm.getFloat32((f * perFrame + i) * 8, true);
+        a += v * Math.cos(phase); b += v * Math.sin(phase);
+      }
+      return 2 * Math.hypot(a, b) / perFrame > .03;
+    };
+    expect(Array.from({ length: config.durationInFrames }, (_, f) => [audible(f, 450), audible(f, 660)]))
+      .toEqual(Array.from({ length: config.durationInFrames }, (_, f) => {
+        const visible = f >= 2 && f < 12, phase = (f - 2) % 4;
+        return [visible && phase <= 2, visible && phase >= 2];
+      }));
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 60_000);
