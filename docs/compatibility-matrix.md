@@ -143,6 +143,19 @@ are not required to match byte-for-byte. The
 [media workflow](../.github/workflows/cpu-media-benchmark.yml) verifies video
 metadata, sampled cut colors and distinct audio tones and keeps raw timings.
 
+## Same-encoder Rendrix and Remotion AV1 benchmark
+
+`bun benchmarks/av1-remotion.ts` compares a CPU Rendrix export with
+Remotion 4.0.547 on the same 150-frame 720p/30 Intro. Both use the same
+system FFmpeg executable and libaom AV1, with opaque 8-bit
+4:2:0, CRF 30, two encoder threads, CPU effort 6, and a 50-frame GOP.
+Remotion uses up to three browser workers and PNG capture. It excludes
+initial bundling, browser setup, warm-ups, and verification from timings;
+each timed run covers actual capture, encoding, and publication. It
+reports three alternating pairs by default, output bytes and decoded
+SSIM rather than claiming pixel identity. The CPU workflow runs this on
+`bench/cpu-av1-remotion-*` branches.
+
 ## Paired chunk export benchmark
 
 For AV1, `bun benchmarks/av1-chunks.ts` compares a single export with
