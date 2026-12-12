@@ -1040,7 +1040,8 @@ fn run() -> Result<()> {
         match requested_encoder {
             "libx264" => VideoFormat::MatroskaAvc,
             "libx265" => VideoFormat::MatroskaHevc,
-            _ => anyhow::bail!("MKV output requires libx264 or libx265 video"),
+            "libaom-av1" => VideoFormat::MatroskaAv1,
+            _ => anyhow::bail!("MKV output requires libx264, libx265 or libaom-av1 video"),
         }
     } else {
         ensure!(
@@ -1064,14 +1065,14 @@ fn run() -> Result<()> {
             (false, "libaom-av1") => {
                 ensure!(
                     suffix.eq_ignore_ascii_case("mp4"),
-                    "AV1 requires a .mp4 output filename"
+                    "AV1 requires a .mp4 or .mkv output filename"
                 );
                 VideoFormat::Av1Mp4
             }
             (false, _) => VideoFormat::Mp4,
         }
     };
-    let av1 = video_format == VideoFormat::Av1Mp4;
+    let av1 = video_format.is_av1();
     let rec709 = matches!(config.color_space, Some(VideoColorSpace::Rec709));
     let rec709_format = ((suffix.eq_ignore_ascii_case("mp4") || mkv)
         && matches!(requested_encoder, "libx264" | "libx265"))
@@ -1080,11 +1081,11 @@ fn run() -> Result<()> {
         || video_format == VideoFormat::WebmVp9;
     ensure!(
         !rec709 || (config.audio_format.is_none() && !config.transparent && rec709_format),
-        "BT.709 requires opaque software H.264/H.265 MP4/MKV, H.264 MPEG-TS, AV1 MP4 or VP9 WebM"
+        "BT.709 requires opaque software H.264/H.265 MP4/MKV, H.264 MPEG-TS, AV1 MP4/MKV or VP9 WebM"
     );
     ensure!(
         av1 || config.av1_preset.is_none(),
-        "AV1 preset requires AV1 MP4 output"
+        "AV1 preset requires AV1 MP4 or MKV output"
     );
     let software_mp4_or_ts = (suffix.eq_ignore_ascii_case("mp4") || transport)
         && matches!(requested_encoder, "libx264" | "libx265" | "libaom-av1");
@@ -1103,7 +1104,7 @@ fn run() -> Result<()> {
     if let Some(bitrate) = config.video_bitrate {
         ensure!(
             supports_rate_control,
-            "Video bitrate requires MP4/MKV with libx264 or libx265, MPEG-TS with libx264, MP4 with libaom-av1, or WebM with libvpx"
+            "Video bitrate requires MP4/MKV with libx264, libx265 or libaom-av1, MPEG-TS with libx264, or WebM with libvpx"
         );
         ensure!(
             config.crf.is_none(),
@@ -1189,7 +1190,7 @@ fn run() -> Result<()> {
     };
     let (min_crf, max_crf) = match video_format {
         VideoFormat::WebmVp8 => (4, 63),
-        VideoFormat::WebmVp9 | VideoFormat::Av1Mp4 => (0, 63),
+        VideoFormat::WebmVp9 | VideoFormat::Av1Mp4 | VideoFormat::MatroskaAv1 => (0, 63),
         _ => (0, 51),
     };
     ensure!(
@@ -2137,8 +2138,9 @@ fn run() -> Result<()> {
             }
             if av1 {
                 ensure!(
-                    stream["codec_tag_string"] == "av01" && stream["pix_fmt"] == pixel_format,
-                    "Incorrect AV1 MP4 video tag or pixel format: {metadata}"
+                    (mkv || stream["codec_tag_string"] == "av01")
+                        && stream["pix_fmt"] == pixel_format,
+                    "Incorrect AV1 video tag or pixel format: {metadata}"
                 );
             }
             if avc_chroma.is_some() && !mkv {
@@ -2516,8 +2518,10 @@ fn spawn_video_encoder(
             command.args(["-bits_per_mb", &bits.to_string()]);
         }
     }
-    if format == VideoFormat::Av1Mp4 {
-        command.args(["-tag:v", "av01"]);
+    if format.is_av1() {
+        if format == VideoFormat::Av1Mp4 {
+            command.args(["-tag:v", "av01"]);
+        }
         config.av1_preset.unwrap_or_default().apply(&mut command);
         command.args(["-row-mt", "1"]);
         if let Some(bitrate) = config.video_bitrate {

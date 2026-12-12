@@ -326,7 +326,7 @@ test("video bitrate rejects bad values, CRF conflicts and unsupported outputs", 
       await expect(render({ input, out: mp4, encoder, videoBitrate: "1M" })).rejects.toThrow("with libx264 or libx265");
     }
     const mkv = join(dir, "bad.mkv");
-    await expect(render({ input, out: mkv, encoder: "auto", videoBitrate: "1M" })).rejects.toThrow("MKV output requires libx264 or libx265");
+    await expect(render({ input, out: mkv, encoder: "auto", videoBitrate: "1M" })).rejects.toThrow("MKV output requires libx264, libx265 or libaom-av1");
     await expect(render({ input, out: mkv, crf: 18, videoBitrate: "1M" })).rejects.toThrow("cannot be combined with --crf");
     const seq = await cli(["render", input, "--sequence", "--out", join(dir, "frames"), "--video-bitrate", "1M"]);
     expect(seq.exit).not.toBe(0);
