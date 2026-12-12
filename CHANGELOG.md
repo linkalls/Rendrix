@@ -6,6 +6,8 @@
 
 - Open silent or A/V preview on a named composition and specific source frame without trimming its range.
 
+- Schedule two external audio tracks from one JSON file in CLI preview and export, or directly with the `renderMedia` API.
+
 - Select a different local URL asset manifest for each render or preview, without changing the process environment.
 
 - Loop a selected preview range, with or without audio. Enable it at launch with `preview --loop`.

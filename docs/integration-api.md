@@ -87,6 +87,30 @@ export const plugins: RendrixPlugin[] = [{
 Native inputs may export `plugins`. Programmatic `render({ plugins })` works for native and scoped Remotion entries. Setup follows declaration order (module first, then API), frame patches compose in that order and teardown runs in reverse. The export context contains the config, props, range, paths, renderer and optional signal. Each frame carries its composition and output indices. Hooks can transform HTML. The preview API uses the underlying composition without export hooks. Load only trusted plugins because hooks execute with the Bun process's permissions.
 
 
+## External audio manifests
+
+Use `--audio-tracks PATH` with `rendrix render` for video or audio-only output,
+or with `rendrix preview` for an audio/video snapshot. This is an alternative
+to `--audio-wav`, not an additional input. It is not supported for GIF, stills
+or image sequences. Use a JSON array with one or two objects:
+
+```json
+[
+  {"path": "voice.wav", "startFrame": 15, "gain": 0.9},
+  {"path": "music.mp3", "normalize": true, "startFrame": 0,
+   "durationFrames": 120, "gain": 0.2, "fadeInFrames": 12, "fadeOutFrames": 20}
+]
+```
+
+The manifest paths are relative to the JSON file unless absolute. Frame values
+use the composition clock, not the exported clip’s clock. `trimSamples`, if
+present, uses the mixer’s 48 kHz clock, after normalization when enabled. Omit
+`durationFrames` to run until composition end, with silence after the source
+ends. Native input is stereo PCM16 WAV; `normalize: true` asks local FFmpeg to
+decode and resample an alternate format under the usual size and duration
+limits. The `renderMedia` API accepts `audioTracks` (paths relative to the
+calling process), or `audioWav` for a single bed.
+
 ## Reuse static CPU frames
 
 Set `RENDRIX_STATIC_CACHE=1` for CPU exports whose repeated HTML has stable visual output. The engine can reuse the preceding pixels when the HTML matches byte for byte. It retains at most 256 KiB of eligible markup and uses the existing pixel buffer. Markup with potential media, asset or time dependencies bypasses reuse. The MP4 still receives every video frame, and audio continues on the composition clock. The render result reports reuse counts in `static_cache`.

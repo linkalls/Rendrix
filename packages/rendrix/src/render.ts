@@ -552,7 +552,7 @@ type WithNullableMediaEncodingDefaults<T> = {
 
 export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "assetMapFile" | "renderer" | "engine" | "scale" | "muted" |
-  "overwrite" | "signal" | "timeoutMs" | "metadataTimeoutMs" | "onStart" | "onArtifact" | "colorSpace" | "configOverrides"> & CancelOptions & {
+  "overwrite" | "signal" | "timeoutMs" | "metadataTimeoutMs" | "onStart" | "onArtifact" | "colorSpace" | "configOverrides" | "audioTracks" | "audioWav"> & CancelOptions & {
   composition: { id: string };
   outputLocation?: string | null;
   /** Prefer embedded PCM16 when supported; an explicit audioCodec wins. */
@@ -608,7 +608,7 @@ const renderMediaKeys = new Set<string>([
   "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal", "cancelSignal", "timeoutMs", "metadataTimeoutMs",
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onStart", "onProgress", "onNativeProgress", "onArtifact",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "proResBitsPerMacroblock", "imageFormat",
-  "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize",
+  "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize", "audioTracks", "audioWav",
   "metadata", "gopSize", "av1Preset", "colorSpace", "preferLossless", "configOverrides",
 ]);
 

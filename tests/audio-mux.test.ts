@@ -1,10 +1,10 @@
 import { test, expect } from "bun:test";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createElement } from "react";
 import { AudioClip } from "../packages/rendrix/src/index";
-import { render, renderLoadedComponent } from "../packages/rendrix/src/render";
+import { render, renderLoadedComponent, renderMedia } from "../packages/rendrix/src/render";
 
 const engine = process.env.RENDRIX_ENGINE;
 
@@ -996,3 +996,118 @@ test.skipIf(!engine)("29 fps range cuts only correct the outgoing edge, preservi
     await rm(dir, {recursive: true, force: true});
   }
 }, 30_000);
+
+test("CLI rejects malformed audio track manifests before evaluating the scene", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-track-validation-"));
+  const file = join(dir, "tracks.json");
+  const run = (...args: string[]) => Bun.spawnSync([process.execPath, "packages/rendrix/src/cli.ts", ...args]);
+  try {
+    for (const [contents, fragment] of [
+      ["not JSON", "does not contain valid JSON"],
+      [" ".repeat(65537), "up to 64 KiB"],
+      ["{}", "one or two tracks"],
+      ["[]", "one or two tracks"],
+      ["[{}, {}, {}]", "one or two tracks"],
+      ["[42]", "expected an object"],
+      ['[{"path":"https://example.invalid/audio.wav"}]', "local filesystem path"],
+      ['[{"path":"voice.wav","gain":2,"fadeInFrame":4}]', "unknown field fadeInFrame"],
+      ['[{"path":"voice.wav","gain":9}]', "gain must be from 0 to 8"],
+      ['[{"path":"voice.wav","startFrame":-1}]', "startFrame must be an integer"],
+    ]) {
+      await Bun.write(file, contents!);
+      const result = run("render", "not-opened.tsx", "--out", join(dir, "unused.wav"), "--audio-tracks", file);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain(fragment!);
+    }
+    for (const [args, fragment] of [
+      [["still", "not-opened.tsx", "--out", "unused.png"], "only applies to rendrix render media or preview"],
+      [["render", "not-opened.tsx", "--out", "unused.mp4", "--muted"], "cannot be combined with --muted"],
+      [["preview", "not-opened.tsx", "--audio-wav", "unused.wav"], "Choose either --audio-wav or --audio-tracks"],
+    ] as const) {
+      const result = run(...args, "--audio-tracks", file);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain(fragment);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(!engine)("external audio track manifest keeps the same native mix in CLI, renderMedia and audio preview", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-track-manifest-"));
+  try {
+    const cwd = process.cwd();
+    const path = (file: string) => join(dir, file);
+    const input = path("scene.jsx");
+    await Bun.write(input, `
+      import { Composition, registerRoot } from "remotion";
+      registerRoot(() => <Composition id="Scene" component={() => <div />} width={32} height={32} fps={20} durationInFrames={12} />);
+    `);
+    await Promise.all([
+      Bun.write(path("音 声.wav"), toneInChannel(0, 440, 24_000)),
+      Bun.write(path("music.wav"), toneInChannel(1, 880, 24_000)),
+    ]);
+    const tracks = [
+      { path: "音 声.wav", startFrame: 1, durationFrames: 7, trimSamples: 500, gain: 0.65, fadeInFrames: 2, fadeOutFrames: 2 },
+      { path: "music.wav", startFrame: 5, durationFrames: 5, normalize: true, gain: 0.55 },
+    ];
+    const native = tracks.map(track => ({ ...track, path: path(track.path) }));
+    const manifest = path("mix.json");
+    await Bun.write(manifest, JSON.stringify(tracks));
+    const options = { input, composition: { id: "Scene" }, renderer: "cpu", engine, frameRange: [2, 9], codec: "wav" } as const;
+    const expected = await renderMedia({ ...options, audioTracks: native });
+    const pcm = expected.buffer.subarray(44);
+    expect(pcm.length).toBe(8 * 2400 * 4);
+
+    const cli = [process.execPath, resolve("packages/rendrix/src/cli.ts")];
+    const args = [input, "--renderer", "cpu", "--remotion-entry", "--frames", "2-9", "--audio-tracks", manifest];
+    const run = Bun.spawnSync([...cli, "render", ...args, "--out", path("clip.wav")], { cwd });
+    if (run.exitCode !== 0) throw new Error(run.stderr.toString());
+    expect(Buffer.from(await Bun.file(path("clip.wav")).arrayBuffer()).equals(expected.buffer)).toBe(true);
+    const power = (start: number, end: number, channel: number, source: DataView, float: boolean) => {
+      let total = 0;
+      for (let i = start; i < end; i++) {
+        const sample = float ? source.getFloat32(i * 8 + channel * 4, true) :
+          source.getInt16(i * 4 + channel * 2, true) / 32768;
+        total += sample * sample;
+      }
+      return total / (end - start);
+    };
+    const mix = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+    expect(power(700, 1600, 0, mix, false)).toBeLessThan(power(4100, 5400, 0, mix, false) * 0.8);
+    expect(power(8200, 9500, 1, mix, false)).toBeGreaterThan(0.009);
+    expect(power(400, 1800, 1, mix, false)).toBe(0);
+
+    if (process.platform === "win32") return; // Portable test cleanup below uses SIGTERM.
+    const preview = Bun.spawn([...cli, "preview", ...args, "--engine", resolve(engine!)],
+      { cwd: tmpdir(), stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(15_000) });
+    const reader = preview.stdout.getReader();
+    try {
+      let line = "";
+      while (!line.includes("\n")) {
+        const chunk = await reader.read();
+        if (chunk.done) throw new Error("Audio preview did not open a local server");
+        line += new TextDecoder().decode(chunk.value);
+      }
+      const url = new URL("preview.mp4", line.trim());
+      const response = await fetch(url);
+      expect(response.headers.get("content-type")).toBe("video/mp4");
+      await Bun.write(path("preview.mp4"), response);
+      const decode = Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error", "-i", path("preview.mp4"),
+        "-map", "0:a:0", "-f", "f32le", "pipe:1"]);
+      if (decode.exitCode !== 0) throw new Error(decode.stderr.toString());
+      const bytes = decode.stdout;
+      expect(bytes.length).toBeGreaterThanOrEqual(8 * 2400 * 8);
+      const sound = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      expect(power(8200, 9500, 1, sound, true)).toBeGreaterThan(0.009);
+      expect(power(400, 1800, 1, sound, true)).toBeLessThan(0.001);
+      expect(power(700, 1600, 0, sound, true)).toBeLessThan(power(4100, 5400, 0, sound, true) * 0.8);
+    } finally {
+      reader.releaseLock();
+      preview.kill("SIGTERM");
+      expect(await preview.exited).toBe(0);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);

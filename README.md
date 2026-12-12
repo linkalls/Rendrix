@@ -394,6 +394,13 @@ scaled image. The scaled width and height must be whole pixels from 1 to
 can also pass `scale` to `withComponentPreview`; the Player keeps the authored
 display size.
 
+Use `--audio-tracks ./soundtrack.json` instead of `--audio-wav` to add
+one or two external tracks without changing the composition. A JSON array
+can set each track’s start frame, gain, source trim and timeline fades.
+Use the same manifest with `render` or `preview` (it enables audio preview).
+The `renderMedia` API accepts `audioTracks` directly.
+[Format and units](docs/integration-api.md#external-audio-manifests)
+
 ## Preview an audio/video range
 
 ```sh
