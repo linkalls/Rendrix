@@ -16,7 +16,7 @@ test("explicit BT.709 rejects unsupported encoders, HDR, alpha and nonvideo outp
   const native = { input: "missing.jsx", colorSpace: "bt709" } as const;
   for (const options of [
     { out: "unsupported.mp4", encoder: "auto" },
-    { out: "unsupported.webm", encoder: "libaom-av1" },
+    { out: "unsupported.webm", encoder: "libaom-av1", transparent: true },
     { out: "unsupported.mp4", transparent: true },
     { out: "unsupported.webm", encoder: "libvpx-vp9", transparent: true },
     { out: "unsupported.webm", encoder: "libvpx" },
@@ -127,11 +127,12 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("BT.709 media supports H.264 MKV and H.
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 35_000);
 
-test.skipIf(!process.env.RENDRIX_ENGINE)("BT.709 survives AV1 MP4 and VP9 WebM audio muxing with the right decoded colors", async () => {
+test.skipIf(!process.env.RENDRIX_ENGINE)("BT.709 AV1 MP4, AV1 WebM and VP9 WebM carry the right decoded colors after audio muxing", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-color-av1-vp9-"));
   try {
     const av1 = join(dir, "rec709.mp4");
     const vp9 = join(dir, "rec709.webm");
+    const av1Webm = join(dir, "av1-rec709.webm");
     const defaultVp9 = join(dir, "default.webm");
     const av1Run = Bun.spawnSync([process.execPath, cli, "render", fixture, "ColorBars", av1,
       "--remotion-entry", "--renderer", "cpu", "--codec", "av1", "--av1-preset", "draft",
@@ -140,6 +141,12 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("BT.709 survives AV1 MP4 and VP9 WebM a
     expect(JSON.parse(av1Run.stdout.toString()).probe.streams).toMatchObject([
       { ...tags, codec_name: "av1", codec_tag_string: "av01", nb_read_frames: "3" },
       { codec_name: "aac", channels: 2, sample_rate: "48000" },
+    ]);
+    const av1WebmRender = await renderMedia({ ...base, codec: "av1", av1Preset: "draft", crf: 10,
+      colorSpace: "bt709", enforceAudioTrack: true, outputLocation: av1Webm });
+    expect(av1WebmRender.probe.streams).toMatchObject([
+      { ...tags, codec_name: "av1", nb_read_frames: "3" },
+      { codec_name: "opus", channels: 2, sample_rate: "48000" },
     ]);
     const webm = await renderMedia({ ...base, codec: "vp9", crf: 10,
       colorSpace: "bt709", enforceAudioTrack: true, outputLocation: null });
@@ -151,7 +158,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("BT.709 survives AV1 MP4 and VP9 WebM a
       { codec_name: "opus", channels: 2, sample_rate: "48000" },
     ]);
     const pixels = 160 * 64;
-    for (const [path, codec] of [[av1, "av1"], [vp9, "vp9"]] as const) {
+    for (const [path, codec] of [[av1, "av1"], [av1Webm, "av1"], [vp9, "vp9"]] as const) {
       expect(stream(path)).toMatchObject({ ...tags, codec_name: codec, pix_fmt: "yuv420p" });
       const bytes = decode(path, "yuv420p");
       const stride = pixels * 3 / 2;

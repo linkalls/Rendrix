@@ -67,6 +67,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native CLI uses the authored codec onl
       return probe.streams[0].codec_name;
     };
     expect(await go("authored.webm", "vp8")).toBe("vp8");
+    expect(await go("authored-av1.webm", "av1", "--av1-preset", "draft")).toBe("av1");
     expect(await go("override.webm", "vp8", "--encoder", "libvpx-vp9")).toBe("vp9");
     expect(await go("suffix-only.webm", null)).toBe("vp9"); // existing Rendrix default
     expect(await go("suffix-wins.mp4", "vp8")).toBe("h264");
@@ -78,7 +79,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native CLI uses the authored codec onl
     });
     expect(requested.probe.streams[0].codec_name).toBe("h264");
     expect((await readdir(dir)).sort()).toEqual([
-      "api.mp4", "authored.mp4", "authored.webm", "entry.jsx", "explicit.mp4", "override.webm",
+      "api.mp4", "authored-av1.webm", "authored.mp4", "authored.webm", "entry.jsx", "explicit.mp4", "override.webm",
       "suffix-only.webm", "suffix-wins.mp4",
     ]);
   } finally { await rm(dir, { recursive: true, force: true }); }
