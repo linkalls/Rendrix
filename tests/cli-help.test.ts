@@ -30,7 +30,7 @@ test("Rendrix lists commands and routes command help without a project or engine
     for (const [command, flag] of [
       ["render", "--codec"], ["still", "--frame"], ["render-frames", "--image-sequence-pattern"],
       ["preview", "--loop"], ["compositions", "--resolved"], ["check-compatibility", "INPUT"],
-      ["combine-chunks", "--frames-per-chunk"], ["doctor", "--engine"],
+      ["combine-chunks", "--frames-per-chunk"], ["stitch-frames", "MANIFEST.json"], ["doctor", "--engine"],
     ] as const) {
       expect(general.out).toContain(command);
       const result = await invoke(cwd, command, "--help");

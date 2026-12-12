@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { waitForRenderOperation } from "./render-wait";
 
+export type StitchFrame = string | Readonly<{ path: string; holdFrames: number }>;
+
 export type StitchFramesOptions = {
-  /** Trusted local image files, in exactly the order to encode. */
-  frames: readonly string[];
+  /** Trusted local images in playback order. A plain path lasts exactly one output frame. */
+  frames: readonly StitchFrame[];
   width: number;
   height: number;
   fps: number;
@@ -26,6 +28,7 @@ export type StitchFramesOptions = {
 };
 
 const maxFrameBytes = 64 * 1024 * 1024;
+const maxFrameCount = 100_000;
 const maxBufferBytes = 256 * 1024 * 1024;
 const audioHz = 48_000;
 const keys = new Set([
@@ -145,6 +148,35 @@ async function stop(child: ReturnType<typeof spawnMedia>) {
 const isPath = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && !value.includes("\0") && !value.includes("://");
 
+/** Validate before opening files or spawning FFmpeg; expand only the duration, not the path list. */
+export function resolveStitchFrames(value: unknown, base = process.cwd()) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > maxFrameCount) {
+    throw new Error("Provide 1 to 100,000 ordered local frame paths");
+  }
+  let frameCount = 0;
+  const inputs: { path: string; holdFrames: number }[] = [];
+  for (const [index, entry] of value.entries()) {
+    let path: unknown = entry;
+    let holdFrames: unknown = 1;
+    if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
+      if (!Object.hasOwn(entry, "path") || !Object.hasOwn(entry, "holdFrames") ||
+        Object.keys(entry).some(key => key !== "path" && key !== "holdFrames")) {
+        throw new Error(`Invalid stitch frame ${index + 1}: expected a path or { path, holdFrames }`);
+      }
+      ({ path, holdFrames } = entry);
+    }
+    if (!isPath(path)) throw new Error(`Invalid stitch frame ${index + 1}: provide only local frame paths`);
+    if (typeof holdFrames !== "number" || !Number.isSafeInteger(holdFrames) || holdFrames < 1 || holdFrames > maxFrameCount) {
+      throw new Error(`Invalid stitch frame ${index + 1}: holdFrames must be a positive integer up to 100,000`);
+    }
+    frameCount += holdFrames;
+    if (frameCount > maxFrameCount) throw new Error("The stitch timeline cannot exceed 100,000 output frames");
+    inputs.push({ path: resolve(base, path), holdFrames });
+  }
+  return { inputs, frameCount };
+}
+
+
 async function probeStreams(args: string[], description: string, timeoutMs: number, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const probe = spawnMedia(process.env.RENDRIX_FFPROBE || "ffprobe", [
@@ -186,11 +218,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   }
   const { frames, width, height, fps, imageFormat = "png", codec = "h264", pixelFormat = "yuv420p",
     audioWav, outputLocation, force = false, crf = 18, timeoutMs = 120_000, cancelSignal } = options;
-  if (!Array.isArray(frames) || !frames.length || frames.length > 100_000)
-    throw new Error("Provide 1 to 100,000 ordered local frame paths");
-  const inputs = Array.from(frames);
-  if (!inputs.every(isPath)) throw new Error("Provide only local frame paths");
-  const paths = inputs.map(path => resolve(path));
+  const { inputs, frameCount } = resolveStitchFrames(frames);
   if (![width, height].every(n => Number.isSafeInteger(n) && n > 0 && n <= 8192 && n % 2 === 0) ||
     !Number.isSafeInteger(fps) || fps < 1 || fps > 240) {
     throw new Error("Expected even dimensions up to 8192 and integer fps from 1 to 240");
@@ -211,11 +239,11 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   if (outputLocation != null && (!isPath(outputLocation) || extname(outputLocation).toLowerCase() !== ".mp4"))
     throw new Error("Stitching requires a local .mp4 outputLocation or null");
   const out = outputLocation == null ? null : resolve(outputLocation);
-  if (out !== null && paths.includes(out)) throw new Error("Output must differ from input frame paths");
+  if (out !== null && inputs.some(frame => frame.path === out)) throw new Error("Output must differ from input frame paths");
   if (audioWav !== undefined && (!isPath(audioWav) || extname(audioWav).toLowerCase() !== ".wav"))
     throw new Error("audioWav requires a local .wav path");
   const soundtrack = audioWav === undefined ? undefined : resolve(audioWav);
-  const audioSamples = Math.round(paths.length * audioHz / fps);
+  const audioSamples = Math.round(frameCount * audioHz / fps);
   if (soundtrack !== undefined) await validateSoundtrack(soundtrack, timeoutMs, signal);
   const parent = out === null ? tmpdir() : dirname(out);
   if (out !== null) {
@@ -257,16 +285,20 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     try {
       await waitForRenderOperation(async () => {
         const input = encoder.stdin!;
-        for (const [index, path] of paths.entries()) {
+        for (const [index, { path, holdFrames }] of inputs.entries()) {
           try {
             const bytes = await readFrame(path);
             if (stopped) return;
             signal?.throwIfAborted();
             const [w, h] = dimensions(bytes);
             if (w !== width || h !== height) throw new Error(`expected ${width}x${height}, got ${w}x${h}`);
-            // Await each flush before reading another image: no buffered frame list.
-            await input.write(bytes);
-            await input.flush();
+            // Read and validate a held image once; keep the encoder on the same CFR grid.
+            for (let frame = 0; frame < holdFrames; frame++) {
+              if (stopped) return;
+              signal?.throwIfAborted();
+              await input.write(bytes);
+              await input.flush();
+            }
           } catch (cause) {
             signal?.throwIfAborted();
             throw new Error(`Invalid stitch frame ${index + 1}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
@@ -289,8 +321,8 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     const video = streams[0];
     if (streams.length !== (soundtrack === undefined ? 1 : 2) || video?.codec_type !== "video" || video.codec_name !== "h264" ||
       video.pix_fmt !== "yuv420p" || video.width !== width || video.height !== height ||
-      Number(video.nb_read_frames) !== paths.length || video.avg_frame_rate !== `${fps}/1` ||
-      !(Math.abs(Number(video.duration) - paths.length / fps) < 0.001)) {
+      Number(video.nb_read_frames) !== frameCount || video.avg_frame_rate !== `${fps}/1` ||
+      !(Math.abs(Number(video.duration) - frameCount / fps) < 0.001)) {
       throw new Error("Stitched MP4 does not match the requested frame count, timeline or dimensions");
     }
     if (soundtrack !== undefined) {

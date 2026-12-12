@@ -248,7 +248,7 @@ If the images already exist, `stitchFramesToVideo` does not rerender the composi
 import { stitchFramesToVideo } from "rendrix/render";
 
 await stitchFramesToVideo({
-  frames: ["frames/element-0.png", "frames/element-1.png", "frames/element-2.png"],
+  frames: ["frames/element-0.png", { path: "frames/element-1.png", holdFrames: 150 }],
   imageFormat: "png",
   width: 1920,
   height: 1080,
@@ -258,11 +258,39 @@ await stitchFramesToVideo({
 });
 ```
 
-List the paths in playback order. It accepts static local PNG or JPEG files (one format per call),
-with the same even dimensions. PNG transparency is composited onto black. The output is software
+List the images in playback order. A plain path occupies one output frame; `{ path, holdFrames }`
+holds one existing image for the indicated positive integer number of frames. At 30 fps, 150
+frames is five seconds. No repeated input files are needed and the image is read once for that
+entry. The output remains constant-frame-rate, and the limit of 100,000 frames applies after holds.
+It accepts static local PNG, JPEG or WebP (one format per call), with the same even dimensions.
+PNG and WebP transparency is composited onto black. The output is software
 H.264 MP4, at integer fps from 1 to 240. It verifies size, frame count and duration before publishing.
 An existing output is protected unless `force: true`; cancellation or failure leaves it untouched.
 Pass `signal` or Rendrix's `cancelSignal`. Omit `outputLocation` for a finalized buffer (up to 256 MiB).
+
+The CLI reads the same ordered entries from a local JSON manifest:
+
+```json
+{
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "imageFormat": "png",
+  "frames": [
+    { "path": "stills/question.png", "holdFrames": 150 },
+    { "path": "stills/answer.png", "holdFrames": 90 }
+  ]
+}
+```
+
+```sh
+bun run rendrix stitch-frames cards.json --out review.mp4 --audio-wav mix.wav
+```
+
+Image paths are relative to the manifest. The output and optional WAV path are relative to the
+working directory unless absolute. The optional manifest `crf` sets H.264 quality.
+`--force` allows replacing the existing output only after the new file has been verified.
+
 
 Without `audioWav`, the MP4 has no audio. Pass one premixed local 16-bit PCM WAV, mono or stereo at
 44.1 or 48 kHz. It starts at video time zero, is encoded to stereo 48 kHz AAC, and is trimmed or padded

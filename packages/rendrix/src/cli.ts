@@ -3,6 +3,7 @@ import { readFile, stat } from "node:fs/promises";
 import { parseArgs, parseEnv } from "node:util";
 import { resolve } from "node:path";
 import { combineChunks } from "./combine-chunks";
+import { stitchFramesCli, stitchFramesUsage } from "./cli-stitch-frames";
 import { readAudioTracks } from "./cli-audio-tracks";
 import { withCliArtifactDirectory } from "./cli-artifacts";
 import type { OnArtifact } from "./artifact";
@@ -161,6 +162,7 @@ const usages = {
   "render-frames": "Usage: rendrix render-frames INPUT [DIR | --out DIR] [--no-overwrite] [--timeout-ms N] [--metadata-timeout-ms N] [--frames N|START-END|START-|0,30-59,90-] [--image-sequence-pattern NAME] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "still": "Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "render": "Usage: rendrix render INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--artifacts-dir NEW_DIR] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH | --audio-tracks PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
+  "stitch-frames": stitchFramesUsage,
   "combine-chunks": "Usage: rendrix combine-chunks --out OUTPUT.mp4 [--codec h264|h265|av1] --fps N --frames-per-chunk N --duration N [--frames START-END|START-] [--audio-wav MIX.wav] [--timeout-ms N] [--force] -- CHUNK.mp4 [CHUNK.mp4 ...]",
   "doctor": "Usage: rendrix doctor [--engine PATH]",
   "check-compatibility": "Usage: rendrix check-compatibility INPUT",
@@ -173,6 +175,7 @@ const commands = {
   preview: "Open a local preview of a composition",
   compositions: "List compositions and inspect effective render settings",
   "check-compatibility": "Scan a project before migrating from Remotion",
+  "stitch-frames": "Encode an ordered local image manifest to MP4",
   "combine-chunks": "Join compatible H.264, H.265 or AV1 MP4 chunks",
   doctor: "Check the native render engine",
 } as const;
@@ -286,6 +289,7 @@ async function combineChunksCli(args: string[]) {
 async function main(args: string[]) {
   if (printCliHelp(args)) return;
   if (args.length === 0) throw new Error(generalHelp);
+  if (args[0] === "stitch-frames") return stitchFramesCli(args.slice(1));
   if (args[0] === "combine-chunks") return combineChunksCli(args.slice(1));
   if (args[0] === "still") {
     // parseArgs otherwise treats a separate negative frame as another option.

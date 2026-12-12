@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,6 +31,11 @@ test("stitch rejects remote paths, ambiguous cancellation, foreign assets and in
   const base = { ...size, frames: ["not-needed.png"] };
   await expect(stitchFramesToVideo({ ...base, frames: [] })).rejects.toThrow("1 to 100,000");
   await expect(stitchFramesToVideo({ ...base, frames: ["https://example.test/img.png"] })).rejects.toThrow("local frame");
+  await expect(stitchFramesToVideo({ ...base, frames: [{ path: "a.png", holdFrames: 0 }] })).rejects.toThrow("positive integer");
+  await expect(stitchFramesToVideo({ ...base, frames: [{ path: "a.png", holdFrames: 1.5 }] })).rejects.toThrow("positive integer");
+  await expect(stitchFramesToVideo({ ...base, frames: [{ path: "a.png", holdFrames: 100_000 }, "b.png"] })).rejects.toThrow("output frames");
+  await expect(stitchFramesToVideo({ ...base, frames: [{ path: "https://example.test/img.png", holdFrames: 4 }] })).rejects.toThrow("local frame");
+
   await expect(stitchFramesToVideo({ ...base, width: 63 })).rejects.toThrow("even dimensions");
   await expect(stitchFramesToVideo({ ...base, fps: 240.1 })).rejects.toThrow("integer fps");
   await expect(stitchFramesToVideo({ ...base, outputLocation: "unused.webm" })).rejects.toThrow("local .mp4");
@@ -329,3 +334,53 @@ test.skipIf(!ffmpegAvailable)("stitch mono audio supports a single frame and rej
     expect((await readdir(dir)).some(name => name.startsWith(".rendrix-stitch-"))).toBe(false);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 20_000);
+
+test.skipIf(!ffmpegAvailable)("held stills preserve every frame and the exact WAV edit length, including through the CLI", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-stitch-holds-"));
+  try {
+    const redName = "問題 [1] %.png";
+    const blueName = "解答 [2].png";
+    const greenName = "区切り.png";
+    const red = join(dir, redName);
+    const blue = join(dir, blueName);
+    const green = join(dir, greenName);
+    for (const [file, color] of [[red, "red"], [blue, "blue"], [green, "lime"]] as const) makeFrame(file, color);
+    const sound = join(dir, "声.wav");
+    command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.10", "-c:a", "pcm_s16le", sound);
+    const out = join(dir, "held.mp4");
+    const legacy = join(dir, "legacy.mp4");
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const manifest = join(dir, "cards.json");
+    const config = { ...size, fps: 25, imageFormat: "png" as const };
+    const spec = { ...config, frames: [{ path: redName, holdFrames: 7 }, greenName, { path: blueName, holdFrames: 3 }] };
+    await writeFile(manifest, JSON.stringify(spec), "utf8");
+    const run = (...extra: string[]) => Bun.spawnSync([process.execPath, cli, "stitch-frames", manifest, "--out", out, ...extra],
+      { cwd: tmpdir(), stdout: "pipe", stderr: "pipe", timeout: 20_000 });
+    const cmd = run("--audio-wav", sound);
+    expect(cmd.stderr.toString()).toBe("");
+    expect(cmd.exitCode).toBe(0);
+    expect(JSON.parse(cmd.stdout.toString())).toEqual({ outputLocation: out, frameCount: 11, fps: 25 });
+    const baselineFrames = [...Array<string>(7).fill(red), green, ...Array<string>(3).fill(blue)];
+    await stitchFramesToVideo({ ...config, frames: baselineFrames, outputLocation: legacy, audioWav: sound });
+    const expected = await readFile(legacy);
+    expect((await readFile(out)).equals(expected)).toBe(true);
+    const decoded = readVideo(out);
+    expect(decoded.length).toBe(frameBytes * 11);
+    for (let i = 0; i < 11; i++) {
+      const sample = decoded.subarray(frameBytes * i, frameBytes * i + 3);
+      expect(sample[i < 7 ? 0 : i === 7 ? 1 : 2]).toBeGreaterThan(240);
+    }
+    const probe = JSON.parse(command(ffprobe, "-v", "error", "-select_streams", "a:0",
+      "-show_entries", "stream=duration_ts,time_base,start_pts", "-of", "json", out).toString());
+    expect(probe.streams).toEqual([{ duration_ts: 21_120, time_base: "1/48000", start_pts: 0 }]);
+    const repeat = run();
+    expect(repeat.exitCode).not.toBe(0);
+    expect(repeat.stderr.toString()).toContain("Output already exists");
+    await writeFile(manifest, JSON.stringify({ ...spec, frames: [{ path: "https://example.test/img.png", holdFrames: 7 }] }));
+    const fail = run("--force");
+    expect(fail.exitCode).not.toBe(0);
+    expect(fail.stderr.toString()).toContain("local frame paths");
+    expect((await readFile(out)).equals(expected)).toBe(true);
+    expect((await readdir(dir)).filter(n => n.startsWith(".rendrix-stitch"))).toEqual([]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 40_000);
