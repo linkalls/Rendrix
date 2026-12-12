@@ -253,7 +253,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           bun test tests/render-range.test.ts --test-name-pattern "Remotion-style|CLI rejects|CLI progress emits acknowledgements"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          bun test tests/render-process.test.ts tests/remotion-artifact.test.tsx tests/preview-range.test.ts tests/component-preview.test.tsx tests/stitch-frames.test.ts tests/extract-audio.test.ts tests/silent-parts.test.ts tests/combine-chunks.test.ts
+          bun test tests/render-process.test.ts tests/remotion-artifact.test.tsx tests/preview-range.test.ts tests/component-preview.test.tsx tests/stitch-frames.test.ts tests/extract-audio.test.ts tests/silent-parts.test.ts tests/combine-chunks.test.ts tests/render-chapters.test.ts
   macos-arm64-cpu:
     runs-on: macos-15
     timeout-minutes: 18
@@ -294,6 +294,7 @@ jobs:
           bun test tests/render-config.test.ts --test-name-pattern 'metadata sample rate reaches real CLI|CLI and renderMedia share config overrides'
           bun test tests/remotion-layout-utils.test.ts --test-name-pattern 'numeric spacing|digit measurements'
           bun test tests/stitch-frames.test.ts --test-name-pattern 'validates chapter|chaptered 29fps|sparse holds|sparse hold timing'
+          bun test tests/render-chapters.test.ts
   browser-player:
     runs-on: ubuntu-latest
     timeout-minutes: 4

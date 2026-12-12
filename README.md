@@ -621,6 +621,15 @@ The first command runs the same Intro component in Rendrix and Remotion 4.0.536,
 
 Results include JS, layout/command recording, rasterization, GPU transfer, encoding submission/drain and end-to-end times. Encoding submission/drain overlap with rendering and are not presented as isolated encoding CPU time. [Measured comparison and limitations](docs/benchmarks.md).
 
+### MP4 navigation chapters
+
+```sh
+bun run rendrix render examples/intro.tsx --renderer cpu --out out/intro.mp4 --chapters chapters.json
+```
+
+For example, `chapters.json` can contain `[{"startFrame":0,"title":"Introduction"},{"startFrame":60,"title":"Demo"}]`.
+`render()` and `renderMedia()` also accept the array directly. Use up to 64 ordered starts, beginning at zero, in the final output's frame clock (after any cuts). Supported for H.264, H.265 and AV1 MP4. A native engine rebuild is required by this option.
+
 ## Architecture and licensing
 
 See [backend design](docs/render-backends.md), [verified dependency decisions](docs/dependency-decisions.md), [dependency license metadata](docs/dependency-licenses.json), and [agent rules](AGENTS.md).

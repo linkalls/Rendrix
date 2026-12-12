@@ -41,7 +41,7 @@ async function removeWorkerStage(path: string): Promise<void> {
   }
 }
 
-export async function stopRenderWorker(child: Worker, out: string | null, rawFrames?: string, separateAudioTo?: string, stillFormat?: string): Promise<void> {
+export async function stopRenderWorker(child: Worker, out: string | null, rawFrames?: string, separateAudioTo?: string, stillFormat?: string, chapterStage = false): Promise<void> {
   const exited = child.exited.then(() => true);
   if (!await within(exited, graceMs, () => false)) {
     if (process.platform === "linux") {
@@ -74,6 +74,7 @@ export async function stopRenderWorker(child: Worker, out: string | null, rawFra
   }
   const results = await Promise.allSettled([
     ...["mp4", "mux.mp4", "ts", "mkv", "mux.mkv", "webm", "mux.webm", "mov", "mux.mov", "gif", "pcm", "wav", "audio"].map(suffix => removeStage(out, suffix)),
+    ...(chapterStage ? [removeStage(out, "ffmeta")] : []),
     ...(rawFrames ? [removeStage(rawFrames, "rgba")] : []),
     ...(separateAudioTo ? ["sidecar.wav", "sidecar.audio"].map(suffix => removeStage(separateAudioTo, suffix)) : []),
   ]);
