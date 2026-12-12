@@ -53,7 +53,10 @@ test("combineChunks trims or pads one premixed WAV and preserves video packets",
     makeClip(first, 6, "red");
     makeClip(second, 4, "blue");
     const expected = [...hashes(first), ...hashes(second)];
-    for (const [label, duration, rate, channels] of [["padded", 0.12, 44100, 1], ["trimmed", 0.65, 48000, 2]] as const) {
+    for (const [label, duration, rate, channels, padded] of [
+      ["padded", 0.12, 44100, 1, true], ["trimmed", 0.65, 48000, 2, false],
+      ["tts-padded", 0.12, 24000, 1, true], ["tts-trimmed", 0.65, 24000, 2, false],
+    ] as const) {
       await rm(wav, { force: true });
       makeWav(wav, duration, rate, channels);
       const outputLocation = join(dir, label + ".mp4");
@@ -61,14 +64,18 @@ test("combineChunks trims or pads one premixed WAV and preserves video packets",
       expect(hashes(outputLocation)).toEqual(expected);
       const pcm = verifySoundtrack(outputLocation, 16000);
       expect(maxLeftChannel(pcm, 1024, 2048)).toBeGreaterThan(1000);
-      if (label === "trimmed") expect(maxLeftChannel(pcm, 13700, 14500)).toBeGreaterThan(1000);
-      else expect(maxLeftChannel(pcm, 13700, 14500)).toBeLessThan(10);
+      if (padded) expect(maxLeftChannel(pcm, 13700, 14500)).toBeLessThan(10);
+      else expect(maxLeftChannel(pcm, 13700, 14500)).toBeGreaterThan(1000);
     }
     const outputLocation = join(dir, "padded.mp4");
     const before = await readFile(outputLocation);
     await rm(wav, { force: true });
     makeWav(wav, 0.12, 44100, 1, "pcm_s24le");
     await expect(combineChunks({ ...options, outputLocation, audioWav: wav, force: true })).rejects.toThrow("16-bit PCM WAV");
+    expect((await readFile(outputLocation)).equals(before)).toBe(true);
+    await rm(wav, { force: true });
+    makeWav(wav, 0.12, 16000);
+    await expect(combineChunks({ ...options, outputLocation, audioWav: wav, force: true })).rejects.toThrow("24, 44.1 or 48 kHz");
     expect((await readFile(outputLocation)).equals(before)).toBe(true);
   } finally { await rm(dir, { force: true, recursive: true }); }
 }, 45_000);
@@ -164,7 +171,7 @@ test("combine-chunks CLI joins local files in argument order without clobbering"
     const first = join(dir, "-先頭.mp4"), second = join(dir, "two.mp4"), output = join(dir, "out.mp4");
     makeClip(first, 4, "blue");
     makeClip(second, 2, "red");
-    makeWav(join(dir, "mix.wav"), 0.3);
+    makeWav(join(dir, "mix.wav"), 0.3, 24000);
     const cli = (args: string[]) => Bun.spawnSync([
       process.execPath, fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url)), "combine-chunks", ...args,
     ], { cwd: dir });

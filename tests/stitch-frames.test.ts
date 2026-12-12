@@ -281,12 +281,15 @@ test.skipIf(!ffmpegAvailable)("stitch anchors stereo audio at zero and pads/trim
       for (let sample = start; sample < end; sample++) sum += data.readFloatLE((sample * 2 + channel) * 4) ** 2;
       return Math.sqrt(sum / (end - start));
     };
-    for (const [role, length] of [["short", 0.10], ["long", 0.60]] as const) {
+    for (const [role, length, rate, padded] of [
+      ["short", 0.10, 44100, true], ["long", 0.60, 44100, false],
+      ["short-tts", 0.10, 24000, true], ["long-tts", 0.60, 24000, false],
+    ] as const) {
       const audioWav = join(dir, role + " 左右.wav");
       command(ffmpeg, "-v", "error", "-f", "lavfi", "-i",
-        `aevalsrc=0.55*sin(2*PI*440*t)|0.15*sin(2*PI*660*t):s=44100:d=${length}`, "-c:a", "pcm_s16le", audioWav);
+        `aevalsrc=0.55*sin(2*PI*440*t)|0.15*sin(2*PI*660*t):s=${rate}:d=${length}`, "-c:a", "pcm_s16le", audioWav);
       const movie = join(dir, role + ".mp4");
-      if (role === "short") {
+      if (padded) {
         await Bun.write(movie, await stitchFramesToVideo({ ...options, audioWav }));
       } else {
         expect(await stitchFramesToVideo({ ...options, audioWav, outputLocation: movie })).toBeNull();
@@ -306,7 +309,7 @@ test.skipIf(!ffmpegAvailable)("stitch anchors stereo audio at zero and pads/trim
       expect(right).toBeGreaterThan(0.07);
       expect(left).toBeGreaterThan(right * 3);
       const nearEnd = rms(wave, 0, want - 4000, want - 2000);
-      if (role === "short") expect(nearEnd).toBeLessThan(0.003);
+      if (padded) expect(nearEnd).toBeLessThan(0.003);
       else expect(nearEnd).toBeGreaterThan(0.32);
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -346,7 +349,7 @@ test.skipIf(!ffmpegAvailable)("held stills preserve every frame and the exact WA
     const green = join(dir, greenName);
     for (const [file, color] of [[red, "red"], [blue, "blue"], [green, "lime"]] as const) makeFrame(file, color);
     const sound = join(dir, "声.wav");
-    command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.10", "-c:a", "pcm_s16le", sound);
+    command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000:duration=0.10", "-c:a", "pcm_s16le", sound);
     const out = join(dir, "held.mp4");
     const legacy = join(dir, "legacy.mp4");
     const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
@@ -371,8 +374,8 @@ test.skipIf(!ffmpegAvailable)("held stills preserve every frame and the exact WA
       expect(sample[i < 7 ? 0 : i === 7 ? 1 : 2]).toBeGreaterThan(240);
     }
     const probe = JSON.parse(command(ffprobe, "-v", "error", "-select_streams", "a:0",
-      "-show_entries", "stream=duration_ts,time_base,start_pts", "-of", "json", out).toString());
-    expect(probe.streams).toEqual([{ duration_ts: 21_120, time_base: "1/48000", start_pts: 0 }]);
+      "-show_entries", "stream=duration_ts,time_base,start_pts,channels,sample_rate", "-of", "json", out).toString());
+    expect(probe.streams).toEqual([{ duration_ts: 21_120, time_base: "1/48000", start_pts: 0, channels: 2, sample_rate: "48000" }]);
     const repeat = run();
     expect(repeat.exitCode).not.toBe(0);
     expect(repeat.stderr.toString()).toContain("Output already exists");

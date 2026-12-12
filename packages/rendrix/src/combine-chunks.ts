@@ -10,7 +10,7 @@ export type CombineChunksOptions = {
   framesPerChunk: number;
   compositionDurationInFrames: number;
   frameRange?: readonly [number, number | null] | number | null;
-  /** One premixed local PCM16 WAV, aligned to the start of the selected frames. */
+  /** One premixed local PCM16 WAV at 24, 44.1 or 48 kHz, starting at the first selected frame. */
   audioWav?: string;
   audioFiles?: readonly [];
   audioCodec?: null;
@@ -185,9 +185,9 @@ async function validateSoundtrack(path: string, timeoutMs: number, signal?: Abor
   const { streams = [] } = JSON.parse(stdout) as { streams?: Record<string, unknown>[] };
   const audio = streams[0];
   if (streams.length !== 1 || audio.codec_type !== "audio" || audio.codec_name !== "pcm_s16le" ||
-      (audio.channels !== 1 && audio.channels !== 2) || !["44100", "48000"].includes(String(audio.sample_rate)) ||
+      (audio.channels !== 1 && audio.channels !== 2) || !["24000", "44100", "48000"].includes(String(audio.sample_rate)) ||
       audio.time_base !== `1/${String(audio.sample_rate)}` || !integer(audio.duration_ts, 1, Number.MAX_SAFE_INTEGER)) {
-    throw new Error("combineChunks audioWav requires a nonempty mono or stereo, 44.1 or 48 kHz, 16-bit PCM WAV");
+    throw new Error("combineChunks audioWav requires a nonempty mono or stereo, 24, 44.1 or 48 kHz, 16-bit PCM WAV");
   }
 }
 
