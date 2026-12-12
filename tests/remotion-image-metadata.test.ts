@@ -286,8 +286,26 @@ test("ordinary local SVG dimensions are read without FFprobe and fail closed for
     const source = join(dir, "file.svg");
     await writeFile(source, '\uFEFF<!-- width="500" -->' + prefix + " viewBox='0 0 8 4' height='20px' width=\"40\"/>");
     expect(await probeLocalImageDimensions(source, dir)).toEqual({ width: 40, height: 20 });
+    for (const [attrs, width, height] of [
+      ['viewBox="0 0 40 20"', 300, 150],
+      ['viewBox="-1, +2.25, 2e1, 4e1"', 75, 150],
+      ['viewBox="0 0 16 9"', 267, 150],
+      ['viewBox="0 0 24 24" width="100%" height="100%"', 150, 150],
+      ['viewBox="0 0 50 25" width="84px"', 84, 42],
+      ['viewBox="0 0 9 3" width="100%" height="20px"', 60, 20],
+    ] as const) {
+      await writeFile(source, prefix + " " + attrs + "/>");
+      expect(await probeLocalImageDimensions(source, dir)).toEqual({ width, height });
+    }
     for (const [value, reason] of [
-      [prefix + ' viewBox="0 0 40 20"/>', "explicit positive integer"],
+      [prefix + ' viewBox="0 0 0 20"/>', "valid aspect-ratio"],
+      [prefix + ' viewBox="0 0 20 -20"/>', "valid aspect-ratio"],
+      [prefix + ' viewBox="0,0,,24,24"/>', "valid aspect-ratio"],
+      [prefix + ' viewBox="0 0 24 24 7"/>', "valid aspect-ratio"],
+      [prefix + ' viewBox="0 0 24 24" width="42em"/>', "explicit positive integer"],
+      [prefix + ' viewBox="0 0 24 24" height="50%"/>', "explicit positive integer"],
+      [prefix + ' viewBox="0 0 48 24" preserveAspectRatio="none"/>', "valid aspect-ratio"],
+      [prefix + ' viewBox="0 0 1000 0.1"/>', "out-of-range pixel dimensions"],
       [prefix + ' width="100%" height="20"/>', "explicit positive integer"],
       [prefix + ' width="40" height="20" style="width:80px"/>', "no root style"],
       [prefix + ' width="40" height="20"><style>svg{width:80px}</style></svg>', "CSS sizing"],
@@ -389,6 +407,53 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("a local SVG drives actual native MP4 d
     expect(at(16, 24)).toEqual([255, 0, 0, 255]);
     expect(at(48, 24)).toEqual([0, 0, 255, 255]);
   } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("derived SVG size drives actual native Img placement and MP4 dimensions", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-svg-intrinsic-"));
+  try {
+    const input = join(dir, "svg-entry.jsx");
+    await writeFile(input, `
+import React from "react";
+import { AbsoluteFill, Composition, Img, registerRoot, staticFile, useVideoConfig } from "remotion";
+import { getImageDimensions } from "@remotion/media-utils";
+const Scene = ({ file }) => {
+  const {width,height} = useVideoConfig();
+  return <AbsoluteFill style={{background:"lime"}}>
+    <Img src={staticFile(file)} style={{position:"absolute",top:0,left:0,width:width-4,height:height-4}} />
+  </AbsoluteFill>;
+};
+registerRoot(() => <Composition id="Svg" component={Scene} width={32} height={32} fps={20} durationInFrames={2}
+  defaultProps={{file:"logo.svg"}}
+  calculateMetadata={async ({props}) => {
+    const {width,height} = await getImageDimensions(staticFile(props.file));
+    return {width:width+4,height:height+4};
+  }} />);
+`);
+    for (const [name, attrs, width, height] of [
+      ["logo", 'viewBox="-20 -10 40 20"', 300, 150],
+      ["single", 'viewBox="-20 -10 40 20" width="84px"', 84, 42],
+      ["height", 'viewBox="-20 -10 40 20" width="100%" height="64"', 128, 64],
+      ["implicit-width", 'viewBox="-20 -10 40 20" height="64"', 128, 64],
+      ["percent-height", 'viewBox="-20 -10 40 20" width="84" height="100%"', 84, 42],
+    ] as const) {
+      const file = name + ".svg", out = join(dir, name + ".mp4"), raw = join(dir, name + ".rgba");
+      await writeFile(join(dir, file), '<svg xmlns="http://www.w3.org/2000/svg" ' + attrs +
+        '><rect x="-20" y="-10" width="20" height="20" fill="red"/>' +
+        '<rect x="0" y="-10" width="20" height="20" fill="blue"/></svg>');
+      const child = Bun.spawnSync([process.execPath, cli, "render", input, "--remotion-entry", "--public-dir", dir,
+        "--renderer", "cpu", "--frames", "1", "--props", JSON.stringify({file}), "--out", out, "--raw-frames", raw]);
+      if (child.exitCode !== 0) throw new Error(child.stderr.toString());
+      const info = JSON.parse(child.stdout.toString()).probe.streams[0];
+      expect(info).toMatchObject({width:width+4, height:height+4, nb_read_frames:"1"});
+      const rgba = await readFile(raw);
+      const color = (x: number, y: number) => [...rgba.subarray(4 * (y * (width + 4) + x), 4 * (y * (width + 4) + x + 1))];
+      expect(color(2, height - 2), name).toEqual([255, 0, 0, 255]);
+      expect(color(width - 2, height - 2), name).toEqual([0, 0, 255, 255]);
+      expect(color(width + 1, 2), name).toEqual([0, 255, 0, 255]);
+      expect(color(2, height + 1), name).toEqual([0, 255, 0, 255]);
+    }
+  } finally { await rm(dir, {recursive:true, force:true}); }
 }, 30_000);
 
 test("native Img converts local still AVIF once and reports unsupported input", async () => {

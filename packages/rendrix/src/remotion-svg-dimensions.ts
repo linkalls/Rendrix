@@ -3,13 +3,18 @@ const xmlWhitespace = /[\u0009\u000a\u000d\u0020]*/y;
 const svgOpen = /<svg(?=[\u0009\u000a\u000d\u0020/>])/y;
 const attribute = /([A-Za-z_:][A-Za-z0-9_.:-]*)[\u0009\u000a\u000d\u0020]*=[\u0009\u000a\u000d\u0020]*(?:"([^"<]*)"|'([^'<]*)')/y;
 
+const boxNumber = String.raw`([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)`;
+const boxSeparator = String.raw`(?:[\t\n\r ]*,[\t\n\r ]*|[\t\n\r ]+)`;
+const viewBox = new RegExp("^" + Array(4).fill(boxNumber).join(boxSeparator) + "$");
+const validPixels = (value: number) => Number.isSafeInteger(value) && value > 0 && value <= 0xffffffff;
+
 function skipSpace(source: string, offset: number) {
   xmlWhitespace.lastIndex = offset;
   xmlWhitespace.exec(source);
   return xmlWhitespace.lastIndex;
 }
 
-/** Read the declared size of a standalone SVG; not a substitute for XML validation or CSS sizing. */
+/** Read standalone SVG image sizing; not a general XML validator or a CSS layout engine. */
 export function declaredSvgDimensions(source: string): { width: number; height: number } | undefined {
   let offset = source.charCodeAt(0) === 0xfeff ? 1 : 0;
   if (source.startsWith("<?xml ", offset)) {
@@ -46,12 +51,31 @@ export function declaredSvgDimensions(source: string): { width: number; height: 
     throw new Error("getImageDimensions requires a standalone SVG namespace and no root style");
   }
   function size(name: string) {
-    const value = attrs.get(name)?.trim().match(/^(\d+)(?:px)?$/)?.[1];
-    const pixels = Number(value);
-    if (!Number.isSafeInteger(pixels) || pixels <= 0 || pixels > 0xffffffff) {
-      throw new Error("getImageDimensions requires explicit positive integer SVG width and height in px");
+    const raw = attrs.get(name)?.trim();
+    if (raw === undefined || raw === "100%") return undefined;
+    const pixels = Number(raw.match(/^(\d+)(?:px)?$/)?.[1]);
+    if (!validPixels(pixels)) {
+      throw new Error("getImageDimensions requires explicit positive integer SVG width and height in px, or a supported viewBox");
     }
     return pixels;
   }
-  return { width: size("width"), height: size("height") };
+  const width = size("width"), height = size("height");
+  if (width !== undefined && height !== undefined) return { width, height };
+  const box = attrs.get("viewBox")?.trim().match(viewBox);
+  const [x, y, boxWidth, boxHeight] = box ? box.slice(1).map(Number) : [];
+  if (x === undefined || y === undefined || boxWidth === undefined || boxHeight === undefined ||
+      ![x, y, boxWidth, boxHeight].every(value => Number.isFinite(Math.fround(value))) ||
+      !(Math.fround(boxWidth) > 0 && Math.fround(boxHeight) > 0) ||
+      /(?:^|\s)none(?:$|\s)/.test(attrs.get("preserveAspectRatio") ?? "")) {
+    throw new Error("getImageDimensions requires explicit positive integer SVG width and height in px, or a valid aspect-ratio viewBox");
+  }
+  const aspect = boxWidth / boxHeight;
+  // CSS Images default sizing: derive one missing dimension from the ratio,
+  // or contain the ratio within the 300×150 CSS px default object size.
+  const outWidth = Math.round(width ?? (height === undefined ? Math.min(300, 150 * aspect) : height * aspect));
+  const outHeight = Math.round(height ?? (width === undefined ? Math.min(150, 300 / aspect) : width / aspect));
+  if (!validPixels(outWidth) || !validPixels(outHeight)) {
+    throw new Error("getImageDimensions SVG viewBox produces out-of-range pixel dimensions");
+  }
+  return { width: outWidth, height: outHeight };
 }

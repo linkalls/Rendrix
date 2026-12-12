@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withPreviewServer } from "rendrix/player";
 import { renderStill } from "rendrix/render";
+import { declaredSvgDimensions } from "../../packages/rendrix/src/remotion-svg-dimensions";
 
 async function until<T>(check: () => Promise<T | null>, message: string): Promise<T> {
   const end = Date.now() + 8_000;
@@ -75,8 +76,35 @@ async function inChrome(profile: string, check: (cdp: Cdp, evaluate: Evaluate) =
   }
 }
 
+// Standard browser object sizing, measured on the actual replaced element.
+async function checkSvgSizing(evaluate: Evaluate) {
+  const controls = [
+    'viewBox="0 0 24 24"',
+    'viewBox="0 0 40 20"',
+    'viewBox="0 0 16 9"',
+    'viewBox="-10 -20 20 40" width="100%" height="100%"',
+    'viewBox="0 0 50 25" width="84px"',
+    'viewBox="0 0 9 3" width="100%" height="20px"',
+  ].map(attrs => '<svg xmlns="http://www.w3.org/2000/svg" ' + attrs + '><path d="M0 0H8V8H0Z"/></svg>');
+  const expected = controls.map(svg => declaredSvgDimensions(svg));
+  const measured = await evaluate<{ width: number; height: number }[]>(`Promise.all(${JSON.stringify(controls)}.map(async (svg) => {
+    const image = new Image();
+    image.src = "data:image/svg+xml," + encodeURIComponent(svg);
+    image.style.position = "absolute";
+    document.body.appendChild(image);
+    try {
+      await image.decode();
+      const bounds = image.getBoundingClientRect();
+      return {width:Math.round(bounds.width),height:Math.round(bounds.height)};
+    } finally { image.remove(); }
+  }))`);
+  assert.deepEqual(measured, expected, "Standalone SVG layout dimensions differ from Chrome");
+  console.log(`SVG sizes: ${measured.length} standalone fixtures match Chrome`);
+}
+
 async function checkSnapshot(url: string, profile: string) {
   await inChrome(profile, async (cdp, evaluate) => {
+    await checkSvgSizing(evaluate);
     await cdp("Page.navigate", { url });
     await until(async () => await evaluate(
       "Boolean(document.querySelector('#jump input:not(:disabled)') && document.querySelector('video').readyState >= 2)",
