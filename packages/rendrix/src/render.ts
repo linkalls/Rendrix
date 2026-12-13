@@ -555,11 +555,13 @@ export type BatchPlannedExport = BatchExport & Readonly<{
   durationSeconds: number;
   dimensions: Readonly<{ width: number; height: number }> | null;
   status: "ready" | "exists";
+  /** Present only when sound was explicitly disabled for the batch. */
+  muted?: true;
   /** Present for a requested range. Zero-based source frames, with an exclusive end. */
   sourceRange?: Readonly<{ startFrame: number; endFrameExclusive: number }>;
 }>;
 export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
-  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale"> & RangeOptions & {
+  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted"> & RangeOptions & {
   input: string;
   outDir: string;
   /** Omit to render every registered composition in registration order. */
@@ -605,7 +607,7 @@ async function withPreparedBatch<T>(
   allowExisting: boolean,
   use: (jobs: BatchJob[], input: string, module: InputModule) => Promise<T>,
 ): Promise<T> {
-  const { input: entry, signal, metadataTimeoutMs, inputProps, codec, compositionIds,
+  const { input: entry, signal, metadataTimeoutMs, inputProps, codec, compositionIds, muted,
     onCompositionProgress, onCompositionComplete } = options;
   signal?.throwIfAborted();
   validateMetadataTimeout(metadataTimeoutMs);
@@ -615,6 +617,7 @@ async function withPreparedBatch<T>(
     throw new Error("renderBatch requires a local output directory");
   }
   if (codec !== undefined && !Object.hasOwn(exportSuffix, codec)) throw new Error("Unsupported output codec: " + String(codec));
+  if (muted !== undefined && typeof muted !== "boolean") throw new TypeError("Batch muted must be a boolean");
   if (compositionIds !== undefined && (!Array.isArray(compositionIds) || !compositionIds.length ||
       compositionIds.length > maxBatchCompositions || compositionIds.some(id => typeof id !== "string" || !/^[A-Za-z0-9-]+$/u.test(id)) ||
       new Set(compositionIds).size !== compositionIds.length)) {
@@ -652,7 +655,7 @@ async function withPreparedBatch<T>(
       if (existing && (!allowExisting || !existing.isFile())) throw new Error("Batch output already exists: " + out);
       const request: RenderOptions = { input, out, composition: id, renderer, engine: options.engine,
         encoder: compositionEncoder(selectedCodec, out), fonts: options.fonts, overwrite: false, signal,
-        scale: options.scale, configOverrides, timeoutMs: options.timeoutMs, ...rangeOptions,
+        scale: options.scale, configOverrides, timeoutMs: options.timeoutMs, muted, ...rangeOptions,
         onProgress: onCompositionProgress && (progress => onCompositionProgress(id, progress)) };
       const config = exportConfig(scene.config, request.configOverrides);
       let window;
@@ -663,6 +666,7 @@ async function withPreparedBatch<T>(
           (cause instanceof Error ? cause.message : String(cause)), { cause });
       }
       const audioOnly = audioFormatForOutput(out) !== undefined;
+      if (audioOnly && muted) throw new Error("Batch --muted cannot export audio-only composition " + id + "; select video compositions or use a video codec");
       if (audioOnly && request.scale !== undefined) throw new Error("Audio-only output does not accept scale");
       const scale = request.scale ?? 1;
       validateScale(scale);
@@ -670,6 +674,7 @@ async function withPreparedBatch<T>(
       const result = { id, out, codec: selectedCodec, frames: window.endFrame - window.startFrame } as const;
       jobs.push({ result, request, scene, planned: { ...result, fps: config.fps,
         durationSeconds: result.frames / config.fps, dimensions, status: existing ? "exists" : "ready",
+        ...(muted ? { muted: true as const } : {}),
         ...(hasRange ? { sourceRange: { startFrame: window.startFrame, endFrameExclusive: window.endFrame } } : {}) } });
     }
     signal?.throwIfAborted();

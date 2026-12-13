@@ -232,3 +232,60 @@ test("existing file is reported but not trusted, skipped, or overwritten", () =>
   expect(await Bun.file(out).text()).toBe("This is not a playable video.");
   expect(await readdir(outDir)).toEqual(["第一章.mp4"]);
 }));
+
+test("muted batch preflights audio-only outputs and exposes mute in the plan", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "silent");
+  await Bun.write(entry, fixture());
+  const config = { input: entry, outDir, engine: join(dir, "no-engine"), muted: true };
+  await expect(renderBatch({ ...config, compositionIds: ["First", "Second"] }))
+    .rejects.toThrow("Batch --muted cannot export audio-only composition Second");
+  const args = [entry, "--out-dir", outDir, "--muted", "--dry-run", "--composition", "First", "--composition", "Second"];
+  const invalid = await run(...args);
+  expect(invalid.code).toBe(1);
+  expect(invalid.err).toContain("Batch --muted cannot export audio-only composition Second");
+  const plan = await run(...args, "--codec", "h264", "--frames", "1-");
+  if (plan.code) throw new Error(plan.err);
+  expect(JSON.parse(plan.out).plan.map((p: { id: string; muted: true; frames: number }) => [p.id, p.muted, p.frames]))
+    .toEqual([["First", true, 2], ["Second", true, 5]]);
+  await expect(stat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+}));
+
+test.skipIf(!nativeAvailable)("muted review clips retain source pixels and timing but omit an actual soundtrack", () => workspace(async dir => {
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  const wav = join(dir, "narration.wav"), entry = join(dir, "entry.tsx");
+  const fixtureAudio = Bun.spawnSync([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.5",
+    "-c:a", "pcm_s16le", wav]);
+  if (!fixtureAudio.success) throw new Error(fixtureAudio.stderr.toString());
+  await Bun.write(entry, `
+    import { AudioClip, Composition, useCurrentFrame } from "rendrix";
+    const Scene = ({color}) => <div style={{background:color,width:64,height:64}}>
+      <div style={{width:useCurrentFrame()*10,height:64,background:"white"}}/>
+      <AudioClip src="narration.wav" durationInFrames={6}/>
+    </div>;
+    const cfg = {component:Scene,width:64,height:64,fps:12,durationInFrames:6};
+    export const root = () => <>
+      <Composition id="Asuka" {...cfg} defaultProps={{color:"red"}}/>
+      <Composition id="Hakuho" {...cfg} defaultProps={{color:"blue"}}/>
+    </>;
+  `);
+  const audible = join(dir, "audible"), silent = join(dir, "silent");
+  const shared = [entry, "--frames", "1-4", "--renderer", "cpu"];
+  for (const report of [await run(...shared, "--out-dir", audible), await run(...shared, "--out-dir", silent, "--muted")]) {
+    if (report.code) throw new Error(report.err);
+    expect(JSON.parse(report.out).outputs.map((p: { id: string; frames: number }) => [p.id, p.frames]))
+      .toEqual([["Asuka", 4], ["Hakuho", 4]]);
+  }
+  const pixels = (file: string) => {
+    const r = Bun.spawnSync([ffmpeg, "-v", "error", "-i", file, "-map", "0:v:0", "-f", "framemd5", "-"]);
+    if (!r.success) throw new Error(r.stderr.toString());
+    return r.stdout.toString().split("\n").filter(l => /^\d/u.test(l));
+  };
+  for (const name of ["Asuka.mp4", "Hakuho.mp4"]) {
+    const a = join(audible, name), b = join(silent, name);
+    expect(probe(a).streams.map((s: { codec_type: string }) => s.codec_type)).toEqual(["video", "audio"]);
+    expect(probe(b).streams.map((s: { codec_type: string }) => s.codec_type)).toEqual(["video"]);
+    expect(pixels(b)).toHaveLength(4);
+    expect(pixels(b)).toEqual(pixels(a));
+    expect(Number(probe(b).format.duration)).toBeCloseTo(4 / 12, 3);
+  }
+}), 30_000);
