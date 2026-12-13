@@ -13,6 +13,7 @@ export { getSilentParts, type GetSilentPartsOptions, type SilentPart, type Silen
 export { combineChunks, type CombineChunksOptions } from "./combine-chunks";
 import { ArtifactThumbnail, type ArtifactProps, type EmittedArtifact, type OnArtifact } from "./artifact";
 import { withCliArtifactDirectory } from "./cli-artifacts";
+import { verifyBatchMp4 } from "./verify-batch-mp4";
 import { resolveMp4Chapters, type Mp4Chapter } from "./mp4-chapters";
 export type { Mp4Chapter } from "./mp4-chapters";
 import { maxExternalAudioTracks } from "./audio-track-limits";
@@ -559,13 +560,15 @@ export async function renderWithDefaultOutput(
 }
 
 export type BatchExport = Readonly<{ id: string; out: string; codec: NativeDefaultCodec; frames: number }>;
-export type BatchSkippedExport = Readonly<Pick<BatchExport, "id" | "out">>;
+export type BatchSkippedExport = Readonly<Pick<BatchExport, "id" | "out"> & { verification?: "mp4-packets" }>;
 type BatchSourceRange = Readonly<{ startFrame: number; endFrameExclusive: number }>;
 export type BatchPlannedExport = BatchExport & Readonly<{
   fps: number;
   durationSeconds: number;
   dimensions: Readonly<{ width: number; height: number }> | null;
   status: "ready" | "exists";
+  /** Present only after an existing MP4 passes a packet and metadata check. */
+  verification?: "mp4-packets";
   /** Present only when sound was explicitly disabled for the batch. */
   muted?: true;
   /** Present for a single requested interval. Source indices are zero-based. */
@@ -585,13 +588,15 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   codec?: NativeDefaultCodec;
   /** Leave existing non-empty regular files untouched. Does not validate their contents. */
   skipExisting?: boolean;
+  /** With skipExisting, inspect existing MP4 outputs before starting any render. */
+  verifyExisting?: boolean;
   onCompositionProgress?: (id: string, progress: RenderProgress) => void;
   onCompositionComplete?: (result: BatchExport) => void;
   onCompositionSkipped?: (result: BatchSkippedExport) => void;
 };
 const maxBatchCompositions = 64;
 
-type BatchJob = { result: BatchExport; planned: BatchPlannedExport; request: RenderOptions; scene: ResolvedScene };
+type BatchJob = { result: BatchExport; planned: BatchPlannedExport; request: RenderOptions; scene: ResolvedScene; verifiedFile?: string };
 
 /** Report resolved filenames and timings without starting the renderer or writing output. */
 export function planBatch(options: Omit<RenderBatchOptions, "onCompositionProgress" | "onCompositionComplete" | "onCompositionSkipped">): Promise<BatchPlannedExport[]> {
@@ -607,9 +612,16 @@ export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]>
       const { id } = result;
       try {
         request.signal?.throwIfAborted();
-        if (job.planned.status === "exists" && await findBatchOutput(result.out, true, true)) {
-          options.onCompositionSkipped?.({ id, out: result.out });
-          continue;
+        if (job.planned.status === "exists") {
+          const existing = await findBatchOutput(result.out, true, true);
+          if (job.verifiedFile !== undefined && (!existing || batchFileIdentity(existing) !== job.verifiedFile)) {
+            throw new Error("Verified MP4 changed during the batch; rerun verification: " + result.out);
+          }
+          if (existing) {
+            options.onCompositionSkipped?.({ id, out: result.out,
+              ...(job.verifiedFile === undefined ? {} : { verification: "mp4-packets" }) });
+            continue;
+          }
         }
         await renderInput(request, input, module, performance.now(), undefined, undefined, scene);
         completed.push(result);
@@ -625,12 +637,17 @@ export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]>
 }
 
 async function findBatchOutput(out: string, allowExisting: boolean, requireData: boolean) {
-  const existing = await lstat(out).catch((error: NodeJS.ErrnoException) => {
+  const existing = await lstat(out, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
+    return undefined;
   });
   if (existing && (!allowExisting || !existing.isFile())) throw new Error("Batch output already exists: " + out);
-  if (existing && requireData && existing.size === 0) throw new Error("Cannot skip empty batch output: " + out);
+  if (existing && requireData && existing.size === 0n) throw new Error("Cannot skip empty batch output: " + out);
   return existing;
+}
+
+function batchFileIdentity(file: NonNullable<Awaited<ReturnType<typeof findBatchOutput>>>) {
+  return [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(":");
 }
 
 async function withPreparedBatch<T>(
@@ -638,7 +655,7 @@ async function withPreparedBatch<T>(
   dryRun: boolean,
   use: (jobs: BatchJob[], input: string, module: InputModule) => Promise<T>,
 ): Promise<T> {
-  const { input: entry, signal, metadataTimeoutMs, inputProps, codec, compositionIds, muted, skipExisting,
+  const { input: entry, signal, metadataTimeoutMs, inputProps, codec, compositionIds, muted, skipExisting, verifyExisting,
     onCompositionProgress, onCompositionComplete, onCompositionSkipped } = options;
   signal?.throwIfAborted();
   validateMetadataTimeout(metadataTimeoutMs);
@@ -650,6 +667,9 @@ async function withPreparedBatch<T>(
   if (codec !== undefined && !Object.hasOwn(exportSuffix, codec)) throw new Error("Unsupported output codec: " + String(codec));
   if (muted !== undefined && typeof muted !== "boolean") throw new TypeError("Batch muted must be a boolean");
   if (skipExisting !== undefined && typeof skipExisting !== "boolean") throw new TypeError("Batch skipExisting must be a boolean");
+  if (verifyExisting !== undefined && typeof verifyExisting !== "boolean") throw new TypeError("Batch verifyExisting must be a boolean");
+  if (verifyExisting && !skipExisting) throw new Error("Batch --verify-existing requires --skip-existing");
+
   if (compositionIds !== undefined && (!Array.isArray(compositionIds) || !compositionIds.length ||
       compositionIds.length > maxBatchCompositions || compositionIds.some(id => typeof id !== "string" || !/^[A-Za-z0-9-]+$/u.test(id)) ||
       new Set(compositionIds).size !== compositionIds.length)) {
@@ -718,6 +738,30 @@ async function withPreparedBatch<T>(
         durationSeconds: frames / config.fps, dimensions, status: existing ? "exists" : "ready",
         ...(muted ? { muted: true as const } : {}),
         ...(request.frameRanges !== undefined ? { sourceRanges } : hasRange ? { sourceRange: sourceRanges[0]! } : {}) } });
+    }
+    if (verifyExisting) {
+      const requestedTimeout = options.timeoutMs ?? 30_000;
+      if (!Number.isSafeInteger(requestedTimeout) || requestedTimeout < 1 || requestedTimeout > 2_147_483_647) {
+        throw new Error("Invalid batch verification timeoutMs");
+      }
+      const timeout = Math.min(requestedTimeout, 30_000);
+      for (const job of jobs) {
+        if (job.planned.status !== "exists") continue;
+        const { id, out } = job.result;
+        try {
+          const before = await findBatchOutput(out, true, true);
+          if (!before) throw new Error("Existing output disappeared");
+          const identity = batchFileIdentity(before);
+          await verifyBatchMp4(job.planned, timeout, signal);
+          const after = await findBatchOutput(out, true, true);
+          if (!after || batchFileIdentity(after) !== identity) throw new Error("Output changed during verification");
+          job.verifiedFile = identity;
+          job.planned = { ...job.planned, verification: "mp4-packets" };
+        } catch (cause) {
+          throw new Error("Cannot verify existing batch output for " + id + ": " +
+            (cause instanceof Error ? cause.message : String(cause)) + ". File left untouched: " + out, { cause });
+        }
+      }
     }
     signal?.throwIfAborted();
     return use(jobs, input, module);

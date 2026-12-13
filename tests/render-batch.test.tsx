@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm, stat, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { writeFileSync } from "node:fs";
 import { planBatch, renderBatch } from "rendrix/render";
 
 const cli = resolve("packages/rendrix/src/cli.ts");
@@ -208,6 +209,78 @@ test("skip-existing requires an explicit opt-in and rejects empty files, directo
   await expect(renderBatch({ ...config, skipExisting: true, frames: 99 })).rejects.toThrow("Batch frame range for Only");
   expect(await Bun.file(existing).text()).toBe("Not a validated export");
 }));
+
+test("verified resume is opt-in and refuses unsupported existing containers rather than skipping", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "review"), wav = join(outDir, "音声.wav");
+  await Bun.write(entry, `
+    import { Composition } from "rendrix";
+    export const root = () => <Composition id="Second" component={() => null} width={64}
+      height={64} fps={12} durationInFrames={3} calculateMetadata={() => ({ defaultOutName:"音声", defaultCodec:"wav" })}/>;
+  `);
+  const config = { input: entry, outDir, compositionIds: ["Second"], engine: join(dir, "no-engine") };
+  await expect(planBatch({ ...config, verifyExisting: true })).rejects.toThrow("requires --skip-existing");
+  // A missing output does not need a probe, even when its codec is not MP4.
+  await expect(planBatch({ ...config, verifyExisting: true, skipExisting: true })).resolves.toMatchObject([{ status: "ready", codec: "wav" }]);
+  await Bun.write(wav, "existing WAV placeholder");
+  await expect(planBatch({ ...config, verifyExisting: true, skipExisting: true })).rejects.toThrow("only supports existing H.264, H.265 and AV1 MP4");
+  expect(await Bun.file(wav).text()).toBe("existing WAV placeholder");
+}));
+
+test.skipIf(!nativeAvailable)("verified resume counts real 29 fps cut MP4 packets and never repairs mismatched files", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "review");
+  await Bun.write(entry, fixture());
+  const nativeArgs = [entry, "--out-dir", outDir, "--renderer", "cpu", "--fps", "29",
+    "--frames", "0-0,2-2", "--muted", "--composition", "First"];
+  const first = await run(...nativeArgs);
+  if (first.code) throw new Error(first.err);
+  const mp4 = join(outDir, "第一章.mp4");
+  const original = Buffer.from(await Bun.file(mp4).arrayBuffer());
+  const optIn = [...nativeArgs, "--skip-existing", "--verify-existing", "--engine", join(dir, "no-engine")];
+  const plan = await run(...optIn, "--dry-run");
+  if (plan.code) throw new Error(plan.err);
+  expect(JSON.parse(plan.out).plan).toMatchObject([{ id:"First", frames:2, fps:29, status:"exists", verification:"mp4-packets" }]);
+  const resume = await run(...optIn);
+  if (resume.code) throw new Error(resume.err);
+  expect(JSON.parse(resume.out)).toEqual({ outputs: [], skipped: [{ id:"First", out:mp4, verification:"mp4-packets" }] });
+  expect(Buffer.from(await Bun.file(mp4).arrayBuffer()).equals(original)).toBe(true);
+
+  for (const [extra, expected] of [
+    [["--fps", "29", "--frames", "0-0,2-2", "--width", "66"], "Expected 66×64 video"],
+    [["--fps", "30", "--frames", "0-0,2-2"], "Expected 30 fps"],
+    [["--fps", "29", "--frames", "0-2"], "Expected 3 video packets"],
+  ] as const) {
+    // Put the missing composition first. Failure on First must not start Last.
+    const r = await run(entry, "--out-dir", outDir, "--skip-existing", "--verify-existing", "--muted",
+      "--engine", join(dir, "no-engine"), "--composition", "Last", "--composition", "First", ...extra);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("Cannot verify existing batch output for First");
+    expect(r.err).toContain(expected);
+    expect(await readdir(outDir)).toEqual(["第一章.mp4"]);
+  }
+  const broken = original.subarray(0, Math.floor(original.length / 2));
+  await Bun.write(mp4, broken);
+  const truncated = await run(...optIn);
+  expect(truncated.code).toBe(1);
+  expect(truncated.err).toContain("Cannot verify existing batch output for First");
+  expect(Buffer.from(await Bun.file(mp4).arrayBuffer()).equals(broken)).toBe(true);
+}), 30_000);
+
+test.skipIf(!nativeAvailable)("verified resume refuses a file changed between preflight and skip", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "review"), last = join(outDir, "Last.mp4");
+  await Bun.write(entry, `
+    import { Composition } from "rendrix";
+    const cfg = { component:() => null, width:64, height:64, fps:12, durationInFrames:2 };
+    export const root = () => <><Composition id="First" {...cfg}/><Composition id="Last" {...cfg}/></>;
+  `);
+  const select = { input: entry, outDir, compositionIds: ["First", "Last"], renderer: "cpu" as const };
+  await renderBatch({ ...select, engine });
+  const skipped: string[] = [];
+  await expect(renderBatch({ ...select, skipExisting: true, verifyExisting: true, engine: join(dir, "no-engine"),
+    onCompositionSkipped: item => { skipped.push(item.id); writeFileSync(last, "changed after preflight"); },
+  })).rejects.toThrow("Verified MP4 changed during the batch");
+  expect(skipped).toEqual(["First"]);
+  expect(await Bun.file(last).text()).toBe("changed after preflight");
+}), 30_000);
 
 test("dry-run resolves export metadata, dimensions and durations without the engine or output writes", () => workspace(async dir => {
   const entry = join(dir, "entry.tsx"), outDir = join(dir, "未作成");
