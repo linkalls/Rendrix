@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import type { ComponentType } from "react";
 import { propsObject, type InputProps } from "./compositions";
 import { readRemotionAssetMap, remotionPublicDirectory } from "./remotion-assets";
+import { waitForRenderOperation } from "./render-wait";
 
 const facade = "rendrix-scoped-remotion-facade";
 const runtime = "rendrix-shared-entry-runtime";
@@ -17,8 +18,9 @@ const outsideScope = /^(?:@?remotion\/|.*\.(?:scss|sass|less)(?:\?|$))/i;
 
 /** Evaluate an explicitly opted-in Remotion entry with a bundle-local catalog slot. */
 export async function withRemotionRoot<R>(entry: string, use: (root: ComponentType) => Promise<R> | R,
-  options: { publicDir?: string; assetMapFile?: string; inputProps?: InputProps; isRendering?: boolean; engine?: string } = {},
+  options: { publicDir?: string; assetMapFile?: string; inputProps?: InputProps; isRendering?: boolean; engine?: string; signal?: AbortSignal } = {},
 ): Promise<R> {
+  options.signal?.throwIfAborted();
   const initialProps = propsObject(options.inputProps, "inputProps");
   const directory = remotionPublicDirectory(entry, options.publicDir);
   if (options.assetMapFile !== undefined &&
@@ -341,6 +343,8 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
         },
       }],
     });
+    // Bun's bundler must finish before the temporary directory is removed.
+    options.signal?.throwIfAborted();
     const script = bundle.outputs.find(output => output.kind === "entry-point");
     if (!bundle.success || !script) {
       const detail = bundle.logs.map(log => log.message).join("; ");
@@ -363,7 +367,8 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
     // Configure the isolated facade before authored top-level code runs.
     releaseEntryMedia = scoped.clearEntryMedia;
     scoped.configure(stylesheets, assetMap, initialProps, options.isRendering === true);
-    await scoped.loadEntry();
+    await waitForRenderOperation(() => scoped.loadEntry(), undefined, "Remotion entry", options.signal);
+    options.signal?.throwIfAborted();
     scoped.finishFontRegistration();
     return await use(scoped.requireRoot());
   } finally {

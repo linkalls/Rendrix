@@ -587,6 +587,8 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted" | "reuseStaticFrames"> & RangeOptions & {
   input: string;
   outDir: string;
+  /** Shared time limit for batch preparation and all exports, before cleanup. */
+  totalTimeoutMs?: number;
   /** Omit to render every registered composition in registration order. */
   compositionIds?: readonly string[];
   /** Shared source intervals, as in render(): zero-based with an exclusive end. */
@@ -612,7 +614,7 @@ export function planBatch(options: Omit<RenderBatchOptions, "onCompositionProgre
 
 /** Discover and prepare one catalog, then export selected compositions one at a time. */
 export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]> {
-  return withPreparedBatch(options, false, async (jobs, input, module) => {
+  return withPreparedBatch(options, false, async (jobs, input, module, deadline) => {
     const completed: BatchExport[] = [];
     for (const job of jobs) {
       const { request, scene, result } = job;
@@ -630,7 +632,7 @@ export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]>
             continue;
           }
         }
-        await renderInput(request, input, module, performance.now(), undefined, undefined, scene);
+        await renderInput(request, input, module, performance.now(), undefined, undefined, scene, deadline);
         completed.push(result);
         options.onCompositionComplete?.(result);
       } catch (cause) {
@@ -660,7 +662,29 @@ function batchFileIdentity(file: NonNullable<Awaited<ReturnType<typeof findBatch
 async function withPreparedBatch<T>(
   options: RenderBatchOptions,
   dryRun: boolean,
-  use: (jobs: BatchJob[], input: string, module: InputModule) => Promise<T>,
+  use: (jobs: BatchJob[], input: string, module: InputModule, deadline?: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const { totalTimeoutMs, signal } = options;
+  if (totalTimeoutMs === undefined) return prepareBatch(options, dryRun, use);
+  if (!Number.isSafeInteger(totalTimeoutMs) || totalTimeoutMs < 1 || totalTimeoutMs > 2_147_483_647) {
+    throw new RangeError("Invalid batch totalTimeoutMs: expected an integer from 1 to 2147483647");
+  }
+  signal?.throwIfAborted();
+  const deadline = new AbortController();
+  const combined = signal === undefined ? deadline.signal : AbortSignal.any([signal, deadline.signal]);
+  const timer = setTimeout(() => deadline.abort(new Error(`Batch exceeded its total timeout of ${totalTimeoutMs} ms`)), totalTimeoutMs);
+  try {
+    return await prepareBatch({ ...options, signal: combined }, dryRun, use, deadline.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function prepareBatch<T>(
+  options: RenderBatchOptions,
+  dryRun: boolean,
+  use: (jobs: BatchJob[], input: string, module: InputModule, deadline?: AbortSignal) => Promise<T>,
+  deadline?: AbortSignal,
 ): Promise<T> {
   const { input: entry, signal, metadataTimeoutMs, inputProps, codec, compositionIds, muted, skipExisting, verifyExisting,
     onCompositionProgress, onCompositionComplete, onCompositionSkipped } = options;
@@ -771,11 +795,13 @@ async function withPreparedBatch<T>(
       }
     }
     signal?.throwIfAborted();
-    return use(jobs, input, module);
+    return use(jobs, input, module, deadline);
   };
   if (options.remotionEntry) return withRemotionRoot(input, root => run({ root }), { ...options, isRendering: true });
   requireNativeEntryOptions(options);
-  return run(await import(pathToFileURL(input).href));
+  const module = await waitForRenderOperation(() => import(pathToFileURL(input).href), undefined, "batch entry", signal);
+  signal?.throwIfAborted();
+  return run(module);
 }
 
 type InclusiveFrameRange = readonly [number, number | null];
@@ -1878,7 +1904,8 @@ function validateResolvedRenderOutput(options: RenderOptions, scene: ResolvedSce
   return { audioFormat, audioOnly, webm, gif, sampleRate, prores, step, scale, dimensions };
 }
 
-async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding, proResFallback?: ProResProfile, resolvedScene?: ResolvedScene) {
+async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding,
+  proResFallback?: ProResProfile, resolvedScene?: ResolvedScene, batchDeadline?: AbortSignal) {
   const scene = resolvedScene ?? await selectRenderScene(requested, module);
   const { Component, config: authored, props } = scene;
   const options = resolveSceneRenderOptions(requested, scene);
@@ -1994,7 +2021,9 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
     const responses = artifactReader ? undefined : lines();
     let finalizing = false;
     const wait = <T>(work: () => Promise<T>, description: string) =>
-      waitForRenderOperation(work, timeout, description, finalizing ? undefined : options.signal);
+      // Keep ordinary cancellation disabled during publication. An explicit
+      // batch deadline can time out finalization, just like the worker timeout.
+      waitForRenderOperation(work, timeout, description, finalizing ? batchDeadline : options.signal);
     async function next(description: string) {
       if (artifactReader) return wait(() => artifactReader.read(), description);
       const { value, done } = await wait(() => responses!.next(), description);

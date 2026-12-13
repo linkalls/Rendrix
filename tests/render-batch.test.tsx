@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, stat, symlink } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, stat, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { writeFileSync } from "node:fs";
 import { planBatch, renderBatch } from "rendrix/render";
@@ -100,6 +100,69 @@ test.skipIf(!nativeAvailable)("native workflow preserves completed exports after
   expect((await readdir(outDir)).sort()).toEqual(["第一章.mp4", "音声.mp4"].sort());
   expect(probe(join(outDir, "音声.mp4")).streams[0]).toMatchObject({ codec_name: "h264", nb_frames: "6" });
 }), 30_000);
+
+test("one batch deadline covers entry and all metadata, including dry runs", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch");
+  await Bun.write(entry, `
+    import { Composition } from "rendrix";
+    const cfg = { component: () => null, width:64, height:64, fps:12, durationInFrames:3 };
+    const slow = async ({ abortSignal }) => {
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, 350);
+        abortSignal.addEventListener("abort", () => { clearTimeout(timer); resolve(undefined); }, { once:true });
+      });
+      abortSignal.throwIfAborted();
+      return {};
+    };
+    export const root = () => <><Composition id="First" {...cfg} calculateMetadata={slow}/>
+      <Composition id="Last" {...cfg} calculateMetadata={slow}/></>;
+  `);
+  const cliOptions = [entry, "--out-dir", outDir, "--dry-run", "--metadata-timeout-ms", "4000"];
+  const result = await run(...cliOptions, "--total-timeout-ms", "500");
+  expect(result.code).toBe(1);
+  expect(result.out).toBe("");
+  expect(result.err).toContain("Batch exceeded its total timeout of 500 ms");
+  expect(await Bun.file(join(outDir, "First.mp4")).exists()).toBe(false);
+  const good = await run(...cliOptions, "--total-timeout-ms", "4000");
+  if (good.code) throw new Error(good.err);
+  expect(JSON.parse(good.out).plan.map((r: { id: string }) => r.id)).toEqual(["First", "Last"]);
+  await expect(planBatch({ input: join(dir, "missing.tsx"), outDir, totalTimeoutMs: 0 }))
+    .rejects.toThrow("Invalid batch totalTimeoutMs");
+  const stalled = join(dir, "entry-stalled.tsx");
+  await Bun.write(stalled, "await new Promise(() => {}); export const root = () => null;");
+  await expect(planBatch({ input: stalled, outDir, totalTimeoutMs: 150 })).rejects.toThrow("total timeout of 150 ms");
+  const scoped = join(dir, "entry-stalled-remotion.tsx");
+  await Bun.write(scoped, 'import { registerRoot } from "remotion"; await new Promise(() => {}); registerRoot(() => null);');
+  await expect(planBatch({ input: scoped, outDir, remotionEntry: true, totalTimeoutMs: 400 }))
+    .rejects.toThrow("total timeout of 400 ms");
+}), 12_000);
+
+test.skipIf(!nativeAvailable || process.platform !== "linux")(
+  "batch deadline stops the next stalled MP4 and preserves the completed output", () => workspace(async dir => {
+    const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch"), wrapper = join(dir, "ffprobe.sh");
+    const pidFile = join(dir, "ffprobe.pid"), real = Bun.which(ffprobe)!;
+    await Bun.write(entry, fixture());
+    await Bun.write(wrapper, `#!/bin/sh
+case "$*" in
+  *Last*.partial.mp4*) printf '%s\\n' "$$" > "${pidFile}"; exec sleep 60;;
+  *) exec "${real}" "$@";;
+esac
+`);
+    await chmod(wrapper, 0o755);
+    const child = Bun.spawn([process.execPath, cli, "render-batch", entry, "--out-dir", outDir, "--renderer", "cpu",
+      "--composition", "First", "--composition", "Last", "--timeout-ms", "12000", "--total-timeout-ms", "4000"], {
+      stdout: "pipe", stderr: "pipe", env: { ...process.env, RENDRIX_FFPROBE: wrapper },
+    });
+    const [err, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+    expect(code).toBe(1);
+    expect(err).toContain("Batch stopped at Last; finished: First. Batch exceeded its total timeout of 4000 ms");
+    expect(await readdir(outDir)).toEqual(["第一章.mp4"]);
+    expect(probe(join(outDir, "第一章.mp4")).streams[0]).toMatchObject({ codec_name: "h264", nb_frames: "3" });
+    const pid = Number((await Bun.file(pidFile).text()).trim());
+    expect(pid).toBeGreaterThan(1);
+    expect(() => process.kill(pid, 0)).toThrow();
+  }), 12_000,
+);
 
 test("batch preflights every chosen filename and never overwrites an existing output", () => workspace(async dir => {
   const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch");

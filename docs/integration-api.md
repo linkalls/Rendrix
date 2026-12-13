@@ -136,6 +136,15 @@ The check does not prove matching source content, same-length cuts or props, val
 
 Use `--dry-run` before a long batch or after an interrupted export. It prints a JSON `plan` in the selected order with paths, codecs, frame count, frame rate, duration in seconds, video dimensions after scaling (or `null` for audio-only), and `ready` or `exists`. A single interval is reported as `sourceRange: { startFrame, endFrameExclusive }`; a list is reported in the same shape as the ordered array `sourceRanges`. Frame count and duration sum the retained frames, excluding skipped footage. With `--muted`, each plan entry also includes `muted: true`. `exists` only means a regular file is present; it does not validate that file. A normal export refuses existing files unless you explicitly opt in to skipping them; it never overwrites. Planning evaluates trusted project code and metadata but does not start the native engine or write render outputs. Both planning and batch execution reject incompatible resolved output settings (such as odd 4:2:0 dimensions after scaling, overly small H.265 video, excess GIF FPS, and incompatible metadata formats) before rendering any composition. Planning does not test encoder/backend availability, rendering, or assets.
 
+Set `--total-timeout-ms 600000` (Bun: `totalTimeoutMs: 600_000`) to give the
+whole batch one ten-minute budget, including preparation, verification of
+existing files and all exports. It also works with `--dry-run`. The deadline
+requests cancellation and can stop a worker stalled during verification or
+finalization. It does not forcibly abort synchronous project code or the Bun
+bundler, and worker cleanup can take additional time. Files already published
+still remain. The per-worker `--timeout-ms`, per-composition
+`--metadata-timeout-ms` and caller cancellation still apply independently.
+
 From Bun, call `planBatch` from `rendrix/render` with the same selection and config options for these entries. From Bun, import `renderBatch` from `rendrix/render`. Pass `{ input, outDir, compositionIds, renderer, signal }`; optionally specify `startFrame` with an exclusive `endFrame` or a `frames` count, or pass `frameRanges: [{startFrame: 0, endFrame: 30}, {startFrame: 120, endFrame: 150}]` for an interval list (API ends are exclusive). Optionally set `muted: true` or `skipExisting: true`. You can also pass `onCompositionProgress(id, progress)` and `onCompositionComplete(result)`. Skips are reported separately through `onCompositionSkipped({ id, out })`. The promise resolves to the ordered list of newly rendered output reports. It does not share a live native renderer or encode in parallel.
 
 ## Reuse static CPU frames
