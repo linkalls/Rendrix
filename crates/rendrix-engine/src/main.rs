@@ -1369,18 +1369,37 @@ fn run() -> Result<()> {
         dense: disjoint,
     };
     let source_end = ranges.last().context("Missing video source range")?.end;
-    let legacy_track = config.audio_wav.as_ref().map(|path| AudioTrackConfig {
-        path: path.clone(),
-        normalize: false,
-        start_frame: 0,
-        duration_frames: source_end,
-        gain: 1.0,
-        trim_samples: 0,
-        fade_in_frames: 0,
-        fade_out_frames: 0,
-    });
+    let checked_audio_path = |path: &Path| -> Result<PathBuf> {
+        let original = fs::canonicalize(path).context("Audio WAV file unavailable")?;
+        for destination in std::iter::once(&config.out)
+            .chain(config.raw_frames.iter())
+            .chain(config.separate_audio_to.iter())
+        {
+            if let Ok(path) = fs::canonicalize(destination) {
+                ensure!(path != original, "Output is the audio source");
+            }
+        }
+        Ok(original)
+    };
+    let mut soundtrack = audio_mux::Soundtracks::default();
+    let legacy_track = if let Some(path) = &config.audio_wav {
+        let path = checked_audio_path(path)?;
+        soundtrack.pcm_wav = rendrix_engine::audio_wav::open_streaming_wav(&path)?;
+        soundtrack.pcm_wav.is_none().then_some(AudioTrackConfig {
+            path,
+            normalize: false,
+            start_frame: 0,
+            duration_frames: source_end,
+            gain: 1.0,
+            trim_samples: 0,
+            fade_in_frames: 0,
+            fade_out_frames: 0,
+        })
+    } else {
+        None
+    };
     let mut decoded_sources = audio_mux::DecodedSources::default();
-    let soundtrack = config
+    soundtrack.buffered = config
         .audio_tracks
         .iter()
         .chain(legacy_track.iter())
@@ -1396,12 +1415,7 @@ fn run() -> Result<()> {
                     && track.fade_out_frames <= track.duration_frames,
                 "Invalid audio track range, gain, or fades"
             );
-            let original = fs::canonicalize(&track.path).context("Audio WAV file unavailable")?;
-            for destination in std::iter::once(&config.out).chain(config.raw_frames.iter()) {
-                if let Ok(path) = fs::canonicalize(destination) {
-                    ensure!(path != original, "Output is the audio source");
-                }
-            }
+            let original = checked_audio_path(&track.path)?;
             let source = decoded_sources.load(original, track.normalize)?;
             source.validate_trim(track.trim_samples)?;
             Ok(audio_mux::SoundTrack {
@@ -1738,7 +1752,7 @@ fn run() -> Result<()> {
                         &mut writer,
                         &audio_clock,
                         preceding,
-                        &soundtrack,
+                        &mut soundtrack,
                         &[],
                         false,
                         correction,
@@ -1839,7 +1853,7 @@ fn run() -> Result<()> {
                     writer,
                     &audio_clock,
                     composition_frame,
-                    &soundtrack,
+                    &mut soundtrack,
                     &clips,
                     pcm16,
                     cut_correction,
@@ -2005,7 +2019,7 @@ fn run() -> Result<()> {
                     &executable("ffmpeg"),
                     &temporary,
                     &muxed,
-                    &soundtrack,
+                    &mut soundtrack,
                     config.fps,
                     timeline,
                     mux_audio,

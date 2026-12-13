@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use rendrix_engine::audio_pcm::{CompositionClock, SAMPLE_RATE, StereoPcm, Track};
-use rendrix_engine::audio_wav::decode_stereo_pcm16_wav;
+use rendrix_engine::audio_wav::{StreamingWav, decode_stereo_pcm16_wav};
 use rendrix_engine::tool_probe::{capture, executable};
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
@@ -471,6 +471,18 @@ pub(crate) struct SoundTrack {
     pub fade_out_frames: u32,
 }
 
+#[derive(Default)]
+pub(crate) struct Soundtracks {
+    pub buffered: Vec<SoundTrack>,
+    pub pcm_wav: Option<StreamingWav>,
+}
+
+impl Soundtracks {
+    pub fn is_empty(&self) -> bool {
+        self.buffered.is_empty() && self.pcm_wav.is_none()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VideoFormat {
     Mp4,
@@ -720,7 +732,7 @@ pub(crate) fn mux(
     ffmpeg: &OsStr,
     video: &Path,
     output: &Path,
-    sources: &[SoundTrack],
+    sources: &mut Soundtracks,
     fps: u32,
     timeline: AudioTimeline<'_>,
     settings: MuxAudio,
@@ -745,13 +757,20 @@ pub(crate) fn write_frame(
     output: &mut impl Write,
     clock: &CompositionClock,
     frame: u32,
-    sources: &[SoundTrack],
+    sources: &mut Soundtracks,
     clips: &[Track<'_>],
     pcm16: bool,
     cut_correction: i64,
 ) -> Result<()> {
-    let mut tracks = Vec::with_capacity(sources.len() + clips.len());
-    for source in sources {
+    let streamed = if let Some(source) = &mut sources.pcm_wav {
+        let start = clock.sample_offset(frame);
+        source.read_window(start, clock.sample_offset(frame + 1) - start)?
+    } else {
+        None
+    };
+    let mut tracks =
+        Vec::with_capacity(sources.buffered.len() + clips.len() + usize::from(streamed.is_some()));
+    for source in &sources.buffered {
         if let Some(frame_in_clip) = frame.checked_sub(source.start_frame)
             && frame_in_clip < source.duration_frames
         {
@@ -767,6 +786,21 @@ pub(crate) fn write_frame(
                 fade_out_frames: source.fade_out_frames,
             });
         }
+    }
+    // The legacy standalone WAV starts at composition frame zero with unity gain.
+    // Present its already-aligned window to the ordinary mixer before scene clips.
+    if let Some(source) = &streamed {
+        tracks.push(Track {
+            source,
+            frame_in_clip: 0,
+            duration_frames: 1,
+            trim_samples: 0,
+            repeat_end: None,
+            repeat_frames: None,
+            gain: 1.0,
+            fade_in_frames: 0,
+            fade_out_frames: 0,
+        });
     }
     tracks.extend_from_slice(clips);
     let mut block = clock.mix_frame(frame, &tracks)?;

@@ -58,7 +58,7 @@ pub fn decode_stereo_pcm16_wav(path: &Path) -> Result<StereoPcm> {
     let metadata = file.metadata()?;
     ensure!(metadata.is_file(), "Audio input must be a regular file");
     let mut input = io::BufReader::new(file);
-    let data = inspect_wav(&mut input, metadata.len())
+    let data = inspect_wav(&mut input, metadata.len(), false)
         .with_context(|| format!("Inspect PCM WAV {}", path.display()))?;
     let normalized_frames = data.normalized_frame_count()?;
     if data.sample_rate == SAMPLE_RATE {
@@ -69,9 +69,70 @@ pub fn decode_stereo_pcm16_wav(path: &Path) -> Result<StereoPcm> {
     .with_context(|| format!("Decode audio {}", path.display()))
 }
 
-fn inspect_wav(input: &mut (impl Read + Seek), length: u64) -> Result<WavData> {
+/// A 48 kHz standalone soundtrack, read on demand at the composition clocks'
+/// absolute sample offsets. Keep only a frame-sized window in memory.
+pub fn open_streaming_wav(path: &Path) -> Result<Option<StreamingWav>> {
     ensure!(
-        (12..=MAX_WAV_BYTES).contains(&length),
+        path.metadata()?.is_file(),
+        "Audio input must be a regular file"
+    );
+    let file = File::open(path).with_context(|| format!("Open audio {}", path.display()))?;
+    let metadata = file.metadata()?;
+    ensure!(metadata.is_file(), "Audio input must be a regular file");
+    let mut input = io::BufReader::new(file);
+    let data = inspect_wav(&mut input, metadata.len(), true)
+        .with_context(|| format!("Inspect PCM WAV {}", path.display()))?;
+    Ok((data.sample_rate == SAMPLE_RATE).then_some(StreamingWav {
+        input,
+        data,
+        bytes: Vec::new(),
+    }))
+}
+
+pub struct StreamingWav {
+    input: io::BufReader<File>,
+    data: WavData,
+    bytes: Vec<u8>,
+}
+
+impl StreamingWav {
+    pub fn read_window(&mut self, start_sample: u64, count: u64) -> Result<Option<StereoPcm>> {
+        // The compositor never requests more than one second (one 1-fps frame).
+        ensure!(
+            count <= u64::from(SAMPLE_RATE),
+            "WAV streaming window is too long"
+        );
+        let count = count.min(u64::from(self.data.frame_count()).saturating_sub(start_sample));
+        if count == 0 {
+            return Ok(None);
+        }
+        let frame_bytes = self.data.frame_bytes();
+        self.input.seek(SeekFrom::Start(
+            self.data.offset + start_sample * u64::from(frame_bytes),
+        ))?;
+        self.bytes
+            .resize(usize::try_from(count)? * frame_bytes as usize, 0);
+        self.input
+            .read_exact(&mut self.bytes)
+            .context("Read 48 kHz WAV window")?;
+        let samples = self
+            .bytes
+            .chunks_exact(frame_bytes as usize)
+            .map(decode_sample)
+            .collect();
+        StereoPcm::new(samples).map(Some)
+    }
+}
+
+fn inspect_wav(input: &mut (impl Read + Seek), length: u64, streaming: bool) -> Result<WavData> {
+    let max_length = if streaming {
+        // Classic RIFF has a 32-bit size field; RF64 remains unsupported.
+        8 + u64::from(u32::MAX)
+    } else {
+        MAX_WAV_BYTES
+    };
+    ensure!(
+        (12..=max_length).contains(&length),
         "Invalid audio file size"
     );
     let mut header = [0; 12];
@@ -123,7 +184,7 @@ fn inspect_wav(input: &mut (impl Read + Seek), length: u64) -> Result<WavData> {
             b"data" => {
                 ensure!(data.is_none(), "Duplicate WAV data chunk");
                 ensure!(
-                    size > 0 && size <= MAX_PCM16_BYTES,
+                    size > 0 && (streaming || size <= MAX_PCM16_BYTES),
                     "Invalid WAV sample byte count"
                 );
                 data = Some((payload, size));
@@ -154,16 +215,21 @@ fn read_pcm16(input: &mut (impl Read + Seek), data: &WavData) -> Result<StereoPc
     let mut frames = Vec::with_capacity(frame_count);
     let mut pair = [0; 4];
     for _ in 0..frame_count {
-        input.read_exact(&mut pair[..frame_bytes])?;
-        let left = f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0;
-        let right = if data.channels == 1 {
-            left
-        } else {
-            f32::from(i16::from_le_bytes([pair[2], pair[3]])) / 32768.0
-        };
-        frames.push([left, right]);
+        let sample = &mut pair[..frame_bytes];
+        input.read_exact(sample)?;
+        frames.push(decode_sample(sample));
     }
     StereoPcm::new(frames)
+}
+
+fn decode_sample(bytes: &[u8]) -> [f32; 2] {
+    let left = f32::from(i16::from_le_bytes([bytes[0], bytes[1]])) / 32768.0;
+    let right = if bytes.len() == 4 {
+        f32::from(i16::from_le_bytes([bytes[2], bytes[3]])) / 32768.0
+    } else {
+        left
+    };
+    [left, right]
 }
 
 fn resample_pcm16(path: &Path, data: &WavData, frames: usize) -> Result<StereoPcm> {
@@ -281,7 +347,7 @@ mod tests {
             chunk(b"data", &[0, 128, 0, 64, 0, 0, 0, 192]),
         ]);
         let mut input = io::Cursor::new(&bytes);
-        let data = inspect_wav(&mut input, bytes.len() as u64).unwrap();
+        let data = inspect_wav(&mut input, bytes.len() as u64, false).unwrap();
         assert_eq!(data.sample_rate, SAMPLE_RATE);
         let pcm = read_pcm16(&mut input, &data).unwrap();
         let track = Track {
@@ -306,7 +372,7 @@ mod tests {
     fn mono_wav_preserves_odd_sample_count_and_checks_normalized_size() {
         let bytes = riff(&[chunk(b"data", &[0, 128, 0, 64, 0, 192]), pcm_format(1)]);
         let mut input = io::Cursor::new(&bytes);
-        let parsed = inspect_wav(&mut input, bytes.len() as u64).unwrap();
+        let parsed = inspect_wav(&mut input, bytes.len() as u64, false).unwrap();
         assert_eq!(parsed.normalized_frame_count().unwrap(), 3);
         let pcm = read_pcm16(&mut input, &parsed).unwrap();
         assert_eq!(pcm.sample_count(), 3);
@@ -360,7 +426,16 @@ mod tests {
             riff(&[pcm_format(2)]),
         ];
         for fixture in bad {
-            assert!(inspect_wav(&mut io::Cursor::new(&fixture), fixture.len() as u64).is_err());
+            for streaming in [false, true] {
+                assert!(
+                    inspect_wav(
+                        &mut io::Cursor::new(&fixture),
+                        fixture.len() as u64,
+                        streaming
+                    )
+                    .is_err()
+                );
+            }
         }
     }
 }
