@@ -88,7 +88,7 @@ export type X265Preset = X264Preset;
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; chapters?: readonly Mp4Chapter[]; x264Preset?: X264Preset; x265Preset?: X265Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
+export type RenderOptions = { input: string; out: string; reuseStaticFrames?: boolean; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; chapters?: readonly Mp4Chapter[]; x264Preset?: X264Preset; x265Preset?: X265Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
 export { resolveEngine };
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
@@ -253,6 +253,13 @@ function validateMultipleRangeOutput(options: Pick<RenderOptions, "out" | "frame
 }
 
 function validateEncoderOptions(options: RenderOptions) {
+  if (options.reuseStaticFrames !== undefined && typeof options.reuseStaticFrames !== "boolean") {
+    throw new TypeError("reuseStaticFrames must be a boolean");
+  }
+  if (options.reuseStaticFrames &&
+      (!isMp4Output(options.out) || !["auto", "cpu"].includes(options.renderer ?? "auto"))) {
+    throw new Error("--reuse-static-frames requires MP4 output with the CPU or auto renderer");
+  }
   const transport = isTsOutput(options.out);
   if (transport && (options.encoder ?? "libx264") !== "libx264") {
     throw new Error("MPEG-TS output requires libx264");
@@ -577,7 +584,7 @@ export type BatchPlannedExport = BatchExport & Readonly<{
   sourceRanges?: readonly BatchSourceRange[];
 }>;
 export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
-  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted"> & RangeOptions & {
+  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted" | "reuseStaticFrames"> & RangeOptions & {
   input: string;
   outDir: string;
   /** Omit to render every registered composition in registration order. */
@@ -706,7 +713,7 @@ async function withPreparedBatch<T>(
       const existing = await findBatchOutput(out, dryRun || skipExisting === true, skipExisting === true);
       const request: RenderOptions = { input, out, composition: id, renderer, engine: options.engine,
         encoder: compositionEncoder(selectedCodec, out), fonts: options.fonts, overwrite: false, signal,
-        scale: options.scale, configOverrides, timeoutMs: options.timeoutMs, muted, ...rangeOptions,
+        scale: options.scale, configOverrides, timeoutMs: options.timeoutMs, muted, reuseStaticFrames: options.reuseStaticFrames, ...rangeOptions,
         onProgress: onCompositionProgress && (progress => onCompositionProgress(id, progress)) };
       const config = exportConfig(scene.config, request.configOverrides);
       let windows;
@@ -804,7 +811,7 @@ type WithNullableMediaEncodingDefaults<T> = {
 };
 
 export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOptions,
-  "input" | "inputProps" | "publicDir" | "assetMapFile" | "renderer" | "engine" | "scale" | "muted" |
+  "input" | "inputProps" | "publicDir" | "assetMapFile" | "renderer" | "engine" | "scale" | "muted" | "reuseStaticFrames" |
   "overwrite" | "signal" | "timeoutMs" | "metadataTimeoutMs" | "onStart" | "onArtifact" | "colorSpace" | "configOverrides" | "audioTracks" | "audioWav" | "chapters"> & CancelOptions & {
   composition: { id: string };
   outputLocation?: string | null;
@@ -858,7 +865,7 @@ export function validateMediaImageFormat(format: unknown, audioOnly: boolean, op
 }
 
 const renderMediaKeys = new Set<string>([
-  "input", "inputProps", "publicDir", "assetMapFile", "renderer", "engine", "scale", "muted",
+  "input", "inputProps", "publicDir", "assetMapFile", "renderer", "engine", "scale", "muted", "reuseStaticFrames",
   "enforceAudioTrack", "crf", "x264Preset", "x265Preset", "overwrite", "signal", "cancelSignal", "timeoutMs", "metadataTimeoutMs",
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onStart", "onProgress", "onNativeProgress", "onArtifact",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "proResBitsPerMacroblock", "imageFormat",
@@ -1965,7 +1972,9 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
     const emittedNames = onArtifact ? new Set<string>() : undefined;
     const out = resolve(options.out);
     const rawFrames = options.rawFrames ? resolve(options.rawFrames) : undefined;
-    const child = Bun.spawn([engine], { detached: process.platform !== "win32", env: { ...process.env }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    const env = { ...process.env };
+    if (options.reuseStaticFrames !== undefined) env.RENDRIX_STATIC_CACHE = options.reuseStaticFrames ? "1" : "0";
+    const child = Bun.spawn([engine], { detached: process.platform !== "win32", env, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
     async function* lines() {
       let pending = "";
       const decoder = new TextDecoder();

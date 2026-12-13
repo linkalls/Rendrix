@@ -38,11 +38,17 @@ jobs:
         run: |
           export RENDRIX_QUIZ_FONT=/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf
           test -s "$RENDRIX_QUIZ_FONT"
-          bun benchmarks/quiz-remotion.ts | tee "$GITHUB_STEP_SUMMARY"
+          if [[ "$GITHUB_REF_NAME" == bench/japanese-quiz-static-* ]]; then
+            bun benchmarks/quiz-static-cache.ts | tee "$GITHUB_STEP_SUMMARY"
+          else
+            bun benchmarks/quiz-remotion.ts | tee "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: japanese-quiz-paired-results
-          path: artifacts/quiz-remotion.json
+          path: |
+            artifacts/quiz-remotion.json
+            artifacts/quiz-static-cache.json
           retention-days: 7
           if-no-files-found: ignore

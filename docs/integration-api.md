@@ -140,7 +140,7 @@ From Bun, call `planBatch` from `rendrix/render` with the same selection and con
 
 ## Reuse static CPU frames
 
-Set `RENDRIX_STATIC_CACHE=1` for CPU exports whose repeated HTML has stable visual output. The engine can reuse the preceding pixels when the HTML matches byte for byte. It retains at most 256 KiB of eligible markup and uses the existing pixel buffer. Markup with potential media, asset or time dependencies bypasses reuse. The MP4 still receives every video frame, and audio continues on the composition clock. The render result reports reuse counts in `static_cache`.
+Use `render --reuse-static-frames` or `render-batch --reuse-static-frames` for MP4s with long holds, such as a narrated quiz. For API calls to `render`, `renderMedia` or `renderBatch`, set `reuseStaticFrames: true`. This works when the actual renderer is CPU, including CPU fallback from auto. For these exports an explicit API `false` disables reuse even if the caller set the environment. The existing `RENDRIX_STATIC_CACHE=1` environment option is still supported where it previously worked. The engine can reuse the preceding pixels when the HTML matches byte for byte. It retains at most 256 KiB of eligible markup and uses the existing pixel buffer. Markup with potential media, asset or time dependencies bypasses reuse. The MP4 still receives every video frame, and audio continues on the composition clock. The render result reports reuse counts in `static_cache`.
 
 The opt-in covers CPU MP4 exports, including jobs where auto selects CPU. GPU, hybrid, still and persistent preview paths render each requested frame.
 
