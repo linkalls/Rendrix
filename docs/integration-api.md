@@ -118,6 +118,19 @@ decode and resample an alternate format under the usual size and duration
 limits. The `renderMedia` API accepts `audioTracks` (paths relative to the
 calling process), or `audioWav` for a single bed.
 
+## Batch export from one entry
+
+```sh
+bun run rendrix render-batch src/lesson.tsx --out-dir out/review --renderer cpu
+bun run rendrix render-batch src/index.tsx --remotion-entry --out-dir out/review --composition Asuka --composition Hakuho --progress
+```
+
+Export all registered compositions in registration order, or repeat `--composition ID` to select them in your own order. The command evaluates the root once, resolves each selected composition's metadata once in export mode, and renders one composition at a time. It uses each composition's `defaultOutName` (or ID) and `defaultCodec` (or H.264 MP4); `--codec` overrides the codec for every selected composition. Shared `--props`, config overrides and local fonts also apply to the selected exports. Use a named Rendrix root or a trusted project with a Remotion registration entry.
+
+The batch plans all filenames before the first export and refuses duplicates, including case-only differences, unsafe names, or existing destination files. It never overwrites. If a render fails or is cancelled, completed outputs remain in the directory and later exports do not start. Select only the unfinished IDs to continue. Pass at most 64 IDs. Finished files are reported on stderr as they complete; `--progress` adds per-composition frame progress there. A successful batch prints one JSON list of outputs on stdout.
+
+From Bun, import `renderBatch` from `rendrix/render`. Pass `{ input, outDir, compositionIds, renderer, signal }` and optionally `onCompositionProgress(id, progress)` and `onCompositionComplete(result)`. It resolves to the ordered list of output reports. It does not share a live native renderer or encode in parallel.
+
 ## Reuse static CPU frames
 
 Set `RENDRIX_STATIC_CACHE=1` for CPU exports whose repeated HTML has stable visual output. The engine can reuse the preceding pixels when the HTML matches byte for byte. It retains at most 256 KiB of eligible markup and uses the existing pixel buffer. Markup with potential media, asset or time dependencies bypasses reuse. The MP4 still receives every video frame, and audio continues on the composition clock. The render result reports reuse counts in `static_cache`.

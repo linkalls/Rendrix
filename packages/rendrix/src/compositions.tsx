@@ -113,7 +113,8 @@ async function waitForMetadata<T>(
   }
 }
 
-async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: InputProps, signal?: AbortSignal, timeoutMs?: number) {
+/** Resolve an entry from a discovered catalog without evaluating the root again. */
+export async function resolveEntry(entry: Entry, isRendering: boolean, inputProps?: InputProps, signal?: AbortSignal, timeoutMs?: number) {
   signal?.throwIfAborted();
   let props = { ...entry.defaults, ...propsObject(inputProps, "inputProps") };
   let { id, folder, width, height, fps, durationInFrames } = entry.info;

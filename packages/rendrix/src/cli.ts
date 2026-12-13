@@ -9,7 +9,7 @@ import { readAudioTracks } from "./cli-audio-tracks";
 import { addCaptionsCli, addCaptionsUsage, extractAudioCli, extractAudioUsage, extractChaptersCli, extractChaptersUsage, replaceAudioCli, replaceAudioUsage, setChaptersCli, setChaptersUsage, silentPartsCli, silentPartsUsage } from "./cli-audio-tools";
 import { withCliArtifactDirectory } from "./cli-artifacts";
 import type { OnArtifact } from "./artifact";
-import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, getCompositions, listCompositions, proResSettings, render, renderFrames, renderStill, renderStillWithDefaultOutput, renderWithDefaultOutput, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type RenderOptions, type RenderProgress, type StillFormat, type VideoAudioCodec, type X264Preset, type X265Preset } from "./render";
+import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, getCompositions, listCompositions, proResSettings, render, renderBatch, renderFrames, renderStill, renderStillWithDefaultOutput, renderWithDefaultOutput, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type RenderBatchOptions, type RenderOptions, type RenderProgress, type StillFormat, type VideoAudioCodec, type X264Preset, type X265Preset } from "./render";
 import { withPreviewServer } from "./player";
 import type { Renderer, VideoConfig } from "./index";
 import { propsObject } from "./compositions";
@@ -145,8 +145,8 @@ function cliConfigOverrides(values: Partial<Record<keyof typeof configFlags, str
     if (command === "compositions" && !resolved) {
       throw new Error("--" + flag + " needs compositions --resolved");
     }
-    if (!["render", "still", "render-frames", "preview", "compositions"].includes(command ?? "")) {
-      throw new Error("--" + flag + " is only supported by rendrix render, still, render-frames, preview, and compositions --resolved");
+    if (!["render", "render-batch", "still", "render-frames", "preview", "compositions"].includes(command ?? "")) {
+      throw new Error("--" + flag + " is only supported by rendrix render, render-batch, still, render-frames, preview, and compositions --resolved");
     }
     const number = Number(value);
     if (!/^\d+$/.test(value) || !Number.isSafeInteger(number) || number < 1) {
@@ -161,6 +161,7 @@ const usages = {
   "compositions": "Usage: rendrix compositions INPUT [--resolved [--composition ID] [--width N] [--height N] [--fps N] [--duration N]] [--props JSON|PATH] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "preview": "Usage: rendrix preview INPUT [COMPOSITION] [--frame N] [--frames START-END|START-] [--scale N] [--width N] [--height N] [--fps N] [--duration N] [--audio] [--loop] [--captions FILE.srt|FILE.vtt] [--chapters CHAPTERS.json] [--audio-wav PATH | --audio-tracks PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "sequence": "Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--no-overwrite] [--frames 0,30-59,90-] [--every-nth-frame N] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]. Video-only flags are not supported in image sequence mode.",
+  "render-batch": "Usage: rendrix render-batch INPUT --out-dir DIR [--composition ID ...] [--renderer auto|cpu|gpu|hybrid] [--codec h264|h264-mkv|h264-ts|h265|av1|vp8|vp9|prores|gif|wav|mp3|aac] [--props JSON|PATH] [--width N] [--height N] [--fps N] [--duration N] [--scale N] [--font PATH ...] [--engine PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH] [--progress]",
   "render-frames": "Usage: rendrix render-frames INPUT [DIR | --out DIR] [--no-overwrite] [--timeout-ms N] [--metadata-timeout-ms N] [--frames N|START-END|START-|0,30-59,90-] [--image-sequence-pattern NAME] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "still": "Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "render": "Usage: rendrix render INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--artifacts-dir NEW_DIR] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--chapters CHAPTERS.json] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--x265-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH | --audio-tracks PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
@@ -178,6 +179,7 @@ const usages = {
 
 const commands = {
   render: "Export video, GIF or audio (use --sequence for still frames)",
+  "render-batch": "Export several compositions sequentially from one entry",
   still: "Render one source frame to an image",
   "render-frames": "Export selected source frames as individual images",
   preview: "Open a local preview of a composition",
@@ -302,9 +304,60 @@ async function combineChunksCli(args: string[]) {
   }
 }
 
+async function renderBatchCli(args: string[]) {
+  const { values, positionals, tokens } = parseArgs({
+    args, allowPositionals: true, strict: true, tokens: true,
+    options: { "out-dir": { type: "string" }, composition: { type: "string", multiple: true },
+      renderer: { type: "string" }, codec: { type: "string" }, props: { type: "string" },
+      width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" },
+      scale: { type: "string" }, font: { type: "string", multiple: true }, engine: { type: "string" },
+      "timeout-ms": { type: "string" }, "metadata-timeout-ms": { type: "string" }, "env-file": { type: "string" },
+      "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, "asset-map": { type: "string" },
+      progress: { type: "boolean" } },
+  });
+  if (positionals.length !== 1 || !values["out-dir"]) throw new Error(usages["render-batch"]);
+  const seen = new Set<string>();
+  for (const token of tokens) {
+    if (token.kind !== "option" || token.name === "composition" || token.name === "font") continue;
+    if (seen.has(token.name)) throw new Error("Pass --" + token.name + " only once");
+    seen.add(token.name);
+  }
+  if (values["env-file"] !== undefined) await loadCliEnvironment(values["env-file"]);
+  const timeout = (key: "timeout-ms" | "metadata-timeout-ms") => {
+    const value = values[key];
+    if (value === undefined) return;
+    if (!/^\d+$/u.test(value) || Number(value) < 1 || Number(value) > 2_147_483_647) {
+      throw new Error("--" + key + " requires an integer from 1 to 2147483647");
+    }
+    return Number(value);
+  };
+  const controller = new AbortController();
+  const cancel = () => controller.abort(new Error("Batch render cancelled"));
+  process.on("SIGINT", cancel);
+  process.on("SIGTERM", cancel);
+  try {
+    const outputs = await renderBatch({
+      input: positionals[0]!, outDir: values["out-dir"], compositionIds: values.composition,
+      renderer: values.renderer as Renderer | undefined, codec: values.codec as RenderBatchOptions["codec"],
+      inputProps: await readInputProps(values.props), configOverrides: cliConfigOverrides(values, "render-batch"),
+      scale: values.scale === undefined ? undefined : Number(values.scale), fonts: values.font, engine: values.engine,
+      timeoutMs: timeout("timeout-ms"), metadataTimeoutMs: timeout("metadata-timeout-ms"), signal: controller.signal,
+      remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], assetMapFile: values["asset-map"],
+      onCompositionProgress: values.progress ? (id, progress) =>
+        console.error("Rendrix batch progress " + JSON.stringify({ id, ...progress })) : undefined,
+      onCompositionComplete: result => console.error("Rendrix batch complete " + JSON.stringify(result)),
+    });
+    console.log(JSON.stringify({ outputs }, null, 2));
+  } finally {
+    process.off("SIGINT", cancel);
+    process.off("SIGTERM", cancel);
+  }
+}
+
 async function main(args: string[]) {
   if (printCliHelp(args)) return;
   if (args.length === 0) throw new Error(generalHelp);
+  if (args[0] === "render-batch") return renderBatchCli(args.slice(1));
   if (args[0] === "stitch-frames") return stitchFramesCli(args.slice(1));
   if (args[0] === "combine-chunks") return combineChunksCli(args.slice(1));
   if (args[0] === "extract-audio") return extractAudioCli(args.slice(1));

@@ -24,7 +24,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { withRemotionRoot } from "./remotion-entry";
 import { resolveEngine } from "./engine-path";
-import { listRoot, listResolvedRoot, selectRoot, validateMetadataTimeout, isProResProfile, type InputProps, type NativeDefaultCodec, type NativePixelFormat, type CompositionInfo, type ProResProfile } from "./compositions";
+import { discoverRoot, listRoot, listResolvedRoot, resolveEntry, selectRoot, validateMetadataTimeout, isProResProfile, type InputProps, type NativeDefaultCodec, type NativePixelFormat, type ProResProfile } from "./compositions";
 import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx" | "libvpx-vp9" | "prores_ks" | "libx265" | "libaom-av1";
@@ -547,6 +547,95 @@ export async function renderWithDefaultOutput(
   }, { ...request, isRendering: true });
 }
 
+export type BatchExport = Readonly<{ id: string; out: string; codec: NativeDefaultCodec; frames: number }>;
+export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
+  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale"> & {
+  input: string;
+  outDir: string;
+  /** Omit to render every registered composition in registration order. */
+  compositionIds?: readonly string[];
+  /** Override each composition's declared codec. Otherwise use its own codec, or H.264. */
+  codec?: NativeDefaultCodec;
+  onCompositionProgress?: (id: string, progress: RenderProgress) => void;
+  onCompositionComplete?: (result: BatchExport) => void;
+};
+const maxBatchCompositions = 64;
+
+/** Discover and prepare one catalog, then export selected compositions one at a time. */
+export async function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]> {
+  const { input: entry, signal, metadataTimeoutMs, inputProps, codec, compositionIds,
+    onCompositionProgress, onCompositionComplete } = options;
+  signal?.throwIfAborted();
+  validateMetadataTimeout(metadataTimeoutMs);
+  if (typeof options.outDir !== "string" || !options.outDir.trim() ||
+      options.outDir.includes("://") || options.outDir.includes("\0") ||
+      options.outDir.startsWith("//") || options.outDir.startsWith("\\\\")) {
+    throw new Error("renderBatch requires a local output directory");
+  }
+  if (codec !== undefined && !Object.hasOwn(exportSuffix, codec)) throw new Error("Unsupported output codec: " + String(codec));
+  if (compositionIds !== undefined && (!Array.isArray(compositionIds) || !compositionIds.length ||
+      compositionIds.length > maxBatchCompositions || compositionIds.some(id => typeof id !== "string" || !/^[A-Za-z0-9-]+$/u.test(id)) ||
+      new Set(compositionIds).size !== compositionIds.length)) {
+    throw new Error("renderBatch requires 1–64 unique composition IDs when specified");
+  }
+  if ((onCompositionProgress !== undefined && typeof onCompositionProgress !== "function") ||
+      (onCompositionComplete !== undefined && typeof onCompositionComplete !== "function")) {
+    throw new TypeError("Batch progress and completion handlers must be functions");
+  }
+  const input = inputPath(entry), outDir = resolve(options.outDir);
+  const selection = compositionIds?.slice();
+  const configOverrides = { ...options.configOverrides };
+  const renderer = previewRenderer(options.renderer);
+  const run = async (module: InputModule) => {
+    if (typeof module.root !== "function") throw new Error("renderBatch requires a named Rendrix root or a Remotion entry");
+    const catalog = discoverRoot(module.root as ComponentType);
+    const ids = selection ?? [...catalog.keys()];
+    if (ids.length > maxBatchCompositions) throw new Error("Select no more than 64 compositions in one batch");
+    for (const id of ids) if (!catalog.has(id)) throw new Error("Unknown composition: " + id);
+    const jobs = [];
+    const outputs = new Set<string>();
+    // All IDs, names and existing destination collisions are checked before any worker starts.
+    for (const id of ids) {
+      const scene = sceneFromRootEntry(await resolveEntry(catalog.get(id)!, true, inputProps, signal, metadataTimeoutMs));
+      const selectedCodec = codec ?? scene.defaultCodec ?? "h264";
+      const out = await defaultDestination(outDir, scene, exportSuffix[selectedCodec]);
+      const nameKey = out.normalize("NFC").toLowerCase();
+      if (outputs.has(nameKey)) throw new Error("Duplicate batch output filename: " + out);
+      outputs.add(nameKey);
+      const existing = await lstat(out).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      if (existing) throw new Error("Batch output already exists: " + out);
+      const request: RenderOptions = { input, out, composition: id, renderer, engine: options.engine,
+        encoder: compositionEncoder(selectedCodec, out), fonts: options.fonts, overwrite: false, signal,
+        scale: options.scale, configOverrides, timeoutMs: options.timeoutMs,
+        onProgress: onCompositionProgress && (progress => onCompositionProgress(id, progress)) };
+      const config = exportConfig(scene.config, request.configOverrides);
+      const frames = config.durationInFrames;
+      jobs.push({ id, selectedCodec, request, scene, frames });
+    }
+    const completed: BatchExport[] = [];
+    for (const job of jobs) {
+      const { id, request, selectedCodec, scene, frames } = job;
+      try {
+        signal?.throwIfAborted();
+        await renderInput(request, input, module, performance.now(), undefined, undefined, scene);
+        const result = { id, out: request.out, codec: selectedCodec, frames };
+        completed.push(result);
+        onCompositionComplete?.(result);
+      } catch (cause) {
+        const previous = completed.length ? "; finished: " + completed.map(result => result.id).join(", ") : "";
+        throw new Error("Batch stopped at " + id + previous + ". " +
+          (cause instanceof Error ? cause.message : String(cause)), { cause });
+      }
+    }
+    return completed;
+  };
+  if (options.remotionEntry) return withRemotionRoot(input, root => run({ root }), { ...options, isRendering: true });
+  requireNativeEntryOptions(options);
+  return run(await import(pathToFileURL(input).href));
+}
+
 type InclusiveFrameRange = readonly [number, number | null];
 type VideoRateOptions = Pick<RenderOptions, "videoBitrate" | "encodingMaxRate" | "encodingBufferSize">;
 type NoVideoRateOptions = { [K in keyof VideoRateOptions]?: never };
@@ -883,44 +972,34 @@ export async function renderLoadedComponent(
 }
 
 type SceneOptions = Pick<RenderOptions, "composition" | "inputProps" | "signal" | "metadataTimeoutMs">;
+function sceneFromRootEntry(entry: Awaited<ReturnType<typeof resolveEntry>>) {
+  const { width, height, fps, durationInFrames, defaultSampleRate, defaultCodec, defaultProResProfile,
+    defaultPixelFormat, defaultOutName, defaultVideoImageFormat, id: compositionId } = entry.info;
+  return { Component: entry.component, config: { width, height, fps, durationInFrames }, props: entry.props,
+    defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat, defaultOutName, defaultVideoImageFormat, compositionId };
+}
+
 async function selectRenderScene(options: SceneOptions, module: InputModule) {
   options.signal?.throwIfAborted();
   validateMetadataTimeout(options.metadataTimeoutMs);
-  let Component: ComponentType<InputProps>, config: VideoConfig, props: InputProps = {};
-  let defaultSampleRate: number | undefined;
-  let defaultCodec: NativeDefaultCodec | undefined;
-  let defaultProResProfile: ProResProfile | undefined;
-  let defaultPixelFormat: NativePixelFormat | undefined;
-  let defaultOutName: string | undefined;
-  let defaultVideoImageFormat: CompositionInfo["defaultVideoImageFormat"];
-  let compositionId: string | undefined;
   if (module.root !== undefined) {
     if (typeof module.root !== "function") throw new Error("Input root export must be a React component");
-    const entry = await selectRoot(module.root as ComponentType, options.composition, options.inputProps, options.signal, options.metadataTimeoutMs);
-    const { width, height, fps, durationInFrames } = entry.info;
-    defaultSampleRate = entry.info.defaultSampleRate;
-    defaultCodec = entry.info.defaultCodec;
-    defaultProResProfile = entry.info.defaultProResProfile;
-    defaultPixelFormat = entry.info.defaultPixelFormat;
-    defaultOutName = entry.info.defaultOutName;
-    defaultVideoImageFormat = entry.info.defaultVideoImageFormat;
-    compositionId = entry.info.id;
-    config = { width, height, fps, durationInFrames };
-    Component = entry.component;
-    props = entry.props;
-  } else {
-    if (options.composition !== undefined || options.inputProps !== undefined) {
-      throw new Error("composition and inputProps require a named Rendrix root export");
-    }
-    Component = module.default as ComponentType<InputProps>;
-    if (typeof Component !== "function") throw new Error("Input must export a default React component");
-    config = { ...module.config } as VideoConfig;
-    for (const key of ["width", "height", "fps", "durationInFrames"] as const) {
-      if (config[key] === undefined) throw new Error(`Input config is missing ${key}`);
-    }
-    validateConfig(config, false);
+    return sceneFromRootEntry(await selectRoot(module.root as ComponentType, options.composition,
+      options.inputProps, options.signal, options.metadataTimeoutMs));
   }
-  return { Component, config, props, defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat, defaultOutName, defaultVideoImageFormat, compositionId };
+  if (options.composition !== undefined || options.inputProps !== undefined) {
+    throw new Error("composition and inputProps require a named Rendrix root export");
+  }
+  const Component = module.default as ComponentType<InputProps>;
+  if (typeof Component !== "function") throw new Error("Input must export a default React component");
+  const config = { ...module.config } as VideoConfig;
+  for (const key of ["width", "height", "fps", "durationInFrames"] as const) {
+    if (config[key] === undefined) throw new Error(`Input config is missing ${key}`);
+  }
+  validateConfig(config, false);
+  return { Component, config, props: {} as InputProps, defaultSampleRate: undefined, defaultCodec: undefined,
+    defaultProResProfile: undefined, defaultPixelFormat: undefined, defaultOutName: undefined,
+    defaultVideoImageFormat: undefined, compositionId: undefined };
 }
 // Apply per-job overrides after calculateMetadata, without altering the authored config.
 function exportConfig(authored: VideoConfig, overrides?: Partial<VideoConfig>): VideoConfig {
