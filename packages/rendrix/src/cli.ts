@@ -6,7 +6,7 @@ import { combineChunks } from "./combine-chunks";
 import { readChapters } from "./cli-chapters";
 import { stitchFramesCli, stitchFramesUsage } from "./cli-stitch-frames";
 import { readAudioTracks } from "./cli-audio-tracks";
-import { extractAudioCli, extractAudioUsage, extractChaptersCli, extractChaptersUsage, replaceAudioCli, replaceAudioUsage, setChaptersCli, setChaptersUsage, silentPartsCli, silentPartsUsage } from "./cli-audio-tools";
+import { addCaptionsCli, addCaptionsUsage, extractAudioCli, extractAudioUsage, extractChaptersCli, extractChaptersUsage, replaceAudioCli, replaceAudioUsage, setChaptersCli, setChaptersUsage, silentPartsCli, silentPartsUsage } from "./cli-audio-tools";
 import { withCliArtifactDirectory } from "./cli-artifacts";
 import type { OnArtifact } from "./artifact";
 import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, getCompositions, listCompositions, proResSettings, render, renderFrames, renderStill, renderStillWithDefaultOutput, renderWithDefaultOutput, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type RenderOptions, type RenderProgress, type StillFormat, type VideoAudioCodec, type X264Preset, type X265Preset } from "./render";
@@ -168,6 +168,7 @@ const usages = {
   "combine-chunks": "Usage: rendrix combine-chunks --out OUTPUT.mp4 [--codec h264|h265|av1] --fps N --frames-per-chunk N --duration N [--frames START-END|START-] [--audio-wav MIX.wav] [--chapters CHAPTERS.json] [--timeout-ms N] [--force] -- CHUNK.mp4 [CHUNK.mp4 ...]",
   "extract-audio": extractAudioUsage,
   "replace-audio": replaceAudioUsage,
+  "add-captions": addCaptionsUsage,
   "set-chapters": setChaptersUsage,
   "extract-chapters": extractChaptersUsage,
   "silent-parts": silentPartsUsage,
@@ -186,6 +187,7 @@ const commands = {
   "combine-chunks": "Join compatible H.264, H.265 or AV1 MP4 chunks",
   "extract-audio": "Copy a local audio track without transcoding",
   "replace-audio": "Replace an MP4 soundtrack without re-encoding video",
+  "add-captions": "Add selectable MP4 captions without re-encoding picture or audio",
   "set-chapters": "Replace or remove MP4 chapters without re-encoding",
   "extract-chapters": "Print an existing MP4’s editable chapter manifest as JSON",
   "silent-parts": "Print silent and audible audio intervals as JSON",
@@ -307,6 +309,7 @@ async function main(args: string[]) {
   if (args[0] === "combine-chunks") return combineChunksCli(args.slice(1));
   if (args[0] === "extract-audio") return extractAudioCli(args.slice(1));
   if (args[0] === "replace-audio") return replaceAudioCli(args.slice(1));
+  if (args[0] === "add-captions") return addCaptionsCli(args.slice(1));
   if (args[0] === "set-chapters") return setChaptersCli(args.slice(1));
   if (args[0] === "extract-chapters") return extractChaptersCli(args.slice(1));
   if (args[0] === "silent-parts") return silentPartsCli(args.slice(1));

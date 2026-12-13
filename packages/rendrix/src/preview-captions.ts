@@ -6,26 +6,30 @@ const maxCaptionBytes = 1024 * 1024;
 const maxCues = 10_000;
 
 /** Read one local text file once, before starting the native render. */
-export async function readPreviewCaptions(path: string, signal?: AbortSignal): Promise<Subtitle[]> {
+export async function readCaptionFile(path: string, signal?: AbortSignal, label = "Preview captions"): Promise<Subtitle[]> {
   signal?.throwIfAborted();
-  if (!path || /^[a-z][a-z0-9+.-]*:\/\//i.test(path)) throw new Error("Preview captions require a local file path");
+  if (!path || /^[a-z][a-z0-9+.-]*:\/\//i.test(path)) throw new Error(label + " require a local file path");
   const ext = extname(path).toLowerCase();
-  if (ext !== ".srt" && ext !== ".vtt") throw new Error("Preview captions must be a .srt or .vtt file");
+  if (ext !== ".srt" && ext !== ".vtt") throw new Error(label + " must be a .srt or .vtt file");
   const source = await stat(path);
-  if (!source.isFile() || source.size > maxCaptionBytes) throw new Error("Preview captions must be a regular file of at most 1 MiB");
+  if (!source.isFile() || source.size > maxCaptionBytes) throw new Error(label + " must be a regular file of at most 1 MiB");
   const bytes = await Bun.file(path).slice(0, maxCaptionBytes + 1).arrayBuffer();
   signal?.throwIfAborted();
-  if (bytes.byteLength > maxCaptionBytes) throw new Error("Preview captions exceed 1 MiB");
+  if (bytes.byteLength > maxCaptionBytes) throw new Error(label + " exceed 1 MiB");
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
-    throw new Error("Preview captions must be valid UTF-8");
+    throw new Error(label + " must be valid UTF-8");
   }
-  if (text.includes("\0")) throw new Error("Preview captions cannot contain NUL characters");
+  if (text.includes("\0")) throw new Error(label + " cannot contain NUL characters");
   const cues = ext === ".srt" ? parseSrt(text) : parseWebVtt(text);
-  if (cues.length < 1 || cues.length > maxCues) throw new Error("Preview captions require 1–10000 timed cues");
+  if (cues.length < 1 || cues.length > maxCues) throw new Error(label + " require 1–10000 timed cues");
   return cues;
+}
+
+export function readPreviewCaptions(path: string, signal?: AbortSignal) {
+  return readCaptionFile(path, signal);
 }
 
 function clock(ms: number) {

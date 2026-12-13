@@ -286,6 +286,16 @@ It reads only metadata and writes the same editable array to standard output; us
 
 Use `setMp4Chapters({input, outputLocation, chapters})` from `rendrix/render` with absolute local paths. The input must be a zero-start local MP4 with one H.264, HEVC or AV1 video track, optional AAC audio, and no extra media tracks. VFR is supported. FFmpeg rewrites the container, but is not a render or encoder pass. FFprobe checks chapter titles and times, compressed video/audio packet bytes and clocks, AAC priming/padding, and selected stream metadata before the new file is published. Remuxes that cannot keep those values are rejected. The input is never overwritten; an existing separate output requires `--force`. No registry publication or native renderer setup is required to use this command from a local checkout.
 
+## Add selectable captions to an existing MP4
+
+```sh
+bun run rendrix add-captions lesson.mp4 --captions narration.ja.srt --language jpn --out subtitled.mp4
+```
+
+Or call `addMp4Captions({ input, captionsFile, outputLocation, language: "jpn" })` from `rendrix/render`. The API takes absolute local paths. It adds a `mov_text` subtitle track; the picture and sound are stream-copied, not rendered again. The playback app controls whether to display the track. Rendrix verifies the decoded subtitle text and millisecond times, existing chapter titles/times, and the picture/audio packet hashes, clocks and AAC priming before publishing. The original stays untouched. An existing destination is rejected unless `--force` (API: `force: true`) is explicit, and a failed verification still leaves it alone.
+
+Use one UTF-8 SRT or WebVTT file, up to 1 MiB and 10,000 cues, with plain multiline text and no markup, overlap, timestamps past the end, or custom placement. Time zero is the beginning of this MP4, not the uncut source composition; use timestamps relative to the finished clip. The input must be a zero-start MP4 with one H.264, HEVC or AV1 picture track, optional AAC, optional chapters, and no existing subtitle or other media tracks. This is a local FFmpeg/FFprobe operation; no renderer, browser or hard-coded subtitles are involved.
+
 ## Stitch existing frames
 
 If the images already exist, `stitchFramesToVideo` does not rerender the composition:

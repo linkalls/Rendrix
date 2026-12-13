@@ -12,6 +12,7 @@ The integration branch adds local VFR `VideoClip`, render ranges, cooperative ca
 Use `rendrix stitch-frames cards.json --out review.mp4` to turn pre-rendered local PNG, JPEG or WebP images into an H.264 MP4. Give each image a frame hold, optionally attach a 24, 44.1 or 48 kHz PCM16 WAV soundtrack, and add named MP4 chapter markers at output frame indices. This does not rerender the scene. [Stitching API](docs/integration-api.md#stitch-existing-frames).
 
 Use `rendrix set-chapters input.mp4 --chapters labels.json --out chaptered.mp4` to edit chapter names and timestamps without rendering or transcoding. The manifest uses `{startMs, title}`; an empty array removes chapters. Run `rendrix extract-chapters input.mp4 > labels.json` to start from the current labels. [Chapter editing](docs/integration-api.md#edit-chapters-in-an-existing-mp4).
+Use `rendrix add-captions input.mp4 --captions lesson.srt --language jpn --out subtitled.mp4` to add selectable subtitles without re-rendering. [MP4 captions](docs/integration-api.md#add-selectable-captions-to-an-existing-mp4).
 
 Run `scripts/validate-local.sh` on Linux or `./scripts/validate.ps1` in Windows PowerShell with Bun, Rust and FFmpeg installed. The native acceptance scripts use the locally built engine. Browser fixtures use an installed Chrome/Chromium when available. They exercise the Player without adding a browser to the native renderer.
 
