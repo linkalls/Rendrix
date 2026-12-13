@@ -312,6 +312,18 @@ Or call `addMp4Captions({ input, captionsFile, outputLocation, language: "jpn" }
 
 Use one UTF-8 SRT or WebVTT file, up to 1 MiB and 10,000 cues, with plain multiline text and no markup, overlap, timestamps past the end, or custom placement. Time zero is the beginning of this MP4, not the uncut source composition; use timestamps relative to the finished clip. The input must be a zero-start MP4 with one H.264, HEVC or AV1 picture track, optional AAC, optional chapters, and no existing subtitle or other media tracks. This is a local FFmpeg/FFprobe operation; no renderer, browser or hard-coded subtitles are involved.
 
+## Read selectable captions from a finished MP4
+
+```sh
+bun run rendrix extract-captions lesson.mp4 --list
+bun run rendrix extract-captions lesson.mp4 --track 0 > narration.srt
+bun run rendrix extract-captions lesson.mp4 --track 0 --format json
+```
+
+`--list` prints track indices, codecs, language tags and the default flag. The index counts subtitle streams (zero-based), not all streams. If there is more than one subtitle stream, pass `--track N` explicitly, even if one is marked default. With a single supported track, omit it. A captionless MP4 lists no tracks. JSON extraction returns `{ track, cues }` with millisecond starts and ends. SRT and JSON go to stdout; if redirecting, use a file other than the source MP4.
+
+Requires a zero-start local MP4 and a selectable text track stored as `mov_text` (the format written by `add-captions`). Extracts up to 10,000 cues or 2 MiB of SRT without touching the MP4 or decoding its picture or sound. Burned-in and bitmap subtitles cannot be extracted this way. SRT conversion does not preserve arbitrary placement or styling. Import `listMp4CaptionTracks({input})` and `extractMp4Captions({input, track})` from `rendrix/render` for the same behavior with absolute paths.
+
 ## Stitch existing frames
 
 If the images already exist, `stitchFramesToVideo` does not rerender the composition:

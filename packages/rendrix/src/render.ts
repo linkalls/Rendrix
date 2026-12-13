@@ -1,4 +1,6 @@
 export { extractMp4Chapters, type ExtractMp4ChaptersOptions } from "./extract-mp4-chapters";
+export { extractMp4Captions, listMp4CaptionTracks, type ExtractMp4CaptionsOptions,
+  type ListMp4CaptionTracksOptions, type Mp4CaptionTrack, type ExtractedMp4Captions } from "./extract-mp4-captions";
 export { addMp4Captions, setMp4Chapters, type AddMp4CaptionsOptions, type SetMp4ChaptersOptions, type TimedMp4Chapter } from "./set-mp4-chapters";
 export { replaceAudio, type ReplaceAudioOptions } from "./replace-audio";
 export { stitchFramesToVideo, type StitchChapter, type StitchFrame, type StitchFramesOptions } from "./stitch-frames";

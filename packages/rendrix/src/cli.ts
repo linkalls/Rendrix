@@ -6,7 +6,7 @@ import { combineChunks } from "./combine-chunks";
 import { readChapters } from "./cli-chapters";
 import { stitchFramesCli, stitchFramesUsage } from "./cli-stitch-frames";
 import { readAudioTracks } from "./cli-audio-tracks";
-import { addCaptionsCli, addCaptionsUsage, extractAudioCli, extractAudioUsage, extractChaptersCli, extractChaptersUsage, replaceAudioCli, replaceAudioUsage, setChaptersCli, setChaptersUsage, silentPartsCli, silentPartsUsage } from "./cli-audio-tools";
+import { addCaptionsCli, addCaptionsUsage, extractAudioCli, extractAudioUsage, extractCaptionsCli, extractCaptionsUsage, extractChaptersCli, extractChaptersUsage, replaceAudioCli, replaceAudioUsage, setChaptersCli, setChaptersUsage, silentPartsCli, silentPartsUsage } from "./cli-audio-tools";
 import { withCliArtifactDirectory } from "./cli-artifacts";
 import type { OnArtifact } from "./artifact";
 import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, getCompositions, listCompositions, planBatch, proResSettings, render, renderBatch, renderFrames, renderStill, renderStillWithDefaultOutput, renderWithDefaultOutput, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type RenderBatchOptions, type RenderOptions, type RenderProgress, type StillFormat, type VideoAudioCodec, type X264Preset, type X265Preset } from "./render";
@@ -172,6 +172,7 @@ const usages = {
   "add-captions": addCaptionsUsage,
   "set-chapters": setChaptersUsage,
   "extract-chapters": extractChaptersUsage,
+  "extract-captions": extractCaptionsUsage,
   "silent-parts": silentPartsUsage,
   "doctor": "Usage: rendrix doctor [--engine PATH]",
   "check-compatibility": "Usage: rendrix check-compatibility INPUT",
@@ -191,6 +192,7 @@ const commands = {
   "replace-audio": "Replace an MP4 soundtrack without re-encoding video",
   "add-captions": "Add selectable MP4 captions without re-encoding picture or audio",
   "set-chapters": "Replace or remove MP4 chapters without re-encoding",
+  "extract-captions": "List or extract an existing MP4 subtitle track",
   "extract-chapters": "Print an existing MP4’s editable chapter manifest as JSON",
   "silent-parts": "Print silent and audible audio intervals as JSON",
   doctor: "Check the native render engine",
@@ -371,6 +373,7 @@ async function main(args: string[]) {
   if (args[0] === "replace-audio") return replaceAudioCli(args.slice(1));
   if (args[0] === "add-captions") return addCaptionsCli(args.slice(1));
   if (args[0] === "set-chapters") return setChaptersCli(args.slice(1));
+  if (args[0] === "extract-captions") return extractCaptionsCli(args.slice(1));
   if (args[0] === "extract-chapters") return extractChaptersCli(args.slice(1));
   if (args[0] === "silent-parts") return silentPartsCli(args.slice(1));
   if (args[0] === "still") {

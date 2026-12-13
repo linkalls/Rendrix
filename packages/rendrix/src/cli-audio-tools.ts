@@ -5,11 +5,13 @@ import { extractAudio } from "./extract-audio";
 import { getSilentParts } from "./silent-parts";
 import { addMp4Captions, setMp4Chapters, type TimedMp4Chapter } from "./set-mp4-chapters";
 import { readChapterArray } from "./cli-chapters";
+import { extractMp4Captions, listMp4CaptionTracks } from "./extract-mp4-captions";
 import { extractMp4Chapters } from "./extract-mp4-chapters";
 
 export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 --audio-wav REPLACEMENT.wav --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--audio-stream-index N] [--timeout-ms N] [--force]";
 export const extractChaptersUsage = "Usage: rendrix extract-chapters INPUT.mp4 [--timeout-ms N]";
+export const extractCaptionsUsage = "Usage: rendrix extract-captions INPUT.mp4 [--list | [--track N] [--format srt|json]] [--timeout-ms N]";
 export const addCaptionsUsage = "Usage: rendrix add-captions INPUT.mp4 --captions FILE.srt|FILE.vtt --out OUTPUT.mp4 [--language jpn] [--timeout-ms N] [--force]";
 export const setChaptersUsage = "Usage: rendrix set-chapters INPUT.mp4 --chapters CHAPTERS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const silentPartsUsage = "Usage: rendrix silent-parts INPUT [--threshold-db N] [--min-duration SECONDS] [--audio-stream-index N] [--timeout-ms N]";
@@ -103,6 +105,26 @@ export async function setChaptersCli(args: string[]) {
   const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
   await withCancellation("set-chapters", async signal => {
     console.log(JSON.stringify(await setMp4Chapters({ input, chapters, outputLocation, timeoutMs, force: values.force, signal })));
+  });
+}
+
+export async function extractCaptionsCli(args: string[]) {
+  const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
+    options: { list: { type: "boolean" }, track: { type: "string" }, format: { type: "string" },
+      "timeout-ms": { type: "string" } } });
+  const input = checkInput(positionals, tokens, extractCaptionsUsage, "Caption commands");
+  if (values.list && (values.track !== undefined || values.format !== undefined)) throw new Error("--list does not accept --track or --format");
+  const track = numberFlag(values.track, "--track", true);
+  const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
+  const format = values.format ?? "srt";
+  if (format !== "srt" && format !== "json") throw new Error("--format must be srt or json");
+  await withCancellation("extract-captions", async signal => {
+    if (values.list) console.log(JSON.stringify({ tracks: await listMp4CaptionTracks({ input, timeoutMs, signal }) }, null, 2));
+    else {
+      const result = await extractMp4Captions({ input, track, timeoutMs, signal });
+      if (format === "json") console.log(JSON.stringify({ track: result.track, cues: result.cues }, null, 2));
+      else process.stdout.write(result.srt);
+    }
   });
 }
 

@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addMp4Captions } from "rendrix/render";
+import { addMp4Captions, extractMp4Captions } from "rendrix/render";
 import { parseSrt } from "../packages/rendrix/src/timeline";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
@@ -66,6 +66,7 @@ test.skipIf(!/\blibx264\b/u.test(encoders))("CLI adds timed Japanese subtitles a
     expect(packets(output, "a:0")).toBe(packets(input, "a:0"));
     expect(packets(output, "a:0")).toContain("skip_samples=1024");
     expect(captions(output)).toEqual(wanted);
+    expect((await extractMp4Captions({input: output})).cues).toEqual(wanted);
     expect(await Bun.file(input).bytes()).toEqual(original);
     expect(result(args).stderr.toString()).toContain("Output already exists");
     const outputBefore = await Bun.file(output).bytes();
