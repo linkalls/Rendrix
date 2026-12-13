@@ -2629,7 +2629,10 @@ fn spawn_video_encoder(
     if selected_encoder == "libx264" {
         command.args([
             "-preset",
-            config.x264_preset.unwrap_or(SoftwareH26xPreset::Veryfast).as_str(),
+            config
+                .x264_preset
+                .unwrap_or(SoftwareH26xPreset::Veryfast)
+                .as_str(),
         ]);
     }
     if selected_encoder == "libx264" || format.is_hevc() {
