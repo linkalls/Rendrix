@@ -5,19 +5,42 @@ function optionText(value: string) {
 }
 
 /** A/V snapshots let the browser play the already-muxed audio and video together. */
-export function snapshotPageBody(fps: number, firstFrame: number, frameCount: number, initialFrame = firstFrame, initialLoop = false, chapters: readonly Mp4Chapter[] = [], hasCaptions = false): string {
-  const lastFrame = firstFrame + frameCount - 1;
+export function snapshotPageBody(fps: number, firstFrame: number, frameCount: number, initialFrame = firstFrame, initialLoop = false, chapters: readonly Mp4Chapter[] = [], hasCaptions = false,
+  sourceRanges?: readonly { startFrame: number; endFrame: number }[]): string {
+  const ranges = sourceRanges ?? [{ startFrame: firstFrame, endFrame: firstFrame + frameCount }];
+  const lastFrame = (ranges.at(-1)?.endFrame ?? 0) - 1;
   if (!Number.isSafeInteger(fps) || fps < 1 || !Number.isSafeInteger(firstFrame) || firstFrame < 0 ||
     !Number.isSafeInteger(frameCount) || frameCount < 1 || !Number.isSafeInteger(lastFrame)) {
     throw new Error("Audio preview did not receive a valid native frame rate and range");
   }
-  if (!Number.isSafeInteger(initialFrame) || initialFrame < firstFrame || initialFrame > lastFrame) {
+  let frames = 0;
+  let priorEnd = firstFrame;
+  const map = ranges.map(({startFrame, endFrame}) => {
+    if (!Number.isSafeInteger(startFrame) || !Number.isSafeInteger(endFrame)
+        || startFrame < priorEnd || endFrame <= startFrame) {
+      throw new RangeError("Invalid kept source ranges for audio preview");
+    }
+    const entry = [startFrame, endFrame, frames] as const;
+    frames += endFrame - startFrame;
+    priorEnd = endFrame;
+    return entry;
+  });
+  if (map[0]?.[0] !== firstFrame || frames !== frameCount) {
+    throw new RangeError("Kept source ranges do not match the verified audio preview");
+  }
+  if (!Number.isSafeInteger(initialFrame) || !map.some(([a,b]) => initialFrame >= a && initialFrame < b)) {
     throw new RangeError("Initial preview frame must be inside the source frame range");
   }
+  const sourceAt = (offset: number) => {
+    const window = map.find(([a,b,at]) => offset >= at && offset < at + b - a);
+    if (!window) throw new RangeError("Preview chapter is outside the kept source frames");
+    return window[0] + offset - window[2];
+  };
+  const rangeLabel = map.map(([a,b]) => a + "–" + (b - 1)).join(", ");
   const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
     .map(rate => `<option value="${rate}"${rate === 1 ? " selected" : ""}>${rate}×</option>`).join("");
   const chapterOptions = chapters.map(({ startFrame, title }) =>
-    `<option value="${firstFrame + startFrame}">${optionText(title)}</option>`).join("");
+    `<option value="${sourceAt(startFrame)}">${optionText(title)}</option>`).join("");
   const chapterPicker = !chapterOptions ? "" :
     '<form id="chapter-jump"><label>Jump to chapter <select disabled>' + chapterOptions +
     '</select></label> <button type="submit" disabled>Go to chapter</button></form>';
@@ -25,7 +48,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     `<video controls playsinline preload="metadata"${initialLoop ? " loop" : ""} src="./preview.mp4" style="max-width:100%">` +
     (hasCaptions ? '<track kind="captions" label="Captions" src="./captions.vtt" default>' : "") +
     '</video>' +
-    `<p id="frame-position">Source frame ${firstFrame} (range ${firstFrame}–${lastFrame})</p>` +
+    `<p id="frame-position">Source frame ${firstFrame} (range ${rangeLabel})</p>` +
     '<p><button id="previous-frame" type="button" disabled>Previous frame</button> ' +
     '<button id="next-frame" type="button" disabled>Next frame</button></p>' +
     `<form id="jump"><label>Jump to source frame <input type="number" min="${firstFrame}" max="${lastFrame}" step="1" required disabled></label> ` +
@@ -67,17 +90,29 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const chapterGo = chapterForm?.querySelector("button");
   const fps = ${fps}, first = ${firstFrame}, last = ${lastFrame};
   const initial = ${initialFrame};
+  const ranges = ${JSON.stringify(map)};
+  const frames = ${frameCount};
+  const label = ${JSON.stringify(rangeLabel)};
+  function sourceAt(offset) {
+    for (const [start, end, at] of ranges) if (offset < at + end - start) return start + offset - at;
+    return last;
+  }
+  function offsetOf(frame) {
+    if (!Number.isSafeInteger(frame)) return -1;
+    for (const [start, end, at] of ranges) if (frame >= start && frame < end) return at + frame - start;
+    return -1;
+  }
   let initialSeekDone = false;
   let selection = null;
   let animation = null;
   const selectionHint = "Choose at least 0.25 seconds. Both frame numbers are included.";
   function currentFrame() {
     const offset = Math.floor(video.currentTime * fps + 1e-7);
-    return Math.max(first, Math.min(last, first + offset));
+    return sourceAt(Math.max(0, Math.min(frames - 1, offset)));
   }
   function showPosition() {
     const frame = currentFrame();
-    position.textContent = "Source frame " + frame + " (range " + first + "–" + last + ")";
+    position.textContent = "Source frame " + frame + " (range " + label + ")";
     field.placeholder = String(frame);
   }
   function updateAvailability() {
@@ -117,7 +152,8 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   function seekFrame(frame) {
     clearSelection();
     // Seek inside the interval, not at a rounded MP4 timestamp boundary.
-    const offset = frame - first;
+    const offset = offsetOf(frame);
+    if (offset < 0) return;
     video.currentTime = offset === 0 ? 0 : (offset + 0.5) / fps;
     showPosition();
   }
@@ -125,9 +161,9 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     if (field.disabled) return;
     clearSelection();
     video.pause();
-    const frame = currentFrame();
-    const target = Math.max(first, Math.min(last, frame + delta));
-    if (frame !== target) seekFrame(target);
+    const at = offsetOf(currentFrame());
+    const target = Math.max(0, Math.min(frames - 1, at + delta));
+    if (at !== target) seekFrame(sourceAt(target));
   }
   function initializePosition() {
     if (!initialSeekDone && video.readyState >= 1 && !video.error) {
@@ -159,12 +195,13 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     event.preventDefault();
     const a = loopFirst.valueAsNumber;
     const b = loopLast.valueAsNumber;
-    if (loopPlay.disabled || !Number.isInteger(a) || !Number.isInteger(b) || a < first || b > last ||
-        b < a || (b - a + 1) / fps < 0.25) {
+    const start = offsetOf(a);
+    const end = offsetOf(b);
+    if (loopPlay.disabled || start < 0 || end < start || (end - start + 1) / fps < 0.25) {
       if (!loopPlay.disabled) loopStatus.textContent = selectionHint;
       return;
     }
-    selection = { start: (a - first) / fps, end: (b - first + 1) / fps };
+    selection = { start: start / fps, end: (end + 1) / fps };
     video.loop = false;
     updateAvailability();
     loopStatus.textContent = "Repeating source frames " + a + "–" + b + ".";
@@ -199,16 +236,22 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
         break;
     }
   });
+  field.addEventListener("input", () => field.setCustomValidity(""));
   form.addEventListener("submit", event => {
     event.preventDefault();
     const frame = field.valueAsNumber;
-    if (field.disabled || !Number.isInteger(frame) || frame < first || frame > last) return;
+    if (field.disabled) return;
+    if (offsetOf(frame) < 0) {
+      field.setCustomValidity("This source frame was skipped. Choose a kept frame: " + label);
+      field.reportValidity();
+      return;
+    }
     seekFrame(frame);
   });
   chapterForm?.addEventListener("submit", event => {
     event.preventDefault();
     const frame = Number(chapterSelect.value);
-    if (chapterSelect.disabled || !Number.isInteger(frame) || frame < first || frame > last) return;
+    if (chapterSelect.disabled || offsetOf(frame) < 0) return;
     seekFrame(frame);
   });
   // Play the same already-trimmed MP4, so its audio follows the picture.

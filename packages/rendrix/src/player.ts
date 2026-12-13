@@ -9,6 +9,8 @@ import { snapshotPageBody } from "./preview-snapshot-page";
 import { previewCaptionTrack, readPreviewCaptions } from "./preview-captions";
 import type { Subtitle } from "./timeline";
 import { resolveMp4Chapters } from "./mp4-chapters";
+import { normalizeFrameRanges } from "./frame-range";
+import { retimeCaptions } from "./retime-captions";
 import { render, renderLoadedComponent, withHostPreviewSession, type PreviewSessionOptions, type RenderOptions } from "./render";
 
 export { createPreviewController, type PreviewOutcome, type PreviewSnapshot } from "./preview-controller";
@@ -55,7 +57,7 @@ export async function withPreviewPlayer<T>(
 
 
 export type PreviewServerOptions = PreviewSessionOptions &
-  Pick<RenderOptions, "audioWav" | "audioTracks" | "startFrame" | "endFrame" | "chapters"> & {
+  Pick<RenderOptions, "audioWav" | "audioTracks" | "startFrame" | "endFrame" | "frameRanges" | "chapters"> & {
     audio?: boolean;
     /** Local UTF-8 SRT/WebVTT on the untrimmed composition clock. */
     captionsFile?: string;
@@ -123,7 +125,10 @@ async function withPreviewSnapshot<T>(
   use: (preview: PreviewSite) => Promise<T>,
   firstFrame: number,
   signal?: AbortSignal,
-  playback: Pick<PreviewServerOptions, "initialFrame" | "initialLoop" | "chapters"> & { cues?: Subtitle[] } = {},
+  playback: Pick<PreviewServerOptions, "initialFrame" | "initialLoop" | "chapters"> & {
+    cues?: Subtitle[];
+    ranges?: readonly { startFrame: number; endFrame: number }[];
+  } = {},
 ): Promise<T> {
   const scratch = await mkdtemp(join(tmpdir(), "rendrix-audio-preview-"));
   try {
@@ -133,8 +138,14 @@ async function withPreviewSnapshot<T>(
     // The native MP4 path already verifies an integer frame rate and actual
     // frame count with FFprobe. Use that result, without opening the file again.
     const fps = Number(/^(\d+)\/1$/.exec(result.probe?.streams?.[0]?.r_frame_rate ?? "")?.[1]);
-    const captions = playback.cues ? previewCaptionTrack(playback.cues, fps, firstFrame, result.frames) : undefined;
-    const body = snapshotPageBody(fps, firstFrame, result.frames, playback.initialFrame, playback.initialLoop, playback.chapters, captions !== undefined);
+    const ranges = playback.ranges;
+    const captions = !playback.cues ? undefined : ranges
+      ? previewCaptionTrack(retimeCaptions(playback.cues, {
+        fps, durationInFrames: ranges.at(-1)!.endFrame, frameRanges: ranges,
+      }).cues, fps, 0, result.frames)
+      : previewCaptionTrack(playback.cues, fps, firstFrame, result.frames);
+    const body = snapshotPageBody(fps, firstFrame, result.frames, playback.initialFrame, playback.initialLoop,
+      playback.chapters, captions !== undefined, ranges);
     const file = Bun.file(out);
     return await withLoopbackSite((route, request) => {
       if (!route && request.method === "GET") {
@@ -198,19 +209,35 @@ export async function withPreviewServer<T>(
       (stop !== undefined && (!Number.isSafeInteger(stop) || stop <= start))) {
     throw new RangeError("Preview range must be nonempty and inside the composition durationInFrames");
   }
-  validatePreviewInitialFrame(initialFrame, start, stop);
+  let ranges: { startFrame: number; endFrame: number }[] | undefined;
+  if (options.frameRanges !== undefined) {
+    if (!options.audio) throw new Error("Multiple source ranges require audio preview mode");
+    if (!Array.isArray(options.frameRanges) || options.frameRanges.length > 256 ||
+        options.frameRanges.some(range => !range || range.endFrame === undefined)) {
+      throw new Error("Audio preview accepts at most 256 closed source ranges");
+    }
+    ranges = normalizeFrameRanges({ frameRanges: options.frameRanges, startFrame: options.startFrame, endFrame: stop }, 0xffffffff);
+    if (initialFrame !== undefined && (!Number.isSafeInteger(initialFrame)
+        || !ranges.some(r => initialFrame >= r.startFrame && initialFrame < r.endFrame))) {
+      throw new RangeError("Initial preview frame must be inside a kept source frame range");
+    }
+  } else {
+    validatePreviewInitialFrame(initialFrame, start, stop);
+  }
   if (options.audio) {
     if (options.transparent !== undefined && options.transparent !== false) {
       throw new Error("Audio preview is opaque H.264 MP4; use the silent PNG preview for transparency");
     }
-    const chapters = resolveMp4Chapters(chapterInput, stop === undefined ? 0xffffffff : stop - start, "preview");
+    const frames = ranges?.reduce((n, range) => n + range.endFrame - range.startFrame, 0);
+    const chapters = resolveMp4Chapters(chapterInput, frames ?? (stop === undefined ? 0xffffffff : stop - start), "preview");
     const cues = captionsFile === undefined ? undefined : await readPreviewCaptions(captionsFile, options.signal);
     // Preview always serves a browser-playable snapshot, not a delivery export.
     // Keep metadata layout/props and compatible sound settings, but don't inherit
     // output-only codec, alpha/chroma or frame-capture defaults into the MP4.
     return withPreviewSnapshot(out => render({
-      ...renderOptions, out, encoder: "libx264", transparent: false, imageFormat: "png", chapters,
-    }), use, start, options.signal, { initialFrame, initialLoop, chapters, cues });
+      ...renderOptions, ...(ranges ? { frameRanges: ranges } : {}),
+      out, encoder: "libx264", transparent: false, imageFormat: "png", chapters,
+    }), use, ranges?.[0]!.startFrame ?? start, options.signal, { initialFrame, initialLoop, chapters, cues, ranges });
   }
   if (chapterInput !== undefined) throw new Error("Chapters require audio preview mode");
   if (captionsFile !== undefined) throw new Error("Captions require audio preview mode");

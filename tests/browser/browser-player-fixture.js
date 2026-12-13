@@ -844,6 +844,51 @@ void (async () => {
   await spin(() => speedPicker.value === "0.9", "selector tracks the native playback rate");
   snapshot.remove();
 
+  await phase("disjoint snapshot source clock");
+  const cut = document.createElement("iframe");
+  const cutLoaded = new Promise(resolve => cut.addEventListener("load", resolve, {once: true}));
+  cut.src = "/cut-snapshot";
+  document.body.append(cut);
+  await cutLoaded;
+  const cd = cut.contentDocument;
+  const cv = cd.querySelector("video");
+  const cf = cd.querySelector("#jump");
+  const ci = cf.querySelector("input");
+  const cp = cd.querySelector("#frame-position");
+  const see = async (f, rgb) => {
+    const until = performance.now() + 3000;
+    do {
+      if (cv.error) throw new Error(cv.error.message);
+      if (cv.readyState >= 2 && !cv.seeking && cp.textContent.startsWith("Source frame " + f + " ")) {
+        decoder.drawImage(cv, 0, 0);
+        const values = [...decoder.getImageData(16,16,1,1).data].slice(0,3);
+        if (values.every((v,i) => i === rgb ? v > 235 : v < 20)) return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 12));
+    } while (performance.now() < until);
+    throw new Error("cut preview frame " + f + " could not be decoded at " + cv.currentTime + " (" + cp.textContent + ")");
+  };
+  await see(11, 1);
+  good(cp.textContent.includes("10–11, 35–122"), "cut readout shows kept source windows");
+  cd.querySelector("#next-frame").click();
+  await see(35, 2);
+  const at = cv.currentTime;
+  ci.value = "25";
+  ci.dispatchEvent(new Event("input"));
+  cf.requestSubmit();
+  good(cv.currentTime === at && ci.validationMessage.includes("skipped"), "discarded source frames do not seek");
+  ci.value = "10";
+  ci.dispatchEvent(new Event("input"));
+  cf.requestSubmit();
+  await see(10, 0);
+  const ch = cd.querySelector("#chapter-jump");
+  ch.querySelector("select").value = "35";
+  ch.requestSubmit();
+  await see(35, 2);
+  cd.querySelector("#previous-frame").click();
+  await see(11, 1);
+  cut.remove();
+
   document.body.dataset.result="PASS";
   document.querySelector("#status").textContent="PASS";
   } catch(e) {document.body.dataset.result="FAIL";document.querySelector("#status").textContent=String(e)}

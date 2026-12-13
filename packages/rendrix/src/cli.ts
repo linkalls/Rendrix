@@ -169,7 +169,7 @@ function cliConfigOverrides(values: Partial<Record<keyof typeof configFlags, str
 
 const usages = {
   "compositions": "Usage: rendrix compositions INPUT [--resolved [--composition ID] [--width N] [--height N] [--fps N] [--duration N]] [--props JSON|PATH] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
-  "preview": "Usage: rendrix preview INPUT [COMPOSITION] [--frame N] [--frames START-END|START-] [--scale N] [--width N] [--height N] [--fps N] [--duration N] [--audio] [--loop] [--captions FILE.srt|FILE.vtt] [--chapters CHAPTERS.json] [--audio-wav PATH | --audio-tracks PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
+  "preview": "Usage: rendrix preview INPUT [COMPOSITION] [--frame N] [--frames START-END|START-|0-29,120-149] [--scale N] [--width N] [--height N] [--fps N] [--duration N] [--audio] [--loop] [--captions FILE.srt|FILE.vtt] [--chapters CHAPTERS.json] [--audio-wav PATH | --audio-tracks PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "sequence": "Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--no-overwrite] [--frames 0,30-59,90-] [--every-nth-frame N] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]. Video-only flags are not supported in image sequence mode.",
   "render-batch": "Usage: rendrix render-batch INPUT --out-dir DIR [--dry-run] [--skip-existing] [--composition ID ...] [--frames N|START-END|START-|0-29,120-149] [--muted] [--renderer auto|cpu|gpu|hybrid] [--codec h264|h264-mkv|h264-ts|h265|av1|vp8|vp9|prores|gif|wav|mp3|aac] [--props JSON|PATH] [--width N] [--height N] [--fps N] [--duration N] [--scale N] [--font PATH ...] [--engine PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH] [--progress]",
   "render-frames": "Usage: rendrix render-frames INPUT [DIR | --out DIR] [--no-overwrite] [--timeout-ms N] [--metadata-timeout-ms N] [--frames N|START-END|START-|0,30-59,90-] [--image-sequence-pattern NAME] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
@@ -684,10 +684,12 @@ async function main(args: string[]) {
     const chapters = chapterFiles[0] === undefined ? undefined : await readChapters(chapterFiles[0]);
     const audioTracks = tracksFile === undefined ? undefined : await readAudioTracks(tracksFile);
     const frames = values.frames;
-    if (frames !== undefined && !/^\d+-\d*$/.test(frames)) {
-      throw new Error("Preview --frames expects one contiguous range: START-END or START-");
+    const multi = /^\d+-\d+(?:,\d+-\d+)+$/.test(frames ?? "");
+    if (multi && !audio) throw new Error("Silent preview --frames expects one contiguous range: START-END or START-");
+    if (!multi && frames !== undefined && !/^\d+-\d*$/.test(frames)) {
+      throw new Error("Preview --frames expects one contiguous range, or a list of closed inclusive ranges with --audio");
     }
-    const range = cliFrameRange({ frames });
+    const range = multi ? sequenceRanges(frames) : cliFrameRange({ frames });
     if (positionals[2] !== undefined && values.composition !== undefined) {
       throw new Error("Specify the composition ID only once, either as an argument or with --composition");
     }
@@ -703,7 +705,7 @@ async function main(args: string[]) {
       await withPreviewServer({
         input: positionals[1]!, engine: values.engine, fonts: values.font, renderer: values.renderer as Renderer,
         audio, audioWav: values["audio-wav"], audioTracks, captionsFile, chapters, scale, signal: stop.signal,
-        startFrame: range.startFrame, endFrame: range.endFrame, initialFrame, initialLoop: values.loop, configOverrides,
+        ...range, initialFrame, initialLoop: values.loop, configOverrides,
         timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), metadataTimeoutMs,
         remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], assetMapFile,
         composition: positionals[2] ?? values.composition, inputProps: await readInputProps(values.props),

@@ -445,6 +445,15 @@ export. Its scene layout, resolved props and compatible audio settings are
 unchanged. Use the silent PNG preview API with `transparent: true` to inspect
 alpha. The preview does not change final export defaults.
 Omit the end (`--frames 30-`) to preview through the composition end.
+
+For an A/V review of several moments, use `--audio --frames 0-29,120-149`.
+The native snapshot skips the discarded section, including its audio, and the
+frame readout and step buttons follow the original frame numbers across the cut.
+`--frame` and the jump field must name a kept frame. A/B loop endpoints use
+the source frame numbers, but play only the kept media. `--captions` takes the
+original SRT/VTT and trims it to the same ranges. `--chapters` takes **output**
+frame offsets (0 and 30 for the example). Ranges play in source order and
+must be closed, non-overlapping and no more than 256. The silent PNG preview still accepts one range only.
 `--loop` enables repeating before you press Play in either preview mode. The A/V
 page’s **Loop range** checkbox repeats that same MP4, including audio, without
 another render. It does not change export settings or guarantee a gapless join.

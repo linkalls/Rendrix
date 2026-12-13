@@ -11,11 +11,11 @@ const input = "tests/preview-range-fixture.tsx";
 const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
 const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
 
-test("preview CLI rejects counts, disjoint or reversed ranges in both modes", () => {
+test("preview CLI rejects counts, open lists and reversed ranges", () => {
   for (const audio of [[], ["--audio"]]) {
     for (const [range, diagnostic] of [
       ["10", "one contiguous range"],
-      ["1-2,10-14", "one contiguous range"],
+      ["1-2,10-", "one contiguous range"],
       ["14-10", "inclusive end"],
     ] as const) {
       const result = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx", ...audio, "--frames", range]);
@@ -23,6 +23,27 @@ test("preview CLI rejects counts, disjoint or reversed ranges in both modes", ()
       expect(result.stderr.toString()).toContain(diagnostic);
     }
   }
+});
+
+test("audio preview validates closed ranges, kept-frame seeks and output-relative chapter offsets", async () => {
+  for (const [args, diagnostic] of [
+    [["--frames", "1-4,12-14"], "one contiguous range"],
+    [["--audio", "--frames", "1-4,4-7"], "must not overlap"],
+    [["--audio", "--frames", "5-2,10-12"], "nonempty"],
+    [["--audio", "--frames", "1-4,12-14", "--frame", "7"], "inside a kept source frame range"],
+  ] as const) {
+    const p = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx", ...args]);
+    expect(p.exitCode).toBe(1);
+    expect(p.stderr.toString()).toContain(diagnostic);
+  }
+  await expect(withPreviewServer({ input: "not-read.tsx", frameRanges: [{startFrame: 2, endFrame: 3}] }, async () => {}))
+    .rejects.toThrow("require audio preview mode");
+  await expect(withPreviewServer({ input: "not-read.tsx", audio: true, frameRanges: [{startFrame: 2}] }, async () => {}))
+    .rejects.toThrow("closed source ranges");
+  await expect(withPreviewServer({ input: "not-read.tsx", audio: true,
+    frameRanges: [{startFrame: 2, endFrame: 4}, {startFrame: 10, endFrame: 11}],
+    chapters: [{startFrame: 0, title: "Start"}, {startFrame: 3, title: "Too late"}] }, async () => {}))
+    .rejects.toThrow("startFrame must begin at 0 and increase within the output frames");
 });
 
 test("preview CLI rejects invalid configuration before reading the scene", () => {
@@ -348,4 +369,67 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
       await rm(dir, { recursive: true, force: true });
     }
   }, 45000,
+);
+
+test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
+  "audio preview CLI splices video and sound, preserving source labels, clipped subtitles and output chapters",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-multiple-"));
+    try {
+      const tone = join(dir, "sound.wav");
+      await output([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+        "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=1",
+        "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1", "-ac", "2", "-c:a", "pcm_s16le", tone]);
+      const captions = join(dir, "original.vtt"), chapters = join(dir, "clip.json");
+      await Bun.write(captions, "WEBVTT\n\n00:00.200 --> 00:01.600\n両方の区間へ <字幕>\n\n00:00.800 --> 00:01.400\n除外\n");
+      await Bun.write(chapters, JSON.stringify([{startFrame: 0, title: "赤"}, {startFrame: 4, title: "青"}]));
+      const p = Bun.spawn([process.execPath, cli, "preview", input, "--renderer", "cpu", "--audio-wav", tone,
+        "--frames", "15-19,0-3", "--frame", "15", "--captions", captions, "--chapters", chapters], {
+        stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(20_000),
+      });
+      try {
+        const url = new URL(await firstLine(p.stdout));
+        const html = await (await fetch(url)).text();
+        expect(html).toContain("const ranges = [[0,4,0],[15,20,4]];");
+        expect(html).toContain("const initial = 15;");
+        expect(html).toContain("range 0–3, 15–19");
+        expect(html).toContain('<option value="0">赤</option><option value="15">青</option>');
+        expect(await (await fetch(new URL("captions.vtt", url))).text()).toBe(
+          "WEBVTT\n\n00:00:00.200 --> 00:00:00.400\n両方の区間へ &lt;字幕&gt;\n\n00:00:00.400 --> 00:00:00.500\n両方の区間へ &lt;字幕&gt;\n\n");
+        const mp4 = join(dir,"preview.mp4");
+        await Bun.write(mp4, await fetch(new URL("preview.mp4", url)));
+        const {streams, chapters: actual} = JSON.parse(new TextDecoder().decode(await output([ffprobe, "-v", "error",
+          "-show_entries", "stream=codec_name,nb_frames,duration:chapter=start_time:chapter_tags=title", "-of", "json", mp4])));
+        expect(streams[0]).toMatchObject({codec_name: "h264", nb_frames: "9", duration: "0.900000"});
+        expect(streams[1]).toMatchObject({codec_name: "aac", duration: "0.900000"});
+        expect(actual).toEqual([{start_time:"0.000000", tags:{title:"赤"}}, {start_time:"0.400000",tags:{title:"青"}}]);
+        const rgb = new Uint8Array(await output([ffmpeg, "-v", "error", "-i", mp4, "-map", "0:v:0",
+          "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]));
+        expect(rgb.length).toBe(9 * 32 * 32 * 3);
+        for (let i = 0; i < 9; i++) {
+          const pixel = rgb.subarray(i * 32 * 32 * 3, i * 32 * 32 * 3 + 3);
+          const channel = i < 4 ? 0 : 2;
+          expect(pixel[channel]!).toBeGreaterThan(235);
+          for (let j = 0; j < 3; j++) if (j !== channel) expect(pixel[j]!).toBeLessThan(20);
+        }
+        const samples = new Float32Array(await output([ffmpeg, "-v", "error", "-i", mp4, "-map", "0:a:0",
+          "-ac", "1", "-f", "f32le", "pipe:1"]));
+        function power(hz: number, from: number, to: number) {
+          let re = 0, im = 0;
+          for (let i = from; i < to; i++) {
+            re += samples[i]! * Math.cos(i * hz * Math.PI / 24000);
+            im += samples[i]! * Math.sin(i * hz * Math.PI / 24000);
+          }
+          return Math.hypot(re, im);
+        }
+        expect(power(440, 2400, 15000)).toBeGreaterThan(power(880, 2400, 15000) * 20);
+        expect(power(880, 24000, 38000)).toBeGreaterThan(power(440, 24000, 38000) * 20);
+      } finally {
+        p.kill("SIGTERM");
+        expect(await p.exited).toBe(0);
+      }
+    } finally {
+      await rm(dir, {recursive: true, force: true});
+    }
+  }, 35000,
 );
