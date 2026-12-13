@@ -559,6 +559,7 @@ export async function renderWithDefaultOutput(
 }
 
 export type BatchExport = Readonly<{ id: string; out: string; codec: NativeDefaultCodec; frames: number }>;
+export type BatchSkippedExport = Readonly<Pick<BatchExport, "id" | "out">>;
 type BatchSourceRange = Readonly<{ startFrame: number; endFrameExclusive: number }>;
 export type BatchPlannedExport = BatchExport & Readonly<{
   fps: number;
@@ -582,15 +583,18 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   frameRanges?: readonly FrameRange[];
   /** Override each composition's declared codec. Otherwise use its own codec, or H.264. */
   codec?: NativeDefaultCodec;
+  /** Leave existing non-empty regular files untouched. Does not validate their contents. */
+  skipExisting?: boolean;
   onCompositionProgress?: (id: string, progress: RenderProgress) => void;
   onCompositionComplete?: (result: BatchExport) => void;
+  onCompositionSkipped?: (result: BatchSkippedExport) => void;
 };
 const maxBatchCompositions = 64;
 
 type BatchJob = { result: BatchExport; planned: BatchPlannedExport; request: RenderOptions; scene: ResolvedScene };
 
 /** Report resolved filenames and timings without starting the renderer or writing output. */
-export function planBatch(options: Omit<RenderBatchOptions, "onCompositionProgress" | "onCompositionComplete">): Promise<BatchPlannedExport[]> {
+export function planBatch(options: Omit<RenderBatchOptions, "onCompositionProgress" | "onCompositionComplete" | "onCompositionSkipped">): Promise<BatchPlannedExport[]> {
   return withPreparedBatch(options, true, jobs => Promise.resolve(jobs.map(job => job.planned)));
 }
 
@@ -603,6 +607,10 @@ export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]>
       const { id } = result;
       try {
         request.signal?.throwIfAborted();
+        if (job.planned.status === "exists" && await findBatchOutput(result.out, true, true)) {
+          options.onCompositionSkipped?.({ id, out: result.out });
+          continue;
+        }
         await renderInput(request, input, module, performance.now(), undefined, undefined, scene);
         completed.push(result);
         options.onCompositionComplete?.(result);
@@ -616,13 +624,22 @@ export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]>
   });
 }
 
+async function findBatchOutput(out: string, allowExisting: boolean, requireData: boolean) {
+  const existing = await lstat(out).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (existing && (!allowExisting || !existing.isFile())) throw new Error("Batch output already exists: " + out);
+  if (existing && requireData && existing.size === 0) throw new Error("Cannot skip empty batch output: " + out);
+  return existing;
+}
+
 async function withPreparedBatch<T>(
   options: RenderBatchOptions,
-  allowExisting: boolean,
+  dryRun: boolean,
   use: (jobs: BatchJob[], input: string, module: InputModule) => Promise<T>,
 ): Promise<T> {
-  const { input: entry, signal, metadataTimeoutMs, inputProps, codec, compositionIds, muted,
-    onCompositionProgress, onCompositionComplete } = options;
+  const { input: entry, signal, metadataTimeoutMs, inputProps, codec, compositionIds, muted, skipExisting,
+    onCompositionProgress, onCompositionComplete, onCompositionSkipped } = options;
   signal?.throwIfAborted();
   validateMetadataTimeout(metadataTimeoutMs);
   if (typeof options.outDir !== "string" || !options.outDir.trim() ||
@@ -632,14 +649,16 @@ async function withPreparedBatch<T>(
   }
   if (codec !== undefined && !Object.hasOwn(exportSuffix, codec)) throw new Error("Unsupported output codec: " + String(codec));
   if (muted !== undefined && typeof muted !== "boolean") throw new TypeError("Batch muted must be a boolean");
+  if (skipExisting !== undefined && typeof skipExisting !== "boolean") throw new TypeError("Batch skipExisting must be a boolean");
   if (compositionIds !== undefined && (!Array.isArray(compositionIds) || !compositionIds.length ||
       compositionIds.length > maxBatchCompositions || compositionIds.some(id => typeof id !== "string" || !/^[A-Za-z0-9-]+$/u.test(id)) ||
       new Set(compositionIds).size !== compositionIds.length)) {
     throw new Error("renderBatch requires 1–64 unique composition IDs when specified");
   }
   if ((onCompositionProgress !== undefined && typeof onCompositionProgress !== "function") ||
-      (onCompositionComplete !== undefined && typeof onCompositionComplete !== "function")) {
-    throw new TypeError("Batch progress and completion handlers must be functions");
+      (onCompositionComplete !== undefined && typeof onCompositionComplete !== "function") ||
+      (onCompositionSkipped !== undefined && typeof onCompositionSkipped !== "function")) {
+    throw new TypeError("Batch progress, completion and skip handlers must be functions");
   }
   const input = inputPath(entry), outDir = resolve(options.outDir);
   const selection = compositionIds?.slice();
@@ -664,10 +683,7 @@ async function withPreparedBatch<T>(
       const nameKey = out.normalize("NFC").toLowerCase();
       if (outputs.has(nameKey)) throw new Error("Duplicate batch output filename: " + out);
       outputs.add(nameKey);
-      const existing = await lstat(out).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error;
-      });
-      if (existing && (!allowExisting || !existing.isFile())) throw new Error("Batch output already exists: " + out);
+      const existing = await findBatchOutput(out, dryRun || skipExisting === true, skipExisting === true);
       const request: RenderOptions = { input, out, composition: id, renderer, engine: options.engine,
         encoder: compositionEncoder(selectedCodec, out), fonts: options.fonts, overwrite: false, signal,
         scale: options.scale, configOverrides, timeoutMs: options.timeoutMs, muted, ...rangeOptions,

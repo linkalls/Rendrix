@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { planBatch, renderBatch } from "rendrix/render";
 
@@ -141,6 +141,73 @@ test.skipIf(!nativeAvailable)("cancelling a batch stops before the next file but
   expect(await readdir(outDir)).toEqual(["第一章.mp4"]);
   expect(probe(join(outDir, "第一章.mp4")).streams[0]).toMatchObject({ codec_name: "h264", nb_frames: "3" });
 }), 30_000);
+
+test.skipIf(!nativeAvailable)("rerunning a failed CLI batch skips the real existing exports and finishes missing files", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch");
+  await Bun.write(entry, fixture(true));
+  const args = [entry, "--out-dir", outDir, "--renderer", "cpu", "--remotion-entry"];
+  const original = await run(...args);
+  expect(original.code).toBe(1);
+  expect(original.err).toContain("Batch stopped at Fail; finished: First, Second");
+  const first = join(outDir, "第一章.mp4"), second = join(outDir, "音声.wav");
+  const before = await Promise.all([first, second].map(async file =>
+    [await Bun.file(file).bytes(), (await stat(file)).mtimeMs]));
+  // Fix the failing scene; the original command can now continue the batch.
+  await Bun.write(entry, fixture(true).replace("component={Fail}", "component={Scene}"));
+  const resumed = await run(...args, "--skip-existing");
+  if (resumed.code) throw new Error(resumed.err);
+  expect(JSON.parse(resumed.out)).toEqual({
+    outputs: ["Fail", "Last"].map(id => ({ id, out: join(outDir, id + ".mp4"), codec: "h264", frames: 3 })),
+    skipped: [{ id: "First", out: first }, { id: "Second", out: second }],
+  });
+  expect(resumed.err).toContain('batch skipped {"id":"First"');
+  expect(resumed.err).toContain('batch complete {"id":"Last"');
+  expect(resumed.err).not.toContain('batch complete {"id":"First"');
+  expect(await Promise.all([first, second].map(async file =>
+    [await Bun.file(file).bytes(), (await stat(file)).mtimeMs]))).toEqual(before);
+  for (const id of ["Fail", "Last"]) {
+    expect(probe(join(outDir, id + ".mp4")).streams[0]).toMatchObject({ codec_name: "h264", nb_frames: "3" });
+  }
+  const allSkipped = await run(...args, "--skip-existing", "--engine", join(dir, "no-engine"));
+  if (allSkipped.code) throw new Error(allSkipped.err);
+  expect(JSON.parse(allSkipped.out).outputs).toEqual([]);
+  expect(JSON.parse(allSkipped.out).skipped.map((p: { id: string }) => p.id)).toEqual(["First", "Second", "Fail", "Last"]);
+}), 30_000);
+
+test("skip-existing requires an explicit opt-in and rejects empty files, directories and symlinks", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch"), existing = join(outDir, "Only.mp4");
+  await Bun.write(entry, `
+    import { Composition } from "rendrix";
+    export const root = () => <Composition id="Only" component={() => { throw new Error("must not render"); }}
+      width={64} height={64} fps={12} durationInFrames={3}/>;
+  `);
+  await mkdir(outDir);
+  const config = { input: entry, outDir, engine: join(dir, "no-engine") };
+  await Bun.write(existing, "");
+  expect((await planBatch(config))[0]!.status).toBe("exists");
+  await expect(planBatch({ ...config, skipExisting: true })).rejects.toThrow("Cannot skip empty batch output");
+  await expect(renderBatch({ ...config, skipExisting: true })).rejects.toThrow("Cannot skip empty batch output");
+  await rm(existing);
+  await mkdir(existing);
+  await expect(renderBatch({ ...config, skipExisting: true })).rejects.toThrow("Batch output already exists");
+  await rm(existing, { recursive: true });
+  if (process.platform !== "win32") {
+    const target = join(dir, "target.mp4");
+    await Bun.write(target, "unrelated");
+    await symlink(target, existing);
+    await expect(renderBatch({ ...config, skipExisting: true })).rejects.toThrow("Batch output already exists");
+    expect(await Bun.file(target).text()).toBe("unrelated");
+    await rm(existing);
+  }
+  await Bun.write(existing, "Not a validated export");
+  const skipped: unknown[] = [], completed: unknown[] = [];
+  await expect(renderBatch({ ...config, skipExisting: true, onCompositionSkipped: r => skipped.push(r),
+    onCompositionComplete: r => completed.push(r) })).resolves.toEqual([]);
+  expect(skipped).toEqual([{ id: "Only", out: existing }]);
+  expect(completed).toEqual([]);
+  await expect(renderBatch({ ...config, skipExisting: true, frames: 99 })).rejects.toThrow("Batch frame range for Only");
+  expect(await Bun.file(existing).text()).toBe("Not a validated export");
+}));
 
 test("dry-run resolves export metadata, dimensions and durations without the engine or output writes", () => workspace(async dir => {
   const entry = join(dir, "entry.tsx"), outDir = join(dir, "未作成");
