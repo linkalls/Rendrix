@@ -552,3 +552,25 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("native JSX scales visible area instead
     await rm(dir, {recursive:true, force:true});
   }
 });
+
+test("scoped spring rest measurements remain isolated by FPS, solver values and threshold", () => {
+  const config = { damping: 35, stiffness: 100, mass: 1 };
+  const expected = () => referenceMeasureSpring({ fps: 30, config, threshold: 0.005 });
+  const initial = measureSpring({ fps: 30, config });
+  expect(initial).toBe(expected());
+  config.stiffness = 144;
+  config.mass = 2;
+  expect(measureSpring({ fps: 30, config })).toBe(expected());
+  expect(measureSpring({ fps: 30, config })).not.toBe(initial);
+  for (const fps of [30, 59]) {
+    for (const threshold of [0.003, 0.02]) {
+      const result = referenceMeasureSpring({ fps, config, threshold });
+      expect(measureSpring({ fps, config: { ...config }, threshold })).toBe(result);
+      expect(measureSpring({ fps, config: { ...config }, threshold })).toBe(result);
+    }
+  }
+  // Churn more than one cache's worth of valid inputs and revisit the older values.
+  for (let i = 0; i < 200; i++) measureSpring({ fps: 30, config: { damping: 30 + i / 100, stiffness: 64 + i } });
+  expect(measureSpring({ fps: 30, config })).toBe(expected());
+  expect(() => measureSpring({ fps: 30, config, threshold: 0 })).toThrow();
+});

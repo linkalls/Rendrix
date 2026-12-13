@@ -15,15 +15,32 @@ function scopedConfig(config: SpringConfig): SpringConfig {
 // Keep per-frame calls bounded for unusually slow or sparsely sampled oscillations.
 const MAX_REST_SCAN_FRAMES = 256;
 
+// Durations are independent of frame, delay, playback direction and output range.
+// Most compositions sample the same animation hundreds of times with fresh config objects.
+const MAX_CACHED_REST_DURATIONS = 128;
+const restDurations = new Map<string, number>();
+
+function rememberDuration(key: string, frames: number) {
+  if (restDurations.size >= MAX_CACHED_REST_DURATIONS) {
+    restDurations.delete(restDurations.keys().next().value!);
+  }
+  restDurations.set(key, frames);
+  return frames;
+}
+
 /** Measure the rest frame, falling back to a conservative envelope for long scans. */
 export function measureSpring({ fps, config, threshold = 0.005 }: {
   fps: number; config?: SpringConfig; threshold?: number;
 }): number {
   config = scopedConfig(config);
-  const { damping = 10, stiffness = 100, mass = 1 } = config ?? {};
+  const { damping = 10, stiffness = 100, mass = 1, overshootClamping = false } = config ?? {};
   if (![fps, damping, stiffness, mass, threshold].every(Number.isFinite) ||
       fps <= 0 || damping <= 0 || stiffness <= 0 || mass <= 0 || threshold <= 0 || threshold >= 1)
     throw new Error("Spring measurement requires positive damping, stiffness, mass, FPS and a threshold in (0, 1)");
+  const key = `${fps},${damping},${stiffness},${mass},${threshold},${Boolean(overshootClamping)}`;
+  const hit = restDurations.get(key);
+  if (hit !== undefined) return hit;
+
   const omega = Math.sqrt(stiffness / mass);
   const alpha = damping / (2 * mass);
   const discriminant = omega * omega - alpha * alpha;
@@ -56,10 +73,12 @@ export function measureSpring({ fps, config, threshold = 0.005 }: {
     const stop = Math.max(0, frames - MAX_REST_SCAN_FRAMES);
     for (let frame = frames - 1; frame >= stop; frame--) {
       // The envelope proves all frames beyond the starting point have settled.
-      if (Math.abs(1 - nativeSpring({ frame, fps, config: oscillator })) > threshold) return frame + 1;
+      if (Math.abs(1 - nativeSpring({ frame, fps, config: oscillator })) > threshold) {
+        return rememberDuration(key, frame + 1);
+      }
     }
   }
-  return frames;
+  return rememberDuration(key, frames);
 }
 
 export function spring({
