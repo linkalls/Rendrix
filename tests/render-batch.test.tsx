@@ -224,6 +224,67 @@ test("dry-run resolves export metadata, dimensions and durations without the eng
   await expect(stat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
 }));
 
+test("batch rejects a late scene with invalid scaled codec geometry before any work starts", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch");
+  await Bun.write(entry, `
+    import { Composition } from "rendrix";
+    const cfg = { component: () => null, height:128, fps:12, durationInFrames:3 };
+    export const root = () => <>
+      <Composition id="First" width={128} {...cfg}/>
+      <Composition id="LateOdd" width={130} {...cfg}/>
+    </>;
+  `);
+  const args = [entry, "--out-dir", outDir, "--scale", "0.5", "--engine", join(dir, "no-engine")];
+  for (const mode of [[], ["--dry-run"]]) {
+    const result = await run(...args, ...mode);
+    expect(result.code).toBe(1);
+    expect(result.out).toBe("");
+    expect(result.err).toContain("Batch output for LateOdd: H.264 requires even width and height after scaling");
+    expect(result.err).not.toContain("batch complete");
+    await expect(stat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+  }
+  const corrected = await run(...args, "--width", "128", "--dry-run");
+  if (corrected.code) throw new Error(corrected.err);
+  expect(JSON.parse(corrected.out).plan.map((p: { dimensions: unknown }) => p.dimensions))
+    .toEqual([{ width:64, height:64 }, { width:64, height:64 }]);
+}));
+
+test("batch dry-run checks resolved metadata, GIF FPS and HEVC size without testing backend availability", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch");
+  await Bun.write(entry, `
+    import { Composition } from "rendrix";
+    const cfg = { component: () => null, width:64, height:64, fps:12, durationInFrames:3 };
+    export const root = () => <>
+      <Composition id="FastGif" {...cfg} fps={51} calculateMetadata={() => ({defaultCodec:"gif"})}/>
+      <Composition id="TinyHevc" {...cfg} width={32} calculateMetadata={() => ({defaultCodec:"h265"})}/>
+      <Composition id="Chroma" {...cfg} calculateMetadata={() => ({defaultPixelFormat:"yuv444p"})}/>
+      <Composition id="Capture" {...cfg} calculateMetadata={() => ({defaultVideoImageFormat:"jpeg"})}/>
+      <Composition id="SampleRate" {...cfg} calculateMetadata={() => ({defaultCodec:"vp9", defaultSampleRate:44100})}/>
+    </>;
+  `);
+  const base = [entry, "--out-dir", outDir, "--dry-run", "--engine", join(dir, "no-engine"), "--composition"];
+  for (const [id, message, extra] of [
+    ["FastGif", "GIF output requires fps 1..50", []],
+    ["TinyHevc", "H.265 requires at least 64×64 after scaling", []],
+    ["Chroma", "defaultPixelFormat yuv444p is incompatible", ["--codec", "vp9"]],
+    ["Capture", "defaultVideoImageFormat jpeg is not supported", []],
+    ["SampleRate", "44100 Hz requires AAC or MP3", []],
+  ] as const) {
+    const r = await run(...base, id, ...extra);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("Batch output for " + id + ":");
+    expect(r.err).toContain(message);
+  }
+  for (const [id, ...extra] of [["FastGif", "--fps", "50"], ["TinyHevc", "--width", "64"],
+    ["Chroma", "--width", "65", "--height", "65"], ["SampleRate", "--muted"],
+    ["Capture", "--codec", "wav"]] as const) {
+    const r = await run(...base, id, ...extra);
+    if (r.code) throw new Error(r.err);
+    expect(JSON.parse(r.out).plan[0]).toMatchObject({ id, status:"ready" });
+  }
+  await expect(stat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+}));
+
 test("batch previews a shared range on each resolved clock and preflights even the last selected scene", () => workspace(async dir => {
   const entry = join(dir, "entry.tsx"), outDir = join(dir, "review");
   await Bun.write(entry, fixture());

@@ -700,10 +700,17 @@ async function withPreparedBatch<T>(
       }
       const audioOnly = audioFormatForOutput(out) !== undefined;
       if (audioOnly && muted) throw new Error("Batch --muted cannot export audio-only composition " + id + "; select video compositions or use a video codec");
-      if (audioOnly && request.scale !== undefined) throw new Error("Audio-only output does not accept scale");
-      const scale = request.scale ?? 1;
-      validateScale(scale);
-      const dimensions = audioOnly ? null : scaledDimensions(config, scale);
+      let dimensions;
+      try {
+        // Plan the same resolved output as a single render, without loading
+        // the engine. A problem in the last scene must not start the first.
+        const output = resolveSceneRenderOptions(request, scene);
+        resolveRenderEncoding(output);
+        ({ dimensions } = validateResolvedRenderOutput(output, scene, config));
+      } catch (cause) {
+        throw new Error("Batch output for " + id + ": " +
+          (cause instanceof Error ? cause.message : String(cause)), { cause });
+      }
       const frames = windows.reduce((total, range) => total + range.endFrame - range.startFrame, 0);
       const sourceRanges = windows.map(({ startFrame, endFrame }) => ({ startFrame, endFrameExclusive: endFrame }));
       const result = { id, out, codec: selectedCodec, frames } as const;
@@ -1775,14 +1782,13 @@ function withCompositionPixelFormat(options: RenderOptions, format: NativePixelF
   throw new Error(`calculateMetadata defaultPixelFormat ${format} is incompatible with ${encoder ?? extname(out)} export; specify a compatible pixelFormat (--pixel-format on the CLI)`);
 }
 
-async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding, proResFallback?: ProResProfile, resolvedScene?: ResolvedScene) {
-  const { Component, config: authored, props, defaultSampleRate, defaultCodec, defaultProResProfile, defaultPixelFormat, defaultVideoImageFormat } =
-    resolvedScene ?? await selectRenderScene(requested, module);
-  const encoder = requested.encoder ?? compositionEncoder(defaultCodec, requested.out);
-  const options = withCompositionPixelFormat(encoder === requested.encoder ? requested : { ...requested, encoder }, defaultPixelFormat);
-  const { audioBitrate, videoBitrate, maxRate, bufferSize } =
-    options === requested && encoding !== undefined ? encoding : resolveRenderEncoding(options);
-  // Resolve authored metadata first; overrides affect this export, not the catalog.
+function resolveSceneRenderOptions(requested: RenderOptions, scene: ResolvedScene): RenderOptions {
+  const encoder = requested.encoder ?? compositionEncoder(scene.defaultCodec, requested.out);
+  return withCompositionPixelFormat(encoder === requested.encoder ? requested : { ...requested, encoder }, scene.defaultPixelFormat);
+}
+
+function validateResolvedRenderOutput(options: RenderOptions, scene: ResolvedScene, config: VideoConfig, proResFallback?: ProResProfile) {
+  const { defaultSampleRate, defaultProResProfile, defaultVideoImageFormat } = scene;
   const audioFormat = audioFormatForOutput(options.out);
   const audioOnly = audioFormat !== undefined;
   const webm = isWebmOutput(options.out);
@@ -1804,13 +1810,13 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
     options.encoder !== undefined || options.crf !== undefined || options.x264Preset !== undefined)) {
     throw new Error("Audio-only output does not accept video encoder or frame output options");
   }
-  const config = exportConfig(authored, options.configOverrides);
   const step = options.everyNthFrame ?? 1;
   if (gif && config.fps > 50 * step) throw new Error("GIF output requires fps 1..50 before sampling, or at most 50 fps after sampling");
   const scale = options.scale ?? 1;
   validateScale(scale);
-  if (!audioOnly && !gif) {
-    const { width, height } = scaledDimensions(config, scale);
+  const dimensions = audioOnly ? null : scaledDimensions(config, scale);
+  if (dimensions && !gif) {
+    const { width, height } = dimensions;
     if (prores) {
       if (!prores.fullChroma && width % 2) throw new Error("ProRes 4:2:2 requires even width after scaling");
     } else if (options.avcChromaFormat) {
@@ -1818,6 +1824,19 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
     } else if (width % 2 || height % 2) throw new Error(`${options.encoder === "libaom-av1" ? "AV1" : webm ? (options.encoder === "libvpx" ? "VP8" : "VP9") : options.encoder === "libx265" ? "H.265" : "H.264"} requires even width and height after scaling`);
     if (options.encoder === "libx265" && (width < 64 || height < 64)) throw new Error("H.265 requires at least 64×64 after scaling");
   }
+  return { audioFormat, audioOnly, webm, gif, sampleRate, prores, step, scale, dimensions };
+}
+
+async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding, proResFallback?: ProResProfile, resolvedScene?: ResolvedScene) {
+  const scene = resolvedScene ?? await selectRenderScene(requested, module);
+  const { Component, config: authored, props } = scene;
+  const options = resolveSceneRenderOptions(requested, scene);
+  const { audioBitrate, videoBitrate, maxRate, bufferSize } =
+    options === requested && encoding !== undefined ? encoding : resolveRenderEncoding(options);
+  // Resolve authored metadata first; overrides affect this export, not the catalog.
+  const config = exportConfig(authored, options.configOverrides);
+  const { audioFormat, audioOnly, webm, gif, sampleRate, prores, step, scale } =
+    validateResolvedRenderOutput(options, scene, config, proResFallback);
   const multiRanges = options.frameRanges === undefined ? undefined : normalizeFrameRanges(options, config.durationInFrames);
   const { startFrame, endFrame } = multiRanges
     ? { startFrame: multiRanges[0]!.startFrame, endFrame: multiRanges.at(-1)!.endFrame }
