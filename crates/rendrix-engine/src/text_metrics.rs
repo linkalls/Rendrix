@@ -258,6 +258,7 @@ struct Fit {
     max_font_size: f64,
     max_box_width: f64,
     max_lines: usize,
+    japanese_parts: Option<Vec<Vec<String>>>,
     letter_spacing: f64,
     line_height: Option<f64>,
     #[serde(default)]
@@ -294,7 +295,7 @@ fn font_units(size: f64) -> u32 {
 }
 
 fn measure_fit_spans<'a>(
-    words: &'a [String],
+    paragraphs: &'a [Vec<String>],
     style: &Request,
     font: &FontContext,
     size: f64,
@@ -303,7 +304,7 @@ fn measure_fit_spans<'a>(
     let mut widths = std::collections::HashMap::<&str, f64>::new();
     widths.insert("", 0.0);
     let mut parts = Vec::new();
-    for word in words {
+    for word in paragraphs.iter().flatten() {
         for token in [word.as_str(), word.trim_start_matches(js_trim_space)] {
             if let std::collections::hash_map::Entry::Vacant(entry) = widths.entry(token) {
                 entry.insert(0.0);
@@ -345,17 +346,18 @@ fn measure_fit_spans<'a>(
 }
 
 fn layout_lines(
-    words: &[String],
+    paragraphs: &[Vec<String>],
     style: &Request,
     font: &FontContext,
     size: f64,
     max_width: f64,
     max_lines: usize,
+    japanese: bool,
 ) -> Result<Option<Vec<String>>> {
     // Isolate tokens as absolutely positioned spans in one native document
     // per candidate size. This preserves separate advances and amortizes
     // styling and font/layout setup without joining neighboring words.
-    let widths = measure_fit_spans(words, style, font, size)?;
+    let widths = measure_fit_spans(paragraphs, style, font, size)?;
     let width = |token| {
         widths
             .get(token)
@@ -363,30 +365,35 @@ fn layout_lines(
             .context("Missing fit token width")
     };
     let mut lines = Vec::new();
-    let mut line = String::new();
-    let mut advance = 0.0;
-    for token in words {
-        let token = token.as_str();
-        let current = width(token)?;
-        if (advance + current).ceil() <= max_width {
-            line.push_str(token);
-            advance += current;
-            continue;
-        }
-        if lines.len() + 1 >= max_lines {
+    for words in paragraphs {
+        if lines.len() >= max_lines {
             return Ok(None);
         }
-        let trimmed = token.trim_start_matches(js_trim_space);
-        let measured = width(trimmed)?;
-        if measured.ceil() > max_width {
-            return Ok(None);
+        let mut line = String::new();
+        let mut advance = 0.0;
+        for token in words {
+            let token = token.as_str();
+            let current = width(token)?;
+            if (advance + current).ceil() <= max_width {
+                line.push_str(token);
+                advance += current;
+                continue;
+            }
+            if lines.len() + 1 >= max_lines || (japanese && line.is_empty()) {
+                return Ok(None);
+            }
+            let trimmed = token.trim_start_matches(js_trim_space);
+            let measured = width(trimmed)?;
+            if measured.ceil() > max_width {
+                return Ok(None);
+            }
+            lines.push(line.trim_end_matches(js_trim_space).to_owned());
+            line.clear();
+            line.push_str(trimmed);
+            advance = measured;
         }
         lines.push(line.trim_end_matches(js_trim_space).to_owned());
-        line.clear();
-        line.push_str(trimmed);
-        advance = measured;
     }
-    lines.push(line.trim_end_matches(js_trim_space).to_owned());
     Ok(Some(lines))
 }
 
@@ -406,19 +413,41 @@ fn fit(req: Fit) -> Result<FitResult> {
         font_variant_numeric: req.font_variant_numeric,
     };
     validate(&style, 0.1, 2000.0)?;
-    let words: Vec<String> = style
-        .text
-        .split(' ')
-        .enumerate()
-        .map(|(index, token)| {
-            if index == 0 {
-                token.to_owned()
-            } else {
-                format!(" {token}")
-            }
-        })
-        .collect();
-    ensure!(words.len() <= 96, "Too many text parts for bounded fit");
+    let japanese = req.japanese_parts.is_some();
+    let paragraphs = if let Some(parts) = req.japanese_parts {
+        let count: usize = parts.iter().map(Vec::len).sum();
+        ensure!(
+            (1..=96).contains(&count)
+                && parts.iter().all(|p| !p.is_empty())
+                && parts.iter().flatten().all(|p| !p.contains(['\r', '\n'])),
+            "Invalid Japanese wrap parts"
+        );
+        let joined = parts
+            .iter()
+            .map(|line| line.concat())
+            .collect::<Vec<_>>()
+            .join("\n");
+        ensure!(
+            joined == style.text.replace("\r\n", "\n").replace('\r', "\n"),
+            "Japanese wrap parts do not match the input text"
+        );
+        parts
+    } else {
+        let words: Vec<String> = style
+            .text
+            .split(' ')
+            .enumerate()
+            .map(|(index, token)| {
+                if index == 0 {
+                    token.to_owned()
+                } else {
+                    format!(" {token}")
+                }
+            })
+            .collect();
+        ensure!(words.len() <= 96, "Too many text parts for bounded fit");
+        vec![words]
+    };
     let cap = font_units(style.font_size);
     if style.text.is_empty() {
         return Ok(FitResult {
@@ -429,12 +458,13 @@ fn fit(req: Fit) -> Result<FitResult> {
     let font = prepare_font(style.font.clone())?;
     let layout = |size| {
         layout_lines(
-            &words,
+            &paragraphs,
             &style,
             &font,
             size,
             req.max_box_width,
             req.max_lines,
+            japanese,
         )
     };
     let cap_size = f64::from(cap) / 100.0;

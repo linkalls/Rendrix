@@ -10,6 +10,38 @@ const unitless = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const transforms = new Set(["none", "uppercase", "lowercase", "capitalize"]);
 const numericSpacing = new Set(["normal", "tabular-nums", "proportional-nums"]);
 
+const avoidJapaneseLineStart = new Set("、。，．・：；？！ー〜～…‥々ゝゞヽヾぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ」』】）］｝〉》〕〗〙〛’”)]},.!?;:");
+const avoidJapaneseLineEnd = new Set("「『【（［｛〈《〔〖〘〚‘“([{");
+const japaneseGlue = new Set("・〜～");
+let japaneseSegmenter: Intl.Segmenter | undefined;
+
+/** Word boundaries with a small Japanese punctuation rule set, not full JIS typesetting. */
+export function japaneseFitParts(text: string): string[][] {
+  const segmenter = japaneseSegmenter ??= new Intl.Segmenter("ja", { granularity: "word" });
+  return text.split(/\r\n|[\r\n]/u).map((paragraph) => {
+    const parts: string[] = [];
+    let spaces = "", last = "";
+    for (const { segment } of segmenter.segment(paragraph)) {
+      if (!segment.trim()) {
+        spaces += segment;
+        continue;
+      }
+      const glyphs = Array.from(segment);
+      if (parts.length && (avoidJapaneseLineStart.has(glyphs[0]) ||
+          avoidJapaneseLineEnd.has(last) || japaneseGlue.has(last))) {
+        parts[parts.length - 1] += spaces + segment;
+      } else {
+        parts.push(spaces + segment);
+      }
+      spaces = "";
+      last = glyphs[glyphs.length - 1];
+    }
+    if (parts.length) parts[parts.length - 1] += spaces;
+    else parts.push(spaces);
+    return parts;
+  });
+}
+
 function pixels(label: string, value: unknown, lo: number, hi: number, method: string) {
   const result = typeof value === "number" ? value : typeof value === "string" && px.test(value.trim())
     ? Number(value.trim().slice(0, -2)) : NaN;
@@ -177,7 +209,8 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       throw new TypeError("fitTextOnNLines expects an options object");
     }
-    const { maxBoxWidth, maxLines, maxFontSize = 2000, fontSize, ...options } = input as Record<string, unknown>;
+    const { maxBoxWidth, maxLines, maxFontSize = 2000, fontSize, wrap, ...options } = input as Record<string, unknown>;
+    if (wrap !== undefined && wrap !== "japanese") throw new Error('fitTextOnNLines: wrap must be "japanese" when specified');
     if (fontSize !== undefined) throw new Error("fitTextOnNLines: use maxFontSize, not fontSize");
     if (typeof maxBoxWidth !== "number" || !Number.isFinite(maxBoxWidth) || maxBoxWidth < 0) {
       throw new Error("fitTextOnNLines: maxBoxWidth must be a finite nonnegative number in CSS pixels");
@@ -189,8 +222,15 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
       throw new Error("fitTextOnNLines: maxFontSize must be a number from 0.1 to 2000");
     }
     const { fontSize: cap, ...style } = parseStyle({ ...options, fontSize: maxFontSize }, "fitTextOnNLines", 0.1, 2000, true);
-    if (style.text.split(" ").length > 96) throw new Error("fitTextOnNLines: text exceeds 96 space-separated parts");
-    const request = JSON.stringify({ ...style, maxFontSize: cap, maxBoxWidth, maxLines });
+    const japaneseParts = wrap === "japanese" ? japaneseFitParts(style.text) : undefined;
+    if (japaneseParts) {
+      if (japaneseParts.reduce((count, paragraph) => count + paragraph.length, 0) > 96) {
+        throw new Error("fitTextOnNLines: Japanese wrap exceeds 96 parts");
+      }
+    } else if (style.text.split(" ").length > 96) {
+      throw new Error("fitTextOnNLines: text exceeds 96 space-separated parts");
+    }
+    const request = JSON.stringify({ ...style, maxFontSize: cap, maxBoxWidth, maxLines, japaneseParts });
     if (Buffer.byteLength(request) > 32 * 1024) throw new Error("fitTextOnNLines: request exceeds 32 KiB");
     const cached = fitCache.get(request);
     if (cached) return { fontSize: cached.fontSize, lines: [...cached.lines] };

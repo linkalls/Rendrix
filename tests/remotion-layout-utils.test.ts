@@ -3,7 +3,7 @@ import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createLocalTextMeasurer } from "../packages/rendrix/src/remotion-layout-utils";
+import { createLocalTextMeasurer, japaneseFitParts } from "../packages/rendrix/src/remotion-layout-utils";
 import { checkCompatibility } from "../packages/rendrix/src/check-compatibility";
 import { resolveEngineSync } from "../packages/rendrix/src/engine-path";
 
@@ -371,3 +371,81 @@ registerRoot(() => <Composition id="Counter" component={Counter} width={${width}
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("Japanese parts keep punctuation, spacing, mixed words and explicit paragraphs", () => {
+  const text = "  白鳳文化は（飛鳥時代後期）、仏教美術が発展した。\r\n\r\nQuiz 2027：猫・犬。";
+  const parts = japaneseFitParts(text);
+  expect(parts.map((line) => line.join("")).join("\n")).toBe(text.replaceAll("\r\n", "\n"));
+  expect(parts[0].length).toBeGreaterThan(5);
+  expect(parts[1]).toEqual([""]);
+  const startsWrong = /^[、。，・：？！）］」』】]/u;
+  const endsWrong = /[（［「『【]$/u;
+  for (const line of parts) {
+    expect(line.slice(1).some((part) => startsWrong.test(part.trimStart()))).toBe(false);
+    expect(line.slice(0, -1).some((part) => endsWrong.test(part.trimEnd()))).toBe(false);
+  }
+  expect(parts[2].some((p) => p.includes("猫・犬。"))).toBe(true);
+  expect(parts[2].some((p) => p.includes("2027："))).toBe(true);
+  expect(japaneseFitParts("😀 e\u0301\r次").map((line) => line.join(""))).toEqual(["😀 e\u0301", "次"]);
+});
+
+test("Japanese fit validates the selected mode and combined budget before spawning", () => {
+  const { fitTextOnNLines } = createLocalTextMeasurer(() => undefined, "never-open-this");
+  const args = { text: "日本語。", fontFamily: "Roboto", maxBoxWidth: 300, maxLines: 4 };
+  expect(() => fitTextOnNLines({ ...args, wrap: "random" })).toThrow('wrap must be "japanese"');
+  expect(() => fitTextOnNLines({ ...args, wrap: "japanese", text: "日本語。".repeat(97) })).toThrow("96 parts");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("native Japanese mode preserves empty hard lines and bounds", () => {
+  const { fitTextOnNLines } = createLocalTextMeasurer(() => undefined);
+  const args = { text: "Quiz A\r\n\r\nQuiz B (2027).", fontFamily: "Roboto", wrap: "japanese",
+    maxFontSize: 24, maxBoxWidth: 300, maxLines: 3 };
+  expect(fitTextOnNLines(args)).toEqual({ fontSize: 24, lines: ["Quiz A", "", "Quiz B (2027)."] });
+  expect(fitTextOnNLines({ ...args, maxLines: 2 })).toEqual({ fontSize: .1, lines: [] });
+  expect(fitTextOnNLines({ ...args, text: "  Word.", maxBoxWidth: 32 })).toMatchObject({ lines: ["  Word."] });
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE || !process.env.RENDRIX_JAPANESE_TEST_FONT)(
+  "local IPA Gothic fits Japanese words and renders the result through the CLI", async () => {
+    const source = process.env.RENDRIX_JAPANESE_TEST_FONT!;
+    const { measureText, fitTextOnNLines } = createLocalTextMeasurer(() => source);
+    const text = "日本書紀は、白鳳文化。";
+    const options = { text, fontFamily: "IPA Gothic", maxFontSize: 30, maxBoxWidth: 184, maxLines: 2 };
+    const fit = fitTextOnNLines({ ...options, wrap: "japanese" });
+    expect(fit).toEqual({ fontSize: 30, lines: ["日本書紀は、", "白鳳文化。"] });
+    expect(fit.lines.every((line) => measureText({ text: line, fontFamily: options.fontFamily, fontSize: fit.fontSize }).width <= 184)).toBe(true);
+    expect(fitTextOnNLines(options).fontSize).toBeLessThan(fit.fontSize);
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-japanese-fit-"));
+    try {
+      const input = join(dir, "entry.jsx"), output = join(dir, "question.png");
+      await copyFile(source, join(dir, "ipag.ttf"));
+      await writeFile(input, `
+import { AbsoluteFill, Composition, registerRoot } from "remotion";
+import { loadFont } from "@remotion/fonts";
+import { fitTextOnNLines } from "@remotion/layout-utils";
+import font from "./ipag.ttf";
+const fontFamily = "Question IPA", text = "日本書紀は、白鳳文化。";
+await loadFont({family: fontFamily, url: font});
+function Question() {
+  const fit = fitTextOnNLines({text, fontFamily, maxFontSize:30, maxBoxWidth:184, maxLines:2, wrap:"japanese"});
+  if (fit.lines.join("|") !== "日本書紀は、|白鳳文化。" || fit.fontSize !== 30) throw new Error("Unexpected Japanese fit");
+  return <AbsoluteFill style={{backgroundColor:"white", color:"black", fontFamily, fontSize:fit.fontSize}}>
+    {fit.lines.map((line, index) => <div key={index} style={{height:40, lineHeight:"40px", whiteSpace:"pre"}}>{line}</div>)}
+  </AbsoluteFill>;
+}
+registerRoot(() => <Composition id="Question" component={Question} width={200} height={80} fps={25} durationInFrames={1} />);
+`);
+      const result = Bun.spawnSync([process.execPath, cli, "still", input, "Question", output, "--remotion-entry", "--renderer", "cpu"]);
+      if (!result.success) throw new Error(result.stderr.toString());
+      expect(JSON.parse(result.stdout.toString())).toMatchObject({ backend: "cpu", width: 200, height: 80 });
+      const decoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", output,
+        "-f", "rawvideo", "-pix_fmt", "gray", "-"]);
+      expect(decoded.success).toBe(true);
+      expect(decoded.stdout).toHaveLength(200 * 80);
+      for (let row = 0; row < 2; row++) {
+        const ink = decoded.stdout.subarray(row * 8000, (row + 1) * 8000);
+        expect(ink.filter(x => x < 128).length).toBeGreaterThan(100);
+      }
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 30_000,
+);

@@ -18,7 +18,7 @@ jobs:
         shell: bash
         run: |
           sudo timeout --kill-after=10s 120s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo timeout --kill-after=10s 165s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends ffmpeg
+          sudo timeout --kill-after=10s 165s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends ffmpeg fonts-ipafont-gothic
           ffmpeg -version
           ffprobe -version
       - run: bun install --frozen-lockfile
@@ -69,6 +69,7 @@ jobs:
       - run: bun run typecheck
       - run: bun test tests
         env:
+          RENDRIX_JAPANESE_TEST_FONT: /usr/share/fonts/opentype/ipafont-gothic/ipag.ttf
           RENDRIX_ENGINE: target/debug/rendrix-engine
           VK_DRIVER_FILES: /nonexistent/no-gpu.json
       - name: Verify legacy PNG video fallback
