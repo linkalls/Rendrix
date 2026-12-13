@@ -121,6 +121,7 @@ calling process), or `audioWav` for a single bed.
 ## Batch export from one entry
 
 ```sh
+bun run rendrix render-batch src/lesson.tsx --out-dir out/review --dry-run
 bun run rendrix render-batch src/lesson.tsx --out-dir out/review --renderer cpu
 bun run rendrix render-batch src/index.tsx --remotion-entry --out-dir out/review --composition Asuka --composition Hakuho --progress
 ```
@@ -129,7 +130,9 @@ Export all registered compositions in registration order, or repeat `--compositi
 
 The batch plans all filenames before the first export and refuses duplicates, including case-only differences, unsafe names, or existing destination files. It never overwrites. If a render fails or is cancelled, completed outputs remain in the directory and later exports do not start. Select only the unfinished IDs to continue. Pass at most 64 IDs. Finished files are reported on stderr as they complete; `--progress` adds per-composition frame progress there. A successful batch prints one JSON list of outputs on stdout.
 
-From Bun, import `renderBatch` from `rendrix/render`. Pass `{ input, outDir, compositionIds, renderer, signal }` and optionally `onCompositionProgress(id, progress)` and `onCompositionComplete(result)`. It resolves to the ordered list of output reports. It does not share a live native renderer or encode in parallel.
+Use `--dry-run` before a long batch or after an interrupted export. It prints a JSON `plan` in the selected order with paths, codecs, frame count, frame rate, duration in seconds, video dimensions after scaling (or `null` for audio-only), and `ready` or `exists`. `exists` only means a regular file is present; it does not validate that file. After checking it, pass the remaining IDs explicitly. Normal export still refuses existing files; it never silently skips or overwrites. Planning evaluates trusted project code and metadata but does not start the native engine or write render outputs. It does not test codec/backend availability, rendering, or assets.
+
+From Bun, call `planBatch` from `rendrix/render` with the same selection and config options for these entries. From Bun, import `renderBatch` from `rendrix/render`. Pass `{ input, outDir, compositionIds, renderer, signal }` and optionally `onCompositionProgress(id, progress)` and `onCompositionComplete(result)`. It resolves to the ordered list of output reports. It does not share a live native renderer or encode in parallel.
 
 ## Reuse static CPU frames
 

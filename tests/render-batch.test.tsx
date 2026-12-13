@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { renderBatch } from "rendrix/render";
+import { planBatch, renderBatch } from "rendrix/render";
 
 const cli = resolve("packages/rendrix/src/cli.ts");
 const engine = process.env.RENDRIX_ENGINE;
@@ -72,6 +72,15 @@ test.skipIf(!nativeAvailable)("CLI exports selected scoped entries in order and 
   expect(result.err).toContain('batch complete {"id":"First"');
   expect(result.err.indexOf('batch complete {"id":"Second"')).toBeLessThan(result.err.indexOf('batch complete {"id":"First"'));
   expect(result.err).toContain('batch progress {"id":"First","completedFrames":4');
+  const plan = await run(entry, "--out-dir", outDir, "--remotion-entry", "--dry-run",
+    "--composition", "Second", "--composition", "First", "--width", "80", "--props", '{"frames":4}',
+    "--engine", join(dir, "no-engine"));
+  if (plan.code) throw new Error(plan.err);
+  expect(JSON.parse(plan.out)).toEqual({ plan: [
+    { id: "Second", out: second, codec: "wav", frames: 6, fps: 12, durationSeconds: 0.5, dimensions: null, status: "exists" },
+    { id: "First", out: first, codec: "h264", frames: 4, fps: 12, durationSeconds: 1 / 3,
+      dimensions: {width: 80, height: 64}, status: "exists" },
+  ] });
   expect(probe(first).streams[0]).toMatchObject({ codec_name: "h264", width: 80, height: 64, nb_frames: "4" });
   expect(probe(second)).toMatchObject({ streams: [{ codec_name: "pcm_s16le", codec_type: "audio" }], format: { duration: "0.500000" } });
   expect((await readdir(outDir)).sort()).toEqual(["第一章.mp4", "音声.wav"].sort());
@@ -130,3 +139,40 @@ test.skipIf(!nativeAvailable)("cancelling a batch stops before the next file but
   expect(await readdir(outDir)).toEqual(["第一章.mp4"]);
   expect(probe(join(outDir, "第一章.mp4")).streams[0]).toMatchObject({ codec_name: "h264", nb_frames: "3" });
 }), 30_000);
+
+test("dry-run resolves export metadata, dimensions and durations without the engine or output writes", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "未作成");
+  await Bun.write(entry, fixture(true));
+  const result = await run(entry, "--out-dir", outDir, "--dry-run", "--remotion-entry", "--composition", "First",
+    "--codec", "h264", "--props", '{"frames":48,"title":"飛鳥文化"}',
+    "--height", "80", "--fps", "24", "--scale", "2", "--engine", join(dir, "no-engine"));
+  if (result.code) throw new Error(result.err);
+  expect(result.err).not.toContain("batch complete");
+  expect(JSON.parse(result.out)).toEqual({ plan: [
+    { id: "First", out: join(outDir, "飛鳥文化.mp4"), codec: "h264", frames: 48, fps: 24,
+      durationSeconds: 2, dimensions: { width: 128, height: 160 }, status: "ready" },
+  ] });
+  await expect(stat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+}));
+
+test("existing file is reported but not trusted, skipped, or overwritten", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch");
+  await Bun.write(entry, `
+    import { Composition } from "rendrix";
+    const cfg={component:()=>null,width:64,height:64,fps:12,durationInFrames:3};
+    export const root=()=> <>
+      <Composition id="First" {...cfg} calculateMetadata={()=>({defaultOutName:"第一章"})}/>
+      <Composition id="Second" {...cfg} calculateMetadata={()=>({defaultCodec:"wav"})}/>
+    </>;
+  `);
+  await mkdir(outDir);
+  const out = join(outDir, "第一章.mp4");
+  await Bun.write(out, "This is not a playable video.");
+  const options = { input: entry, outDir, compositionIds: ["First", "Second"], engine: join(dir, "no-engine") };
+  const plan = await planBatch(options);
+  expect(plan.map(p => [p.id, p.status])).toEqual([["First", "exists"], ["Second", "ready"]]);
+  await expect(renderBatch(options)).rejects.toThrow("Batch output already exists");
+  await expect(planBatch({ ...options, compositionIds: ["Second"], scale: 2 })).rejects.toThrow("Audio-only");
+  expect(await Bun.file(out).text()).toBe("This is not a playable video.");
+  expect(await readdir(outDir)).toEqual(["第一章.mp4"]);
+}));

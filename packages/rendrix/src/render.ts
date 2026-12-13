@@ -548,6 +548,12 @@ export async function renderWithDefaultOutput(
 }
 
 export type BatchExport = Readonly<{ id: string; out: string; codec: NativeDefaultCodec; frames: number }>;
+export type BatchPlannedExport = BatchExport & Readonly<{
+  fps: number;
+  durationSeconds: number;
+  dimensions: Readonly<{ width: number; height: number }> | null;
+  status: "ready" | "exists";
+}>;
 export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale"> & {
   input: string;
@@ -561,8 +567,40 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
 };
 const maxBatchCompositions = 64;
 
+type BatchJob = { result: BatchExport; planned: BatchPlannedExport; request: RenderOptions; scene: ResolvedScene };
+
+/** Report resolved filenames and timings without starting the renderer or writing output. */
+export function planBatch(options: Omit<RenderBatchOptions, "onCompositionProgress" | "onCompositionComplete">): Promise<BatchPlannedExport[]> {
+  return withPreparedBatch(options, true, jobs => Promise.resolve(jobs.map(job => job.planned)));
+}
+
 /** Discover and prepare one catalog, then export selected compositions one at a time. */
-export async function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]> {
+export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]> {
+  return withPreparedBatch(options, false, async (jobs, input, module) => {
+    const completed: BatchExport[] = [];
+    for (const job of jobs) {
+      const { request, scene, result } = job;
+      const { id } = result;
+      try {
+        request.signal?.throwIfAborted();
+        await renderInput(request, input, module, performance.now(), undefined, undefined, scene);
+        completed.push(result);
+        options.onCompositionComplete?.(result);
+      } catch (cause) {
+        const previous = completed.length ? "; finished: " + completed.map(result => result.id).join(", ") : "";
+        throw new Error("Batch stopped at " + id + previous + ". " +
+          (cause instanceof Error ? cause.message : String(cause)), { cause });
+      }
+    }
+    return completed;
+  });
+}
+
+async function withPreparedBatch<T>(
+  options: RenderBatchOptions,
+  allowExisting: boolean,
+  use: (jobs: BatchJob[], input: string, module: InputModule) => Promise<T>,
+): Promise<T> {
   const { input: entry, signal, metadataTimeoutMs, inputProps, codec, compositionIds,
     onCompositionProgress, onCompositionComplete } = options;
   signal?.throwIfAborted();
@@ -592,7 +630,7 @@ export async function renderBatch(options: RenderBatchOptions): Promise<BatchExp
     const ids = selection ?? [...catalog.keys()];
     if (ids.length > maxBatchCompositions) throw new Error("Select no more than 64 compositions in one batch");
     for (const id of ids) if (!catalog.has(id)) throw new Error("Unknown composition: " + id);
-    const jobs = [];
+    const jobs: BatchJob[] = [];
     const outputs = new Set<string>();
     // All IDs, names and existing destination collisions are checked before any worker starts.
     for (const id of ids) {
@@ -605,31 +643,23 @@ export async function renderBatch(options: RenderBatchOptions): Promise<BatchExp
       const existing = await lstat(out).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT") throw error;
       });
-      if (existing) throw new Error("Batch output already exists: " + out);
+      if (existing && (!allowExisting || !existing.isFile())) throw new Error("Batch output already exists: " + out);
       const request: RenderOptions = { input, out, composition: id, renderer, engine: options.engine,
         encoder: compositionEncoder(selectedCodec, out), fonts: options.fonts, overwrite: false, signal,
         scale: options.scale, configOverrides, timeoutMs: options.timeoutMs,
         onProgress: onCompositionProgress && (progress => onCompositionProgress(id, progress)) };
       const config = exportConfig(scene.config, request.configOverrides);
-      const frames = config.durationInFrames;
-      jobs.push({ id, selectedCodec, request, scene, frames });
+      const audioOnly = audioFormatForOutput(out) !== undefined;
+      if (audioOnly && request.scale !== undefined) throw new Error("Audio-only output does not accept scale");
+      const scale = request.scale ?? 1;
+      validateScale(scale);
+      const dimensions = audioOnly ? null : scaledDimensions(config, scale);
+      const result = { id, out, codec: selectedCodec, frames: config.durationInFrames } as const;
+      jobs.push({ result, request, scene, planned: { ...result, fps: config.fps,
+        durationSeconds: result.frames / config.fps, dimensions, status: existing ? "exists" : "ready" } });
     }
-    const completed: BatchExport[] = [];
-    for (const job of jobs) {
-      const { id, request, selectedCodec, scene, frames } = job;
-      try {
-        signal?.throwIfAborted();
-        await renderInput(request, input, module, performance.now(), undefined, undefined, scene);
-        const result = { id, out: request.out, codec: selectedCodec, frames };
-        completed.push(result);
-        onCompositionComplete?.(result);
-      } catch (cause) {
-        const previous = completed.length ? "; finished: " + completed.map(result => result.id).join(", ") : "";
-        throw new Error("Batch stopped at " + id + previous + ". " +
-          (cause instanceof Error ? cause.message : String(cause)), { cause });
-      }
-    }
-    return completed;
+    signal?.throwIfAborted();
+    return use(jobs, input, module);
   };
   if (options.remotionEntry) return withRemotionRoot(input, root => run({ root }), { ...options, isRendering: true });
   requireNativeEntryOptions(options);
