@@ -650,9 +650,10 @@ bun run rendrix replace-audio source.mp4 --audio-wav corrected.wav --out correct
 ```
 
 Use a same-length mono/stereo PCM16 WAV at 24, 44.1 or 48 kHz.
-Rendrix writes AAC and verifies the original video packet bytes, timings and
-chapter titles before publishing. This supports ordinary H.264, HEVC or AV1
-MP4s with at most one existing audio track and no extra streams except chapters.
+Rendrix writes AAC and verifies that the original video, selectable `mov_text`
+subtitle tracks, and chapter markers survive unchanged before publishing.
+This supports zero-start H.264, HEVC, or AV1 MP4s with at most one existing
+audio track. Other extra media streams are not supported.
 It never writes over either input. The Bun API is `replaceAudio()` from `rendrix/render`.
 
 ### MP4 navigation chapters

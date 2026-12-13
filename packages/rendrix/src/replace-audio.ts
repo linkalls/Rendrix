@@ -27,8 +27,8 @@ async function fingerprint(stdout: ReadableStream<Uint8Array>) {
   let pending = "", count = 0;
   function consume(line: string) {
     const row = line.trim();
-    if (!/^-?\d+,-?\d+,(?:\d+|N\/A),SHA256:[\da-f]{64}$/iu.test(row)) {
-      throw new Error("Unexpected FFprobe video packet fingerprint");
+    if (!/^-?\d+,-?\d+,(?:\d+|N\/A),(?:[A-Z_]+,)?SHA256:[\da-f]{64}$/iu.test(row)) {
+      throw new Error("Unexpected FFprobe packet fingerprint");
     }
     digest.update(row + "\n");
     count++;
@@ -48,7 +48,7 @@ function comparableChapters(chapters: readonly ProbedMp4Chapter[] = []) {
   return chapters.map(c => [c.start_time, c.end_time, c.tags?.title]);
 }
 
-/** Replace an MP4 soundtrack with same-length PCM16 WAV, without re-encoding video. */
+/** Replace the soundtrack, copying video and existing mov_text subtitles without re-encoding. */
 export async function replaceAudio(options: ReplaceAudioOptions) {
   for (const key of Object.keys(options)) if (!allowed.has(key)) throw new Error("Unsupported replaceAudio option: " + key);
   const video = localAudioPath(options.videoSource, "videoSource", "replaceAudio");
@@ -78,19 +78,21 @@ export async function replaceAudio(options: ReplaceAudioOptions) {
     "-v", "error", "-protocol_whitelist", "file", "-f", format, "-show_data_hash", "sha256",
     "-show_entries", "format=start_time,duration:stream=codec_type,codec_name,codec_tag_string,time_base,start_time,duration," +
       "duration_ts,width,height,channels,sample_rate,extradata_hash,sample_aspect_ratio,color_space,color_range,color_transfer,color_primaries:" +
-      "stream_disposition=attached_pic:stream_side_data=rotation:" + chapterProbeEntries,
+      "stream_disposition:stream_tags=language,handler_name,title:stream_side_data=rotation:" + chapterProbeEntries,
     "-of", "json", path,
   ], "soundtrack stream inspection", timeoutMs, signal, textOutput)).stdout) as Probe;
   const source = await probe(video, "mov");
   const before = (source.streams ?? []).filter(x => x.codec_type === "video");
   const [picture] = before;
+  const isMovText = (x: Record<string, unknown>) => x.codec_type === "subtitle" && x.codec_name === "mov_text";
+  const captions = (source.streams ?? []).filter(isMovText);
   if (before.length !== 1 || !picture || !codecs.has(String(picture.codec_name)) ||
       (picture.disposition as { attached_pic?: number } | undefined)?.attached_pic === 1 ||
       Number(picture.start_time) !== 0 || Number(source.format?.start_time) !== 0 ||
       (source.streams ?? []).filter(x => x.codec_type === "audio").length > 1 ||
       (source.streams ?? []).some(x => x.codec_type !== "video" && x.codec_type !== "audio" &&
-        !(source.chapters?.length && isMp4ChapterTrack(x)))) {
-    throw new Error("Expected a zero-start MP4 with one H.264, HEVC or AV1 video, at most one audio track, and optional chapters");
+        !isMovText(x) && !(source.chapters?.length && isMp4ChapterTrack(x)))) {
+    throw new Error("Expected a zero-start MP4 with one H.264, HEVC or AV1 video, at most one audio track, and optional chapters and mov_text subtitles");
   }
   const timeScale = Number(/^1\/(\d+)$/u.exec(String(picture.time_base))?.[1]);
   if (!Number.isSafeInteger(timeScale) || timeScale < 1 || timeScale > 2_147_483_647) throw new Error("Unsupported video time base");
@@ -108,13 +110,19 @@ export async function replaceAudio(options: ReplaceAudioOptions) {
   if (Math.abs(originalSamples - samples) > Math.ceil(.002 * sampleRate)) {
     throw new Error(`Replacement WAV duration must match the MP4 (${duration.toFixed(3)} s)`);
   }
-  const videoDigest = async (path: string) => (await run(ffprobe, [
-    "-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-select_streams", "v:0",
-    "-show_packets", "-show_data_hash", "sha256", "-show_entries", "packet=pts,dts,duration,data_hash:packet_side_data=",
+  const selectors = captions.map((_, i) => `s:${i}`);
+  const tracksDigest = (path: string) => Promise.all(["v:0", ...selectors].map(async selector => (await run(ffprobe, [
+    "-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-select_streams", selector,
+    "-show_packets", "-show_data_hash", "sha256", "-show_entries", "packet=pts,dts,duration," +
+      (selector.startsWith("s:") ? "flags," : "") + "data_hash:packet_side_data=",
     "-of", "csv=p=0", path,
-  ], "video packet verification", timeoutMs, signal, fingerprint)).stdout;
-  const original = await videoDigest(video);
-  if (original.count === 0) throw new Error("Video contains no packets");
+  ], "video or subtitle packet verification", timeoutMs, signal, fingerprint)).stdout));
+  const original = await tracksDigest(video);
+  if (!original[0]?.count) throw new Error("Video contains no packets");
+  if (original.slice(1).some(x => !x.count)) throw new Error("A subtitle track contains no packets");
+  const subtitleDispositions = captions.flatMap((caption, i) => ["-disposition:s:" + i,
+    Object.entries(caption.disposition ?? {}).filter(([, enabled]) => enabled === 1)
+      .map(([name]) => name).join("+") || "0"]);
   const parent = dirname(out);
   await mkdir(parent, { recursive: true });
   signal?.throwIfAborted();
@@ -125,8 +133,11 @@ export async function replaceAudio(options: ReplaceAudioOptions) {
       "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-copyts",
       "-protocol_whitelist", "file", "-f", "mov", "-i", video,
       "-protocol_whitelist", "file", "-f", "wav", "-i", wav,
-      "-map", "0:v:0", "-map", "1:a:0", "-map_metadata", "0", "-map_chapters", "0",
+      "-map", "0:v:0", "-map", "1:a:0", ...selectors.flatMap(selector => ["-map", "0:" + selector]),
+      "-map_metadata", "0", "-map_chapters", "0",
       "-c:v", "copy", "-video_track_timescale", String(timeScale), "-c:a", "aac", "-b:a", channels === 1 ? "96k" : "160k",
+      // Copy the existing timed-text sample description, without an extra muxer-generated bitrate box.
+      ...(captions.length ? ["-c:s", "copy", "-write_btrt", "0", ...subtitleDispositions] : []),
       "-af", `apad=whole_len=${samples},atrim=end_sample=${samples}`, "-movflags", "+faststart", "-f", "mp4", staged,
     ], "MP4 soundtrack replacement", timeoutMs, signal, textOutput);
     const result = await probe(staged, "mov");
@@ -141,16 +152,26 @@ export async function replaceAudio(options: ReplaceAudioOptions) {
         Number(outAudio.sample_rate) !== sampleRate ||
         !Number.isFinite(validDuration) || !Number.isFinite(audioDuration) ||
         Math.abs(validDuration - duration) > .05 || Math.abs(audioDuration - duration) > .05 ||
-        (result.streams ?? []).slice(2).some(x => !(result.chapters?.length && isMp4ChapterTrack(x))) ||
+        (result.streams ?? []).slice(2).some(x => !isMovText(x) && !(result.chapters?.length && isMp4ChapterTrack(x))) ||
         JSON.stringify(comparableChapters(source.chapters)) !== JSON.stringify(comparableChapters(result.chapters))) {
       throw new Error("Replacement MP4 failed timeline, track or chapter verification");
     }
-    const actual = await videoDigest(staged);
-    if (actual.count !== original.count || actual.hash !== original.hash) throw new Error("Replacement MP4 changed video packets or timing");
+    const newCaptions = (result.streams ?? []).filter(isMovText);
+    const captionIdentity = ["codec_name", "codec_tag_string", "time_base", "start_time", "duration_ts", "extradata_hash"];
+    if (newCaptions.length !== captions.length || captions.some((s, i) => {
+      const t = newCaptions[i]!;
+      return !captionIdentity.every(key => s[key] === t[key]) ||
+        JSON.stringify(s.tags ?? {}) !== JSON.stringify(t.tags ?? {}) ||
+        JSON.stringify(s.disposition ?? {}) !== JSON.stringify(t.disposition ?? {});
+    })) throw new Error("Replacement MP4 changed a subtitle track or its metadata");
+    const actual = await tracksDigest(staged);
+    if (original.some((d, i) => d.count !== actual[i]?.count || d.hash !== actual[i]?.hash)) {
+      throw new Error("Replacement MP4 changed video or subtitle packets or timing");
+    }
     signal?.throwIfAborted();
     if (force) await rename(staged, out);
     else await link(staged, out);
-    return { outputLocation: out, videoPackets: actual.count, durationSeconds: duration, audioSampleRate: sampleRate, audioChannels: channels,
+    return { outputLocation: out, videoPackets: actual[0]!.count, durationSeconds: duration, audioSampleRate: sampleRate, audioChannels: channels,
       chapterCount: result.chapters?.length ?? 0 };
   } finally {
     await rm(dir, { recursive: true, force: true });

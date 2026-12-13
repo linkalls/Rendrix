@@ -3,7 +3,7 @@ import { link, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { replaceAudio } from "rendrix/render";
+import { extractMp4Captions, extractMp4Chapters, replaceAudio } from "rendrix/render";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
@@ -18,6 +18,11 @@ function command(args: string[]) {
 function videoPackets(path: string) {
   return command([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_packets", "-show_data_hash", "sha256",
     "-show_entries", "packet=pts,dts,duration,data_hash", "-of", "csv=p=0", path]).toString();
+}
+
+function subtitlePackets(path: string, track: number) {
+  return command([ffprobe, "-v", "error", "-select_streams", `s:${track}`, "-show_packets", "-show_data_hash", "sha256",
+    "-show_entries", "packet=pts,dts,duration,flags,data_hash", "-of", "csv=p=0", path]).toString();
 }
 
 function audioRate(path: string) {
@@ -35,6 +40,44 @@ function audioRate(path: string) {
 const toolsAvailable = Bun.spawnSync([ffmpeg, "-version"]).success && Bun.spawnSync([ffprobe, "-version"]).success;
 const encoderList = toolsAvailable ? command([ffmpeg, "-v", "error", "-encoders"]).toString() : "";
 const hasEncoder = (name: string) => new RegExp(`\\b${name}\\b`, "u").test(encoderList);
+
+test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("mov_text"))(
+  "replace-audio changes the soundtrack without changing two selectable subtitle tracks and chapters", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-captioned-voice-"));
+    try {
+      const input = join(dir, "復習前.mp4"), wav = join(dir, "録り直し.wav"), output = join(dir, "復習後.mp4");
+      const meta = join(dir, "chapters.txt"), ja = join(dir, "ja.srt"), en = join(dir, "en.srt");
+      await Bun.write(meta, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1073\ntitle=質問\n" +
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=1073\nEND=2000\ntitle=解答\n");
+      await Bun.write(ja, "1\n00:00:00,193 --> 00:00:00,907\n問題：推古朝\n答えを思い出す\n\n2\n00:00:01,170 --> 00:00:01,956\n解答\n");
+      await Bun.write(en, "1\n00:00:00,361 --> 00:00:01,435\nThink of the answer\n");
+      command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x64:r=20:d=2",
+        "-f", "lavfi", "-i", "sine=f=440:r=48000:d=2", "-i", ja, "-i", en, "-f", "ffmetadata", "-i", meta,
+        "-map", "0:v", "-map", "1:a", "-map", "2:s", "-map", "3:s", "-map_chapters", "4",
+        "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-c:s", "mov_text",
+        "-metadata:s:s:0", "language=jpn", "-metadata:s:s:1", "language=eng", "-metadata:s:s:1", "handler_name=English",
+        "-disposition:s:0", "0", "-disposition:s:1", "default+forced", input]);
+      command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=660:r=24000:d=2", "-c:a", "pcm_s16le", wav]);
+      const originalInputs = await Promise.all([input, wav].map(p => Bun.file(p).bytes()));
+      const readTracks = (path: string) => JSON.parse(command([ffprobe, "-v", "error", "-select_streams", "s",
+        "-show_entries", "stream=time_base:stream_tags=language,handler_name:stream_disposition=default,forced",
+        "-of", "json", path]).toString()).streams;
+      const before = readTracks(input);
+      expect(before.map((r: { disposition: unknown }) => r.disposition)).toEqual([{default:0,forced:0},{default:1,forced:1}]);
+      command([process.execPath, cli, "replace-audio", input, "--audio-wav", wav, "--out", output]);
+      expect(videoPackets(output)).toBe(videoPackets(input));
+      expect(audioRate(input)).toBeWithin(438, 443);
+      expect(audioRate(output)).toBeWithin(658, 663);
+      expect(readTracks(output)).toEqual(before);
+      expect(await extractMp4Chapters({ input: output })).toEqual([{ startMs: 0, title: "質問" }, { startMs: 1073, title: "解答" }]);
+      for (const track of [0, 1]) {
+        expect(subtitlePackets(output, track)).toBe(subtitlePackets(input, track));
+        expect(await extractMp4Captions({ input: output, track })).toEqual(await extractMp4Captions({ input, track }));
+      }
+      expect(await Promise.all([input, wav].map(p => Bun.file(p).bytes()))).toEqual(originalInputs);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 30_000,
+);
 
 test.skipIf(!toolsAvailable || !hasEncoder("libx264"))(
   "replace-audio CLI preserves VFR H.264 packets, B-frame timing and Unicode chapters", async () => {
