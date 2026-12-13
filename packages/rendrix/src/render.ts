@@ -239,6 +239,14 @@ function resolveVideoRateControl(options: RenderOptions) {
   return { videoBitrate, maxRate, bufferSize };
 }
 
+function validateMultipleRangeOutput(options: Pick<RenderOptions, "out" | "frameRanges">) {
+  const { out, frameRanges } = options;
+  if (frameRanges !== undefined &&
+      !(isMp4Output(out) || isMkvOutput(out) || isMovOutput(out) || isWebmOutput(out) || isTsOutput(out) || audioFormatForOutput(out))) {
+    throw new Error("Multiple video frame ranges require MP4, MKV, MOV or WebM output, MPEG-TS, or audio-only export");
+  }
+}
+
 function validateEncoderOptions(options: RenderOptions) {
   const transport = isTsOutput(options.out);
   if (transport && (options.encoder ?? "libx264") !== "libx264") {
@@ -265,10 +273,7 @@ function validateEncoderOptions(options: RenderOptions) {
       throw new Error("--av1-preset requires quality, balanced or draft");
     }
   }
-  if (options.frameRanges !== undefined &&
-      !(isMp4Output(options.out) || isMkvOutput(options.out) || isMovOutput(options.out) || isWebmOutput(options.out) || transport || audioFormatForOutput(options.out))) {
-    throw new Error("Multiple video frame ranges require MP4, MKV, MOV or WebM output, MPEG-TS, or audio-only export");
-  }
+  validateMultipleRangeOutput(options);
   if (options.gopSize !== undefined) {
     if (!Number.isInteger(options.gopSize) || options.gopSize < 1 || options.gopSize > 0x7fffffff) {
       throw new Error("--gop requires an integer from 1 to 2147483647 frames");
@@ -550,6 +555,7 @@ export async function renderWithDefaultOutput(
 }
 
 export type BatchExport = Readonly<{ id: string; out: string; codec: NativeDefaultCodec; frames: number }>;
+type BatchSourceRange = Readonly<{ startFrame: number; endFrameExclusive: number }>;
 export type BatchPlannedExport = BatchExport & Readonly<{
   fps: number;
   durationSeconds: number;
@@ -557,8 +563,10 @@ export type BatchPlannedExport = BatchExport & Readonly<{
   status: "ready" | "exists";
   /** Present only when sound was explicitly disabled for the batch. */
   muted?: true;
-  /** Present for a requested range. Zero-based source frames, with an exclusive end. */
-  sourceRange?: Readonly<{ startFrame: number; endFrameExclusive: number }>;
+  /** Present for a single requested interval. Source indices are zero-based. */
+  sourceRange?: BatchSourceRange;
+  /** Present for a requested list of intervals, ordered by source frame. */
+  sourceRanges?: readonly BatchSourceRange[];
 }>;
 export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted"> & RangeOptions & {
@@ -566,6 +574,8 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   outDir: string;
   /** Omit to render every registered composition in registration order. */
   compositionIds?: readonly string[];
+  /** Shared source intervals, as in render(): zero-based with an exclusive end. */
+  frameRanges?: readonly FrameRange[];
   /** Override each composition's declared codec. Otherwise use its own codec, or H.264. */
   codec?: NativeDefaultCodec;
   onCompositionProgress?: (id: string, progress: RenderProgress) => void;
@@ -630,7 +640,8 @@ async function withPreparedBatch<T>(
   const input = inputPath(entry), outDir = resolve(options.outDir);
   const selection = compositionIds?.slice();
   const configOverrides = { ...options.configOverrides };
-  const rangeOptions: RangeOptions = { startFrame: options.startFrame, endFrame: options.endFrame, frames: options.frames };
+  const rangeOptions = { startFrame: options.startFrame, endFrame: options.endFrame, frames: options.frames,
+    frameRanges: Array.isArray(options.frameRanges) ? options.frameRanges.map(range => range && { ...range }) : options.frameRanges };
   const hasRange = Object.values(rangeOptions).some(value => value !== undefined);
   const renderer = previewRenderer(options.renderer);
   const run = async (module: InputModule) => {
@@ -658,9 +669,11 @@ async function withPreparedBatch<T>(
         scale: options.scale, configOverrides, timeoutMs: options.timeoutMs, muted, ...rangeOptions,
         onProgress: onCompositionProgress && (progress => onCompositionProgress(id, progress)) };
       const config = exportConfig(scene.config, request.configOverrides);
-      let window;
+      let windows;
       try {
-        window = renderFrameRange(rangeOptions, config.durationInFrames);
+        validateMultipleRangeOutput(request);
+        windows = normalizeFrameRanges(rangeOptions, config.durationInFrames);
+        if (request.frameRanges !== undefined) request.frameRanges = windows;
       } catch (cause) {
         throw new Error("Batch frame range for " + id + " (" + config.durationInFrames + " frames): " +
           (cause instanceof Error ? cause.message : String(cause)), { cause });
@@ -671,11 +684,13 @@ async function withPreparedBatch<T>(
       const scale = request.scale ?? 1;
       validateScale(scale);
       const dimensions = audioOnly ? null : scaledDimensions(config, scale);
-      const result = { id, out, codec: selectedCodec, frames: window.endFrame - window.startFrame } as const;
+      const frames = windows.reduce((total, range) => total + range.endFrame - range.startFrame, 0);
+      const sourceRanges = windows.map(({ startFrame, endFrame }) => ({ startFrame, endFrameExclusive: endFrame }));
+      const result = { id, out, codec: selectedCodec, frames } as const;
       jobs.push({ result, request, scene, planned: { ...result, fps: config.fps,
-        durationSeconds: result.frames / config.fps, dimensions, status: existing ? "exists" : "ready",
+        durationSeconds: frames / config.fps, dimensions, status: existing ? "exists" : "ready",
         ...(muted ? { muted: true as const } : {}),
-        ...(hasRange ? { sourceRange: { startFrame: window.startFrame, endFrameExclusive: window.endFrame } } : {}) } });
+        ...(request.frameRanges !== undefined ? { sourceRanges } : hasRange ? { sourceRange: sourceRanges[0]! } : {}) } });
     }
     signal?.throwIfAborted();
     return use(jobs, input, module);

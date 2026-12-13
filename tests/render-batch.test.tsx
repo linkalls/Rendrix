@@ -178,9 +178,25 @@ test("batch previews a shared range on each resolved clock and preflights even t
   expect(invalid.code).toBe(1);
   expect(invalid.err).toContain("Batch frame range for First");
   expect(invalid.err).not.toContain("batch complete");
-  const disjoint = await run(...args, "--frames", "0-1,3-4", "--dry-run");
-  expect(disjoint.code).toBe(1);
-  expect(disjoint.err).toContain("one contiguous range");
+  const disjoint = await run(...args, "--frames", "2-,0-0", "--dry-run");
+  if (disjoint.code) throw new Error(disjoint.err);
+  expect(JSON.parse(disjoint.out).plan.map((p: { id: string; frames: number; durationSeconds: number; sourceRanges: object[] }) =>
+    [p.id, p.frames, p.durationSeconds, p.sourceRanges])).toEqual([
+    ["Second", 5, 5 / 12, [{startFrame: 0, endFrameExclusive: 1}, {startFrame: 2, endFrameExclusive: 6}]],
+    ["First", 2, 2 / 12, [{startFrame: 0, endFrameExclusive: 1}, {startFrame: 2, endFrameExclusive: 3}]],
+  ]);
+  const invalidSecond = await run(...args, "--frames", "0-0,3-4");
+  expect(invalidSecond.code).toBe(1);
+  expect(invalidSecond.err).toContain("Batch frame range for First");
+  expect(invalidSecond.err).not.toContain("batch complete");
+  const overlap = await run(...args, "--frames", "0-2,1-1", "--dry-run");
+  expect(overlap.code).toBe(1);
+  expect(overlap.err).toContain("Frame ranges must not overlap");
+  const gif = await run(...args, "--frames", "0-0,2-2", "--codec", "gif");
+  expect(gif.code).toBe(1);
+  expect(gif.err).toContain("Multiple video frame ranges require");
+  await expect(planBatch({ input: entry, outDir, compositionIds: ["First"], startFrame: 1,
+    frameRanges: [{ startFrame: 0, endFrame: 1 }] })).rejects.toThrow("not both");
   await expect(stat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
 }));
 
@@ -288,4 +304,61 @@ test.skipIf(!nativeAvailable)("muted review clips retain source pixels and timin
     expect(pixels(b)).toEqual(pixels(a));
     expect(Number(probe(b).format.duration)).toBeCloseTo(4 / 12, 3);
   }
+}), 30_000);
+
+test.skipIf(!nativeAvailable)("disjoint batch exports the original source frames and exact PCM slices on one packed clock", () => workspace(async dir => {
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  const entry = join(dir, "entry.tsx"), wav = join(dir, "source.wav"), outDir = join(dir, "cuts"), fullDir = join(dir, "full");
+  const n = 4000; // Samples per source frame at 48 kHz and 12 fps.
+  const stereo = 4;
+  const source = Buffer.alloc(44 + 8 * n * stereo);
+  source.write("RIFF", 0); source.writeUInt32LE(source.length - 8, 4);
+  source.write("WAVEfmt ", 8); source.writeUInt32LE(16, 16); source.writeUInt16LE(1, 20);
+  source.writeUInt16LE(2, 22); source.writeUInt32LE(48000, 24); source.writeUInt32LE(48000 * stereo, 28);
+  source.writeUInt16LE(stereo, 32); source.writeUInt16LE(16, 34);
+  source.write("data", 36); source.writeUInt32LE(source.length - 44, 40);
+  for (let i = 0; i < n * 8; i++) {
+    const value = (Math.floor(i / n) + 1) * 500 + i % 103;
+    source.writeInt16LE(value, 44 + i * stereo);
+    source.writeInt16LE(-value + 20, 46 + i * stereo);
+  }
+  await Bun.write(wav, source);
+  await Bun.write(entry, `
+    import { AudioClip, Composition, useCurrentFrame } from "rendrix";
+    const C=()=>{const f=useCurrentFrame(); return <div style={{width:64,height:64,background:f%2?"#046":"#842"}}>
+      <div style={{width:8*f,height:64,background:"white"}}/><AudioClip src="source.wav" durationInFrames={8}/>
+    </div>;};
+    const cfg={component:C,width:64,height:64,fps:12};
+    export const root=()=> <>
+      <Composition id="Visual" {...cfg} durationInFrames={8} />
+      <Composition id="Audio" {...cfg} durationInFrames={7} calculateMetadata={()=>({defaultCodec:"wav"})} />
+    </>;
+  `);
+  const full = await run(entry, "--out-dir", fullDir, "--renderer", "cpu", "--composition", "Visual");
+  if (full.code) throw new Error(full.err);
+  const cuts = await run(entry, "--out-dir", outDir, "--renderer", "cpu", "--frames", "5-,1-2");
+  if (cuts.code) throw new Error(cuts.err);
+  const visual = join(outDir, "Visual.mp4"), audio = join(outDir, "Audio.wav");
+  expect(JSON.parse(cuts.out).outputs).toEqual([
+    { id:"Visual", out:visual, codec:"h264", frames:5 }, { id:"Audio", out:audio, codec:"wav", frames:4 },
+  ]);
+  const decode = (file: string, ...args: string[]) => {
+    const result = Bun.spawnSync([ffmpeg, "-v", "error", "-i", file, ...args, "-"]);
+    if (!result.success) throw new Error(result.stderr.toString());
+    return result.stdout;
+  };
+  // Read the encoded frame marker in the center of each cell. Lossy H.264
+  // can change exact pixels at a new cut even when the source frame is right.
+  const sourceMarkers = (file: string) => {
+    const gray = decode(file, "-map", "0:v:0", "-pix_fmt", "gray", "-f", "rawvideo");
+    expect(gray.length % 4096).toBe(0);
+    return Array.from({length: gray.length / 4096}, (_, outFrame) =>
+      Array.from({length: 8}, (_, cell) => Number(gray[outFrame*4096 + 32*64 + cell*8 + 4]! > 200))
+        .reduce((sum, bit) => sum + bit, 0));
+  };
+  expect(sourceMarkers(join(fullDir, "Visual.mp4"))).toEqual([0,1,2,3,4,5,6,7]);
+  expect(sourceMarkers(visual)).toEqual([1,2,5,6,7]);
+  expect(Number(probe(visual).format.duration)).toBeCloseTo(5 / 12, 3);
+  const pcm = decode(audio, "-map", "0:a:0", "-c:a", "pcm_s16le", "-f", "s16le");
+  expect(Buffer.from(pcm)).toEqual(Buffer.concat([1,2,5,6].map(i => source.subarray(44 + n*stereo*i, 44 + n*stereo*(i+1)))));
 }), 30_000);
