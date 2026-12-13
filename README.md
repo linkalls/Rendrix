@@ -682,6 +682,14 @@ after shutdown. The parent directory must already exist and support hard links;
 existing destinations are never overwritten. The preview's browser-compatible
 H.264 settings are unchanged.
 
+Use **Save source frame PNG** to render the selected zero-based source frame
+directly to a PNG at the preview scale, even across cut ranges. This renders
+one native still using the current local scene and does not decode the H.264,
+capture browser caption overlays, or render the whole MP4 again. The video
+continues playing if it was playing when you clicked. If you changed the
+project or assets after opening the preview, rebuild the preview to compare
+with the current source. Only one still can render from a preview at a time.
+
 The audio preview adds a chapter picker to the already-rendered MP4. With
 `--frames 30-89`, a chapter at `startFrame: 0` navigates to source frame 30:
 chapter offsets use the zero-based output clip clock.

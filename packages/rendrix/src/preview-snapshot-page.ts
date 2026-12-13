@@ -6,7 +6,7 @@ function optionText(value: string) {
 
 /** A/V snapshots let the browser play the already-muxed audio and video together. */
 export function snapshotPageBody(fps: number, firstFrame: number, frameCount: number, initialFrame = firstFrame, initialLoop = false, chapters: readonly Mp4Chapter[] = [], hasCaptions = false,
-  sourceRanges?: readonly { startFrame: number; endFrame: number }[]): string {
+  sourceRanges?: readonly { startFrame: number; endFrame: number }[], canSaveSourceFrame = false): string {
   const ranges = sourceRanges ?? [{ startFrame: firstFrame, endFrame: firstFrame + frameCount }];
   const lastFrame = (ranges.at(-1)?.endFrame ?? 0) - 1;
   if (!Number.isSafeInteger(fps) || fps < 1 || !Number.isSafeInteger(firstFrame) || firstFrame < 0 ||
@@ -51,6 +51,8 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     '<p><a download="rendrix-preview.mp4" href="./preview.mp4">Download preview MP4</a>' +
     (hasCaptions ? ' · <a download="rendrix-preview.vtt" href="./captions.vtt">Download captions (VTT)</a>' : '') +
     '</p>' +
+    (canSaveSourceFrame ? '<p><button id="save-source-frame" type="button" disabled>Save source frame PNG</button> ' +
+      '<span id="save-source-status" role="status"></span></p>' : "") +
     `<p id="frame-position">Source frame ${firstFrame} (range ${rangeLabel})</p>` +
     '<p><button id="previous-frame" type="button" disabled>Previous frame</button> ' +
     '<button id="next-frame" type="button" disabled>Next frame</button></p>' +
@@ -88,6 +90,9 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const loopClear = document.querySelector("#loop-clear");
   const loopStatus = document.querySelector("#loop-status");
   const position = document.querySelector("#frame-position");
+  const saveFrame = document.querySelector("#save-source-frame");
+  const saveStatus = document.querySelector("#save-source-status");
+  let savingFrame = false;
   const chapterForm = document.querySelector("#chapter-jump");
   const chapterSelect = chapterForm?.querySelector("select");
   const chapterGo = chapterForm?.querySelector("button");
@@ -125,6 +130,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
       loopPlay.disabled = unavailable || selection !== null;
     loopClear.disabled = unavailable || selection === null;
     if (chapterSelect) chapterSelect.disabled = chapterGo.disabled = field.disabled;
+    if (saveFrame) saveFrame.disabled = unavailable || savingFrame;
     if (!selection) video.loop = loop.checked;
     showPosition();
   }
@@ -214,6 +220,33 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   loopIn.addEventListener("click", () => { loopFirst.value = String(currentFrame()); });
   loopOut.addEventListener("click", () => { loopLast.value = String(currentFrame()); });
   loopClear.addEventListener("click", clearSelection);
+  saveFrame?.addEventListener("click", async () => {
+    if (saveFrame.disabled) return;
+    const frame = currentFrame();
+    savingFrame = true;
+    updateAvailability();
+    saveStatus.textContent = "Rendering source frame " + frame + "…";
+    try {
+      const res = await fetch("./source-frame/" + frame + ".png");
+      if (res.status === 409) {
+        saveStatus.textContent = "Another source frame is rendering. Try again when it finishes.";
+        return;
+      }
+      if (!res.ok || res.headers.get("Content-Type") !== "image/png") throw new Error("PNG unavailable");
+      const url = URL.createObjectURL(await res.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "rendrix-source-frame-" + frame + ".png";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      saveStatus.textContent = "PNG ready for source frame " + frame + ".";
+    } catch {
+      saveStatus.textContent = "Could not save source frame " + frame + ". Check the local preview terminal.";
+    } finally {
+      savingFrame = false;
+      updateAvailability();
+    }
+  });
   previous.addEventListener("click", () => step(-1));
   next.addEventListener("click", () => step(1));
   root.addEventListener("keydown", event => {

@@ -109,7 +109,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
   }, 35_000,
 );
 
-test.skipIf(!process.env.RENDRIX_ENGINE)("preview without caption input offers only the MP4 download", async () => {
+test.skipIf(!process.env.RENDRIX_ENGINE)("preview without caption input omits the VTT download", async () => {
   await withPreviewServer({ input, audio: true, renderer: "cpu", startFrame: 1, endFrame: 3 }, async ({ url }) => {
     const page = await (await fetch(url)).text();
     expect(page).toContain('download="rendrix-preview.mp4"');

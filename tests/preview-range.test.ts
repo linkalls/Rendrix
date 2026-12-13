@@ -433,3 +433,44 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
     }
   }, 35000,
 );
+
+test.skipIf(!process.env.RENDRIX_ENGINE)(
+  "audio preview renders a lossless, scaled native PNG for an absolute kept source frame",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-frame-png-"));
+    const input = "tests/preview-range-fixture.tsx";
+    const common = { input, renderer: "cpu" as const, scale: 0.5 };
+    try {
+      const expected = join(dir, "expected.png");
+      await renderStill({ ...common, frame: 11, out: expected, transparent: false });
+      await withPreviewServer({
+        ...common, audio: true, frameRanges: [{ startFrame: 1, endFrame: 3 }, { startFrame: 11, endFrame: 13 }],
+      }, async ({ url }) => {
+        const page = await (await fetch(url)).text();
+        expect(page).toContain('id="save-source-frame"');
+        const path = (frame: string) => new URL("source-frame/" + frame + ".png", url);
+        expect((await fetch(path("11"), { method: "HEAD" })).status).toBe(404);
+        expect((await fetch(path("-1"))).status).toBe(404);
+        for (const n of ["0", "3", "10", "13", "9007199254740993"]) expect((await fetch(path(n))).status).toBe(400);
+        const pending = await Promise.all([fetch(path("11")), fetch(path("11"))]);
+        // Either can win. If the second request arrives after the first finishes, both may succeed.
+        const images = pending.filter(r => r.status === 200);
+        expect(images.length).toBeGreaterThan(0);
+        for (const r of pending) {
+          if (r.status !== 200) { expect(r.status).toBe(409); continue; }
+          expect(r.headers.get("content-type")).toBe("image/png");
+          expect(r.headers.get("content-disposition")).toBe('attachment; filename="rendrix-source-frame-11.png"');
+          const actual = Buffer.from(await r.arrayBuffer());
+          expect(actual.readUInt32BE(16)).toBe(16);
+          expect(actual.readUInt32BE(20)).toBe(16);
+          expect(actual.equals(await readFile(expected))).toBe(true);
+        }
+        const another = Buffer.from(await (await fetch(path("1"))).arrayBuffer());
+        expect(another.equals(await readFile(expected))).toBe(false);
+        expect((await fetch(new URL("preview.mp4", url), {headers:{Range:"bytes=0-15"}})).status).toBe(206);
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000,
+);

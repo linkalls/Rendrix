@@ -11,7 +11,7 @@ import type { Subtitle } from "./timeline";
 import { resolveMp4Chapters } from "./mp4-chapters";
 import { normalizeFrameRanges } from "./frame-range";
 import { retimeCaptions } from "./retime-captions";
-import { render, renderLoadedComponent, withHostPreviewSession, type PreviewSessionOptions, type RenderOptions } from "./render";
+import { render, renderLoadedComponent, renderStill, withHostPreviewSession, type PreviewSessionOptions, type RenderOptions } from "./render";
 
 export { createPreviewController, type PreviewOutcome, type PreviewSnapshot } from "./preview-controller";
 
@@ -77,10 +77,12 @@ async function withLoopbackSite<T>(serve: PreviewRoute, use: (preview: PreviewSi
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch(request) {
+    fetch(request, host) {
       const pathname = new URL(request.url).pathname;
       if (!pathname.startsWith(prefix)) return new Response(null, { status: 404 });
-      return serve(pathname.slice(prefix.length), request);
+      const route = pathname.slice(prefix.length);
+      if (route.startsWith("source-frame/")) host.timeout(request, 0);
+      return serve(route, request);
     },
   });
   try {
@@ -176,9 +178,12 @@ async function withPreviewSnapshot<T>(
   playback: Pick<PreviewServerOptions, "initialFrame" | "initialLoop" | "chapters" | "saveMp4"> & {
     cues?: Subtitle[];
     ranges?: readonly { startFrame: number; endFrame: number }[];
+    renderSourceFrame?: (frame: number, out: string, signal: AbortSignal) => Promise<unknown>;
   } = {},
 ): Promise<T> {
   const scratch = await mkdtemp(join(tmpdir(), "rendrix-audio-preview-"));
+  const closed = new AbortController();
+  let pendingFrame: Promise<Response> | null = null;
   try {
     const out = join(scratch, "preview.mp4");
     const result = await build(out);
@@ -193,10 +198,10 @@ async function withPreviewSnapshot<T>(
       }).cues, fps, 0, result.frames)
       : previewCaptionTrack(playback.cues, fps, firstFrame, result.frames);
     const body = snapshotPageBody(fps, firstFrame, result.frames, playback.initialFrame, playback.initialLoop,
-      playback.chapters, captions !== undefined, ranges);
+      playback.chapters, captions !== undefined, ranges, playback.renderSourceFrame !== undefined);
     if (playback.saveMp4 !== undefined) await savePreviewMp4(out, playback.saveMp4, signal);
     const file = Bun.file(out);
-    return await withLoopbackSite((route, request) => {
+    return await withLoopbackSite(async (route, request) => {
       if (!route && request.method === "GET") {
         return previewPage(body);
       }
@@ -205,9 +210,40 @@ async function withPreviewSnapshot<T>(
         return new Response(request.method === "HEAD" ? null : captions,
           { headers: { "Content-Type": "text/vtt; charset=utf-8", "Cache-Control": "no-store" } });
       }
+      const match = /^source-frame\/(0|[1-9]\d*)\.png$/.exec(route);
+      const draw = playback.renderSourceFrame;
+      if (match && draw && request.method === "GET") {
+        const frame = Number(match[1]);
+        const kept = ranges?.some(({ startFrame, endFrame }) => frame >= startFrame && frame < endFrame)
+          ?? (frame >= firstFrame && frame < firstFrame + result.frames);
+        if (!Number.isSafeInteger(frame) || !kept) return new Response(null, { status: 400 });
+        if (pendingFrame !== null) return new Response(null, { status: 409 });
+        const frameSignal = AbortSignal.any(signal ? [signal, request.signal, closed.signal] : [request.signal, closed.signal]);
+        const pngPath = join(scratch, "source-frame.png");
+        const work = (async () => {
+          try {
+            frameSignal.throwIfAborted();
+            await rm(pngPath, { force: true });
+            await draw(frame, pngPath, frameSignal);
+            const pixels = await readFile(pngPath, { signal: frameSignal });
+            return new Response(new Uint8Array(pixels), { headers: {
+              "Content-Type": "image/png", "Cache-Control": "no-store",
+              "Content-Disposition": 'attachment; filename="rendrix-source-frame-' + frame + '.png"',
+            } });
+          } catch (cause) {
+            if (frameSignal.aborted) return new Response(null, { status: 503 });
+            console.error("Could not render preview source frame " + frame, cause);
+            return new Response(null, { status: 500 });
+          }
+        })();
+        pendingFrame = work;
+        try { return await work; } finally { pendingFrame = null; }
+      }
       return new Response(null, { status: 404 });
     }, use);
   } finally {
+    closed.abort();
+    await pendingFrame;
     await rm(scratch, { recursive: true, force: true });
   }
 }
@@ -287,7 +323,14 @@ export async function withPreviewServer<T>(
     return withPreviewSnapshot(out => render({
       ...renderOptions, ...(ranges ? { frameRanges: ranges } : {}),
       out, encoder: "libx264", transparent: false, imageFormat: "png", chapters,
-    }), use, ranges?.[0]!.startFrame ?? start, options.signal, { initialFrame, initialLoop, chapters, cues, ranges, saveMp4 });
+    }), use, ranges?.[0]!.startFrame ?? start, options.signal, {
+      initialFrame, initialLoop, chapters, cues, ranges, saveMp4,
+      // Render only the selected source frame on demand. It is not decoded
+      // from H.264 or painted into the video element's CSS-sized canvas.
+      renderSourceFrame: (frame, out, signal) => renderStill({
+        ...renderOptions, frame, out, signal, transparent: false, imageFormat: "png",
+      }),
+    });
   }
   if (chapterInput !== undefined) throw new Error("Chapters require audio preview mode");
   if (captionsFile !== undefined) throw new Error("Captions require audio preview mode");
