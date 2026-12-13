@@ -217,6 +217,77 @@ async function checkSnapshot(url: string, profile: string) {
       "Turning loop off did not let the range finish normally");
     assert.equal(await evaluate("document.querySelector('video').loop"), false);
     await assertFrame(16, 2);
+    await evaluate('document.querySelector("#loop-out").click(); document.querySelector("#snapshot").focus()');
+    await key("Home", 36);
+    await assertFrame(8, 0);
+    await evaluate('document.querySelector("#loop-in").click()');
+    assert.deepEqual(await evaluate(`[document.querySelector("#loop-first").value,
+      document.querySelector("#loop-last").value]`), ["8", "16"]);
+
+    // Keep whole-snapshot loop on to check that the selection temporarily
+    // replaces it and clearing the selection restores the preference.
+    await evaluate('document.querySelector("#loop-range").click()');
+    const repeat = (first: number, last: number) => evaluate(`(() => {
+      document.querySelector("#loop-first").value = ${JSON.stringify(String(first))};
+      document.querySelector("#loop-last").value = ${JSON.stringify(String(last))};
+      document.querySelector("#loop-selection").requestSubmit();
+    })()`, true);
+    await repeat(12, 11);
+    await repeat(10, 11);
+    assert.deepEqual(await evaluate(`(() => {
+      const video = document.querySelector("video");
+      return [video.paused, video.loop, document.querySelector("#loop-clear").disabled];
+    })()`), [true, true, true], "Reversed and sub-quarter-second bounds must not start playback");
+    await evaluate(`(() => {
+      const video = document.querySelector("video");
+      window.selectionWraps = 0;
+      video.addEventListener("seeked", () => {
+        if (!video.paused && Math.abs(video.currentTime - 0.2) < 0.002) window.selectionWraps++;
+      });
+    })()`);
+    await repeat(10, 12);
+    await until(async () => await evaluate("window.selectionWraps >= 3") ? true : null,
+      "The edited A/B selection did not wrap twice on the native snapshot");
+    assert.deepEqual(await evaluate(`(() => {
+      const video = document.querySelector("video");
+      return [video === window.chapterVideo[0], video.currentSrc === window.chapterVideo[1],
+        video.playbackRate, video.paused, video.loop, document.querySelector("#loop-range").disabled,
+        document.querySelector("#loop-status").textContent];
+    })()`), [true, true, 1.5, false, false, true, "Repeating source frames 10–12."]);
+    await evaluate('document.querySelector("#snapshot").focus()');
+    await key(" ", 32);
+    const wraps = await evaluate<number>("window.selectionWraps");
+    await Bun.sleep(400);
+    assert.equal(await evaluate("window.selectionWraps"), wraps, "A paused selection must not seek");
+    await key(" ", 32);
+    await until(async () => await evaluate("window.selectionWraps > " + wraps) ? true : null,
+      "Resuming did not reactivate the selection");
+    await key(" ", 32);
+    await evaluate('document.querySelector("#loop-clear").click()');
+    assert.deepEqual(await evaluate(`(() => {
+      const video = document.querySelector("video");
+      return [video.paused, video.loop, document.querySelector("#loop-range").disabled];
+    })()`), [true, true, false], "Clear must preserve pause and restore whole-range looping");
+    // Native scrubbing and chapter jumps both cancel A/B rather than
+    // dragging the playhead back to an unwanted old selection.
+    await repeat(10, 12);
+    await evaluate(`(() => {
+      const video = document.querySelector("video");
+      video.pause();
+      video.currentTime = 0.75;
+    })()`);
+    await assertFrame(15, 2);
+    assert.equal(await evaluate('document.querySelector("#loop-clear").disabled'), true);
+    await repeat(13, 16);
+    await evaluate(`(() => {
+      const select = document.querySelector("#chapter-jump select");
+      const video = document.querySelector("video");
+      video.pause();
+      select.value = "8";
+      select.form.requestSubmit();
+    })()`);
+    await assertFrame(8, 0);
+    assert.equal(await evaluate('document.querySelector("#loop-clear").disabled'), true);
   });
 }
 
@@ -300,7 +371,7 @@ try {
   await withPreviewServer({ input: "tests/preview-range-fixture.tsx", renderer: "cpu",
     audio: true, audioWav: tone, startFrame: 8, endFrame: 17, initialFrame: 10, initialLoop: true,
     chapters: [{ startFrame: 0, title: "飛鳥" }, { startFrame: 7, title: "東山 <資料> & 確認" }] }, ({ url }) => checkSnapshot(url.href, join(dir, "chrome")));
-  console.log("PASS: native A/V preview opens on source frame 10, jumps by chapter, steps, and loops frames 8–16 on the same MP4 in Chrome");
+  console.log("PASS: native A/V preview opens on frame 10, jumps and steps, then loops the whole clip and an edited A/B range on the same MP4 in Chrome");
   const expected = await Promise.all([9, 10].map(async frame => {
     const out = join(dir, `native-${frame}.png`);
     await renderStill({ input: "tests/preview-range-fixture.tsx", renderer: "cpu", frame, out });

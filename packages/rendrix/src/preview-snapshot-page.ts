@@ -31,6 +31,14 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     chapterPicker +
     `<p><label>Playback speed <select id="speed">${speeds}</select></label></p>` +
     `<p><label><input id="loop-range" type="checkbox"${initialLoop ? " checked" : ""}> Loop range</label></p>` +
+    '<form id="loop-selection"><fieldset><legend>Listen to a selection</legend>' +
+    `<label>First source frame <input id="loop-first" type="number" min="${firstFrame}" max="${lastFrame}" step="1" required disabled></label> ` +
+    '<button id="loop-in" type="button" disabled>Set In</button> ' +
+    `<label>Last source frame <input id="loop-last" type="number" min="${firstFrame}" max="${lastFrame}" step="1" required disabled></label> ` +
+    '<button id="loop-out" type="button" disabled>Set Out</button> ' +
+    '<button id="loop-play" type="submit" disabled>Play selection on repeat</button> ' +
+    '<button id="loop-clear" type="button" disabled>Clear selection loop</button>' +
+    '<p id="loop-status" role="status">Choose at least 0.25 seconds. Both frame numbers are included.</p></fieldset></form>' +
     '<p id="snapshot-shortcuts">Focus this preview: Space plays or pauses, Left/Right steps one frame, Home/End jumps to the range edges.</p></section>' +
     `<script>
 (() => {
@@ -43,6 +51,14 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const next = document.querySelector("#next-frame");
   const speed = document.querySelector("#speed");
   const loop = document.querySelector("#loop-range");
+  const selectionForm = document.querySelector("#loop-selection");
+  const loopFirst = document.querySelector("#loop-first");
+  const loopLast = document.querySelector("#loop-last");
+  const loopIn = document.querySelector("#loop-in");
+  const loopOut = document.querySelector("#loop-out");
+  const loopPlay = document.querySelector("#loop-play");
+  const loopClear = document.querySelector("#loop-clear");
+  const loopStatus = document.querySelector("#loop-status");
   const position = document.querySelector("#frame-position");
   const chapterForm = document.querySelector("#chapter-jump");
   const chapterSelect = chapterForm?.querySelector("select");
@@ -50,6 +66,9 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const fps = ${fps}, first = ${firstFrame}, last = ${lastFrame};
   const initial = ${initialFrame};
   let initialSeekDone = false;
+  let selection = null;
+  let animation = null;
+  const selectionHint = "Choose at least 0.25 seconds. Both frame numbers are included.";
   function currentFrame() {
     const offset = Math.floor(video.currentTime * fps + 1e-7);
     return Math.max(first, Math.min(last, first + offset));
@@ -60,12 +79,41 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     field.placeholder = String(frame);
   }
   function updateAvailability() {
-    field.disabled = go.disabled = previous.disabled = next.disabled = loop.disabled = video.readyState < 1 || video.error !== null;
+    const unavailable = video.readyState < 1 || video.error !== null;
+    field.disabled = go.disabled = previous.disabled = next.disabled = unavailable;
+    loop.disabled = loopFirst.disabled = loopLast.disabled = loopIn.disabled = loopOut.disabled =
+      loopPlay.disabled = unavailable || selection !== null;
+    loopClear.disabled = unavailable || selection === null;
     if (chapterSelect) chapterSelect.disabled = chapterGo.disabled = field.disabled;
-    loop.checked = video.loop;
+    if (!selection) video.loop = loop.checked;
     showPosition();
   }
+  function cancelSelectionTick() {
+    if (animation !== null) cancelAnimationFrame(animation);
+    animation = null;
+  }
+  function clearSelection() {
+    if (!selection) return;
+    selection = null;
+    cancelSelectionTick();
+    loopStatus.textContent = selectionHint;
+    updateAvailability();
+  }
+  function selectionTick() {
+    animation = null;
+    if (!selection || video.paused || video.ended || video.error) return;
+    if (!video.seeking && video.currentTime >= selection.end) {
+      video.currentTime = selection.start;
+    }
+    animation = requestAnimationFrame(selectionTick);
+  }
+  function armSelection() {
+    if (selection && animation === null && !video.paused) {
+      animation = requestAnimationFrame(selectionTick);
+    }
+  }
   function seekFrame(frame) {
+    clearSelection();
     // Seek inside the interval, not at a rounded MP4 timestamp boundary.
     const offset = frame - first;
     video.currentTime = offset === 0 ? 0 : (offset + 0.5) / fps;
@@ -73,6 +121,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   }
   function step(delta) {
     if (field.disabled) return;
+    clearSelection();
     video.pause();
     const frame = currentFrame();
     const target = Math.max(first, Math.min(last, frame + delta));
@@ -86,8 +135,43 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     updateAvailability();
   }
   video.addEventListener("loadedmetadata", initializePosition);
-  for (const event of ["emptied", "error"]) video.addEventListener(event, updateAvailability);
+  for (const event of ["emptied", "error"]) video.addEventListener(event, () => {
+    clearSelection();
+    updateAvailability();
+  });
   for (const event of ["timeupdate", "seeked", "ended"]) video.addEventListener(event, showPosition);
+  for (const event of ["play", "playing", "seeked"]) video.addEventListener(event, armSelection);
+  video.addEventListener("pause", cancelSelectionTick);
+  video.addEventListener("seeking", () => {
+    // A native scrub outside A/B should leave the selection, not fight the seek.
+    if (selection && (video.currentTime < selection.start - 0.001 || video.currentTime >= selection.end)) {
+      clearSelection();
+    }
+  });
+  video.addEventListener("ended", () => {
+    if (!selection) return;
+    video.currentTime = selection.start;
+    void video.play().catch(clearSelection);
+  });
+  selectionForm.addEventListener("submit", event => {
+    event.preventDefault();
+    const a = loopFirst.valueAsNumber;
+    const b = loopLast.valueAsNumber;
+    if (loopPlay.disabled || !Number.isInteger(a) || !Number.isInteger(b) || a < first || b > last ||
+        b < a || (b - a + 1) / fps < 0.25) {
+      if (!loopPlay.disabled) loopStatus.textContent = selectionHint;
+      return;
+    }
+    selection = { start: (a - first) / fps, end: (b - first + 1) / fps };
+    video.loop = false;
+    updateAvailability();
+    loopStatus.textContent = "Repeating source frames " + a + "–" + b + ".";
+    video.currentTime = selection.start;
+    void video.play().catch(clearSelection);
+  });
+  loopIn.addEventListener("click", () => { loopFirst.value = String(currentFrame()); });
+  loopOut.addEventListener("click", () => { loopLast.value = String(currentFrame()); });
+  loopClear.addEventListener("click", clearSelection);
   previous.addEventListener("click", () => step(-1));
   next.addEventListener("click", () => step(1));
   root.addEventListener("keydown", event => {
@@ -127,7 +211,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   });
   // Play the same already-trimmed MP4, so its audio follows the picture.
   // The checkbox is not a request to render or change the bounds.
-  loop.addEventListener("change", () => { video.loop = loop.checked; });
+  loop.addEventListener("change", () => { if (!selection) video.loop = loop.checked; });
   speed.addEventListener("change", () => {
     const selected = Number(speed.value);
     if (selected >= 0.25 && selected <= 2) video.playbackRate = selected;

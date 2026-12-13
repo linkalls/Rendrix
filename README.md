@@ -661,6 +661,14 @@ The audio preview adds a chapter picker to the already-rendered MP4. With
 `--frames 30-89`, a chapter at `startFrame: 0` navigates to source frame 30:
 chapter offsets use the zero-based output clip clock.
 
+To review a short phrase in an audio preview, use **Listen to a selection**.
+Pause and mark **Set In** and **Set Out**, or enter the zero-based source frame
+numbers directly. **Play selection on repeat** plays the selected frames on the
+same MP4. Both endpoints are included and the selection must be at least 0.25
+seconds. **Clear selection loop** restores the whole-range loop preference
+without starting or stopping playback. This is a browser seek loop for
+foreground review, not a sample-accurate or gapless export operation.
+
 For example, `chapters.json` can contain `[{"startFrame":0,"title":"Introduction"},{"startFrame":60,"title":"Demo"}]`.
 `render()` and `renderMedia()` also accept the array directly. Use up to 64 ordered starts, beginning at zero, in the final output's frame clock (after any cuts). Supported for H.264, H.265 and AV1 MP4. A native engine rebuild is required by this option.
 
