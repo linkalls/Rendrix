@@ -1,0 +1,47 @@
+name: Japanese quiz CPU benchmark (Rendrix / Remotion)
+on:
+  workflow_dispatch:
+  push:
+    branches: ['bench/japanese-quiz-*']
+    paths:
+      - '.github/workflows/cpu-quiz-benchmark.yml'
+      - 'benchmarks/quiz-*'
+permissions:
+  contents: read
+concurrency:
+  group: cpu-japanese-quiz-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Build CPU renderer and install common tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-ipafont-gothic fontconfig
+          bun install --frozen-lockfile
+          cargo build --release --locked -p rendrix-engine
+      - name: Render and verify three matched pairs
+        shell: bash
+        env:
+          RENDRIX_ENGINE: ${{ github.workspace }}/target/release/rendrix-engine
+          VK_DRIVER_FILES: /nonexistent/no-gpu.json
+        run: |
+          export RENDRIX_QUIZ_FONT=/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf
+          test -s "$RENDRIX_QUIZ_FONT"
+          bun benchmarks/quiz-remotion.ts | tee "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: japanese-quiz-paired-results
+          path: artifacts/quiz-remotion.json
+          retention-days: 7
+          if-no-files-found: ignore
