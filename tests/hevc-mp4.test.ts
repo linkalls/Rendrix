@@ -167,6 +167,9 @@ test("HEVC validates container, alpha, bit depth and encoder options", async () 
     ["bad.mp4", ["--codec", "h265", "--pixel-format", "yuva420p"], "no alpha"],
     ["bad.mp4", ["--pixel-format", "yuv420p10le"], "requires --codec h265"],
     ["bad.mp4", ["--codec", "h265", "--x264-preset", "slow"], "does not accept an x264 preset"],
+    ["bad.mp4", ["--codec", "h265", "--x265-preset", "draft"], "Invalid x265 preset"],
+    ["bad.mp4", ["--codec", "h264", "--x265-preset", "slow"], "requires H.265 MP4 or MKV"],
+    ["bad.mp4", ["--codec", "av1", "--x265-preset", "slow"], "requires H.265 MP4 or MKV"],
     ["bad.mp4", ["--codec", "h265", "--crf", "52"], "integer from 0 to 51"],
     ["bad.mkv", ["--codec", "h265", "--audio-codec", "aac"], "must be pcm-16 or opus"],
     ["bad.mp4", ["--codec", "h265", "--audio-codec", "opus"], "must be aac or pcm-16"],
@@ -182,3 +185,43 @@ test("HEVC validates container, alpha, bit depth and encoder options", async () 
     expect(r.error).toContain(message);
   }
 });
+
+
+test("x265 presets are not silently accepted by stills or other API codecs", async () => {
+  const still = await run([process.execPath, cli, "still", input, "bad.png",
+    "--remotion-entry", "--composition", "Overlay", "--x265-preset", "slow"]);
+  expect(still.code).toBe(1);
+  expect(still.error).toContain("--x265-preset requires H.265 video render");
+  await expect(renderMedia({ input, composition: { id: "Overlay" }, codec: "h264",
+    ...({ x265Preset: "slow" } as object) })).rejects.toThrow("x265Preset requires codec h265");
+});
+
+test.skipIf(!engine)("x265 presets reach the encoder in CLI MP4 and adapter MKV", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-hevc-preset-"));
+  const params = async (file: string) => {
+    const metadata = (await readFile(file)).toString("latin1");
+    const lookahead = metadata.match(/\brc-lookahead=(\d+)/);
+    if (!lookahead) throw new Error("Expected x265 encoding options in the coded file");
+    return Number(lookahead[1]);
+  };
+  try {
+    const baseline = join(dir, "baseline.mp4"), fast = join(dir, "fast.mp4"), slow = join(dir, "slow.mkv");
+    for (const [out, extra] of [[baseline, []], [fast, ["--x265-preset", "ultrafast"]]] as const) {
+      const result = await run([process.execPath, cli, "render", input, out, ...source,
+        "--codec", "h265", "--muted", ...extra]);
+      if (result.code) throw new Error(result.error);
+      const video = JSON.parse(Buffer.from(result.stdout).toString()).probe.streams[0];
+      expect(video).toMatchObject({ codec_name: "hevc", codec_tag_string: "hvc1",
+        pix_fmt: "yuv420p", nb_read_frames: "2" });
+    }
+    const api = await renderMedia({ input, composition: { id: "Overlay" }, codec: "h265",
+      renderer: "cpu", outputLocation: slow, muted: true, x265Preset: "slow",
+      configOverrides: { width: 64, height: 64 } });
+    expect(api.probe.streams[0]).toMatchObject({ codec_name: "hevc", pix_fmt: "yuv420p", nb_read_frames: "2" });
+    const lookahead = await params(baseline);
+    expect(await params(fast)).toBeLessThan(lookahead);
+    expect(await params(slow)).toBeGreaterThan(lookahead);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 45_000);

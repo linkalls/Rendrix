@@ -77,10 +77,11 @@ export type RenderProgress = Readonly<{
 }>;
 const x264Presets = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"] as const;
 export type X264Preset = typeof x264Presets[number];
+export type X265Preset = X264Preset;
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; chapters?: readonly Mp4Chapter[]; x264Preset?: X264Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
+export type RenderOptions = { input: string; out: string; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; chapters?: readonly Mp4Chapter[]; x264Preset?: X264Preset; x265Preset?: X265Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
 export { resolveEngine };
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
@@ -345,6 +346,14 @@ function validateEncoderOptions(options: RenderOptions) {
     if (options.encoder !== undefined && options.encoder !== "libx264") throw new Error("H.264 4:2:2/4:4:4 requires the libx264 encoder");
     if (options.avcChromaFormat !== "yuv422p" && options.avcChromaFormat !== "yuv444p") throw new Error("H.264 chroma format must be yuv422p or yuv444p");
   }
+  if (options.x265Preset !== undefined) {
+    if (options.encoder !== "libx265" || (!isMp4Output(options.out) && !isMkvOutput(options.out))) {
+      throw new Error("--x265-preset requires H.265 MP4 or MKV with libx265");
+    }
+    if (!(x264Presets as readonly string[]).includes(options.x265Preset)) {
+      throw new Error(`Invalid x265 preset: ${options.x265Preset}`);
+    }
+  }
   if (options.encoder === "libx265") {
     if (!isMp4Output(options.out) && !isMkvOutput(options.out)) throw new Error("H.265 requires a .mp4 or .mkv output filename");
     if (options.transparent) throw new Error("H.265 export does not support transparency");
@@ -563,7 +572,7 @@ export type RenderMediaProgress = Readonly<{
   renderedDoneIn: number | null;
 }>;
 type NullableMediaEncodingKey = "crf" | "videoBitrate" | "encodingMaxRate" | "encodingBufferSize"
-  | "audioBitrate" | "metadata" | "gopSize" | "x264Preset" | "colorSpace" | "sampleRate";
+  | "audioBitrate" | "metadata" | "gopSize" | "x264Preset" | "x265Preset" | "colorSpace" | "sampleRate";
 // Preserve the codec discriminants: null can mean unset, but non-null values
 // still have to be legal for the selected codec and audio destination.
 type WithNullableMediaEncodingDefaults<T> = {
@@ -595,7 +604,7 @@ export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOp
   | ({ codec: "h264-ts"; x264Preset?: X264Preset; pixelFormat?: "yuv420p"; audioCodec?: "aac";
        audioBitrate?: string; sampleRate?: AudioOutputRate; metadata?: never; separateAudioTo?: never }
       & VideoRenderMediaOptions & VideoRateOptions)
-  | ({ codec: "h265"; x264Preset?: never; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions & VideoRateOptions
+  | ({ codec: "h265"; x264Preset?: never; x265Preset?: X265Preset; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions & VideoRateOptions
       & (RenderMediaAudio<Mp4AudioOptions<"aac">>
         | (Extract<MkvAudioOptions, { audioCodec: "opus" }> & { outputLocation: string; separateAudioTo?: never })))
   | ({ codec: "av1"; av1Preset?: Av1Preset; x264Preset?: never; pixelFormat?: "yuv420p" } & VideoRenderMediaOptions & VideoRateOptions
@@ -626,7 +635,7 @@ export function validateMediaImageFormat(format: unknown, audioOnly: boolean, op
 
 const renderMediaKeys = new Set<string>([
   "input", "inputProps", "publicDir", "assetMapFile", "renderer", "engine", "scale", "muted",
-  "enforceAudioTrack", "crf", "x264Preset", "overwrite", "signal", "cancelSignal", "timeoutMs", "metadataTimeoutMs",
+  "enforceAudioTrack", "crf", "x264Preset", "x265Preset", "overwrite", "signal", "cancelSignal", "timeoutMs", "metadataTimeoutMs",
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onStart", "onProgress", "onNativeProgress", "onArtifact",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "proResBitsPerMacroblock", "imageFormat",
   "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize", "audioTracks", "audioWav",
@@ -693,14 +702,14 @@ export async function renderMedia(options: RenderMediaOptions) {
   }
   const { codec, composition, outputLocation, frameRange, pixelFormat, av1Preset, numberOfGifLoops, preferLossless,
     everyNthFrame, transparent, proResProfile, proResBitsPerMacroblock, imageFormat, onProgress, onNativeProgress, cancelSignal,
-    crf, videoBitrate, encodingMaxRate, encodingBufferSize, audioBitrate, metadata, gopSize, x264Preset, colorSpace, sampleRate, ...rest
-  } = options as RenderMediaOptions & { av1Preset?: Av1Preset };
+    crf, videoBitrate, encodingMaxRate, encodingBufferSize, audioBitrate, metadata, gopSize, x264Preset, x265Preset, colorSpace, sampleRate, ...rest
+  } = options as RenderMediaOptions & { av1Preset?: Av1Preset; x265Preset?: X265Preset | null };
   // The Remotion-style adapter accepts explicit unset encoding defaults.
   // Normalize before any validation, without changing the stricter render API.
   const native = { ...rest, crf: crf ?? undefined, videoBitrate: videoBitrate ?? undefined,
     encodingMaxRate: encodingMaxRate ?? undefined, encodingBufferSize: encodingBufferSize ?? undefined,
     audioBitrate: audioBitrate ?? undefined, metadata: metadata ?? undefined, gopSize: gopSize ?? undefined,
-    x264Preset: x264Preset ?? undefined, colorSpace: colorSpace ?? undefined, sampleRate: sampleRate ?? undefined };
+    x264Preset: x264Preset ?? undefined, x265Preset: x265Preset ?? undefined, colorSpace: colorSpace ?? undefined, sampleRate: sampleRate ?? undefined };
   const signal = adapterSignal(native.signal, cancelSignal);
   if (preferLossless != null && typeof preferLossless !== "boolean") {
     throw new Error("Native renderMedia preferLossless must be a boolean or null");
@@ -724,6 +733,7 @@ export async function renderMedia(options: RenderMediaOptions) {
   const mov = codec === "prores";
   const hevc = codec === "h265";
   const av1 = codec === "av1";
+  if (native.x265Preset !== undefined && !hevc) throw new Error("Native renderMedia x265Preset requires codec h265");
   if (av1Preset !== undefined && !av1) throw new Error("Native renderMedia av1Preset requires codec av1");
   const mkv = codec === "h264-mkv" || ((hevc || av1) && typeof outputLocation === "string" && isMkvOutput(outputLocation));
   if (native.audioCodec === "opus" && !mkv && !webm && (hevc || av1)) {
@@ -1825,6 +1835,7 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
         ...(options.metadata === undefined ? {} : { metadata: options.metadata }),
         ...(chapters.length ? { chapters } : {}),
         ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),
+        ...(options.x265Preset === undefined ? {} : { x265_preset: options.x265Preset }),
         ...(fonts.length ? { fonts } : {}), out, base_url: pathToFileURL(dirname(input) + sep).href,
         ...(audioWav === undefined ? {} : { audio_wav: audioWav }),
         ...(audioTracks === undefined ? {} : { audio_tracks: audioTracks }),

@@ -79,7 +79,9 @@ struct Config {
     #[serde(default)]
     chapters: Vec<mp4_chapters::Chapter>,
     #[serde(default)]
-    x264_preset: Option<X264Preset>,
+    x264_preset: Option<SoftwareH26xPreset>,
+    #[serde(default)]
+    x265_preset: Option<SoftwareH26xPreset>,
     #[serde(default)]
     fonts: Vec<PathBuf>,
 }
@@ -144,7 +146,7 @@ impl ProResProfile {
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum X264Preset {
+enum SoftwareH26xPreset {
     Ultrafast,
     Superfast,
     Veryfast,
@@ -157,7 +159,7 @@ enum X264Preset {
     Placebo,
 }
 
-impl X264Preset {
+impl SoftwareH26xPreset {
     fn as_str(self) -> &'static str {
         match self {
             Self::Ultrafast => "ultrafast",
@@ -1148,6 +1150,10 @@ fn run() -> Result<()> {
         );
     }
     let hevc = video_format.is_hevc();
+    ensure!(
+        (hevc && config.audio_format.is_none()) || config.x265_preset.is_none(),
+        "x265 preset requires H.265 MP4 or MKV with libx265"
+    );
     if hevc {
         ensure!(
             !config.transparent && config.audio_format.is_none(),
@@ -2612,7 +2618,10 @@ fn spawn_video_encoder(
     if format.is_hevc() {
         command.args([
             "-preset",
-            "veryfast",
+            config
+                .x265_preset
+                .unwrap_or(SoftwareH26xPreset::Veryfast)
+                .as_str(),
             "-x265-params",
             "pools=none:frame-threads=2:log-level=error",
         ]);
@@ -2620,7 +2629,7 @@ fn spawn_video_encoder(
     if selected_encoder == "libx264" {
         command.args([
             "-preset",
-            config.x264_preset.unwrap_or(X264Preset::Veryfast).as_str(),
+            config.x264_preset.unwrap_or(SoftwareH26xPreset::Veryfast).as_str(),
         ]);
     }
     if selected_encoder == "libx264" || format.is_hevc() {
