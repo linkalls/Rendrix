@@ -555,9 +555,11 @@ export type BatchPlannedExport = BatchExport & Readonly<{
   durationSeconds: number;
   dimensions: Readonly<{ width: number; height: number }> | null;
   status: "ready" | "exists";
+  /** Present for a requested range. Zero-based source frames, with an exclusive end. */
+  sourceRange?: Readonly<{ startFrame: number; endFrameExclusive: number }>;
 }>;
 export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
-  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale"> & {
+  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale"> & RangeOptions & {
   input: string;
   outDir: string;
   /** Omit to render every registered composition in registration order. */
@@ -625,6 +627,8 @@ async function withPreparedBatch<T>(
   const input = inputPath(entry), outDir = resolve(options.outDir);
   const selection = compositionIds?.slice();
   const configOverrides = { ...options.configOverrides };
+  const rangeOptions: RangeOptions = { startFrame: options.startFrame, endFrame: options.endFrame, frames: options.frames };
+  const hasRange = Object.values(rangeOptions).some(value => value !== undefined);
   const renderer = previewRenderer(options.renderer);
   const run = async (module: InputModule) => {
     if (typeof module.root !== "function") throw new Error("renderBatch requires a named Rendrix root or a Remotion entry");
@@ -648,17 +652,25 @@ async function withPreparedBatch<T>(
       if (existing && (!allowExisting || !existing.isFile())) throw new Error("Batch output already exists: " + out);
       const request: RenderOptions = { input, out, composition: id, renderer, engine: options.engine,
         encoder: compositionEncoder(selectedCodec, out), fonts: options.fonts, overwrite: false, signal,
-        scale: options.scale, configOverrides, timeoutMs: options.timeoutMs,
+        scale: options.scale, configOverrides, timeoutMs: options.timeoutMs, ...rangeOptions,
         onProgress: onCompositionProgress && (progress => onCompositionProgress(id, progress)) };
       const config = exportConfig(scene.config, request.configOverrides);
+      let window;
+      try {
+        window = renderFrameRange(rangeOptions, config.durationInFrames);
+      } catch (cause) {
+        throw new Error("Batch frame range for " + id + " (" + config.durationInFrames + " frames): " +
+          (cause instanceof Error ? cause.message : String(cause)), { cause });
+      }
       const audioOnly = audioFormatForOutput(out) !== undefined;
       if (audioOnly && request.scale !== undefined) throw new Error("Audio-only output does not accept scale");
       const scale = request.scale ?? 1;
       validateScale(scale);
       const dimensions = audioOnly ? null : scaledDimensions(config, scale);
-      const result = { id, out, codec: selectedCodec, frames: config.durationInFrames } as const;
+      const result = { id, out, codec: selectedCodec, frames: window.endFrame - window.startFrame } as const;
       jobs.push({ result, request, scene, planned: { ...result, fps: config.fps,
-        durationSeconds: result.frames / config.fps, dimensions, status: existing ? "exists" : "ready" } });
+        durationSeconds: result.frames / config.fps, dimensions, status: existing ? "exists" : "ready",
+        ...(hasRange ? { sourceRange: { startFrame: window.startFrame, endFrameExclusive: window.endFrame } } : {}) } });
     }
     signal?.throwIfAborted();
     return use(jobs, input, module);

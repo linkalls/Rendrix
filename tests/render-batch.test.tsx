@@ -27,11 +27,13 @@ function probe(file: string) {
 }
 function fixture(scoped = false) {
   return `
-    import { Composition, Folder${scoped ? ", registerRoot, getRemotionEnvironment" : ""} } from "${scoped ? "remotion" : "rendrix"}";
+    import { Composition, Folder, useCurrentFrame${scoped ? ", registerRoot, getRemotionEnvironment" : ""} } from "${scoped ? "remotion" : "rendrix"}";
     const cfg = { width: 64, height: 64, fps: 12, durationInFrames: 3 };
     let roots = 0;
     const calls = new Map();
-    const Scene = ({color}) => <div style={{background:color, width:128,height:128}} />;
+    const Scene = ({color}) => { const frame = useCurrentFrame();
+      return <div style={{background:color, width:128,height:128}}><div style={{width:frame*10,height:64,background:"black"}}/></div>;
+    };
     const Fail = () => { throw new Error("deliberate batch scene failure"); };
     async function metadata(args) {
       await Promise.resolve();
@@ -154,6 +156,60 @@ test("dry-run resolves export metadata, dimensions and durations without the eng
   ] });
   await expect(stat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
 }));
+
+test("batch previews a shared range on each resolved clock and preflights even the last selected scene", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "review");
+  await Bun.write(entry, fixture());
+  const args = [entry, "--out-dir", outDir, "--composition", "Second", "--composition", "First",
+    "--engine", join(dir, "no-engine")];
+  const open = await run(...args, "--frames", "2-", "--dry-run");
+  if (open.code) throw new Error(open.err);
+  expect(JSON.parse(open.out).plan.map((p: { id: string; frames: number; durationSeconds: number; sourceRange: object }) =>
+    [p.id, p.frames, p.durationSeconds, p.sourceRange])).toEqual([
+    ["Second", 4, 4 / 12, { startFrame: 2, endFrameExclusive: 6 }],
+    ["First", 1, 1 / 12, { startFrame: 2, endFrameExclusive: 3 }],
+  ]);
+  const count = await run(...args, "--frames", "2", "--dry-run");
+  if (count.code) throw new Error(count.err);
+  expect(JSON.parse(count.out).plan.map((p: { sourceRange: object }) => p.sourceRange)).toEqual([
+    { startFrame: 0, endFrameExclusive: 2 }, { startFrame: 0, endFrameExclusive: 2 },
+  ]);
+  const invalid = await run(...args, "--frames", "1-3");
+  expect(invalid.code).toBe(1);
+  expect(invalid.err).toContain("Batch frame range for First");
+  expect(invalid.err).not.toContain("batch complete");
+  const disjoint = await run(...args, "--frames", "0-1,3-4", "--dry-run");
+  expect(disjoint.code).toBe(1);
+  expect(disjoint.err).toContain("one contiguous range");
+  await expect(stat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+}));
+
+test.skipIf(!nativeAvailable)("batch range exports matching single-render source frames and a trimmed WAV", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "review"), single = join(dir, "single.mp4");
+  await Bun.write(entry, fixture(true));
+  const batch = await run(entry, "--out-dir", outDir, "--renderer", "cpu", "--remotion-entry", "--frames", "1-2",
+    "--composition", "First", "--composition", "Second");
+  if (batch.code) throw new Error(batch.err);
+  const mp4 = join(outDir, "第一章.mp4"), wav = join(outDir, "音声.wav");
+  expect(JSON.parse(batch.out).outputs).toEqual([
+    { id: "First", out: mp4, frames: 2, codec: "h264" }, { id: "Second", out: wav, frames: 2, codec: "wav" },
+  ]);
+  const control = Bun.spawnSync([process.execPath, cli, "render", entry, "First", "--out", single,
+    "--renderer", "cpu", "--remotion-entry", "--frames", "1-2"], { env: process.env, stderr: "pipe" });
+  if (!control.success) throw new Error(control.stderr.toString());
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  const pixels = (file: string) => {
+    const r = Bun.spawnSync([ffmpeg, "-v", "error", "-i", file, "-map", "0:v:0", "-f", "framemd5", "-"]);
+    if (!r.success) throw new Error(r.stderr.toString());
+    return r.stdout.toString().split("\n").filter(l => /^\d/u.test(l));
+  };
+  const frames = pixels(mp4);
+  expect(frames).toHaveLength(2);
+  expect(frames).toEqual(pixels(single));
+  expect(frames[0]!.split(",").at(-1)).not.toBe(frames[1]!.split(",").at(-1));
+  expect(probe(mp4).streams[0]).toMatchObject({ codec_name: "h264", nb_frames: "2" });
+  expect(Number(probe(wav).format.duration)).toBeCloseTo(2 / 12, 5);
+}), 30_000);
 
 test("existing file is reported but not trusted, skipped, or overwritten", () => workspace(async dir => {
   const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch");
