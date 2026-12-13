@@ -5,7 +5,7 @@ function optionText(value: string) {
 }
 
 /** A/V snapshots let the browser play the already-muxed audio and video together. */
-export function snapshotPageBody(fps: number, firstFrame: number, frameCount: number, initialFrame = firstFrame, initialLoop = false, chapters: readonly Mp4Chapter[] = []): string {
+export function snapshotPageBody(fps: number, firstFrame: number, frameCount: number, initialFrame = firstFrame, initialLoop = false, chapters: readonly Mp4Chapter[] = [], hasCaptions = false): string {
   const lastFrame = firstFrame + frameCount - 1;
   if (!Number.isSafeInteger(fps) || fps < 1 || !Number.isSafeInteger(firstFrame) || firstFrame < 0 ||
     !Number.isSafeInteger(frameCount) || frameCount < 1 || !Number.isSafeInteger(lastFrame)) {
@@ -22,7 +22,9 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     '<form id="chapter-jump"><label>Jump to chapter <select disabled>' + chapterOptions +
     '</select></label> <button type="submit" disabled>Go to chapter</button></form>';
   return '<section id="snapshot" tabindex="0" aria-label="Audio and video preview" aria-describedby="snapshot-shortcuts">' +
-    `<video controls playsinline preload="metadata"${initialLoop ? " loop" : ""} src="./preview.mp4" style="max-width:100%"></video>` +
+    `<video controls playsinline preload="metadata"${initialLoop ? " loop" : ""} src="./preview.mp4" style="max-width:100%">` +
+    (hasCaptions ? '<track kind="captions" label="Captions" src="./captions.vtt" default>' : "") +
+    '</video>' +
     `<p id="frame-position">Source frame ${firstFrame} (range ${firstFrame}–${lastFrame})</p>` +
     '<p><button id="previous-frame" type="button" disabled>Previous frame</button> ' +
     '<button id="next-frame" type="button" disabled>Next frame</button></p>' +

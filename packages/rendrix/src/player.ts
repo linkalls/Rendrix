@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import type { PlayerProps } from "./preview-player";
 import { createPreviewController } from "./preview-controller";
 import { snapshotPageBody } from "./preview-snapshot-page";
+import { previewCaptionTrack, readPreviewCaptions } from "./preview-captions";
+import type { Subtitle } from "./timeline";
 import { resolveMp4Chapters } from "./mp4-chapters";
 import { render, renderLoadedComponent, withHostPreviewSession, type PreviewSessionOptions, type RenderOptions } from "./render";
 
@@ -55,6 +57,8 @@ export async function withPreviewPlayer<T>(
 export type PreviewServerOptions = PreviewSessionOptions &
   Pick<RenderOptions, "audioWav" | "audioTracks" | "startFrame" | "endFrame" | "chapters"> & {
     audio?: boolean;
+    /** Local UTF-8 SRT/WebVTT on the untrimmed composition clock. */
+    captionsFile?: string;
     /** Zero-based authored frame; changes the starting position, not the range. */
     initialFrame?: number;
     /** Start with the preview loop enabled, without auto-playing. */
@@ -119,7 +123,7 @@ async function withPreviewSnapshot<T>(
   use: (preview: PreviewSite) => Promise<T>,
   firstFrame: number,
   signal?: AbortSignal,
-  playback: Pick<PreviewServerOptions, "initialFrame" | "initialLoop" | "chapters"> = {},
+  playback: Pick<PreviewServerOptions, "initialFrame" | "initialLoop" | "chapters"> & { cues?: Subtitle[] } = {},
 ): Promise<T> {
   const scratch = await mkdtemp(join(tmpdir(), "rendrix-audio-preview-"));
   try {
@@ -129,13 +133,18 @@ async function withPreviewSnapshot<T>(
     // The native MP4 path already verifies an integer frame rate and actual
     // frame count with FFprobe. Use that result, without opening the file again.
     const fps = Number(/^(\d+)\/1$/.exec(result.probe?.streams?.[0]?.r_frame_rate ?? "")?.[1]);
-    const body = snapshotPageBody(fps, firstFrame, result.frames, playback.initialFrame, playback.initialLoop, playback.chapters);
+    const captions = playback.cues ? previewCaptionTrack(playback.cues, fps, firstFrame, result.frames) : undefined;
+    const body = snapshotPageBody(fps, firstFrame, result.frames, playback.initialFrame, playback.initialLoop, playback.chapters, captions !== undefined);
     const file = Bun.file(out);
     return await withLoopbackSite((route, request) => {
       if (!route && request.method === "GET") {
         return previewPage(body);
       }
       if (route === "preview.mp4" && (request.method === "GET" || request.method === "HEAD")) return serveMp4(file, request);
+      if (captions !== undefined && route === "captions.vtt" && (request.method === "GET" || request.method === "HEAD")) {
+        return new Response(request.method === "HEAD" ? null : captions,
+          { headers: { "Content-Type": "text/vtt; charset=utf-8", "Cache-Control": "no-store" } });
+      }
       return new Response(null, { status: 404 });
     }, use);
   } finally {
@@ -182,7 +191,7 @@ export async function withPreviewServer<T>(
   options: PreviewServerOptions,
   use: (preview: PreviewSite) => Promise<T>,
 ): Promise<T> {
-  const { initialFrame, initialLoop, chapters: chapterInput, ...renderOptions } = options;
+  const { initialFrame, initialLoop, chapters: chapterInput, captionsFile, ...renderOptions } = options;
   const start = options.startFrame ?? 0;
   const stop = options.endFrame;
   if (!Number.isSafeInteger(start) || start < 0 ||
@@ -195,14 +204,16 @@ export async function withPreviewServer<T>(
       throw new Error("Audio preview is opaque H.264 MP4; use the silent PNG preview for transparency");
     }
     const chapters = resolveMp4Chapters(chapterInput, stop === undefined ? 0xffffffff : stop - start, "preview");
+    const cues = captionsFile === undefined ? undefined : await readPreviewCaptions(captionsFile, options.signal);
     // Preview always serves a browser-playable snapshot, not a delivery export.
     // Keep metadata layout/props and compatible sound settings, but don't inherit
     // output-only codec, alpha/chroma or frame-capture defaults into the MP4.
     return withPreviewSnapshot(out => render({
       ...renderOptions, out, encoder: "libx264", transparent: false, imageFormat: "png", chapters,
-    }), use, start, options.signal, { initialFrame, initialLoop, chapters });
+    }), use, start, options.signal, { initialFrame, initialLoop, chapters, cues });
   }
   if (chapterInput !== undefined) throw new Error("Chapters require audio preview mode");
+  if (captionsFile !== undefined) throw new Error("Captions require audio preview mode");
   if (options.audioWav !== undefined || options.audioTracks !== undefined)
     throw new Error("Audio tracks require preview audio mode");
   const bundle = await Bun.build({

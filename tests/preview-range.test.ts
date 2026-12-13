@@ -191,12 +191,14 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
         defaultCodec: "h265", defaultPixelFormat: "yuv420p10le", defaultVideoImageFormat: "jpeg", defaultSampleRate: 44100,
       });
       const chapterPath = join(dir, "chapters.json");
+      const captionsPath = join(dir, "読み上げ.vtt");
       const title = '答え <近代> & 解説';
       await Bun.write(chapterPath, JSON.stringify([{ startFrame: 0, title: "問題" }, { startFrame: 3, title }]));
+      await Bun.write(captionsPath, "WEBVTT\n\n00:00.080 --> 00:00.300\n日本語 <確認>\n\n00:00.330 --> 00:00.400\n最後\n");
       for (const audio of [false, true]) {
         const processHandle = Bun.spawn([process.execPath, cli, "preview", entry, "Dynamic", "--renderer", "cpu", "--remotion-entry",
           "--width", "48", "--height", "64", "--fps", "20", "--duration", "7", "--frames", "2-", "--frame", "4", "--scale", "0.5", "--loop",
-          ...(audio ? ["--audio-wav", tone, "--chapters", chapterPath] : [])], {
+          ...(audio ? ["--audio-wav", tone, "--chapters", chapterPath, "--captions", captionsPath] : [])], {
           stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(20_000),
         });
         try {
@@ -212,6 +214,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
             expect(png.equals(await readFile(expectedPng))).toBe(true);
             expect((await fetch(new URL("frame/6", url))).status).toBe(200);
             expect((await fetch(new URL("frame/7", url))).status).toBe(400);
+            expect((await fetch(new URL("captions.vtt", url))).status).toBe(404);
           } else {
             const page = await (await fetch(url)).text();
             expect(page).toContain("const fps = 20, first = 2, last = 6;");
@@ -219,6 +222,14 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
             expect(page).toContain('<input id="loop-range" type="checkbox" checked>');
             expect(page).toContain('<option value="2">問題</option><option value="5">答え &lt;近代&gt; &amp; 解説</option>');
             expect(page).toContain('<video controls playsinline preload="metadata" loop src="./preview.mp4"');
+            expect(page).toContain('<track kind="captions" label="Captions" src="./captions.vtt" default>');
+            const captionsUrl = new URL("captions.vtt", url);
+            const vtt = await fetch(captionsUrl);
+            expect(vtt.headers.get("Content-Type")).toBe("text/vtt; charset=utf-8");
+            expect(await vtt.text()).toBe("WEBVTT\n\n00:00:00.000 --> 00:00:00.200\n日本語 &lt;確認&gt;\n\n00:00:00.230 --> 00:00:00.250\n最後\n\n");
+            expect((await fetch(captionsUrl, { method: "HEAD" })).status).toBe(200);
+            expect((await fetch(captionsUrl, { method: "POST" })).status).toBe(404);
+            expect((await fetch(new URL("/captions.vtt", url))).status).toBe(404);
             const response = await fetch(new URL("preview.mp4", url));
             expect(response.status).toBe(200);
             const mp4 = join(dir, "preview.mp4");

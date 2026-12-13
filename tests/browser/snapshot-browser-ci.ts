@@ -133,6 +133,18 @@ async function checkSnapshot(url: string, profile: string) {
       return [document.querySelector("#loop-range").checked, video.loop, video.paused];
     })()`), [true, true, true], "Loop is enabled at launch but does not start playback");
     await assertFrame(10, 1);
+    async function assertCaption(expected: string, times: [number, number]) {
+      await until(async () => {
+        const cue = await evaluate<{ text: string; times: [number, number] } | null>(`(() => {
+          const track = document.querySelector("video track");
+          const active = track?.track.activeCues;
+          if (track?.readyState !== 2 || track.track.mode !== "showing" || active?.length !== 1) return null;
+          return { text: active[0].getCueAsHTML().textContent, times: [active[0].startTime, active[0].endTime] };
+        })()`);
+        return cue?.text === expected && cue.times[0] === times[0] && cue.times[1] === times[1] ? true : null;
+      }, "Expected the browser's active caption to match the clipped media clock: " + expected);
+    }
+    await assertCaption("推古朝 <確認> & メモ", [0.2, 0.5]);
     assert.deepEqual(await evaluate(`(() => {
       const select = document.querySelector("#chapter-jump select");
       return Array.from(select.options, option => [option.value, option.text, option.childElementCount]);
@@ -145,6 +157,7 @@ async function checkSnapshot(url: string, profile: string) {
       select.form.requestSubmit();
     })()`);
     await assertFrame(15, 2);
+    await assertCaption("終わり", [0.7, 0.9]);
     assert.deepEqual(await evaluate(`(() => {
       const video = document.querySelector("video");
       return [video === window.chapterVideo[0], video.currentSrc === window.chapterVideo[1],
@@ -153,6 +166,7 @@ async function checkSnapshot(url: string, profile: string) {
     await evaluate("document.querySelector('#snapshot').focus()");
     await key("Home", 36);
     await assertFrame(8, 0);
+    await assertCaption("範囲に入る", [0, 0.15]);
     await key("ArrowLeft", 37);
     await assertFrame(8, 0);
     await key("ArrowRight", 39);
@@ -288,6 +302,13 @@ async function checkSnapshot(url: string, profile: string) {
     })()`);
     await assertFrame(8, 0);
     assert.equal(await evaluate('document.querySelector("#loop-clear").disabled'), true);
+    await assertCaption("範囲に入る", [0, 0.15]);
+    assert.deepEqual(await evaluate(`(() => {
+      const track = document.querySelector("video track").track;
+      const n = track.cues.length;
+      track.mode = "hidden";
+      return [n, track.mode];
+    })()`), [3, "hidden"], "Visible captions use native track controls, not text burned into the MP4");
   });
 }
 
@@ -364,14 +385,21 @@ async function checkSilentPng(url: string, profile: string, downloads: string, e
 const dir = await mkdtemp(join(tmpdir(), "rendrix-snapshot-browser-"));
 try {
   const tone = join(dir, "tone.wav");
+  const captionsFile = join(dir, "字幕.srt");
+  await Bun.write(captionsFile, [
+    "1\n00:00:00,700 --> 00:00:00,950\n範囲に入る",
+    "2\n00:00:01,000 --> 00:00:01,300\n推古朝 <確認> & メモ",
+    "3\n00:00:01,500 --> 00:00:01,900\n終わり",
+    "4\n00:00:01,900 --> 00:00:02,100\n範囲の外",
+  ].join("\n\n"));
   const generate = Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error",
     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
     "-ac", "2", "-c:a", "pcm_s16le", tone], { stderr: "inherit" });
   assert.equal(generate.exitCode, 0);
   await withPreviewServer({ input: "tests/preview-range-fixture.tsx", renderer: "cpu",
-    audio: true, audioWav: tone, startFrame: 8, endFrame: 17, initialFrame: 10, initialLoop: true,
+    audio: true, audioWav: tone, captionsFile, startFrame: 8, endFrame: 17, initialFrame: 10, initialLoop: true,
     chapters: [{ startFrame: 0, title: "飛鳥" }, { startFrame: 7, title: "東山 <資料> & 確認" }] }, ({ url }) => checkSnapshot(url.href, join(dir, "chrome")));
-  console.log("PASS: native A/V preview opens on frame 10, jumps and steps, then loops the whole clip and an edited A/B range on the same MP4 in Chrome");
+  console.log("PASS: native A/V preview seeks, loops and shows clipped UTF-8 captions on the same MP4 in Chrome");
   const expected = await Promise.all([9, 10].map(async frame => {
     const out = join(dir, `native-${frame}.png`);
     await renderStill({ input: "tests/preview-range-fixture.tsx", renderer: "cpu", frame, out });

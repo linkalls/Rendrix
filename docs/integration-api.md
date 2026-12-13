@@ -152,6 +152,18 @@ For audio playback, run `bun run rendrix preview project.tsx --renderer cpu --au
 
 The standalone audio preview can repeat an A/B selection within the current MP4. Mark the paused source frames with **Set In** and **Set Out** or enter them in the fields. The bounds are inclusive and must span at least 250 ms. While the selection repeats, whole-range looping is suspended; clearing, stepping, jumping, or scrubbing outside the selection restores that prior preference. Playback speed and the snapshot stay unchanged. Seek latency and browser scheduling can add a small gap or overshoot; this is a foreground audition tool and does not change the export.
 
+For a separate caption track in the standalone audio preview, use
+`preview --audio --captions PATH` or
+`withPreviewServer({ ...options, audio: true, captionsFile: path })`.
+Supply a local UTF-8 SRT or WebVTT file, up to 1 MiB and 10,000 cues, on the
+original composition clock. The loopback site serves only a generated WebVTT
+sidecar and clips and shifts cues to the actual snapshot range, rounding to
+milliseconds. Captions are literal text and appear by default through the
+browser video element's native track controls. The file is read once before
+rendering; changing it requires reopening the preview. This does not burn
+captions into video, alter the snapshot MP4, or add a track to the React Player
+adapter. Use a rendered composition caption component for styled exports.
+
 The browser React package entry `rendrix/preview-player` exports `Player` and `PlayerRef`. Pass the native MP4 URL, `fps` and `durationInFrames`. The ref supports play, pause, seek, mute, volume and media events. While playing, `pauseAndReturnToPlayStart()` pauses and returns to the frame where the current playback began, even if the playhead moved since then. It has no effect if paused or ended. It uses the browser's media clock. Where available, `frameupdate` follows presented video frames via `requestVideoFrameCallback`; otherwise it uses `timeupdate`. Completed seeks also notify, and duplicate frame numbers are suppressed. The browser may skip frames, so this is not a per-frame export callback. The React Player accepts `playbackRate` (0.25–2, default 1) and emits `ratechange` with `detail.playbackRate`. A prop update keeps the current frame and changes playback of both streams through the browser’s video element; it does not change the MP4 or native export timing. Reverse playback is not supported. Pass a zero-based integer `initialFrame` to open the MP4 at a specific frame; it defaults to 0. The mounted player does not seek when this prop changes. Use `seekTo(frame)` to move it or remount to choose a new starting frame. Replacing the MP4 source restarts at the mounted starting frame (clamped to the new duration).
 
 Call `await player.requestFullscreen()` from a click or other user gesture to enlarge the native snapshot, and `await player.exitFullscreen()` to leave. `isFullscreen()` and the `fullscreenchange` listener report the state of this player, not another video or its host page. The event exposes `detail.isFullscreen`. Pass `allowFullscreen={false}` to reject ref requests and hide the native fullscreen control in browsers that support that hint. Fullscreen support and permission depend on the browser and iframe policy; the native render is not repeated.
