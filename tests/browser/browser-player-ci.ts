@@ -37,7 +37,7 @@ try {
       {startFrame: 0, title: "First"}, {startFrame: 2, title: "After cut"},
     ], false, [{startFrame: 10, endFrame: 12}, {startFrame: 35, endFrame: 123}])
       .replace("./preview.mp4", "data:video/mp4;base64," + mp4);
-  const html = '<!doctype html><body><div id="a"><i>host</i></div><div id="b"></div>'
+  const html = '<!doctype html><meta charset="utf-8"><body><div id="a"><i>host</i></div><div id="b"></div>'
     + '<output id="status" data-media="' + mp4 + '">Fixture did not start.</output>'
     + '<script defer src="/fixture.js"></script><img hidden src="/wait-for-tests">';
   const profile = join(out, "profile");
@@ -84,10 +84,10 @@ try {
         return new Response(null, { status: 405 });
       }
       switch (path) {
-        case "/": return new Response(html, { headers: { "Content-Type": "text/html" } });
+        case "/": return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
         case "/snapshot": return new Response(snapshotPage, { headers: { "Content-Type": "text/html; charset=utf-8" } });
         case "/cut-snapshot": return new Response(cutSnapshot, { headers: { "Content-Type": "text/html; charset=utf-8" } });
-        case "/fixture.js": return new Response(js, { headers: { "Content-Type": "text/javascript" } });
+        case "/fixture.js": return new Response(js, { headers: { "Content-Type": "text/javascript; charset=utf-8" } });
         // Keep load (and --dump-dom) pending until asynchronous video assertions settle.
         case "/wait-for-tests": await finished.promise; return new Response(null, { status: 204 });
         case "/fullscreen-ready":
