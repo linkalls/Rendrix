@@ -314,6 +314,16 @@ Or call `addMp4Captions({ input, captionsFile, outputLocation, language: "jpn" }
 
 Use one UTF-8 SRT or WebVTT file, up to 1 MiB and 10,000 cues, with plain multiline text and no markup, overlap, timestamps past the end, or custom placement. Time zero is the beginning of this MP4, not the uncut source composition; use timestamps relative to the finished clip. The input must be a zero-start MP4 with one H.264, HEVC or AV1 picture track, optional AAC, optional chapters, and no existing subtitle or other media tracks. This is a local FFmpeg/FFprobe operation; no renderer, browser or hard-coded subtitles are involved.
 
+## Match captions to an excerpt or a set of cuts
+
+```sh
+bun run rendrix render-batch src/lesson.tsx --out-dir out/review --frames 0-29,120-149 --renderer cpu
+bun run rendrix cut-captions narration.vtt --fps 30 --duration 150 --frames 0-29,120-149 > review.srt
+bun run rendrix add-captions out/review/Lesson.mp4 --captions review.srt --language jpn --out review-captioned.mp4
+```
+
+Supply the source composition's resolved FPS and duration in **frames**, even if the excerpt is shorter. Use the same `--frames` selection as the video. Intervals are zero-based, inclusive on the CLI, sorted by source position, and must not overlap. A last open end resolves to the source duration. The command clips each cue to retained scenes, splits cues crossing a cut, and removes the omitted time before rounding once to milliseconds. It writes SRT on stdout without touching the source or starting the renderer. Redirect to a new file, not the input. `--format json` reports the resolved intervals and retimed cues. Use `retimeCaptions(cues, options)` from `rendrix/render` for programmatic use; API range ends are exclusive. Supports local UTF-8 SRT and plain WebVTT cues, up to 256 intervals, 10,000 cues and 1 MiB of cue text. It does not add styling, resolve overlapping cues, or mux subtitles by itself.
+
 ## Read selectable captions from a finished MP4
 
 ```sh
