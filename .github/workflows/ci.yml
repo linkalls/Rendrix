@@ -112,6 +112,24 @@ jobs:
           VK_DRIVER_FILES: /nonexistent/no-gpu.json
       - run: cargo build --release --locked
       - run: bun run render examples/intro.tsx --renderer cpu --out artifacts/intro.mp4
+      - name: Compare serial and two-worker CPU batch exports
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/cpu-batch-')
+        timeout-minutes: 6
+        shell: bash
+        env:
+          RENDRIX_ENGINE: target/release/rendrix-engine
+          RENDRIX_QUIZ_FONT: /usr/share/fonts/opentype/ipafont-gothic/ipag.ttf
+          VK_DRIVER_FILES: /nonexistent/no-gpu.json
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bun benchmarks/quiz-batch-concurrency.ts | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/cpu-batch-')
+        with:
+          name: paired-quiz-batch-concurrency
+          path: artifacts/quiz-batch-concurrency.json
+          retention-days: 7
       - name: Paired CPU frame lookahead benchmark
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/frame-lookahead-')
         timeout-minutes: 5

@@ -589,6 +589,8 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   outDir: string;
   /** Shared time limit for batch preparation and all exports, before cleanup. */
   totalTimeoutMs?: number;
+  /** Opt in to two independent native CPU exports. Default 1. */
+  concurrency?: 1 | 2;
   /** Omit to render every registered composition in registration order. */
   compositionIds?: readonly string[];
   /** Shared source intervals, as in render(): zero-based with an exclusive end. */
@@ -612,36 +614,69 @@ export function planBatch(options: Omit<RenderBatchOptions, "onCompositionProgre
   return withPreparedBatch(options, true, jobs => Promise.resolve(jobs.map(job => job.planned)));
 }
 
-/** Discover and prepare one catalog, then export selected compositions one at a time. */
+/** Discover one catalog and export in order, optionally with two CPU workers. */
 export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]> {
+  const concurrency = options.concurrency ?? 1;
   return withPreparedBatch(options, false, async (jobs, input, module, deadline) => {
-    const completed: BatchExport[] = [];
-    for (const job of jobs) {
-      const { request, scene, result } = job;
-      const { id } = result;
-      try {
-        request.signal?.throwIfAborted();
-        if (job.planned.status === "exists") {
-          const existing = await findBatchOutput(result.out, true, true);
-          if (job.verifiedFile !== undefined && (!existing || batchFileIdentity(existing) !== job.verifiedFile)) {
-            throw new Error("Verified MP4 changed during the batch; rerun verification: " + result.out);
+    const completed: (BatchExport | undefined)[] = [];
+    // Only the opt-in parallel path needs a separate cancellation source.
+    const siblingFailure = concurrency > 1 ? new AbortController() : undefined;
+    const stopFinalizing = siblingFailure && deadline
+      ? AbortSignal.any([deadline, siblingFailure.signal]) : siblingFailure?.signal ?? deadline;
+    let next = 0;
+    let failure: { id: string; cause: unknown } | undefined;
+    const siblingCleanupErrors: unknown[] = [];
+    const worker = async () => {
+      while (!failure && next < jobs.length) {
+        const index = next++;
+        const job = jobs[index]!;
+        const { request, scene, result } = job;
+        const { id } = result;
+        const signal = siblingFailure && request.signal
+          ? AbortSignal.any([request.signal, siblingFailure.signal]) : siblingFailure?.signal ?? request.signal;
+        try {
+          signal?.throwIfAborted();
+          if (job.planned.status === "exists") {
+            const existing = await findBatchOutput(result.out, true, true);
+            signal?.throwIfAborted();
+            if (job.verifiedFile !== undefined && (!existing || batchFileIdentity(existing) !== job.verifiedFile)) {
+              throw new Error("Verified MP4 changed during the batch; rerun verification: " + result.out);
+            }
+            if (existing) {
+              options.onCompositionSkipped?.({ id, out: result.out,
+                ...(job.verifiedFile === undefined ? {} : { verification: "mp4-packets" }) });
+              continue;
+            }
           }
-          if (existing) {
-            options.onCompositionSkipped?.({ id, out: result.out,
-              ...(job.verifiedFile === undefined ? {} : { verification: "mp4-packets" }) });
-            continue;
+          await renderInput(signal === request.signal ? request : { ...request, signal }, input, module,
+            performance.now(), undefined, undefined, scene, stopFinalizing);
+          completed[index] = result;
+          options.onCompositionComplete?.(result);
+        } catch (cause) {
+          if (!failure) {
+            failure = { id, cause };
+            // Keep ordinary caller cancellation separate from publication. A
+            // batch deadline already reaches active finalization independently.
+            if (!request.signal?.aborted) siblingFailure?.abort(new Error("Another batch composition failed: " + id));
+          } else if (cause instanceof AggregateError) {
+            siblingCleanupErrors.push(cause);
           }
         }
-        await renderInput(request, input, module, performance.now(), undefined, undefined, scene, deadline);
-        completed.push(result);
-        options.onCompositionComplete?.(result);
-      } catch (cause) {
-        const previous = completed.length ? "; finished: " + completed.map(result => result.id).join(", ") : "";
-        throw new Error("Batch stopped at " + id + previous + ". " +
-          (cause instanceof Error ? cause.message : String(cause)), { cause });
       }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
+    const outputs = completed.filter((result): result is BatchExport => result !== undefined);
+    if (failure) {
+      const { id, cause } = failure;
+      const previous = outputs.length ? "; finished: " + outputs.map(result => result.id).join(", ") : "";
+      const message = "Batch stopped at " + id + previous + ". " +
+        (cause instanceof Error ? cause.message : String(cause));
+      if (siblingCleanupErrors.length) {
+        throw new AggregateError([cause, ...siblingCleanupErrors], message + "; another worker failed during cleanup");
+      }
+      throw new Error(message, { cause });
     }
-    return completed;
+    return outputs;
   });
 }
 
@@ -718,7 +753,14 @@ async function prepareBatch<T>(
     frameRanges: Array.isArray(options.frameRanges) ? options.frameRanges.map(range => range && { ...range }) : options.frameRanges };
   const hasRange = Object.values(rangeOptions).some(value => value !== undefined);
   const renderer = previewRenderer(options.renderer);
+  if (options.concurrency !== undefined && options.concurrency !== 1 && options.concurrency !== 2) {
+    throw new RangeError("Batch concurrency must be 1 or 2");
+  }
+  if (options.concurrency === 2 && renderer !== "cpu") throw new Error("Batch concurrency 2 requires renderer cpu");
   const run = async (module: InputModule) => {
+    if (options.concurrency === 2 && module.plugins !== undefined) {
+      throw new Error("Batch concurrency 2 does not support entry plugins");
+    }
     if (typeof module.root !== "function") throw new Error("renderBatch requires a named Rendrix root or a Remotion entry");
     const catalog = discoverRoot(module.root as ComponentType);
     const ids = selection ?? [...catalog.keys()];

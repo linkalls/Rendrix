@@ -626,3 +626,92 @@ test.skipIf(!nativeAvailable)("disjoint batch exports the original source frames
   const pcm = decode(audio, "-map", "0:a:0", "-c:a", "pcm_s16le", "-f", "s16le");
   expect(Buffer.from(pcm)).toEqual(Buffer.concat([1,2,5,6].map(i => source.subarray(44 + n*stereo*i, 44 + n*stereo*(i+1)))));
 }), 30_000);
+
+test("parallel batch requires an explicit CPU renderer and validates its bound before discovery", () => workspace(async dir => {
+  const input = join(dir, "missing.tsx"), outDir = join(dir, "unused");
+  const options = { input, outDir };
+  await expect(planBatch({ ...options, renderer: "cpu", concurrency: 3 as 2 })).rejects.toThrow("concurrency must be 1 or 2");
+  await expect(planBatch({ ...options, concurrency: 2 })).rejects.toThrow("requires renderer cpu");
+  const invalid = await run(input, "--out-dir", outDir, "--renderer", "cpu", "--concurrency", "2.0");
+  expect(invalid.code).toBe(1);
+  expect(invalid.err).toContain("--concurrency must be 1 or 2");
+  const entry = join(dir, "entry.tsx");
+  await Bun.write(entry, fixture() + "\nexport const plugins = [];");
+  await expect(planBatch({ input: entry, outDir, renderer: "cpu", concurrency: 2 })).rejects.toThrow("does not support entry plugins");
+  await expect(stat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+}));
+
+test.skipIf(!nativeAvailable)("two CPU workers preserve selection order and each decoded scoped video's pixels and audio", () => workspace(async dir => {
+  const input = join(dir, "parallel.tsx"), cue = join(dir, "cue.wav");
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  const tone = Bun.spawnSync([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=620:sample_rate=48000:duration=1",
+    "-ac", "2", "-c:a", "pcm_s16le", cue]);
+  if (!tone.success) throw new Error(tone.stderr.toString());
+  await Bun.write(input, `
+    import { Audio, Composition, registerRoot, staticFile, useCurrentFrame } from "remotion";
+    const C = ({ color, volume }) => {
+      const frame = useCurrentFrame();
+      return <div style={{ width:64,height:64,background:color }}><div style={{width:frame+1,height:8,background:"white"}}/><Audio src={staticFile("cue.wav")} volume={volume}/></div>;
+    };
+    const cfg = { component:C,width:64,height:64,fps:12,durationInFrames:12 };
+    registerRoot(() => <><Composition id="Red" {...cfg} defaultProps={{color:"red",volume:0.5}}/><Composition id="Blue" {...cfg} defaultProps={{color:"blue",volume:0.25}}/></>);
+  `);
+  const common = [input, "--renderer", "cpu", "--remotion-entry", "--public-dir", dir, "--composition", "Blue", "--composition", "Red"];
+  const reference = await run(...common, "--out-dir", join(dir, "serial"));
+  const parallel = await run(...common, "--out-dir", join(dir, "parallel"), "--concurrency", "2", "--progress");
+  if (reference.code || parallel.code) throw new Error(reference.err + "\n" + parallel.err);
+  const expected = JSON.parse(reference.out).outputs as { out: string; id: string }[];
+  const actual = JSON.parse(parallel.out).outputs as typeof expected;
+  expect(actual.map(({ id }) => id)).toEqual(["Blue", "Red"]);
+  const hashes = (path: string) => {
+    const decoded = Bun.spawnSync([ffmpeg, "-v", "error", "-i", path, "-map", "0:v:0", "-map", "0:a:0", "-f", "streamhash", "-hash", "sha256", "-"]);
+    if (!decoded.success) throw new Error(decoded.stderr.toString());
+    return decoded.stdout.toString();
+  };
+  expect(actual.map(({ out }) => hashes(out))).toEqual(expected.map(({ out }) => hashes(out)));
+  expect(hashes(actual[0]!.out)).not.toBe(hashes(actual[1]!.out));
+  for (const row of actual) {
+    expect(probe(row.out).streams.map((stream: { codec_name: string }) => stream.codec_name)).toEqual(["h264", "aac"]);
+    expect(parallel.err).toContain(`batch progress {"id":"${row.id}","completedFrames":12`);
+  }
+}), 40_000);
+
+test.skipIf(!nativeAvailable || process.platform !== "linux")(
+  "a failing parallel export reaps its stalled sibling and starts no new output", () => workspace(async dir => {
+    const input = join(dir, "parallel-failure.tsx"), outDir = join(dir, "out");
+    const wrapper = join(dir, "ffprobe.sh"), marker = join(dir, "probe.pid"), real = Bun.which(ffprobe)!;
+    await Bun.write(wrapper, `#!/bin/sh
+case "$*" in
+  *Hold*.partial.mp4*) printf '%s\\n' "$$" > "${marker}"; exec sleep 60;;
+  *) exec "${real}" "$@";;
+esac
+`);
+    await chmod(wrapper, 0o755);
+    await Bun.write(input, `
+      import { Composition } from "rendrix";
+      import { existsSync } from "node:fs";
+      const marker = ${JSON.stringify(marker)};
+      function Scene() { return <div style={{ width:64,height:64,background:"navy" }}/>; }
+      function Fail() { if (existsSync(marker)) throw new Error("deliberate sibling failure"); return <Scene/>; }
+      function Last() { throw new Error("last composition should never start"); }
+      const cfg = { width:64,height:64,fps:12,durationInFrames:3 };
+      export const root = () => <><Composition id="Keep" {...cfg} component={Scene}/><Composition id="Hold" {...cfg} component={Scene}/>
+        <Composition id="Fail" {...cfg} component={Fail} durationInFrames={1200}/><Composition id="Last" {...cfg} component={Last}/></>;
+    `);
+    const keep = await run(input, "--out-dir", outDir, "--renderer", "cpu", "--composition", "Keep");
+    if (keep.code) throw new Error(keep.err);
+    const child = Bun.spawn([process.execPath, cli, "render-batch", input, "--out-dir", outDir, "--renderer", "cpu",
+      "--concurrency", "2", "--skip-existing", "--timeout-ms", "7000"], {
+      stdout: "pipe", stderr: "pipe", env: { ...process.env, RENDRIX_FFPROBE: wrapper },
+    });
+    const [err, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+    expect(code).toBe(1);
+    expect(err).toContain("Batch stopped at Fail. deliberate sibling failure");
+    expect(err).not.toContain("last composition should never start");
+    expect(await readdir(outDir)).toEqual(["Keep.mp4"]);
+    expect(probe(join(outDir, "Keep.mp4")).streams[0]).toMatchObject({ codec_name: "h264", nb_frames: "3" });
+    const pid = Number((await Bun.file(marker).text()).trim());
+    expect(pid).toBeGreaterThan(1);
+    expect(() => process.kill(pid, 0)).toThrow();
+  }), 20_000,
+);
