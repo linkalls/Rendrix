@@ -64,6 +64,29 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked
+      - name: Compare repeated Japanese caption layout with the parent
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/japanese-fit-cache-')
+        timeout-minutes: 8
+        shell: bash
+        env:
+          RENDRIX_JAPANESE_TEST_FONT: /usr/share/fonts/opentype/ipafont-gothic/ipag.ttf
+          RENDRIX_ENGINE: target/debug/rendrix-engine
+          VK_DRIVER_FILES: /nonexistent/no-gpu.json
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          base="$(mktemp --suffix=.ts "$PWD/packages/rendrix/src/.baseline-layout-XXXXXX")"
+          trap 'rm -f "$base"' EXIT
+          printf 'Candidate %s, parent %s\n' "$GITHUB_SHA" "$(git rev-parse HEAD^)" | tee -a "$GITHUB_STEP_SUMMARY"
+          lscpu | grep -E '^Model name:' | tee -a "$GITHUB_STEP_SUMMARY"
+          git show HEAD^:packages/rendrix/src/remotion-layout-utils.ts > "$base"
+          bun benchmarks/japanese-fit-cache.ts "$base" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/japanese-fit-cache-')
+        with:
+          name: japanese-fit-cache-results
+          path: artifacts/japanese-fit-cache-results.json
+          retention-days: 7
       - name: Assert CPU dependency graph has no GPU API
         run: '! cargo tree --prefix none --edges normal | grep -E "^(wgpu|ash |vello_gpu|vello )"'
       - run: bun run typecheck

@@ -247,6 +247,13 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
       throw new Error("fitTextOnNLines: maxFontSize must be a number from 0.1 to 2000");
     }
     const { fontSize: cap, ...style } = parseStyle({ ...options, fontSize: maxFontSize }, "fitTextOnNLines", 0.1, 2000, true);
+    const fitOptions = { ...style, maxFontSize: cap, maxBoxWidth, maxLines };
+    // These normalized inputs determine the wrap parts. Check the result
+    // before segmenting repeated captions or building a worker request.
+    const normalized = JSON.stringify(fitOptions);
+    const key = wrap === undefined ? normalized : wrap + ":" + normalized;
+    const cached = fitCache.get(key);
+    if (cached) return { fontSize: cached.fontSize, lines: [...cached.lines] };
     const japaneseParts = wrap === undefined ? undefined : japaneseFitParts(style.text, wrap === "japanese-character");
     if (japaneseParts) {
       if (japaneseParts.reduce((count, paragraph) => count + paragraph.length, 0) > 96) {
@@ -255,10 +262,8 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
     } else if (style.text.split(" ").length > 96) {
       throw new Error("fitTextOnNLines: text exceeds 96 space-separated parts");
     }
-    const request = JSON.stringify({ ...style, maxFontSize: cap, maxBoxWidth, maxLines, japaneseParts });
+    const request = japaneseParts === undefined ? normalized : JSON.stringify({ ...fitOptions, japaneseParts });
     if (Buffer.byteLength(request) > 32 * 1024) throw new Error("fitTextOnNLines: request exceeds 32 KiB");
-    const cached = fitCache.get(request);
-    if (cached) return { fontSize: cached.fontSize, lines: [...cached.lines] };
     const result = Bun.spawnSync([resolveEngineSync(enginePath), "fit-text-on-n-lines"], {
       stdin: Buffer.from(request), stdout: "pipe", stderr: "pipe",
       timeout: 5_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024,
@@ -275,7 +280,7 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
     }
     const fit = { fontSize: output.fontSize, lines: output.lines };
     if (fitCache.size >= 256) fitCache.delete(fitCache.keys().next().value!);
-    fitCache.set(request, fit);
+    fitCache.set(key, fit);
     return { fontSize: fit.fontSize, lines: [...fit.lines] };
   }
   return { measureText, fitText, fillTextBox, fitTextOnNLines };

@@ -114,6 +114,8 @@ The benchmark compares a reusable four-stop palette and a worst case with
 four new colors each call. Both use 100,000 calls, two warmups, and the median
 of seven timed trials. These numbers do not measure rendering or encoding.
 
+For repeated title layouts, run `bun benchmarks/japanese-fit-cache.ts BASELINE_SOURCE` with a native CPU worker and `RENDRIX_JAPANESE_TEST_FONT` pointing to IPA Gothic. Save the parent layout-utils file alongside the current module so relative imports work. The script compares cache-hit calls for both Japanese modes and an ASCII control, then renders a four-second quiz with each revision and checks equal decoded pixels. The former excludes all native work; the latter includes program startup, painting and encoding. This is not a Remotion comparison: both Japanese modes are Rendrix-specific.
+
 For the two-stop path, run `bun benchmarks/color-pair.tsx BASELINE_SOURCE`.
 It checks two-stop color strings and equal HTML for 150 frames, then compares
 fixed and unique two-stop palettes, a fixed four-stop control, and React HTML

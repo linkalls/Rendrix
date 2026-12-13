@@ -433,7 +433,15 @@ test.skipIf(!process.env.RENDRIX_ENGINE || !process.env.RENDRIX_JAPANESE_TEST_FO
     const narrow = { ...options, text: "「日本書紀」", maxBoxWidth: 94 };
     const compact = fitTextOnNLines({ ...narrow, wrap: "japanese-character" });
     expect(compact).toEqual({ fontSize: 30, lines: ["「日本", "書紀」"] });
-    expect(fitTextOnNLines({ ...narrow, wrap: "japanese" }).fontSize).toBeLessThan(20);
+    const wordsOnly = fitTextOnNLines({ ...narrow, wrap: "japanese" });
+    expect(wordsOnly.fontSize).toBeLessThan(20);
+    const repeat = fitTextOnNLines({ ...narrow, wrap: "japanese-character" });
+    expect(repeat).toEqual(compact);
+    repeat.lines[0] = "caller edit";
+    expect(fitTextOnNLines({ ...narrow, wrap: "japanese-character" })).toEqual(compact);
+    expect(fitTextOnNLines({ ...narrow, wrap: "japanese" })).toEqual(wordsOnly);
+    expect(fitTextOnNLines({ ...narrow, maxBoxWidth:200, wrap: "japanese-character" }))
+      .toEqual({ fontSize: 30, lines: ["「日本書紀」"] });
     expect(compact.lines.every((line) => measureText({ text: line, fontFamily: options.fontFamily,
       fontSize: compact.fontSize }).width <= 94)).toBe(true);
     const dir = await mkdtemp(join(tmpdir(), "rendrix-japanese-fit-"));
