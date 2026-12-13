@@ -8,7 +8,7 @@ import { readChapterArray } from "./cli-chapters";
 import { extractMp4Captions, listMp4CaptionTracks } from "./extract-mp4-captions";
 import { extractMp4Chapters } from "./extract-mp4-chapters";
 
-export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 --audio-wav REPLACEMENT.wav --out OUTPUT.mp4 [--pad-shorter] [--timeout-ms N] [--force]";
+export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 (--audio-wav REPLACEMENT.wav | --audio-mp3 REPLACEMENT.mp3) --out OUTPUT.mp4 [--pad-shorter] [--timeout-ms N] [--force]";
 export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--audio-stream-index N] [--timeout-ms N] [--force]";
 export const extractChaptersUsage = "Usage: rendrix extract-chapters INPUT.mp4 [--timeout-ms N]";
 export const extractCaptionsUsage = "Usage: rendrix extract-captions INPUT.mp4 [--list | [--track N] [--format srt|json]] [--timeout-ms N]";
@@ -75,15 +75,16 @@ export async function extractAudioCli(args: string[]) {
 
 export async function replaceAudioCli(args: string[]) {
   const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
-    options: { "audio-wav": { type: "string" }, out: { type: "string" }, "pad-shorter": { type: "boolean" },
+    options: { "audio-wav": { type: "string" }, "audio-mp3": { type: "string" }, out: { type: "string" }, "pad-shorter": { type: "boolean" },
       "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
   const videoSource = checkInput(positionals, tokens, replaceAudioUsage);
-  if (values.out === undefined || values["audio-wav"] === undefined) throw new Error(replaceAudioUsage);
-  const outputLocation = local(values.out), audioWav = local(values["audio-wav"]);
+  const wav = values["audio-wav"], mp3 = values["audio-mp3"];
+  if (values.out === undefined || (wav === undefined) === (mp3 === undefined)) throw new Error(replaceAudioUsage);
+  const outputLocation = local(values.out), replacement = wav === undefined ? { audioMp3: local(mp3!) } : { audioWav: local(wav) };
   const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
   await withCancellation("replace-audio", async signal => {
     console.log(JSON.stringify(await replaceAudio({
-      videoSource, audioWav, outputLocation, timeoutMs, padShorter: values["pad-shorter"], force: values.force, signal,
+      videoSource, ...replacement, outputLocation, timeoutMs, padShorter: values["pad-shorter"], force: values.force, signal,
     })));
   });
 }

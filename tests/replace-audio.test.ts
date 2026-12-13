@@ -188,3 +188,63 @@ test("replaceAudio rejects a pre-aborted request and ambiguous CLI flags before 
   expect(r.exitCode).toBe(1);
   expect(r.stderr.toString()).toContain("Pass --out only once");
 });
+
+test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame") || !hasEncoder("mov_text"))(
+  "replace-audio accepts gapless CBR/VBR MP3, keeps the zero audio clock and preserves video, captions and chapters", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-mp3-replace-"));
+    try {
+      const video = join(dir, "元.mp4"), captions = join(dir, "ja.srt"), meta = join(dir, "chapters.txt");
+      await Bun.write(captions, "1\n00:00:00,193 --> 00:00:00,907\n問題：推古朝\n");
+      await Bun.write(meta, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=812\ntitle=問い\n" +
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=812\nEND=2000\ntitle=答え\n");
+      command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x64:r=20:d=2",
+        "-i", captions, "-f", "ffmetadata", "-i", meta, "-map", "0:v", "-map", "1:s", "-map_chapters", "2",
+        "-c:v", "libx264", "-threads:v", "1", "-c:s", "mov_text", "-metadata:s:s:0", "language=jpn", video]);
+      const packets = videoPackets(video), subtitle = subtitlePackets(video, 0);
+      for (const [name, duration, rate, encoding] of [
+        ["同じ長さCBR", 2, 22050, ["-b:a", "48k"]],
+        ["短いVBR", 1.5, 24000, ["-q:a", "4"]],
+      ] as const) {
+        const mp3 = join(dir, name + ".mp3"), out = join(dir, name + ".mp4");
+        command([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+          `aevalsrc='0.25*sin(2*PI*620*t)*between(t,0.05,1.48)':s=${rate}:d=${duration}`,
+          "-c:a", "libmp3lame", ...encoding, "-write_xing", "1", mp3]);
+        const demux = JSON.parse(command([ffprobe, "-v", "error", "-show_entries", "stream=duration,start_time", "-of", "json", mp3]).toString()).streams[0];
+        expect(+demux.start_time).toBeGreaterThan(0.01);
+        expect(+demux.duration - duration).toBeGreaterThan(.002);
+        if (duration < 2) await expect(replaceAudio({ videoSource: video, audioMp3: mp3, outputLocation: out }))
+          .rejects.toThrow("Replacement MP3 duration must match");
+        const argv = [process.execPath, cli, "replace-audio", video, "--audio-mp3", mp3, "--out", out];
+        if (duration < 2) argv.push("--pad-shorter");
+        const result = JSON.parse(command(argv).toString());
+        expect(result.audioSampleRate).toBe(rate);
+        expect(result.durationSeconds).toBe(2);
+        const stream = JSON.parse(command([ffprobe, "-v", "error", "-select_streams", "a:0",
+          "-show_entries", "stream=codec_name,start_time,sample_rate,channels,duration", "-of", "json", out]).toString()).streams[0];
+        expect(stream).toMatchObject({ codec_name: "aac", start_time: "0.000000", sample_rate: String(rate), channels: 1 });
+        expect(+stream.duration).toBeCloseTo(2, 3);
+        const pcm = (path: string) => command([ffmpeg, "-v", "error", "-i", path, "-map", "0:a:0", "-f", "s16le", "pipe:1"]);
+        const firstAudible = (samples: Buffer) => {
+          for (let i = 0; i < samples.length; i += 2) if (Math.abs(samples.readInt16LE(i)) > 1000) return i / 2;
+          throw new Error("Missing test tone");
+        };
+        expect(pcm(mp3).length).toBe(Math.round(duration * rate) * 2);
+        expect(Math.abs(firstAudible(pcm(out)) - firstAudible(pcm(mp3)))).toBeLessThan(Math.ceil(.004 * rate));
+        if (duration < 2) expect(audioPeak(out, "1.80")).toBeLessThanOrEqual(1);
+        expect(videoPackets(out)).toBe(packets);
+        expect(subtitlePackets(out, 0)).toBe(subtitle);
+        expect(await extractMp4Chapters({ input: out })).toEqual(await extractMp4Chapters({ input: video }));
+      }
+      const long = join(dir, "長い.mp3"), existing = join(dir, "短いVBR.mp4");
+      command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=620:r=24000:d=2.02",
+        "-c:a", "libmp3lame", long]);
+      const before = await Bun.file(existing).bytes();
+      await expect(replaceAudio({ videoSource: video, audioMp3: long, outputLocation: existing, padShorter: true, force: true }))
+        .rejects.toThrow("--pad-shorter does not trim audio");
+      expect(await Bun.file(existing).bytes()).toEqual(before);
+      await expect(replaceAudio({ videoSource: video, audioMp3: long, audioWav: long as never, outputLocation: existing } as Parameters<typeof replaceAudio>[0]))
+        .rejects.toThrow("exactly one of audioWav or audioMp3");
+      expect((await readdir(dir)).every(name => !name.startsWith(".rendrix-replace-audio-"))).toBe(true);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 40_000,
+);
