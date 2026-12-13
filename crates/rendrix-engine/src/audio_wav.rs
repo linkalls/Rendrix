@@ -96,6 +96,10 @@ pub struct StreamingWav {
 }
 
 impl StreamingWav {
+    pub fn sample_count(&self) -> u32 {
+        self.data.frame_count()
+    }
+
     pub fn read_window(&mut self, start_sample: u64, count: u64) -> Result<Option<StereoPcm>> {
         // The compositor never requests more than one second (one 1-fps frame).
         ensure!(
@@ -302,7 +306,7 @@ fn resample_pcm16(path: &Path, data: &WavData, frames: usize) -> Result<StereoPc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio_pcm::{CompositionClock, Track};
+    use crate::audio_pcm::{CompositionClock, Track, TrackSource};
 
     fn chunk(id: &[u8; 4], bytes: &[u8]) -> Vec<u8> {
         let mut out = id.to_vec();
@@ -351,7 +355,7 @@ mod tests {
         assert_eq!(data.sample_rate, SAMPLE_RATE);
         let pcm = read_pcm16(&mut input, &data).unwrap();
         let track = Track {
-            source: &pcm,
+            source: TrackSource::Decoded(&pcm),
             frame_in_clip: 0,
             duration_frames: 1,
             trim_samples: 0,
@@ -381,7 +385,7 @@ mod tests {
             .mix_frame(
                 0,
                 &[Track {
-                    source: &pcm,
+                    source: TrackSource::Decoded(&pcm),
                     frame_in_clip: 0,
                     duration_frames: 1,
                     trim_samples: 0,

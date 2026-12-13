@@ -1,2 +1,3 @@
-// Keep the external cue limit aligned with the native mixer's 64-track guard.
-export const maxExternalAudioTracks = 64;
+// Keep the scheduled cue limit aligned with MAX_SCHEDULED_AUDIO_CUES in the worker.
+// The separate 64-track guard applies only to simultaneous cues.
+export const maxExternalAudioTracks = 2048;

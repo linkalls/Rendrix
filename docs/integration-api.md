@@ -92,7 +92,7 @@ Native inputs may export `plugins`. Programmatic `render({ plugins })` works for
 Use `--audio-tracks PATH` with `rendrix render` for video or audio-only output,
 or with `rendrix preview` for an audio/video snapshot. This is an alternative
 to `--audio-wav`, not an additional input. It is not supported for GIF, stills
-or image sequences. Use a local JSON array with 1 to 64 objects (up to 64 KiB):
+or image sequences. Use a local JSON array with 1 to 2,048 objects (up to 512 KiB):
 
 ```json
 [
@@ -103,12 +103,16 @@ or image sequences. Use a local JSON array with 1 to 64 objects (up to 64 KiB):
 ```
 
 The manifest paths are relative to the JSON file unless absolute. Multiple cues may share a source
-with independent trims. The 16 decoded source, 128 MiB decoded PCM and 64 simultaneous track
-limits also include audio from the scene. Frame values
+with independent trims. Non-normalized 48 kHz PCM16 RIFF/WAVs are read in
+frame-sized windows, with at most 16 WAV readers open at any time. All other
+inputs still share the limits of 16 decoded source variants and 128 MiB of
+decoded PCM with audio from the scene. At most 64 authored cues may overlap,
+including active scene audio on exported frames. Frame values
 use the composition clock, not the exported clip’s clock. `trimSamples`, if
 present, uses the mixer’s 48 kHz clock after any input resampling. Omit
 `durationFrames` to run until composition end, with silence after the source
-ends. Native input is mono or stereo PCM16 WAV at 24, 44.1 or 48 kHz. A 24 kHz
+ends. Give successive cues their own durations to avoid overlapping silent
+tails. Native input is mono or stereo PCM16 WAV at 24, 44.1 or 48 kHz. A 24 kHz
 mono narration file needs no preconversion. `normalize: true` asks local FFmpeg to
 decode and resample an alternate format under the usual size and duration
 limits. The `renderMedia` API accepts `audioTracks` (paths relative to the

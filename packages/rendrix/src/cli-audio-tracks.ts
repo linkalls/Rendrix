@@ -3,7 +3,8 @@ import { dirname, resolve } from "node:path";
 import type { AudioTrackOptions } from "./render";
 import { maxExternalAudioTracks } from "./audio-track-limits";
 
-const maxBytes = 64 * 1024;
+const maxBytes = 512 * 1024;
+const maxFileMessage = "--audio-tracks requires a JSON file up to 512 KiB";
 const integerFields = ["startFrame", "durationFrames", "trimSamples", "fadeInFrames", "fadeOutFrames"] as const;
 const fields = new Set<string>(["path", "normalize", "gain", ...integerFields]);
 
@@ -15,13 +16,13 @@ export async function readAudioTracks(file: string): Promise<AudioTrackOptions[]
   let value: unknown;
   try {
     const info = await handle.stat();
-    if (!info.isFile() || info.size > maxBytes) throw new Error("--audio-tracks requires a JSON file up to 64 KiB");
+    if (!info.isFile() || info.size > maxBytes) throw new Error(maxFileMessage);
     // Bound the read even if the manifest grows after stat.
     const stream = handle.createReadStream({ end: maxBytes, autoClose: false });
     const chunks: Buffer[] = [];
     for await (const chunk of stream) chunks.push(Buffer.from(chunk));
     const bytes = Buffer.concat(chunks);
-    if (bytes.length > maxBytes) throw new Error("--audio-tracks requires a JSON file up to 64 KiB");
+    if (bytes.length > maxBytes) throw new Error(maxFileMessage);
     try {
       value = JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, ""));
     } catch {

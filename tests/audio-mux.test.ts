@@ -1056,10 +1056,10 @@ test("CLI rejects malformed audio track manifests before evaluating the scene", 
   try {
     for (const [contents, fragment] of [
       ["not JSON", "does not contain valid JSON"],
-      [" ".repeat(65537), "up to 64 KiB"],
-      ["{}", "1 to 64 tracks"],
-      ["[]", "1 to 64 tracks"],
-      [JSON.stringify(Array.from({ length: 65 }, () => ({ path: "voice.wav" }))), "1 to 64 tracks"],
+      [" ".repeat(512 * 1024 + 1), "up to 512 KiB"],
+      ["{}", "1 to 2048 tracks"],
+      ["[]", "1 to 2048 tracks"],
+      [JSON.stringify(Array.from({ length: 2049 }, () => ({ path: "voice.wav" }))), "1 to 2048 tracks"],
       ["[42]", "expected an object"],
       ['[{"path":"https://example.invalid/audio.wav"}]', "local filesystem path"],
       ['[{"path":"voice.wav","gain":2,"fadeInFrame":4}]', "unknown field fadeInFrame"],
@@ -1085,32 +1085,62 @@ test("CLI rejects malformed audio track manifests before evaluating the scene", 
   }
 });
 
-test.skipIf(!engine)("native CLI schedules 64 audio cues from 16 decoded WAV sources", async () => {
+test.skipIf(!engine)("native CLI keeps 600 separate 48 kHz narration WAVs sample-exact", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-many-cues-"));
   try {
-    const fps = 24, samplesPerCue = 2000, totalFrames = 66;
+    const fps = 24, samplesPerCue = 2000, totalFrames = 617;
     const manifest = join(dir, "cues.json"), output = join(dir, "sound.wav");
-    const sources = Array.from({ length: 16 }, (_, i) => toneInChannel((i % 2) as 0 | 1, 330 + i * 40, 2200));
-    await Promise.all(sources.map((wav, i) => Bun.write(join(dir, `声 ${i}.wav`), wav)));
+    const sources = Array.from({ length: 600 }, (_, i) => toneInChannel((i % 2) as 0 | 1, 330 + i * 7, 2200));
+    // Write a bounded batch of files at a time; exercise reopens after the cache is full.
+    for (let j = 0; j < sources.length; j += 25) {
+      await Promise.all(sources.slice(j, j + 25).map((wav, i) => Bun.write(join(dir, `声 ${j + i}.wav`), wav)));
+    }
     const pcm = Buffer.alloc(totalFrames * samplesPerCue * 4);
-    const cues = Array.from({ length: 64 }, (_, i) => {
+    const cues = Array.from({ length: totalFrames - 2 }, (_, i) => {
       const startFrame = i + 1, trimSamples = (i % 4) * 20, source = i % sources.length;
       sources[source]!.copy(pcm, startFrame * samplesPerCue * 4,
         44 + trimSamples * 4, 44 + (trimSamples + samplesPerCue) * 4);
       return { path: `声 ${source}.wav`, startFrame, durationFrames: 1, trimSamples };
     });
-    await Bun.write(manifest, JSON.stringify(cues));
-    const run = Bun.spawnSync([process.execPath, "packages/rendrix/src/cli.ts", "render", "tests/audio-timeline-fixture.tsx",
+    await Bun.write(manifest, JSON.stringify(cues.reverse(), undefined, 2));
+    const renderCueFile = () => Bun.spawnSync([process.execPath, "packages/rendrix/src/cli.ts", "render", "tests/audio-timeline-fixture.tsx",
       "--fps", String(fps), "--duration", String(totalFrames), "--audio-tracks", manifest, "--out", output]);
+    const run = renderCueFile();
     if (run.exitCode !== 0) throw new Error(run.stderr.toString());
     const wav = Buffer.from(await Bun.file(output).arrayBuffer());
     expect(wav.readUInt32LE(24)).toBe(48000);
     expect(wav.readUInt32LE(40)).toBe(pcm.length);
     expect(wav.subarray(44).equals(pcm)).toBe(true);
-    const audioTracks = [...cues, cues[0]!].map(cue => ({ ...cue, path: join(dir, cue.path) }));
-    await expect(render({ input: "tests/audio-timeline-fixture.tsx", out: output, renderer: "cpu", engine,
-      configOverrides: { fps, durationInFrames: totalFrames }, audioTracks })).rejects.toThrow("at most 64 tracks");
+    await Bun.write(manifest, JSON.stringify(cues.slice(0, 65).map(cue => ({ ...cue, startFrame: 1 }))));
+    const overlapping = renderCueFile();
+    expect(overlapping.exitCode).toBe(1);
+    expect(overlapping.stderr.toString()).toContain("At most 64 external audio cues may overlap");
     expect(Buffer.from(await Bun.file(output).arrayBuffer()).equals(wav)).toBe(true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test.skipIf(!engine)("streamed WAV cues match decoded cues through exact cuts, trims, gain and fades", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-streamed-edits-"));
+  try {
+    const a = join(dir, "声.wav"), b = join(dir, "鐘.wav");
+    await Bun.write(a, toneInChannel(0, 731, 6900));
+    await Bun.write(b, toneInChannel(1, 993, 3900));
+    const cues = [
+      { path: a, startFrame: 1, durationFrames: 6, trimSamples: 543, gain: .6, fadeInFrames: 2, fadeOutFrames: 1 },
+      { path: b, startFrame: 2, durationFrames: 3, trimSamples: 765, gain: 1.4, fadeOutFrames: 2 },
+      { path: a, startFrame: 6, durationFrames: 4, trimSamples: 1507, gain: .3, fadeInFrames: 1 },
+    ];
+    const streamed = join(dir, "streamed.wav"), buffered = join(dir, "decoded.wav");
+    for (const [path, normalize] of [[streamed, false], [buffered, true]] as const) {
+      await render({
+        input: "tests/audio-timeline-fixture.tsx", out: path, renderer: "cpu", engine,
+        frameRanges: [{ startFrame: 2, endFrame: 4 }, { startFrame: 5, endFrame: 10 }],
+        audioTracks: cues.map(cue => ({ ...cue, normalize })),
+      });
+    }
+    expect(await Bun.file(streamed).arrayBuffer()).toEqual(await Bun.file(buffered).arrayBuffer());
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

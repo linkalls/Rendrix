@@ -10,7 +10,7 @@ use audio_mux::{MuxAudio, VideoFormat};
 use video_encoder::VideoEncoder;
 
 use anyhow::{Context, Result, ensure};
-use rendrix_engine::audio_pcm::{CompositionClock, MAX_TRACKS, SAMPLE_RATE, Track};
+use rendrix_engine::audio_pcm::{CompositionClock, SAMPLE_RATE, Track, TrackSource};
 use rendrix_engine::tool_probe::{executable, short_probe};
 use rendrix_engine::{Backend, Layout, Mode};
 use serde::Deserialize;
@@ -937,8 +937,9 @@ fn run() -> Result<()> {
         "Choose either audio_wav or audio_tracks"
     );
     ensure!(
-        config.audio_tracks.len() <= MAX_TRACKS,
-        "At most {MAX_TRACKS} external audio tracks are supported"
+        config.audio_tracks.len() <= audio_mux::MAX_SCHEDULED_AUDIO_CUES,
+        "At most {} external audio cues are supported",
+        audio_mux::MAX_SCHEDULED_AUDIO_CUES
     );
     let suffix = config
         .out
@@ -1378,54 +1379,44 @@ fn run() -> Result<()> {
         }
         Ok(original)
     };
+    let legacy_track = config.audio_wav.as_ref().map(|path| AudioTrackConfig {
+        path: path.clone(),
+        normalize: false,
+        start_frame: 0,
+        duration_frames: source_end,
+        gain: 1.0,
+        trim_samples: 0,
+        fade_in_frames: 0,
+        fade_out_frames: 0,
+    });
     let mut soundtrack = audio_mux::Soundtracks::default();
-    let legacy_track = if let Some(path) = &config.audio_wav {
-        let path = checked_audio_path(path)?;
-        soundtrack.pcm_wav = rendrix_engine::audio_wav::open_streaming_wav(&path)?;
-        soundtrack.pcm_wav.is_none().then_some(AudioTrackConfig {
-            path,
-            normalize: false,
-            start_frame: 0,
-            duration_frames: source_end,
-            gain: 1.0,
-            trim_samples: 0,
-            fade_in_frames: 0,
-            fade_out_frames: 0,
-        })
-    } else {
-        None
-    };
     let mut decoded_sources = audio_mux::DecodedSources::default();
-    soundtrack.buffered = config
-        .audio_tracks
-        .iter()
-        .chain(legacy_track.iter())
-        .map(|track| {
-            ensure!(
-                track.duration_frames > 0
-                    && track
-                        .start_frame
-                        .checked_add(track.duration_frames)
-                        .is_some()
-                    && (0.0..=8.0).contains(&track.gain)
-                    && track.fade_in_frames <= track.duration_frames
-                    && track.fade_out_frames <= track.duration_frames,
-                "Invalid audio track range, gain, or fades"
-            );
-            let original = checked_audio_path(&track.path)?;
-            let source = decoded_sources.load(original, track.normalize)?;
-            source.validate_trim(track.trim_samples)?;
-            Ok(audio_mux::SoundTrack {
-                source,
-                start_frame: track.start_frame,
-                duration_frames: track.duration_frames,
-                gain: track.gain,
-                trim_samples: track.trim_samples,
-                fade_in_frames: track.fade_in_frames,
-                fade_out_frames: track.fade_out_frames,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+    for track in config.audio_tracks.iter().chain(legacy_track.iter()) {
+        ensure!(
+            track.duration_frames > 0
+                && track
+                    .start_frame
+                    .checked_add(track.duration_frames)
+                    .is_some()
+                && (0.0..=8.0).contains(&track.gain)
+                && track.fade_in_frames <= track.duration_frames
+                && track.fade_out_frames <= track.duration_frames,
+            "Invalid audio track range, gain, or fades"
+        );
+        let original = checked_audio_path(&track.path)?;
+        let source = soundtrack.load_source(original, track.normalize, &mut decoded_sources)?;
+        source.validate_trim(track.trim_samples)?;
+        soundtrack.tracks.push(audio_mux::SoundTrack {
+            source,
+            start_frame: track.start_frame,
+            duration_frames: track.duration_frames,
+            gain: track.gain,
+            trim_samples: track.trim_samples,
+            fade_in_frames: track.fade_in_frames,
+            fade_out_frames: track.fade_out_frames,
+        });
+    }
+    soundtrack.validate_overlaps()?;
 
     let font_start = Instant::now();
     let mut layout = Layout::with_scale(
@@ -1830,7 +1821,7 @@ fn run() -> Result<()> {
                             }
                         }
                         Ok(Track {
-                            source,
+                            source: TrackSource::Decoded(source),
                             frame_in_clip: clip.frame,
                             duration_frames: clip.duration,
                             trim_samples: if clip.tempo.is_some() {

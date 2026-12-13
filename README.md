@@ -418,8 +418,11 @@ can also pass `scale` to `withComponentPreview`; the Player keeps the authored
 display size.
 
 Use `--audio-tracks ./soundtrack.json` instead of `--audio-wav` to add
-up to 64 external audio cues without changing the composition. A JSON array
-can set each track’s start frame, gain, source trim and timeline fades.
+up to 2,048 external audio cues without changing the composition, with at most
+64 active together including scene audio. A JSON array can set each track’s
+start frame, duration, gain, source trim and timeline fades. For hundreds of
+individual narration files, use 48 kHz PCM16 WAVs and give each cue an explicit
+duration. Rendrix reads them on demand without loading all audio into memory.
 Use the same manifest with `render` or `preview` (it enables audio preview).
 The `renderMedia` API accepts `audioTracks` directly.
 [Format and units](docs/integration-api.md#external-audio-manifests)
@@ -539,12 +542,12 @@ Use `--audio-codec` (API: `audioCodec`) to select embedded audio without changin
 
 Use `--audio-bitrate 128k` (API: `audioBitrate: "128k"`) to set the target for AAC in MP4 or MOV, MP3 in H.264 MP4, AAC/M4A and MP3 audio-only exports, or Opus in WebM or MKV. Accepts 8k–512k in bits per second or with decimal K/M suffixes; MP3 requires a standard MPEG-1 rate from 32k to 320k. The actual rate depends on the encoder and audio. A silent video remains video-only; this does not change the mix, timing, or video encoder settings. WAV, PCM in MOV or MKV, GIF, and `--muted` do not accept a bitrate. Without this flag the existing defaults remain 192k for AAC/MP3 and 128k for Opus.
 
-Pass `--audio-wav ./music.wav` (or `audioWav` in programmatic render options) to mix one local 16-bit PCM WAV file at 24, 44.1 or 48 kHz (mono or stereo) from composition frame zero. For long narration, use 48 kHz: Rendrix seeks and reads only the samples needed for the current frame, without FFmpeg input decoding or the buffered input's 32 MiB PCM-data limit. For example, convert a long voice track with `ffmpeg -i voice.wav -ar 48000 -c:a pcm_s16le narration.wav`. Classic RIFF/WAV is required, not RF64; the separate mix/spool/output limits still apply. The 24 and 44.1 kHz inputs still use the bounded resampler, and `--audio-tracks` and in-scene audio still use their existing limits. Mono feeds both channels at the same level. The current path pads short audio with silence and trims long audio to the rendered duration. It checks the final MP4 for H.264 video plus stereo AAC, then replaces the output. Use `--muted` (API: `muted: true`) to produce an MP4 with no audio stream, including when the scene declares audio or embeds a video with sound. It also overrides `--audio-wav` and API `audioTracks`; the video frames and their timing are unaffected.
+Pass `--audio-wav ./music.wav` (or `audioWav` in programmatic render options) to mix one local 16-bit PCM WAV file at 24, 44.1 or 48 kHz (mono or stereo) from composition frame zero. For long narration, use 48 kHz: Rendrix seeks and reads only the samples needed for the current frame, without FFmpeg input decoding or the buffered input's 32 MiB PCM-data limit. For example, convert a long voice track with `ffmpeg -i voice.wav -ar 48000 -c:a pcm_s16le narration.wav`. Classic RIFF/WAV is required, not RF64; the separate mix/spool/output limits still apply. The 24 and 44.1 kHz inputs still use the bounded resampler, and in-scene audio and inputs needing normalization still use their existing decode limits. Mono feeds both channels at the same level. The current path pads short audio with silence and trims long audio to the rendered duration. It checks the final MP4 for H.264 video plus stereo AAC, then replaces the output. Use `--muted` (API: `muted: true`) to produce an MP4 with no audio stream, including when the scene declares audio or embeds a video with sound. It also overrides `--audio-wav` and API `audioTracks`; the video frames and their timing are unaffected.
 
 Use `--enforce-audio-track` (API: `enforceAudioTrack: true`) to keep one stereo 48 kHz audio stream even on a silent MP4, WebM or ProRes MOV. This is useful when a workflow requires a consistent stream layout. The option keeps existing sound and fills a missing track with silence for the selected frame range. `--muted` takes precedence; GIF cannot carry audio. Audio-only exports already produce a track.
 
 
-With Bun from this repository, call the native renderer directly for up to 64 scheduled clips:
+With Bun from this repository, call the native renderer directly for up to 2,048 scheduled clips:
 
 ```ts
 import { render } from "./packages/rendrix/src/render.ts";
@@ -559,7 +562,7 @@ await render({
 });
 ```
 
-Paths are local or `file:` URLs; relative paths resolve from the working directory. Cues can reuse a source with different trims. The mix still allows up to 16 decoded source variants, 128 MiB of decoded PCM, and 64 simultaneous tracks including scene audio. `startFrame` defaults to zero, `durationFrames` to the remaining authored composition, and `gain` to 1. `audioTracks` and `audioWav` are mutually exclusive. Tracks use local 24, 44.1 or 48 kHz mono or stereo PCM16 WAV input. `trimSamples` is measured after conversion to the 48 kHz mix clock, independently of `startFrame`. For example, 24,000 skips half a second at any supported source rate. `fadeInFrames` and `fadeOutFrames` set linear fades at the clip boundaries; each defaults to zero and cannot exceed `durationFrames`. Where fades overlap their gains multiply. A trim at or beyond the source length is rejected. Compressed audio, audio from video clips, and component-declared tracks are not supported yet.
+Paths are local or `file:` URLs; relative paths resolve from the working directory. Cues can reuse a source with different trims. Non-normalized 48 kHz PCM16 WAVs stream on demand; other inputs share the limits of 16 decoded source variants and 128 MiB of decoded PCM with scene audio. The mix allows 64 simultaneous tracks including scene audio. `startFrame` defaults to zero, `durationFrames` to the remaining authored composition, and `gain` to 1. `audioTracks` and `audioWav` are mutually exclusive. Tracks use local 24, 44.1 or 48 kHz mono or stereo PCM16 WAV input. `trimSamples` is measured after conversion to the 48 kHz mix clock, independently of `startFrame`. For example, 24,000 skips half a second at any supported source rate. `fadeInFrames` and `fadeOutFrames` set linear fades at the clip boundaries; each defaults to zero and cannot exceed `durationFrames`. Where fades overlap their gains multiply. A trim at or beyond the source length is rejected. Use `normalize: true` with locally decodable compressed audio; component audio follows the scene-audio rules above.
 
 Override the selected video at export with `--width N --height N --fps N --duration N` or API `configOverrides`. Duration is in frames. Overrides are applied after composition metadata and before frame-range selection and scene layout. H.264 dimensions must be even; FPS must be an integer.
 

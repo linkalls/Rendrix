@@ -40,8 +40,26 @@ impl StereoPcm {
 }
 
 #[derive(Clone, Copy)]
+pub enum TrackSource<'a> {
+    Decoded(&'a StereoPcm),
+    Window {
+        pcm: &'a StereoPcm,
+        first_sample: u64,
+    },
+}
+
+impl<'a> TrackSource<'a> {
+    fn samples_and_origin(self) -> (&'a [[f32; 2]], u64) {
+        match self {
+            Self::Decoded(pcm) => (&pcm.0, 0),
+            Self::Window { pcm, first_sample } => (&pcm.0, first_sample),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub struct Track<'a> {
-    pub source: &'a StereoPcm,
+    pub source: TrackSource<'a>,
     pub frame_in_clip: u32,
     pub duration_frames: u32,
     pub trim_samples: u32,
@@ -92,12 +110,23 @@ impl CompositionClock {
                     && (0.0..=8.0).contains(&track.gain),
                 "Invalid audio track timeline or gain"
             );
-            let trim = track.source.validate_trim(track.trim_samples)?;
+            let trim = i64::from(track.trim_samples);
+            if let TrackSource::Decoded(decoded) = track.source {
+                decoded.validate_trim(track.trim_samples)?;
+            } else {
+                ensure!(
+                    track.repeat_end.is_none() && track.repeat_frames.is_none(),
+                    "Streamed audio tracks cannot loop inside the mixer"
+                );
+            }
             let period = track
                 .repeat_end
                 .map(|end| {
+                    let TrackSource::Decoded(decoded) = track.source else {
+                        anyhow::bail!("Audio loop requires a decoded source");
+                    };
                     ensure!(
-                        end > track.trim_samples && end <= track.source.sample_count(),
+                        end > track.trim_samples && end <= decoded.sample_count(),
                         "Audio loop end must follow the trim start and be within the decoded source"
                     );
                     Ok(i64::from(end - track.trim_samples))
@@ -149,6 +178,7 @@ impl CompositionClock {
                 self.signed_boundary(clip_start_frame + i64::from(track.fade_in_frames));
             let fade_out_start =
                 self.signed_boundary(clip_end_frame - i64::from(track.fade_out_frames));
+            let (source_samples, source_origin) = track.source.samples_and_origin();
             for (offset, dest) in samples.iter_mut().enumerate() {
                 let absolute = first_sample + offset as i64;
                 if let Some((boundary, next, period, ticks_per_sample)) = &mut fractional_loop
@@ -160,10 +190,12 @@ impl CompositionClock {
                 }
                 let elapsed = absolute - source_start;
                 let source_index =
-                    trim as i64 + period.map_or(elapsed, |length| elapsed.rem_euclid(length));
-                let Some(src) = usize::try_from(source_index)
+                    trim + period.map_or(elapsed, |length| elapsed.rem_euclid(length));
+                let Some(src) = u64::try_from(source_index)
                     .ok()
-                    .and_then(|i| track.source.0.get(i))
+                    .and_then(|i| i.checked_sub(source_origin))
+                    .and_then(|i| usize::try_from(i).ok())
+                    .and_then(|i| source_samples.get(i))
                 else {
                     continue; // Silence beyond the decoded source.
                 };
@@ -201,7 +233,7 @@ mod tests {
 
     fn base_track(source: &StereoPcm) -> Track<'_> {
         Track {
-            source,
+            source: TrackSource::Decoded(source),
             frame_in_clip: 0,
             duration_frames: 6,
             trim_samples: 0,
@@ -218,7 +250,7 @@ mod tests {
         let clock = CompositionClock::new(59)?;
         let source = StereoPcm::new(vec![[0.5; 2]; 20])?;
         let track = Track {
-            source: &source,
+            source: TrackSource::Decoded(&source),
             frame_in_clip: 7000,
             duration_frames: 8000,
             trim_samples: 2,

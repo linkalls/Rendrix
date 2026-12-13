@@ -1,9 +1,11 @@
 use anyhow::{Context, Result, ensure};
-use rendrix_engine::audio_pcm::{CompositionClock, SAMPLE_RATE, StereoPcm, Track};
-use rendrix_engine::audio_wav::{StreamingWav, decode_stereo_pcm16_wav};
+use rendrix_engine::audio_pcm::{
+    CompositionClock, MAX_TRACKS, SAMPLE_RATE, StereoPcm, Track, TrackSource,
+};
+use rendrix_engine::audio_wav::{StreamingWav, decode_stereo_pcm16_wav, open_streaming_wav};
 use rendrix_engine::tool_probe::{capture, executable};
 use std::{
-    collections::{HashMap, HashSet, hash_map::Entry},
+    collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
     ffi::OsStr,
     io::{self, BufWriter, Read, Write},
     path::{Path, PathBuf},
@@ -462,7 +464,7 @@ fn decode_with_ffmpeg(
 }
 
 pub(crate) struct SoundTrack {
-    pub source: Arc<StereoPcm>,
+    pub source: SoundSource,
     pub start_frame: u32,
     pub duration_frames: u32,
     pub gain: f32,
@@ -471,15 +473,123 @@ pub(crate) struct SoundTrack {
     pub fade_out_frames: u32,
 }
 
+pub(crate) enum SoundSource {
+    Decoded(Arc<StereoPcm>),
+    Streaming { path: PathBuf, length: u32 },
+}
+
+impl SoundSource {
+    pub fn validate_trim(&self, trim: u32) -> Result<()> {
+        let sample_count = match self {
+            Self::Decoded(pcm) => pcm.sample_count(),
+            Self::Streaming { length, .. } => *length,
+        };
+        ensure!(trim < sample_count, "Audio trim is past the source");
+        Ok(())
+    }
+}
+
+pub(crate) const MAX_SCHEDULED_AUDIO_CUES: usize = 2048;
+const MAX_OPEN_WAVS: usize = 16;
+
+#[derive(Default)]
+struct WavReaders(VecDeque<(PathBuf, StreamingWav)>);
+
+impl WavReaders {
+    fn read(
+        &mut self,
+        path: &Path,
+        length: u32,
+        start: u64,
+        count: u64,
+    ) -> Result<Option<StereoPcm>> {
+        if start >= u64::from(length) {
+            return Ok(None);
+        }
+        let reader = self
+            .0
+            .iter()
+            .position(|(key, _)| key == path)
+            .and_then(|index| self.0.remove(index));
+        let (key, mut wav) = match reader {
+            Some(reader) => reader,
+            None => {
+                if self.0.len() >= MAX_OPEN_WAVS {
+                    self.0.pop_front();
+                }
+                let wav = open_streaming_wav(path)?.with_context(|| {
+                    format!("Soundtrack WAV format changed: {}", path.display())
+                })?;
+                ensure!(
+                    wav.sample_count() == length,
+                    "Soundtrack WAV length changed: {}",
+                    path.display()
+                );
+                (path.to_path_buf(), wav)
+            }
+        };
+        let window = wav.read_window(start, count)?;
+        self.0.push_back((key, wav));
+        Ok(window)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Soundtracks {
-    pub buffered: Vec<SoundTrack>,
-    pub pcm_wav: Option<StreamingWav>,
+    pub tracks: Vec<SoundTrack>,
+    checked_wavs: HashMap<PathBuf, Option<u32>>,
+    readers: WavReaders,
 }
 
 impl Soundtracks {
     pub fn is_empty(&self) -> bool {
-        self.buffered.is_empty() && self.pcm_wav.is_none()
+        self.tracks.is_empty()
+    }
+
+    pub fn load_source(
+        &mut self,
+        path: PathBuf,
+        normalize: bool,
+        decoded_sources: &mut DecodedSources,
+    ) -> Result<SoundSource> {
+        if !normalize {
+            let count = match self.checked_wavs.entry(path.clone()) {
+                Entry::Occupied(entry) => *entry.get(),
+                Entry::Vacant(entry) => {
+                    let decoded = open_streaming_wav(entry.key())?;
+                    *entry.insert(decoded.as_ref().map(StreamingWav::sample_count))
+                }
+            };
+            if let Some(length) = count {
+                return Ok(SoundSource::Streaming { path, length });
+            }
+        }
+        decoded_sources
+            .load(path, normalize)
+            .map(SoundSource::Decoded)
+    }
+
+    pub fn validate_overlaps(&self) -> Result<()> {
+        let mut timeline = Vec::with_capacity(self.tracks.len() * 2);
+        for track in &self.tracks {
+            timeline.push((track.start_frame, true));
+            timeline.push((track.start_frame + track.duration_frames, false));
+        }
+        // End events sort first at a shared boundary: spans are half-open.
+        timeline.sort_unstable();
+        let mut active = 0;
+        for (_, starts) in timeline {
+            if starts {
+                active += 1;
+                ensure!(
+                    active <= MAX_TRACKS,
+                    "At most {MAX_TRACKS} external audio cues may overlap"
+                );
+            } else {
+                active -= 1;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -762,44 +872,50 @@ pub(crate) fn write_frame(
     pcm16: bool,
     cut_correction: i64,
 ) -> Result<()> {
-    let streamed = if let Some(source) = &mut sources.pcm_wav {
-        let start = clock.sample_offset(frame);
-        source.read_window(start, clock.sample_offset(frame + 1) - start)?
-    } else {
-        None
-    };
-    let mut tracks =
-        Vec::with_capacity(sources.buffered.len() + clips.len() + usize::from(streamed.is_some()));
-    for source in &sources.buffered {
-        if let Some(frame_in_clip) = frame.checked_sub(source.start_frame)
-            && frame_in_clip < source.duration_frames
-        {
-            tracks.push(Track {
-                source: source.source.as_ref(),
-                frame_in_clip,
-                duration_frames: source.duration_frames,
-                trim_samples: source.trim_samples,
-                repeat_end: None,
-                repeat_frames: None,
-                gain: source.gain,
-                fade_in_frames: source.fade_in_frames,
-                fade_out_frames: source.fade_out_frames,
-            });
-        }
+    let start = clock.sample_offset(frame);
+    let count = clock.sample_offset(frame + 1) - start;
+    let mut windows = Vec::new();
+    for cue in &sources.tracks {
+        let Some(in_clip) = frame
+            .checked_sub(cue.start_frame)
+            .filter(|&f| f < cue.duration_frames)
+        else {
+            continue;
+        };
+        ensure!(
+            windows.len() + clips.len() < MAX_TRACKS,
+            "Too many simultaneous audio tracks"
+        );
+        let offset = start - clock.sample_offset(cue.start_frame) + u64::from(cue.trim_samples);
+        let window = match &cue.source {
+            SoundSource::Decoded(_) => None,
+            SoundSource::Streaming { path, length } => {
+                sources.readers.read(path, *length, offset, count)?
+            }
+        };
+        windows.push((cue, in_clip, offset, window));
     }
-    // The legacy standalone WAV starts at composition frame zero with unity gain.
-    // Present its already-aligned window to the ordinary mixer before scene clips.
-    if let Some(source) = &streamed {
+    let mut tracks = Vec::with_capacity(windows.len() + clips.len());
+    // Preserve the original cue order when levels overlap and sum in float.
+    for (cue, frame_in_clip, first_sample, window) in &windows {
+        let source = match (&cue.source, window) {
+            (SoundSource::Decoded(pcm), _) => TrackSource::Decoded(pcm),
+            (SoundSource::Streaming { .. }, Some(pcm)) => TrackSource::Window {
+                pcm,
+                first_sample: *first_sample,
+            },
+            (SoundSource::Streaming { .. }, None) => continue,
+        };
         tracks.push(Track {
             source,
-            frame_in_clip: 0,
-            duration_frames: 1,
-            trim_samples: 0,
+            frame_in_clip: *frame_in_clip,
+            duration_frames: cue.duration_frames,
+            trim_samples: cue.trim_samples,
             repeat_end: None,
             repeat_frames: None,
-            gain: 1.0,
-            fade_in_frames: 0,
-            fade_out_frames: 0,
+            gain: cue.gain,
+            fade_in_frames: cue.fade_in_frames,
+            fade_out_frames: cue.fade_out_frames,
         });
     }
     tracks.extend_from_slice(clips);
