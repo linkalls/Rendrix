@@ -3,7 +3,7 @@ import { readFile, stat } from "node:fs/promises";
 import { parseArgs, parseEnv } from "node:util";
 import { resolve } from "node:path";
 import { combineChunks } from "./combine-chunks";
-import { readChapters } from "./cli-chapters";
+import { readChapterArray, readChapters } from "./cli-chapters";
 import { stitchFramesCli, stitchFramesUsage } from "./cli-stitch-frames";
 import { readAudioTracks } from "./cli-audio-tracks";
 import { addCaptionsCli, addCaptionsUsage, extractAudioCli, extractAudioUsage, extractCaptionsCli, extractCaptionsUsage, extractChaptersCli, extractChaptersUsage, replaceAudioCli, replaceAudioUsage, setChaptersCli, setChaptersUsage, silentPartsCli, silentPartsUsage } from "./cli-audio-tools";
@@ -15,6 +15,8 @@ import type { Renderer, VideoConfig } from "./index";
 import { propsObject } from "./compositions";
 import { readCaptionFile } from "./preview-captions";
 import { retimeCaptions, writeCutSrt } from "./retime-captions";
+import { retimeChapters } from "./retime-chapters";
+import type { TimedMp4Chapter } from "./mp4-chapters";
 
 function reportExportPhase(phase: "finalizing" | "complete") {
   // Keep the frame records parseable by existing clients of --progress.
@@ -181,6 +183,7 @@ const usages = {
   "set-chapters": setChaptersUsage,
   "extract-chapters": extractChaptersUsage,
   "extract-captions": extractCaptionsUsage,
+  "cut-chapters": "Usage: rendrix cut-chapters CHAPTERS.json --fps N --duration N --frames N|START-END|START-|0-29,120-149",
   "cut-captions": "Usage: rendrix cut-captions INPUT.srt|INPUT.vtt --fps N --duration N --frames N|START-END|START-|0-29,120-149 [--format srt|json]",
   "silent-parts": silentPartsUsage,
   "doctor": "Usage: rendrix doctor [--engine PATH]",
@@ -202,6 +205,7 @@ const commands = {
   "add-captions": "Add selectable MP4 captions without re-encoding picture or audio",
   "set-chapters": "Replace or remove MP4 chapters without re-encoding",
   "extract-captions": "List or extract an existing MP4 subtitle track",
+  "cut-chapters": "Retime existing MP4 chapter starts for a contiguous or spliced video export",
   "cut-captions": "Retime local captions for a contiguous or spliced video export",
   "extract-chapters": "Print an existing MP4’s editable chapter manifest as JSON",
   "silent-parts": "Print silent and audible audio intervals as JSON",
@@ -374,12 +378,12 @@ async function renderBatchCli(args: string[]) {
   }
 }
 
-async function cutCaptionsCli(args: string[]) {
+async function cutTimelineCli(kind: "cut-captions" | "cut-chapters", args: string[]) {
   const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true, options: {
     fps: { type: "string" }, duration: { type: "string" }, frames: { type: "string" }, format: { type: "string" },
   } });
   if (positionals.length !== 1 || values.fps === undefined || values.duration === undefined || values.frames === undefined) {
-    throw new Error(usages["cut-captions"]);
+    throw new Error(usages[kind]);
   }
   const seen = new Set<string>();
   for (const token of tokens) {
@@ -388,13 +392,20 @@ async function cutCaptionsCli(args: string[]) {
     seen.add(token.name);
   }
   if (!/^\d+$/u.test(values.fps) || !/^\d+$/u.test(values.duration)) throw new Error("--fps and --duration must be positive integers");
+  const selection = videoRangeSelection({ frames: values.frames });
+  const options = { ...selection, fps: Number(values.fps), durationInFrames: Number(values.duration) };
+  const input = positionals[0]!;
+  if (kind === "cut-chapters") {
+    if (values.format !== undefined) throw new Error("cut-chapters always writes JSON; omit --format");
+    const chapters = await readChapterArray(input) as readonly TimedMp4Chapter[];
+    process.stdout.write(JSON.stringify(retimeChapters(chapters, options), null, 2) + "\n");
+    return;
+  }
   const format = values.format ?? "srt";
   if (format !== "srt" && format !== "json") throw new Error("--format must be srt or json");
-  const selection = videoRangeSelection({ frames: values.frames });
-  const input = positionals[0]!;
   if (input.includes("\0") || input.startsWith("//") || input.startsWith("\\")) throw new Error("Caption cuts require a local file path");
   const cues = await readCaptionFile(input, undefined, "Caption cuts");
-  const result = retimeCaptions(cues, { ...selection, fps: Number(values.fps), durationInFrames: Number(values.duration) });
+  const result = retimeCaptions(cues, options);
   process.stdout.write(format === "json" ? JSON.stringify(result, null, 2) + "\n" : writeCutSrt(result.cues));
 }
 
@@ -409,7 +420,7 @@ async function main(args: string[]) {
   if (args[0] === "add-captions") return addCaptionsCli(args.slice(1));
   if (args[0] === "set-chapters") return setChaptersCli(args.slice(1));
   if (args[0] === "extract-captions") return extractCaptionsCli(args.slice(1));
-  if (args[0] === "cut-captions") return cutCaptionsCli(args.slice(1));
+  if (args[0] === "cut-captions" || args[0] === "cut-chapters") return cutTimelineCli(args[0], args.slice(1));
   if (args[0] === "extract-chapters") return extractChaptersCli(args.slice(1));
   if (args[0] === "silent-parts") return silentPartsCli(args.slice(1));
   if (args[0] === "still") {

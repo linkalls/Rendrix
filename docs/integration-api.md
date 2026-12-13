@@ -516,3 +516,13 @@ are unaffected.
 Run `bun benchmarks/preview-static.ts` with a CPU release engine for a warmed,
 alternating 1080p native preview comparison with the cache on and off. The
 script checks byte-for-byte PNG equality before reporting timings.
+
+## Match MP4 chapters to an excerpt or a set of cuts
+
+```sh
+bun run rendrix extract-chapters lesson.mp4 > original-chapters.json
+bun run rendrix cut-chapters original-chapters.json --fps 30 --duration 150 --frames 0-29,120-149 > review-chapters.json
+bun run rendrix set-chapters out/review/Lesson.mp4 --chapters review-chapters.json --out review-with-chapters.mp4
+```
+
+Use the original source's integer FPS and frame count, and the same selection as the rendered review. These commands expect the `{ startMs, title }` array from `extract-chapters`, not the `{ startFrame, title }` manifest for regular composition rendering. Cuts inherit the title active at the first retained frame. A chapter entirely omitted by the cuts disappears, and returning to the same chapter after a gap does not create a redundant marker. Genuine markers with equal titles remain distinct. The output is a zero-based JSON array for `set-chapters`. The chapter cut itself is offline metadata only and does not open or rewrite a video. Programmatically, use `retimeChapters(chapters, options)` from `rendrix/render`; API range ends are exclusive.

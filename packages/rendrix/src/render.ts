@@ -1,3 +1,4 @@
+export { retimeChapters, type RetimeChaptersOptions } from "./retime-chapters";
 export { retimeCaptions, type RetimeCaptionsOptions, type RetimedCaptions } from "./retime-captions";
 export type { FrameRange } from "./frame-range";
 import { renderFrameRange, normalizeFrameRanges, type FrameRange, type RangeOptions } from "./frame-range";
