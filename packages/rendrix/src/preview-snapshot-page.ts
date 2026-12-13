@@ -59,6 +59,11 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     `<form id="jump"><label>Jump to source frame <input type="number" min="${firstFrame}" max="${lastFrame}" step="1" required disabled></label> ` +
     '<button type="submit" disabled>Go</button></form>' +
     chapterPicker +
+    (hasCaptions ? '<details id="caption-search"><summary>Find a caption</summary>' +
+      '<p><label>Search captions <input type="search" maxlength="256" disabled></label></p>' +
+      '<p id="caption-search-status" role="status"></p><ol id="caption-results"></ol>' +
+      '<p><button id="caption-back" type="button" disabled>Previous matches</button> ' +
+      '<button id="caption-next" type="button" disabled>Next matches</button></p></details>' : "") +
     `<p><label>Playback speed <select id="speed">${speeds}</select></label></p>` +
     `<p><label><input id="loop-range" type="checkbox"${initialLoop ? " checked" : ""}> Loop range</label></p>` +
     '<form id="loop-selection"><fieldset><legend>Listen to a selection</legend>' +
@@ -131,6 +136,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     loopClear.disabled = unavailable || selection === null;
     if (chapterSelect) chapterSelect.disabled = chapterGo.disabled = field.disabled;
     if (saveFrame) saveFrame.disabled = unavailable || savingFrame;
+    updateCaptionAvailability();
     if (!selection) video.loop = loop.checked;
     showPosition();
   }
@@ -310,6 +316,69 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     }
     speed.value = value;
   });
+  // Use the same clipped/retimed cues as the VTT, independent of the user's
+  // native text-track visibility. Never insert caption text as HTML.
+  const captionSearch = document.querySelector("#caption-search");
+  const captionQuery = captionSearch?.querySelector("input");
+  const captionStatus = document.querySelector("#caption-search-status");
+  const captionResults = document.querySelector("#caption-results");
+  const captionBack = document.querySelector("#caption-back");
+  const captionNext = document.querySelector("#caption-next");
+  const pageSize = 20;
+  let captionIndex = null, loadingCaptions = false, captionPage = 0;
+  const searchText = text => text.normalize("NFKC").toLowerCase().replace(/\\s+/gu, " ").trim();
+  function updateCaptionAvailability() {
+    if (!captionResults) return;
+    for (const jump of captionResults.querySelectorAll("button")) jump.disabled = field.disabled;
+  }
+  function showCaptionMatches() {
+    if (captionIndex === null) return;
+    const query = searchText(captionQuery.value);
+    const matches = captionIndex.filter(row => row.search.includes(query));
+    const start = captionPage * pageSize, end = Math.min(start + pageSize, matches.length);
+    captionResults.replaceChildren();
+    captionBack.disabled = start === 0;
+    captionNext.disabled = end >= matches.length;
+    captionStatus.textContent = end === 0 ? (query ? "No matching captions." : "No captions in this preview.")
+      : "Showing " + (start + 1) + "–" + end + " of " + matches.length + " captions.";
+    for (const { text, startMs } of matches.slice(start, end)) {
+      const item = document.createElement("li");
+      const jump = document.createElement("button");
+      jump.type = "button";
+      const seconds = (startMs / 1000).toFixed(3);
+      jump.textContent = seconds + "s · " + text;
+      jump.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;text-align:start;max-width:100%";
+      jump.disabled = field.disabled;
+      jump.addEventListener("click", () => {
+        if (field.disabled || startMs / 1000 >= video.duration) return;
+        clearSelection();
+        video.currentTime = startMs / 1000;
+        showPosition();
+      });
+      item.append(jump);
+      captionResults.append(item);
+    }
+  }
+  captionSearch?.addEventListener("toggle", async () => {
+    if (!captionSearch.open || captionIndex !== null || loadingCaptions) return;
+    loadingCaptions = true;
+    captionStatus.textContent = "Loading captions…";
+    try {
+      const response = await fetch("./caption-cues.json", {cache:"no-store"});
+      if (!response.ok) throw new Error("Captions unavailable");
+      captionIndex = (await response.json()).map(cue => ({ ...cue, search: searchText(cue.text) }));
+      showCaptionMatches();
+      captionQuery.disabled = false;
+    } catch {
+      captionIndex = null;
+      captionStatus.textContent = "Could not load captions. Close and reopen to retry.";
+    } finally {
+      loadingCaptions = false;
+    }
+  });
+  captionQuery?.addEventListener("input", () => { captionPage = 0; showCaptionMatches(); });
+  captionBack?.addEventListener("click", () => { captionPage--; showCaptionMatches(); });
+  captionNext?.addEventListener("click", () => { captionPage++; showCaptionMatches(); });
   initializePosition();
 })();
 </script>`;

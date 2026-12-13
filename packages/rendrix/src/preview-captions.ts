@@ -34,7 +34,7 @@ export function readPreviewCaptions(path: string, signal?: AbortSignal) {
 }
 
 /** Clip authored cue times and translate them onto the zero-based MP4 clock. */
-export function previewCaptionTrack(cues: readonly Subtitle[], fps: number, firstFrame: number, frames: number): string {
+export function previewCaptionCues(cues: readonly Subtitle[], fps: number, firstFrame: number, frames: number): Subtitle[] {
   if (!Number.isSafeInteger(fps) || fps < 1 || !Number.isSafeInteger(firstFrame) || firstFrame < 0 ||
       !Number.isSafeInteger(frames) || frames < 1 || !Number.isSafeInteger((firstFrame + frames) * 1000)) {
     throw new Error("Invalid preview caption frame range");
@@ -48,5 +48,9 @@ export function previewCaptionTrack(cues: readonly Subtitle[], fps: number, firs
     if (start >= end) continue;
     clipped.push({ startMs: start, endMs: end, text: cue.text });
   }
-  return writePlainWebVtt(clipped);
+  return clipped;
+}
+
+export function previewCaptionTrack(cues: readonly Subtitle[], fps: number, firstFrame: number, frames: number): string {
+  return writePlainWebVtt(previewCaptionCues(cues, fps, firstFrame, frames));
 }

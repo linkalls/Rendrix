@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import type { PlayerProps } from "./preview-player";
 import { createPreviewController } from "./preview-controller";
 import { snapshotPageBody } from "./preview-snapshot-page";
-import { previewCaptionTrack, readPreviewCaptions } from "./preview-captions";
+import { previewCaptionCues, readPreviewCaptions } from "./preview-captions";
+import { writePlainWebVtt } from "./webvtt-text";
 import type { Subtitle } from "./timeline";
 import { resolveMp4Chapters } from "./mp4-chapters";
 import { normalizeFrameRanges } from "./frame-range";
@@ -192,11 +193,12 @@ async function withPreviewSnapshot<T>(
     // frame count with FFprobe. Use that result, without opening the file again.
     const fps = Number(/^(\d+)\/1$/.exec(result.probe?.streams?.[0]?.r_frame_rate ?? "")?.[1]);
     const ranges = playback.ranges;
-    const captions = !playback.cues ? undefined : ranges
-      ? previewCaptionTrack(retimeCaptions(playback.cues, {
+    const captionCues = !playback.cues ? undefined : ranges
+      ? previewCaptionCues(retimeCaptions(playback.cues, {
         fps, durationInFrames: ranges.at(-1)!.endFrame, frameRanges: ranges,
       }).cues, fps, 0, result.frames)
-      : previewCaptionTrack(playback.cues, fps, firstFrame, result.frames);
+      : previewCaptionCues(playback.cues, fps, firstFrame, result.frames);
+    const captions = captionCues === undefined ? undefined : writePlainWebVtt(captionCues);
     const body = snapshotPageBody(fps, firstFrame, result.frames, playback.initialFrame, playback.initialLoop,
       playback.chapters, captions !== undefined, ranges, playback.renderSourceFrame !== undefined);
     if (playback.saveMp4 !== undefined) await savePreviewMp4(out, playback.saveMp4, signal);
@@ -209,6 +211,9 @@ async function withPreviewSnapshot<T>(
       if (captions !== undefined && route === "captions.vtt" && (request.method === "GET" || request.method === "HEAD")) {
         return new Response(request.method === "HEAD" ? null : captions,
           { headers: { "Content-Type": "text/vtt; charset=utf-8", "Cache-Control": "no-store" } });
+      }
+      if (captionCues !== undefined && route === "caption-cues.json" && request.method === "GET") {
+        return Response.json(captionCues, { headers: { "Cache-Control": "no-store" } });
       }
       const match = /^source-frame\/(0|[1-9]\d*)\.png$/.exec(route);
       const draw = playback.renderSourceFrame;

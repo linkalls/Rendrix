@@ -719,8 +719,11 @@ Add a local UTF-8 `.srt` or `.vtt` file with
 `rendrix preview INPUT --audio --captions captions.srt`. The browser can
 show or hide the captions without rerendering. For `--frames 30-89`, keep
 timestamps on the original composition clock: the preview clips overlapping
-cues and shifts them onto the selected clip. Captions do not change the MP4 or
-its exports. Use plain-text cues; styling and cue positioning are not supported.
+cues and shifts them onto the selected clip. Open **Find a caption**, type
+part of a line, then click a match to jump to its start on the existing MP4.
+Search works with captions turned off, recognizes Japanese, and lists only
+cues kept in the preview. Captions do not change the MP4 or its exports.
+Use plain-text cues; styling and cue positioning are not supported.
 
 For example, `chapters.json` can contain `[{"startFrame":0,"title":"Introduction"},{"startFrame":60,"title":"Demo"}]`.
 `render()` and `renderMedia()` also accept the array directly. Use up to 64 ordered starts, beginning at zero, in the final output's frame clock (after any cuts). Supported for H.264, H.265 and AV1 MP4. A native engine rebuild is required by this option.

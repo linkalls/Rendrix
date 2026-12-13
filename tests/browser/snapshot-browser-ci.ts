@@ -309,6 +309,28 @@ async function checkSnapshot(url: string, profile: string) {
       track.mode = "hidden";
       return [n, track.mode];
     })()`), [3, "hidden"], "Visible captions use native track controls, not text burned into the MP4");
+    await evaluate(`(() => {
+      document.querySelector("video track").track.mode = "disabled";
+      document.querySelector("#caption-search").open = true;
+    })()`);
+    await until(async () => await evaluate(
+      "Boolean(document.querySelector('#caption-search input:not(:disabled)'))",
+    ) ? true : null, "Caption search did not load, including with captions disabled");
+    const filter = (value: string) => evaluate(`(() => {
+      const input = document.querySelector("#caption-search input");
+      input.value = ${JSON.stringify(value)};
+      input.dispatchEvent(new Event("input"));
+      return Array.from(document.querySelectorAll("#caption-results button"), button => [button.textContent, button.childElementCount]);
+    })()`);
+    assert.deepEqual(await filter("範囲の外"), [], "Captions outside the preview are not indexed");
+    assert.deepEqual(await filter("推古朝 ＜確認＞"), [["0.200s · 推古朝 <確認> & メモ", 0]]);
+    await evaluate('document.querySelector("#caption-results button").click()');
+    await assertFrame(10, 1);
+    assert.deepEqual(await evaluate(`(() => {
+      const video = document.querySelector("video");
+      return [video.currentTime, video.paused, video.currentSrc === window.chapterVideo[1],
+        document.querySelector("video track").track.mode];
+    })()`), [0.2, true, true, "disabled"], "Caption jump reuses the MP4 and does not turn subtitles back on");
   });
 }
 

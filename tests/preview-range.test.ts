@@ -236,6 +236,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
             expect((await fetch(new URL("frame/6", url))).status).toBe(200);
             expect((await fetch(new URL("frame/7", url))).status).toBe(400);
             expect((await fetch(new URL("captions.vtt", url))).status).toBe(404);
+            expect((await fetch(new URL("caption-cues.json", url))).status).toBe(404);
           } else {
             const page = await (await fetch(url)).text();
             expect(page).toContain("const fps = 20, first = 2, last = 6;");
@@ -396,6 +397,15 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
         expect(html).toContain('<option value="0">赤</option><option value="15">青</option>');
         expect(await (await fetch(new URL("captions.vtt", url))).text()).toBe(
           "WEBVTT\n\n00:00:00.200 --> 00:00:00.400\n両方の区間へ &lt;字幕&gt;\n\n00:00:00.400 --> 00:00:00.500\n両方の区間へ &lt;字幕&gt;\n\n");
+        const indexUrl = new URL("caption-cues.json", url);
+        const index = await fetch(indexUrl);
+        expect(index.headers.get("Content-Type")).toContain("application/json");
+        expect(await index.json()).toEqual([
+          { startMs: 200, endMs: 400, text: "両方の区間へ <字幕>" },
+          { startMs: 400, endMs: 500, text: "両方の区間へ <字幕>" },
+        ]);
+        expect((await fetch(indexUrl, { method: "POST" })).status).toBe(404);
+        expect((await fetch(new URL("/caption-cues.json", url))).status).toBe(404);
         const mp4 = join(dir,"preview.mp4");
         await Bun.write(mp4, await fetch(new URL("preview.mp4", url)));
         const {streams, chapters: actual} = JSON.parse(new TextDecoder().decode(await output([ffprobe, "-v", "error",
