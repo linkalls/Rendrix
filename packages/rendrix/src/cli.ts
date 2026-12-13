@@ -13,8 +13,9 @@ import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, is
 import { withPreviewServer } from "./player";
 import type { Renderer, VideoConfig } from "./index";
 import { propsObject } from "./compositions";
-import { readCaptionFile } from "./preview-captions";
+import { maxCaptionBytes, readCaptionFile } from "./preview-captions";
 import { retimeCaptions, writeCutSrt } from "./retime-captions";
+import { writePlainWebVtt } from "./webvtt-text";
 import { retimeChapters } from "./retime-chapters";
 import type { TimedMp4Chapter } from "./mp4-chapters";
 
@@ -184,7 +185,7 @@ const usages = {
   "extract-chapters": extractChaptersUsage,
   "extract-captions": extractCaptionsUsage,
   "cut-chapters": "Usage: rendrix cut-chapters CHAPTERS.json --fps N --duration N --frames N|START-END|START-|0-29,120-149",
-  "cut-captions": "Usage: rendrix cut-captions INPUT.srt|INPUT.vtt --fps N --duration N --frames N|START-END|START-|0-29,120-149 [--format srt|json]",
+  "cut-captions": "Usage: rendrix cut-captions INPUT.srt|INPUT.vtt --fps N --duration N --frames N|START-END|START-|0-29,120-149 [--format srt|vtt|json]",
   "silent-parts": silentPartsUsage,
   "doctor": "Usage: rendrix doctor [--engine PATH]",
   "check-compatibility": "Usage: rendrix check-compatibility INPUT",
@@ -410,11 +411,16 @@ async function cutTimelineCli(kind: "cut-captions" | "cut-chapters", args: strin
     return;
   }
   const format = values.format ?? "srt";
-  if (format !== "srt" && format !== "json") throw new Error("--format must be srt or json");
+  if (format !== "srt" && format !== "vtt" && format !== "json") throw new Error("--format must be srt, vtt or json");
   if (input.includes("\0") || input.startsWith("//") || input.startsWith("\\")) throw new Error("Caption cuts require a local file path");
   const cues = await readCaptionFile(input, undefined, "Caption cuts");
   const result = retimeCaptions(cues, options);
-  process.stdout.write(format === "json" ? JSON.stringify(result, null, 2) + "\n" : writeCutSrt(result.cues));
+  const serialized = format === "json" ? JSON.stringify(result, null, 2) + "\n"
+    : format === "vtt" ? writePlainWebVtt(result.cues) : writeCutSrt(result.cues);
+  if (format === "vtt" && Buffer.byteLength(serialized) > maxCaptionBytes) {
+    throw new Error("WebVTT output exceeds 1 MiB after escaping; cut a shorter span or use SRT");
+  }
+  process.stdout.write(serialized);
 }
 
 async function main(args: string[]) {

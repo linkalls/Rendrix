@@ -1,3 +1,4 @@
+import { decodePlainWebVttText } from "./webvtt-text";
 import { Children, isValidElement, useContext, type ReactNode, type CSSProperties } from "react";
 import { AbsoluteFill, FrameProvider, Freeze, Sequence, useCurrentFrame, usePixelDensity, useVideoConfig } from "./index";
 import { LoopIterationProvider, LoopVolumeOffset, useLoopIteration } from "./loop-clock";
@@ -260,7 +261,7 @@ export function parseWebVtt(input: string): Subtitle[] {
     const startMs = time(match[1]);
     const endMs = time(match[2]);
     if (endMs <= startMs) throw new Error("WebVTT cue must end after start");
-    cues.push({ startMs, endMs, text: lines.join("\n") });
+    cues.push({ startMs, endMs, text: decodePlainWebVttText(lines.join("\n")) });
   }
   return cues;
 }

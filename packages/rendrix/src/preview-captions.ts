@@ -1,8 +1,9 @@
 import { stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { parseSrt, parseWebVtt, type Subtitle } from "./timeline";
+import { writePlainWebVtt } from "./webvtt-text";
 
-const maxCaptionBytes = 1024 * 1024;
+export const maxCaptionBytes = 1024 * 1024;
 const maxCues = 10_000;
 
 /** Read one local text file once, before starting the native render. */
@@ -32,12 +33,6 @@ export function readPreviewCaptions(path: string, signal?: AbortSignal) {
   return readCaptionFile(path, signal);
 }
 
-function clock(ms: number) {
-  const two = (n: number) => String(n).padStart(2, "0");
-  return two(Math.floor(ms / 3600000)) + ":" + two(Math.floor(ms / 60000) % 60) + ":" +
-    two(Math.floor(ms / 1000) % 60) + "." + String(ms % 1000).padStart(3, "0");
-}
-
 /** Clip authored cue times and translate them onto the zero-based MP4 clock. */
 export function previewCaptionTrack(cues: readonly Subtitle[], fps: number, firstFrame: number, frames: number): string {
   if (!Number.isSafeInteger(fps) || fps < 1 || !Number.isSafeInteger(firstFrame) || firstFrame < 0 ||
@@ -46,14 +41,12 @@ export function previewCaptionTrack(cues: readonly Subtitle[], fps: number, firs
   }
   const offset = firstFrame * 1000 / fps;
   const duration = frames * 1000 / fps;
-  const lines = ["WEBVTT", ""];
+  const clipped: Subtitle[] = [];
   for (const cue of [...cues].sort((a, b) => a.startMs - b.startMs)) {
     const start = Math.round(Math.max(0, cue.startMs - offset));
     const end = Math.round(Math.min(duration, cue.endMs - offset));
     if (start >= end) continue;
-    // Preserve literal captions, not WebVTT cue tags/settings from input files.
-    const text = cue.text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-    lines.push(clock(start) + " --> " + clock(end), text, "");
+    clipped.push({ startMs: start, endMs: end, text: cue.text });
   }
-  return lines.join("\n") + "\n";
+  return writePlainWebVtt(clipped);
 }

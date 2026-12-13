@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { parseSrt } from "rendrix";
+import { parseSrt, parseWebVtt } from "rendrix";
 
 const cli = resolve("packages/rendrix/src/cli.ts");
 const engine = process.env.RENDRIX_ENGINE;
@@ -44,7 +44,7 @@ test("cut-captions rounds only once on the final 29 fps clock and accepts an emp
   for(const [flags,error] of [
     [["--frames","0-5,5-6"],"must not overlap"],
     [["--frames","60-"],"inside the composition"],
-    [["--frames","3","--format","xml"],"must be srt or json"],
+    [["--frames","3","--format","xml"],"must be srt, vtt or json"],
     [["--frames","3","--fps","30"],"only once"],
   ] as const){
     const out=run(...args,...flags);
@@ -52,6 +52,32 @@ test("cut-captions rounds only once on the final 29 fps clock and accepts an emp
     expect(out.stdout.toString()).toBe("");
     expect(out.stderr.toString()).toContain(error);
   }
+}));
+
+test("WebVTT output preserves literal text, remains re-readable and can be empty", () => workspace(async dir => {
+  const input = join(dir, "台本.srt"), sidecar = join(dir, "字幕.vtt");
+  const literal = "問 <b>語</b> & > --> &lt;\n二行目";
+  await Bun.write(input, "1\n00:00:00,900 --> 00:00:04,200\n" + literal + "\n");
+  const args = ["cut-captions", input, "--fps", "30", "--duration", "150", "--format", "vtt"];
+  const vtt = success(run(...args, "--frames", "0-29,120-149"));
+  const payload = "問 &lt;b&gt;語&lt;/b&gt; &amp; &gt; --&gt; &amp;lt;\n二行目\n\n";
+  expect(vtt).toBe("WEBVTT\n\n00:00:00.900 --> 00:00:01.000\n" + payload +
+    "00:00:01.000 --> 00:00:01.200\n" + payload);
+  const expected = [{ startMs:900, endMs:1000, text:literal }, { startMs:1000, endMs:1200, text:literal }];
+  expect(parseWebVtt(vtt)).toEqual(expected);
+  await Bun.write(sidecar, vtt);
+  const roundTrip = success(run("cut-captions", sidecar, "--fps", "30", "--duration", "60", "--frames", "0-59", "--format", "json"));
+  expect(JSON.parse(roundTrip).cues).toEqual(expected);
+  expect(success(run(...args, "--frames", "0-1"))).toBe("WEBVTT\n\n");
+}));
+
+test("oversize escaped WebVTT is rejected before writing any stdout", () => workspace(async dir => {
+  const input = join(dir, "short.srt");
+  await Bun.write(input, "1\n00:00:00,000 --> 00:00:01,000\n" + "&".repeat(220_000));
+  const out = run("cut-captions", input, "--fps", "30", "--duration", "30", "--frames", "0-29", "--format", "vtt");
+  expect(out.exitCode).toBe(1);
+  expect(out.stdout.toString()).toBe("");
+  expect(out.stderr.toString()).toContain("exceeds 1 MiB after escaping");
 }));
 
 test.skipIf(!native)("matching render-batch cuts round-trip Japanese cues through an actual MP4", () => workspace(async dir => {
@@ -65,8 +91,8 @@ test.skipIf(!native)("matching render-batch cuts round-trip Japanese cues throug
   const ranges="0-11,60-77";
   const outputs=JSON.parse(success(run("render-batch",entry,"--out-dir",out,"--renderer","cpu","--muted","--frames",ranges))).outputs;
   expect(outputs[0].frames).toBe(30);
-  const sidecar=join(dir,"cut.srt"), subtitled=join(dir,"subtitled.mp4");
-  await Bun.write(sidecar,success(run("cut-captions",input,"--fps","30","--duration","90","--frames",ranges)));
+  const sidecar=join(dir,"cut.vtt"), subtitled=join(dir,"subtitled.mp4");
+  await Bun.write(sidecar,success(run("cut-captions",input,"--fps","30","--duration","90","--frames",ranges,"--format","vtt")));
   success(run("add-captions",outputs[0].out,"--captions",sidecar,"--out",subtitled,"--language","jpn"));
   const read=JSON.parse(success(run("extract-captions",subtitled,"--format","json")));
   expect(read.track.language).toBe("jpn");
