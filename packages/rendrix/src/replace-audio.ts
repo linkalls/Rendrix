@@ -7,13 +7,15 @@ export type ReplaceAudioOptions = {
   videoSource: string;
   audioWav: string;
   outputLocation: string;
+  /** Allow a shorter WAV and pad its tail with silence; never cut a longer WAV. */
+  padShorter?: boolean;
   /** Replace an existing independent output, but never either input. */
   force?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
 };
 
-const allowed = new Set(["videoSource", "audioWav", "outputLocation", "force", "timeoutMs", "signal"]);
+const allowed = new Set(["videoSource", "audioWav", "outputLocation", "padShorter", "force", "timeoutMs", "signal"]);
 const codecs = new Set(["h264", "hevc", "av1"]);
 
 type Probe = {
@@ -57,9 +59,10 @@ export async function replaceAudio(options: ReplaceAudioOptions) {
   if (extname(video).toLowerCase() !== ".mp4" || extname(wav).toLowerCase() !== ".wav" || extname(out).toLowerCase() !== ".mp4") {
     throw new Error("replaceAudio requires an MP4 source, a PCM16 WAV replacement and an MP4 output");
   }
-  const { force = false, timeoutMs = 120_000, signal } = options;
+  const { force = false, padShorter = false, timeoutMs = 120_000, signal } = options;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) throw new RangeError("Invalid replaceAudio timeoutMs");
   if (typeof force !== "boolean" || (signal !== undefined && !(signal instanceof AbortSignal))) throw new TypeError("Invalid replaceAudio force or signal");
+  if (typeof padShorter !== "boolean") throw new TypeError("replaceAudio padShorter must be a boolean");
   signal?.throwIfAborted();
   if (video === out || wav === out) throw new Error("Output must differ from both input files");
   const inputs = await Promise.all([lstat(video), lstat(wav)]);
@@ -107,7 +110,10 @@ export async function replaceAudio(options: ReplaceAudioOptions) {
     throw new Error("Replacement audio must be mono/stereo PCM16 WAV at 24, 44.1 or 48 kHz");
   }
   const samples = Math.round(duration * sampleRate);
-  if (Math.abs(originalSamples - samples) > Math.ceil(.002 * sampleRate)) {
+  if (padShorter && originalSamples > samples) {
+    throw new Error(`Replacement WAV is longer than the MP4 (${duration.toFixed(3)} s); --pad-shorter does not trim audio`);
+  }
+  if (!padShorter && Math.abs(originalSamples - samples) > Math.ceil(.002 * sampleRate)) {
     throw new Error(`Replacement WAV duration must match the MP4 (${duration.toFixed(3)} s)`);
   }
   const selectors = captions.map((_, i) => `s:${i}`);

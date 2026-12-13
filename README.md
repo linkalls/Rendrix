@@ -661,6 +661,9 @@ bun run rendrix replace-audio source.mp4 --audio-wav corrected.wav --out correct
 ```
 
 Use a same-length mono/stereo PCM16 WAV at 24, 44.1 or 48 kHz.
+If the new narration is shorter, add `--pad-shorter` (`padShorter: true` in
+the API) to append silence instead of speeding up or cutting speech. This
+mode rejects a longer recording; it does not shift the original cue times.
 Rendrix writes AAC and verifies that the original video, selectable `mov_text`
 subtitle tracks, and chapter markers survive unchanged before publishing.
 This supports zero-start H.264, HEVC, or AV1 MP4s with at most one existing

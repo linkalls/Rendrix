@@ -37,6 +37,15 @@ function audioRate(path: string) {
   return peaks;
 }
 
+function audioPeak(path: string, start: string) {
+  const pcm = command([ffmpeg, "-v", "error", "-ss", start, "-i", path, "-map", "0:a:0",
+    "-t", "0.1", "-f", "s16le", "pipe:1"]);
+  expect(pcm.length).toBe(4800);
+  let peak = 0;
+  for (let i = 0; i < pcm.length; i += 2) peak = Math.max(peak, Math.abs(pcm.readInt16LE(i)));
+  return peak;
+}
+
 const toolsAvailable = Bun.spawnSync([ffmpeg, "-version"]).success && Bun.spawnSync([ffprobe, "-version"]).success;
 const encoderList = toolsAvailable ? command([ffmpeg, "-v", "error", "-encoders"]).toString() : "";
 const hasEncoder = (name: string) => new RegExp(`\\b${name}\\b`, "u").test(encoderList);
@@ -74,6 +83,25 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("mov_text")
         expect(subtitlePackets(output, track)).toBe(subtitlePackets(input, track));
         expect(await extractMp4Captions({ input: output, track })).toEqual(await extractMp4Captions({ input, track }));
       }
+      const short = join(dir, "短い読み上げ.wav"), padded = join(dir, "余白つき.mp4");
+      command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=660:r=24000:d=1.5", "-c:a", "pcm_s16le", short]);
+      await expect(replaceAudio({ videoSource: input, audioWav: short, outputLocation: padded })).rejects.toThrow("duration must match");
+      const paddedInfo = JSON.parse(command([process.execPath, cli, "replace-audio", input, "--audio-wav", short,
+        "--out", padded, "--pad-shorter"]).toString());
+      expect(paddedInfo.durationSeconds).toBe(2);
+      expect(audioRate(padded)).toBeWithin(658, 663);
+      expect(audioPeak(padded, "1.30")).toBeGreaterThan(250);
+      expect(audioPeak(padded, "1.80")).toBeLessThanOrEqual(1);
+      expect(videoPackets(padded)).toBe(videoPackets(input));
+      expect(readTracks(padded)).toEqual(before);
+      for (const track of [0, 1]) expect(subtitlePackets(padded, track)).toBe(subtitlePackets(input, track));
+      expect(await extractMp4Chapters({ input: padded })).toEqual(await extractMp4Chapters({ input }));
+      const long = join(dir, "長い読み上げ.wav");
+      command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=660:r=24000:d=2.01", "-c:a", "pcm_s16le", long]);
+      const paddedBytes = await Bun.file(padded).bytes();
+      await expect(replaceAudio({ videoSource: input, audioWav: long, outputLocation: padded,
+        padShorter: true, force: true })).rejects.toThrow("does not trim audio");
+      expect(await Bun.file(padded).bytes()).toEqual(paddedBytes);
       expect(await Promise.all([input, wav].map(p => Bun.file(p).bytes()))).toEqual(originalInputs);
     } finally { await rm(dir, { recursive: true, force: true }); }
   }, 30_000,
