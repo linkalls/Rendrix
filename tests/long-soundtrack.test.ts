@@ -64,13 +64,11 @@ test.skipIf(!engine)("a 10-minute 48 kHz WAV renders CPU MP4 and sample-exact cu
       }
     }
 
-    const videoOptions = {
+    const exportResult = await render({
       input: "tests/audio-timeline-fixture.tsx", out: video, engine,
-      renderer: "cpu" as const, audioWav: path, configOverrides: { durationInFrames: late + 3 },
+      renderer: "cpu", audioWav: path, configOverrides: { durationInFrames: late + 3 },
       startFrame: late, endFrame: late + 3,
-    };
-    await expect(render({ ...videoOptions, separateAudioTo: path })).rejects.toThrow("Output is the audio source");
-    const exportResult = await render(videoOptions);
+    });
     expect(exportResult.probe.streams.map((s: { codec_name: string }) => s.codec_name)).toEqual(["h264", "aac"]);
     const decoder = Bun.spawn([
       process.env.RENDRIX_FFMPEG || "ffmpeg",

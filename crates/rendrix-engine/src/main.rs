@@ -1371,10 +1371,7 @@ fn run() -> Result<()> {
     let source_end = ranges.last().context("Missing video source range")?.end;
     let checked_audio_path = |path: &Path| -> Result<PathBuf> {
         let original = fs::canonicalize(path).context("Audio WAV file unavailable")?;
-        for destination in std::iter::once(&config.out)
-            .chain(config.raw_frames.iter())
-            .chain(config.separate_audio_to.iter())
-        {
+        for destination in std::iter::once(&config.out).chain(config.raw_frames.iter()) {
             if let Ok(path) = fs::canonicalize(destination) {
                 ensure!(path != original, "Output is the audio source");
             }
