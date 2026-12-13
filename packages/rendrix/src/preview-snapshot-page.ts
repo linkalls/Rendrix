@@ -48,6 +48,9 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     `<video controls playsinline preload="metadata"${initialLoop ? " loop" : ""} src="./preview.mp4" style="max-width:100%">` +
     (hasCaptions ? '<track kind="captions" label="Captions" src="./captions.vtt" default>' : "") +
     '</video>' +
+    '<p><a download="rendrix-preview.mp4" href="./preview.mp4">Download preview MP4</a>' +
+    (hasCaptions ? ' · <a download="rendrix-preview.vtt" href="./captions.vtt">Download captions (VTT)</a>' : '') +
+    '</p>' +
     `<p id="frame-position">Source frame ${firstFrame} (range ${rangeLabel})</p>` +
     '<p><button id="previous-frame" type="button" disabled>Previous frame</button> ' +
     '<button id="next-frame" type="button" disabled>Next frame</button></p>' +

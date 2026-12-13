@@ -1,7 +1,7 @@
 import { createElement, type ComponentType } from "react";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, link, lstat, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PlayerProps } from "./preview-player";
 import { createPreviewController } from "./preview-controller";
@@ -61,6 +61,8 @@ export type PreviewServerOptions = PreviewSessionOptions &
     audio?: boolean;
     /** Local UTF-8 SRT/WebVTT on the untrimmed composition clock. */
     captionsFile?: string;
+    /** Keep the verified H.264 snapshot at a new local MP4 path. */
+    saveMp4?: string;
     /** Zero-based authored frame; changes the starting position, not the range. */
     initialFrame?: number;
     /** Start with the preview loop enabled, without auto-playing. */
@@ -120,12 +122,58 @@ function serveMp4(file: Bun.BunFile, request: Request) {
   return new Response(file.slice(start, end + 1, "video/mp4"), { status: 206, headers });
 }
 
+async function previewSavePath(path: string | undefined, audio: boolean | undefined, signal?: AbortSignal) {
+  if (path === undefined) return undefined;
+  if (!audio) throw new Error("Saving a preview MP4 requires audio preview mode (--audio)");
+  if (typeof path !== "string" || path.includes("\0") || extname(path).toLowerCase() !== ".mp4") {
+    throw new Error("Preview save path must be a local .mp4 filename");
+  }
+  const out = resolve(path);
+  signal?.throwIfAborted();
+  try {
+    await lstat(out);
+    throw new Error("Preview MP4 output already exists: " + out);
+  } catch (cause) {
+    if (!["ENOENT", "ENOTDIR"].includes((cause as NodeJS.ErrnoException).code ?? "")) throw cause;
+  }
+  const parent = dirname(out);
+  try {
+    if (!(await stat(parent)).isDirectory()) throw new Error("Preview MP4 needs an existing output directory: " + parent);
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT" || (cause as NodeJS.ErrnoException).code === "ENOTDIR") {
+      throw new Error("Preview MP4 needs an existing output directory: " + parent, { cause });
+    }
+    throw cause;
+  }
+  return out;
+}
+
+async function savePreviewMp4(source: string, out: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  // Stage beside the destination, even when the preview scratch directory is
+  // on a different volume. Publish the complete file without replacing a path.
+  const scratch = await mkdtemp(join(dirname(out), ".rendrix-preview-save-"));
+  const staged = join(scratch, "preview.mp4");
+  try {
+    await copyFile(source, staged);
+    signal?.throwIfAborted();
+    try { await link(staged, out); } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code === "EEXIST") {
+        throw new Error("Preview MP4 output already exists: " + out, { cause });
+      }
+      throw cause;
+    }
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
 async function withPreviewSnapshot<T>(
   build: (out: string) => Promise<{ frames: number; probe: { streams: { r_frame_rate: string }[] } }>,
   use: (preview: PreviewSite) => Promise<T>,
   firstFrame: number,
   signal?: AbortSignal,
-  playback: Pick<PreviewServerOptions, "initialFrame" | "initialLoop" | "chapters"> & {
+  playback: Pick<PreviewServerOptions, "initialFrame" | "initialLoop" | "chapters" | "saveMp4"> & {
     cues?: Subtitle[];
     ranges?: readonly { startFrame: number; endFrame: number }[];
   } = {},
@@ -146,6 +194,7 @@ async function withPreviewSnapshot<T>(
       : previewCaptionTrack(playback.cues, fps, firstFrame, result.frames);
     const body = snapshotPageBody(fps, firstFrame, result.frames, playback.initialFrame, playback.initialLoop,
       playback.chapters, captions !== undefined, ranges);
+    if (playback.saveMp4 !== undefined) await savePreviewMp4(out, playback.saveMp4, signal);
     const file = Bun.file(out);
     return await withLoopbackSite((route, request) => {
       if (!route && request.method === "GET") {
@@ -202,7 +251,8 @@ export async function withPreviewServer<T>(
   options: PreviewServerOptions,
   use: (preview: PreviewSite) => Promise<T>,
 ): Promise<T> {
-  const { initialFrame, initialLoop, chapters: chapterInput, captionsFile, ...renderOptions } = options;
+  const { initialFrame, initialLoop, chapters: chapterInput, captionsFile, saveMp4: savePath, ...renderOptions } = options;
+  const saveMp4 = await previewSavePath(savePath, options.audio, options.signal);
   const start = options.startFrame ?? 0;
   const stop = options.endFrame;
   if (!Number.isSafeInteger(start) || start < 0 ||
@@ -237,7 +287,7 @@ export async function withPreviewServer<T>(
     return withPreviewSnapshot(out => render({
       ...renderOptions, ...(ranges ? { frameRanges: ranges } : {}),
       out, encoder: "libx264", transparent: false, imageFormat: "png", chapters,
-    }), use, ranges?.[0]!.startFrame ?? start, options.signal, { initialFrame, initialLoop, chapters, cues, ranges });
+    }), use, ranges?.[0]!.startFrame ?? start, options.signal, { initialFrame, initialLoop, chapters, cues, ranges, saveMp4 });
   }
   if (chapterInput !== undefined) throw new Error("Chapters require audio preview mode");
   if (captionsFile !== undefined) throw new Error("Captions require audio preview mode");

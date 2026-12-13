@@ -672,6 +672,16 @@ bun run rendrix render examples/intro.tsx --renderer cpu --out out/intro.mp4 --c
 bun run rendrix preview examples/intro.tsx --renderer cpu --audio --chapters chapters.json
 ```
 
+Use **Download preview MP4** in the audio preview to keep the exact snapshot,
+including its audio and embedded chapters, without rendering or encoding again.
+The page also offers **Download captions (VTT)** when captions were provided.
+This is a separate, already-retimed subtitle file, not a burned-in or embedded
+track. In automation, `preview INPUT --audio --save-mp4 ./review.mp4` saves
+the same MP4 at startup and still starts the preview server. The file remains
+after shutdown. The parent directory must already exist and support hard links;
+existing destinations are never overwritten. The preview's browser-compatible
+H.264 settings are unchanged.
+
 The audio preview adds a chapter picker to the already-rendered MP4. With
 `--frames 30-89`, a chapter at `startFrame: 0` navigates to source frame 30:
 chapter offsets use the zero-based output clip clock.
