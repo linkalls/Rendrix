@@ -1,0 +1,106 @@
+import { expect, test } from "bun:test";
+import { link, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { setMp4Chapters } from "rendrix/render";
+
+const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
+function run(args: string[]) {
+  const p = Bun.spawnSync(args, { stderr: "pipe", stdout: "pipe", timeout: 15_000 });
+  if (!p.success) throw new Error(args[0] + ": " + p.stderr.toString());
+  return p.stdout;
+}
+const available = Bun.spawnSync([ffmpeg, "-version"]).success && Bun.spawnSync([ffprobe, "-version"]).success;
+const encoders = available ? run([ffmpeg, "-v", "error", "-encoders"]).toString() : "";
+const has = (name: string) => new RegExp("\\b" + name + "\\b", "u").test(encoders);
+function packets(path: string, stream: string) {
+  return run([ffprobe, "-v", "error", "-select_streams", stream, "-show_packets", "-show_data_hash", "sha256",
+    "-show_entries", "packet=pts,dts,duration,data_hash:packet_side_data=side_data_type,skip_samples,discard_padding",
+    "-of", "compact=p=0:nk=0", path]).toString();
+}
+function decodedAudio(path: string) {
+  return new Bun.CryptoHasher("sha256").update(run([ffmpeg, "-v", "error", "-i", path, "-map", "0:a:0",
+    "-c:a", "pcm_s16le", "-f", "s16le", "-"])).digest("hex");
+}
+function inspect(path: string) {
+  return JSON.parse(run([ffprobe, "-v", "error", "-show_entries", "format=duration:format_tags=title:" +
+    "chapter=start_time,end_time:chapter_tags=title", "-of", "json", path]).toString());
+}
+
+test.skipIf(!has("libx264"))("set-chapters CLI replaces VFR MP4 chapters while preserving video and AAC priming", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-chapter-edit-"));
+  try {
+    const input = join(dir, "original.mp4"), changed = join(dir, "章あり.mp4"), clean = join(dir, "unmarked.mp4");
+    const metadata = join(dir, "old.txt"), json = join(dir, "indices.json");
+    await Bun.write(metadata, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=old chapter\n");
+    run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x96:r=30:d=2",
+      "-f", "lavfi", "-i", "sine=f=440:r=48000:d=2", "-f", "ffmetadata", "-i", metadata, "-map", "0:v", "-map", "1:a",
+      "-map_chapters", "2", "-metadata", "title=untouched", "-vf", "select='not(eq(mod(n,7),3))'",
+      "-fps_mode", "vfr", "-c:v", "libx264", "-threads:v", "2", "-c:a", "aac", input]);
+    const sourceBytes = await Bun.file(input).bytes();
+    const wanted = [{ startMs: 0, title: "はじめ #=; \\" + " 春" }, { startMs: 837, title: "こたえ" }];
+    await Bun.write(json, JSON.stringify(wanted));
+    const args = [process.execPath, cli, "set-chapters", input, "--chapters", json, "--out", changed];
+    const result = JSON.parse(run(args).toString());
+    expect(result).toMatchObject({ chapterCount: 2, videoPackets: 51, durationSeconds: 2 });
+    expect(result.audioPackets).toBeGreaterThan(90);
+    expect(inspect(changed).chapters.map((c: { start_time: string; end_time: string; tags: { title: string } }) =>
+      [c.start_time, c.end_time, c.tags.title])).toEqual([["0.000000","0.837000",wanted[0]!.title],["0.837000","2.000000","こたえ"]]);
+    expect(inspect(changed).format.tags.title).toBe("untouched");
+    expect(packets(changed,"v:0")).toBe(packets(input,"v:0"));
+    expect(packets(changed,"a:0")).toBe(packets(input,"a:0"));
+    expect(packets(changed,"a:0")).toContain("skip_samples=1024");
+    expect(decodedAudio(changed)).toBe(decodedAudio(input));
+
+    const outputBytes = await Bun.file(changed).bytes();
+    expect(Bun.spawnSync(args).stderr.toString()).toContain("Output already exists");
+    await expect(setMp4Chapters({ input, outputLocation: changed, force: true, chapters: [
+      { startMs: 0, title: "start" }, { startMs: 2000, title: "out of bounds" },
+    ] })).rejects.toThrow("before the end of the MP4");
+    expect(await Bun.file(changed).bytes()).toEqual(outputBytes);
+    const alias = join(dir, "same-inode.mp4");
+    await link(input, alias);
+    await expect(setMp4Chapters({ input, outputLocation: alias, chapters: wanted, force: true })).rejects.toThrow("differ from the input");
+
+    const without = await setMp4Chapters({ input: changed, outputLocation: clean, chapters: [] });
+    expect(without).toMatchObject({ chapterCount: 0, videoPackets: 51, audioPackets: result.audioPackets });
+    expect(inspect(clean).chapters).toEqual([]);
+    expect(packets(clean,"v:0")).toBe(packets(input,"v:0"));
+    expect(packets(clean,"a:0")).toBe(packets(input,"a:0"));
+    expect(await Bun.file(input).bytes()).toEqual(sourceBytes);
+    expect(inspect(input).chapters[0].tags.title).toBe("old chapter");
+    expect((await readdir(dir)).some(n => n.startsWith(".rendrix-set-chapters-"))).toBe(false);
+    console.log("Chapter remux: 51 VFR video packets and the entire AAC track unchanged at 837 ms chapter start");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+for (const [codec, encoder, flags] of [
+  ["HEVC", "libx265", ["-tag:v", "hvc1", "-x265-params", "pools=none:frame-threads=1:log-level=error"]],
+  ["AV1", "libaom-av1", ["-cpu-used", "8"]],
+] as const) {
+  test.skipIf(!has(encoder))("setMp4Chapters adds a chapter to silent " + codec, async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-chapter-codec-"));
+    try {
+      const input = join(dir, "in.mp4"), outputLocation = join(dir, "out.mp4");
+      run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x64:r=10:d=1", "-an",
+        "-c:v", encoder, "-threads:v", "1", ...flags, input]);
+      expect(await setMp4Chapters({ input, outputLocation, chapters: [{ startMs: 0, title: "章" }] }))
+        .toMatchObject({ chapterCount: 1, videoPackets: 10, audioPackets: 0 });
+      expect(packets(outputLocation,"v:0")).toBe(packets(input,"v:0"));
+      expect(inspect(outputLocation).chapters[0].tags.title).toBe("章");
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 20_000);
+}
+
+test("setMp4Chapters checks cancellation and CLI rejects ambiguous flags", async () => {
+  await expect(setMp4Chapters({ input: join(tmpdir(),"not-opened.mp4"), outputLocation: join(tmpdir(),"unused.mp4"),
+    chapters: [], signal: AbortSignal.abort(new Error("already cancelled")) })).rejects.toThrow("already cancelled");
+  const r = Bun.spawnSync([process.execPath, cli, "set-chapters", "in.mp4", "--out", "out.mp4",
+    "--chapters", "a.json", "--chapters", "b.json"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.stderr.toString()).toContain("Pass --chapters only once");
+  expect(run([process.execPath, cli, "set-chapters", "--help"]).toString()).toContain("Usage: rendrix set-chapters");
+});

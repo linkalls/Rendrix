@@ -3,17 +3,20 @@ import { parseArgs } from "node:util";
 import { replaceAudio } from "./replace-audio";
 import { extractAudio } from "./extract-audio";
 import { getSilentParts } from "./silent-parts";
+import { setMp4Chapters, type TimedMp4Chapter } from "./set-mp4-chapters";
+import { readChapterArray } from "./cli-chapters";
 
 export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 --audio-wav REPLACEMENT.wav --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--audio-stream-index N] [--timeout-ms N] [--force]";
+export const setChaptersUsage = "Usage: rendrix set-chapters INPUT.mp4 --chapters CHAPTERS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const silentPartsUsage = "Usage: rendrix silent-parts INPUT [--threshold-db N] [--min-duration SECONDS] [--audio-stream-index N] [--timeout-ms N]";
 
 const sharedOptions = { "audio-stream-index": { type: "string" }, "timeout-ms": { type: "string" } } as const;
 const decimal = /^-?(?:\d+(?:\.\d*)?|\.\d+)$/u;
 
-function local(value: string) {
+function local(value: string, label = "Audio commands") {
   if (!value || value.includes("://") || value.includes("\0") || value.startsWith("//") || value.startsWith("\\\\")) {
-    throw new Error("Audio commands require local file paths");
+    throw new Error(label + " require local file paths");
   }
   return resolve(value);
 }
@@ -28,7 +31,7 @@ function numberFlag(value: string | undefined, flag: string, integer = false) {
   return number;
 }
 
-function checkInput(positionals: string[], tokens: readonly { kind: string; name?: string }[], usage: string) {
+function checkInput(positionals: string[], tokens: readonly { kind: string; name?: string }[], usage: string, label?: string) {
   if (positionals.length !== 1) throw new Error(usage);
   const seen = new Set<string>();
   for (const token of tokens) {
@@ -36,7 +39,7 @@ function checkInput(positionals: string[], tokens: readonly { kind: string; name
     if (seen.has(token.name)) throw new Error("Pass --" + token.name + " only once");
     seen.add(token.name);
   }
-  return local(positionals[0]!);
+  return local(positionals[0]!, label);
 }
 
 async function withCancellation(label: string, run: (signal: AbortSignal) => Promise<void>) {
@@ -74,6 +77,19 @@ export async function replaceAudioCli(args: string[]) {
   const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
   await withCancellation("replace-audio", async signal => {
     console.log(JSON.stringify(await replaceAudio({ videoSource, audioWav, outputLocation, timeoutMs, force: values.force, signal })));
+  });
+}
+
+export async function setChaptersCli(args: string[]) {
+  const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
+    options: { chapters: { type: "string" }, out: { type: "string" }, "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
+  const input = checkInput(positionals, tokens, setChaptersUsage, "Chapter commands");
+  if (values.out === undefined || values.chapters === undefined) throw new Error(setChaptersUsage);
+  const outputLocation = local(values.out, "Chapter commands");
+  const chapters = await readChapterArray(values.chapters) as readonly TimedMp4Chapter[];
+  const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
+  await withCancellation("set-chapters", async signal => {
+    console.log(JSON.stringify(await setMp4Chapters({ input, chapters, outputLocation, timeoutMs, force: values.force, signal })));
   });
 }
 

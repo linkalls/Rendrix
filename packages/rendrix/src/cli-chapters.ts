@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { type Mp4Chapter } from "./mp4-chapters";
 
-export async function readChapters(path: string): Promise<readonly Mp4Chapter[]> {
+export async function readChapterArray(path: string): Promise<readonly unknown[]> {
   const limit = 64 * 1024;
   if (!path || path.includes("://") || path.includes("\0") || path.startsWith("//") || path.startsWith("\\\\")) {
     throw new Error("--chapters requires a local JSON file");
@@ -17,4 +17,8 @@ export async function readChapters(path: string): Promise<readonly Mp4Chapter[]>
   catch { throw new Error("--chapters requires UTF-8 JSON containing an array of chapter objects"); }
   if (!Array.isArray(value)) throw new Error("--chapters requires a JSON array");
   return value;
+}
+
+export async function readChapters(path: string): Promise<readonly Mp4Chapter[]> {
+  return await readChapterArray(path) as readonly Mp4Chapter[];
 }

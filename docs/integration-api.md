@@ -243,6 +243,23 @@ For overlays, use `transparent: true` with `renderStill` (PNG) or `renderFrames`
 the default white canvas and keep the scene's alpha. PNG pixels use straight alpha so external
 compositors can place the overlay over another image. Authored CSS backgrounds remain visible.
 
+## Edit chapters in an existing MP4
+
+```sh
+bun run rendrix set-chapters lesson.mp4 --chapters labels.json --out labeled.mp4
+```
+
+```json
+[
+  { "startMs": 0, "title": "Introduction" },
+  { "startMs": 12500, "title": "Practice" }
+]
+```
+
+Use the original MP4 clock in whole milliseconds; the first start is 0, and each later start must increase. Up to 64 chapters are supported. Use an empty array to remove chapters. This is separate from frame-based chapter manifests on newly rendered exports.
+
+Use `setMp4Chapters({input, outputLocation, chapters})` from `rendrix/render` with absolute local paths. The input must be a zero-start local MP4 with one H.264, HEVC or AV1 video track, optional AAC audio, and no extra media tracks. VFR is supported. FFmpeg rewrites the container, but is not a render or encoder pass. FFprobe checks chapter titles and times, compressed video/audio packet bytes and clocks, AAC priming/padding, and selected stream metadata before the new file is published. Remuxes that cannot keep those values are rejected. The input is never overwritten; an existing separate output requires `--force`. No registry publication or native renderer setup is required to use this command from a local checkout.
+
 ## Stitch existing frames
 
 If the images already exist, `stitchFramesToVideo` does not rerender the composition:
