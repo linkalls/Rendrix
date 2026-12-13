@@ -1,8 +1,10 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { replaceAudio } from "./replace-audio";
 import { extractAudio } from "./extract-audio";
 import { getSilentParts } from "./silent-parts";
 
+export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 --audio-wav REPLACEMENT.wav --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--audio-stream-index N] [--timeout-ms N] [--force]";
 export const silentPartsUsage = "Usage: rendrix silent-parts INPUT [--threshold-db N] [--min-duration SECONDS] [--audio-stream-index N] [--timeout-ms N]";
 
@@ -60,6 +62,18 @@ export async function extractAudioCli(args: string[]) {
   await withCancellation("extract-audio", async signal => {
     await extractAudio({ videoSource, audioOutput, audioStreamIndex, timeoutMs, force: values.force, signal });
     console.log(JSON.stringify({ out: audioOutput, audioStreamIndex: audioStreamIndex ?? 0 }));
+  });
+}
+
+export async function replaceAudioCli(args: string[]) {
+  const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
+    options: { "audio-wav": { type: "string" }, out: { type: "string" }, "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
+  const videoSource = checkInput(positionals, tokens, replaceAudioUsage);
+  if (values.out === undefined || values["audio-wav"] === undefined) throw new Error(replaceAudioUsage);
+  const outputLocation = local(values.out), audioWav = local(values["audio-wav"]);
+  const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
+  await withCancellation("replace-audio", async signal => {
+    console.log(JSON.stringify(await replaceAudio({ videoSource, audioWav, outputLocation, timeoutMs, force: values.force, signal })));
   });
 }
 
