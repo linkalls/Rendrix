@@ -13,15 +13,38 @@ const numericSpacing = new Set(["normal", "tabular-nums", "proportional-nums"]);
 const avoidJapaneseLineStart = new Set("、。，．・：；？！ー〜～…‥々ゝゞヽヾぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ」』】）］｝〉》〕〗〙〛’”)]},.!?;:");
 const avoidJapaneseLineEnd = new Set("「『【（［｛〈《〔〖〘〚‘“([{");
 const japaneseGlue = new Set("・〜～");
+const japaneseLetters = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 let japaneseSegmenter: Intl.Segmenter | undefined;
+let graphemeSegmenter: Intl.Segmenter | undefined;
 
-/** Word boundaries with a small Japanese punctuation rule set, not full JIS typesetting. */
-export function japaneseFitParts(text: string): string[][] {
-  const segmenter = japaneseSegmenter ??= new Intl.Segmenter("ja", { granularity: "word" });
+function* japaneseSegments(paragraph: string, character: boolean) {
+  const words = japaneseSegmenter ??= new Intl.Segmenter("ja", { granularity: "word" });
+  for (const { segment } of words.segment(paragraph)) {
+    if (!character || !japaneseLetters.test(segment)) {
+      yield segment;
+      continue;
+    }
+    const graphemes = graphemeSegmenter ??= new Intl.Segmenter("ja", { granularity: "grapheme" });
+    let other = "";
+    for (const { segment: glyph } of graphemes.segment(segment)) {
+      if (japaneseLetters.test(glyph) || avoidJapaneseLineStart.has(glyph) || avoidJapaneseLineEnd.has(glyph)) {
+        if (other) yield other;
+        other = "";
+        yield glyph;
+      } else {
+        other += glyph;
+      }
+    }
+    if (other) yield other;
+  }
+}
+
+/** Word or Japanese grapheme boundaries with a small punctuation rule set, not full JIS typesetting. */
+export function japaneseFitParts(text: string, character = false): string[][] {
   return text.split(/\r\n|[\r\n]/u).map((paragraph) => {
     const parts: string[] = [];
     let spaces = "", last = "";
-    for (const { segment } of segmenter.segment(paragraph)) {
+    for (const segment of japaneseSegments(paragraph, character)) {
       if (!segment.trim()) {
         spaces += segment;
         continue;
@@ -210,7 +233,9 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
       throw new TypeError("fitTextOnNLines expects an options object");
     }
     const { maxBoxWidth, maxLines, maxFontSize = 2000, fontSize, wrap, ...options } = input as Record<string, unknown>;
-    if (wrap !== undefined && wrap !== "japanese") throw new Error('fitTextOnNLines: wrap must be "japanese" when specified');
+    if (wrap !== undefined && wrap !== "japanese" && wrap !== "japanese-character") {
+      throw new Error('fitTextOnNLines: wrap must be "japanese" or "japanese-character" when specified');
+    }
     if (fontSize !== undefined) throw new Error("fitTextOnNLines: use maxFontSize, not fontSize");
     if (typeof maxBoxWidth !== "number" || !Number.isFinite(maxBoxWidth) || maxBoxWidth < 0) {
       throw new Error("fitTextOnNLines: maxBoxWidth must be a finite nonnegative number in CSS pixels");
@@ -222,7 +247,7 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
       throw new Error("fitTextOnNLines: maxFontSize must be a number from 0.1 to 2000");
     }
     const { fontSize: cap, ...style } = parseStyle({ ...options, fontSize: maxFontSize }, "fitTextOnNLines", 0.1, 2000, true);
-    const japaneseParts = wrap === "japanese" ? japaneseFitParts(style.text) : undefined;
+    const japaneseParts = wrap === undefined ? undefined : japaneseFitParts(style.text, wrap === "japanese-character");
     if (japaneseParts) {
       if (japaneseParts.reduce((count, paragraph) => count + paragraph.length, 0) > 96) {
         throw new Error("fitTextOnNLines: Japanese wrap exceeds 96 parts");

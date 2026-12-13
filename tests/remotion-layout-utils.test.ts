@@ -389,11 +389,26 @@ test("Japanese parts keep punctuation, spacing, mixed words and explicit paragra
   expect(japaneseFitParts("😀 e\u0301\r次").map((line) => line.join(""))).toEqual(["😀 e\u0301", "次"]);
 });
 
+test("Japanese character wrapping allows kanji and kana breaks without tearing mixed text or graphemes", () => {
+  const t = "  「日本書紀」、カ\u3099ーとノンフィクション。\r\n\r\nQuiz 2027：猫・犬。 葛\u{E0100} 👩‍👩‍👧‍👧 e\u0301";
+  const parts = japaneseFitParts(t, true);
+  expect(parts.map(line => line.join(""))).toEqual(t.split("\r\n"));
+  expect(parts[0].slice(0, 4)).toEqual(["  「日", "本", "書", "紀」、"]);
+  expect(parts[0]).toContain("カ\u3099ー");
+  // These spans contain no break between a base and its extra code points.
+  for (const piece of ["Quiz", "2027：", "猫・犬。", "葛\u{E0100}", "👩‍👩‍👧‍👧", "e\u0301"]) {
+    expect(parts[2].some(part => part.includes(piece))).toBe(true);
+  }
+  expect(parts[1]).toEqual([""]);
+  expect(japaneseFitParts("「日本書紀」。")).toEqual([["「日本書紀」。"]]);
+});
+
 test("Japanese fit validates the selected mode and combined budget before spawning", () => {
   const { fitTextOnNLines } = createLocalTextMeasurer(() => undefined, "never-open-this");
   const args = { text: "日本語。", fontFamily: "Roboto", maxBoxWidth: 300, maxLines: 4 };
   expect(() => fitTextOnNLines({ ...args, wrap: "random" })).toThrow('wrap must be "japanese"');
   expect(() => fitTextOnNLines({ ...args, wrap: "japanese", text: "日本語。".repeat(97) })).toThrow("96 parts");
+  expect(() => fitTextOnNLines({ ...args, wrap: "japanese-character", text: "語".repeat(97) })).toThrow("96 parts");
 });
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("native Japanese mode preserves empty hard lines and bounds", () => {
@@ -415,6 +430,12 @@ test.skipIf(!process.env.RENDRIX_ENGINE || !process.env.RENDRIX_JAPANESE_TEST_FO
     expect(fit).toEqual({ fontSize: 30, lines: ["日本書紀は、", "白鳳文化。"] });
     expect(fit.lines.every((line) => measureText({ text: line, fontFamily: options.fontFamily, fontSize: fit.fontSize }).width <= 184)).toBe(true);
     expect(fitTextOnNLines(options).fontSize).toBeLessThan(fit.fontSize);
+    const narrow = { ...options, text: "「日本書紀」", maxBoxWidth: 94 };
+    const compact = fitTextOnNLines({ ...narrow, wrap: "japanese-character" });
+    expect(compact).toEqual({ fontSize: 30, lines: ["「日本", "書紀」"] });
+    expect(fitTextOnNLines({ ...narrow, wrap: "japanese" }).fontSize).toBeLessThan(20);
+    expect(compact.lines.every((line) => measureText({ text: line, fontFamily: options.fontFamily,
+      fontSize: compact.fontSize }).width <= 94)).toBe(true);
     const dir = await mkdtemp(join(tmpdir(), "rendrix-japanese-fit-"));
     try {
       const input = join(dir, "entry.jsx"), output = join(dir, "question.png");
@@ -433,18 +454,34 @@ function Question() {
     {fit.lines.map((line, index) => <div key={index} style={{height:40, lineHeight:"40px", whiteSpace:"pre"}}>{line}</div>)}
   </AbsoluteFill>;
 }
-registerRoot(() => <Composition id="Question" component={Question} width={200} height={80} fps={25} durationInFrames={1} />);
+function NarrowQuestion() {
+  const fit = fitTextOnNLines({text:"「日本書紀」", fontFamily, maxFontSize:30, maxBoxWidth:94,
+    maxLines:2, wrap:"japanese-character"});
+  if (fit.lines.join("|") !== "「日本|書紀」" || fit.fontSize !== 30) throw new Error("Unexpected narrow Japanese fit");
+  return <AbsoluteFill style={{backgroundColor:"white", color:"black", fontFamily, fontSize:fit.fontSize}}>
+    {fit.lines.map((line, index) => <div key={index} style={{height:40, lineHeight:"40px", whiteSpace:"pre"}}>{line}</div>)}
+  </AbsoluteFill>;
+}
+const timeline = {height:80, fps:25, durationInFrames:1};
+registerRoot(() => <>
+  <Composition id="Question" component={Question} width={200} {...timeline}/>
+  <Composition id="Narrow" component={NarrowQuestion} width={100} {...timeline}/>
+</>);
+
 `);
-      const result = Bun.spawnSync([process.execPath, cli, "still", input, "Question", output, "--remotion-entry", "--renderer", "cpu"]);
-      if (!result.success) throw new Error(result.stderr.toString());
-      expect(JSON.parse(result.stdout.toString())).toMatchObject({ backend: "cpu", width: 200, height: 80 });
-      const decoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", output,
-        "-f", "rawvideo", "-pix_fmt", "gray", "-"]);
-      expect(decoded.success).toBe(true);
-      expect(decoded.stdout).toHaveLength(200 * 80);
-      for (let row = 0; row < 2; row++) {
-        const ink = decoded.stdout.subarray(row * 8000, (row + 1) * 8000);
-        expect(ink.filter(x => x < 128).length).toBeGreaterThan(100);
+      for (const [name, width] of [["Question", 200], ["Narrow", 100]] as const) {
+        const file = name === "Question" ? output : join(dir, "narrow.png");
+        const result = Bun.spawnSync([process.execPath, cli, "still", input, name, file, "--remotion-entry", "--renderer", "cpu"]);
+        if (!result.success) throw new Error(result.stderr.toString());
+        expect(JSON.parse(result.stdout.toString())).toMatchObject({ backend: "cpu", width, height: 80 });
+        const decoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", file,
+          "-f", "rawvideo", "-pix_fmt", "gray", "-"]);
+        expect(decoded.success).toBe(true);
+        expect(decoded.stdout).toHaveLength(width * 80);
+        for (let row = 0; row < 2; row++) {
+          const ink = decoded.stdout.subarray(row * width * 40, (row + 1) * width * 40);
+          expect(ink.filter(x => x < 128).length).toBeGreaterThan(100);
+        }
       }
     } finally { await rm(dir, { recursive: true, force: true }); }
   }, 30_000,
