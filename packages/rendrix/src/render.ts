@@ -1,3 +1,4 @@
+export { replaceAudio, type ReplaceAudioOptions } from "./replace-audio";
 export { stitchFramesToVideo, type StitchChapter, type StitchFrame, type StitchFramesOptions } from "./stitch-frames";
 export { extractAudio, type ExtractAudioOptions } from "./extract-audio";
 export { getSilentParts, type GetSilentPartsOptions, type SilentPart, type SilentPartsResult } from "./silent-parts";

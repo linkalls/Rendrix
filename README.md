@@ -636,6 +636,18 @@ Scoped `getImageDimensions()` accepts a standalone local SVG with a positive `vi
 
 Native image rendering and scoped `getImageDimensions()` agree on ordinary JPEG EXIF rotation and mirroring. The primary EXIF tag must be in the first 64 KiB before the first scan. Invalid or out-of-budget metadata retains the coded orientation. This does not change standalone `stitch-frames` image decoding.
 
+### Replace an MP4 soundtrack
+
+```bash
+bun run rendrix replace-audio source.mp4 --audio-wav corrected.wav --out corrected.mp4
+```
+
+Use a same-length mono/stereo PCM16 WAV at 24, 44.1 or 48 kHz.
+Rendrix writes AAC and verifies the original video packet bytes, timings and
+chapter titles before publishing. This supports ordinary H.264, HEVC or AV1
+MP4s with at most one existing audio track and no extra streams except chapters.
+It never writes over either input. The Bun API is `replaceAudio()` from `rendrix/render`.
+
 ### MP4 navigation chapters
 
 ```sh

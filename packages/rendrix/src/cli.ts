@@ -6,7 +6,7 @@ import { combineChunks } from "./combine-chunks";
 import { readChapters } from "./cli-chapters";
 import { stitchFramesCli, stitchFramesUsage } from "./cli-stitch-frames";
 import { readAudioTracks } from "./cli-audio-tracks";
-import { extractAudioCli, extractAudioUsage, silentPartsCli, silentPartsUsage } from "./cli-audio-tools";
+import { extractAudioCli, extractAudioUsage, replaceAudioCli, replaceAudioUsage, silentPartsCli, silentPartsUsage } from "./cli-audio-tools";
 import { withCliArtifactDirectory } from "./cli-artifacts";
 import type { OnArtifact } from "./artifact";
 import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, getCompositions, listCompositions, proResSettings, render, renderFrames, renderStill, renderStillWithDefaultOutput, renderWithDefaultOutput, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type RenderOptions, type RenderProgress, type StillFormat, type VideoAudioCodec, type X264Preset } from "./render";
@@ -167,6 +167,7 @@ const usages = {
   "stitch-frames": stitchFramesUsage,
   "combine-chunks": "Usage: rendrix combine-chunks --out OUTPUT.mp4 [--codec h264|h265|av1] --fps N --frames-per-chunk N --duration N [--frames START-END|START-] [--audio-wav MIX.wav] [--chapters CHAPTERS.json] [--timeout-ms N] [--force] -- CHUNK.mp4 [CHUNK.mp4 ...]",
   "extract-audio": extractAudioUsage,
+  "replace-audio": replaceAudioUsage,
   "silent-parts": silentPartsUsage,
   "doctor": "Usage: rendrix doctor [--engine PATH]",
   "check-compatibility": "Usage: rendrix check-compatibility INPUT",
@@ -182,6 +183,7 @@ const commands = {
   "stitch-frames": "Encode an ordered local image manifest to MP4",
   "combine-chunks": "Join compatible H.264, H.265 or AV1 MP4 chunks",
   "extract-audio": "Copy a local audio track without transcoding",
+  "replace-audio": "Replace an MP4 soundtrack without re-encoding video",
   "silent-parts": "Print silent and audible audio intervals as JSON",
   doctor: "Check the native render engine",
 } as const;
@@ -300,6 +302,7 @@ async function main(args: string[]) {
   if (args[0] === "stitch-frames") return stitchFramesCli(args.slice(1));
   if (args[0] === "combine-chunks") return combineChunksCli(args.slice(1));
   if (args[0] === "extract-audio") return extractAudioCli(args.slice(1));
+  if (args[0] === "replace-audio") return replaceAudioCli(args.slice(1));
   if (args[0] === "silent-parts") return silentPartsCli(args.slice(1));
   if (args[0] === "still") {
     // parseArgs otherwise treats a separate negative frame as another option.
