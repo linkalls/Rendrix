@@ -3,7 +3,7 @@ import { link, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { extractMp4Chapters, setMp4Chapters } from "rendrix/render";
+import { extractMp4Captions, extractMp4Chapters, setMp4Chapters } from "rendrix/render";
 import { chapterManifestFromProbe } from "../packages/rendrix/src/extract-mp4-chapters";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
@@ -30,6 +30,43 @@ function inspect(path: string) {
   return JSON.parse(run([ffprobe, "-v", "error", "-show_entries", "format=duration:format_tags=title:" +
     "chapter=start_time,end_time:chapter_tags=title", "-of", "json", path]).toString());
 }
+
+test.skipIf(!has("libx264") || !has("mov_text"))("set-chapters CLI preserves selectable Japanese and English tracks when setting and clearing chapters", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-chapters-with-captions-"));
+  try {
+    const input = join(dir, "in.mp4"), changed = join(dir, "章あり.mp4"), cleared = join(dir, "章なし.mp4");
+    const manifest = join(dir, "chapters.json"), ja = join(dir, "ja.srt"), en = join(dir, "en.srt");
+    await Bun.write(ja, "1\n00:00:00,173 --> 00:00:00,810\n問題：薬師寺\n答えを思い出す\n\n2\n00:00:01,170 --> 00:00:01,862\n解答\n\n");
+    await Bun.write(en, "1\n00:00:00,255 --> 00:00:01,650\nThink of the answer\n\n");
+    run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x64:r=10:d=2",
+      "-f", "lavfi", "-i", "sine=f=440:r=48000:d=2", "-i", ja, "-i", en,
+      "-map", "0:v", "-map", "1:a", "-map", "2:s", "-map", "3:s", "-c:v", "libx264", "-threads:v", "1",
+      "-c:a", "aac", "-c:s", "mov_text", "-metadata:s:s:0", "language=jpn", "-metadata:s:s:1", "language=eng",
+      "-metadata:s:s:0", "handler_name=Japanese", "-metadata:s:s:1", "handler_name=English",
+      "-disposition:s:0", "0", "-disposition:s:1", "default+forced", input]);
+    const sourceBytes = await Bun.file(input).bytes();
+    const want = [{ startMs: 0, title: "問題" }, { startMs: 901, title: "解答" }];
+    await Bun.write(manifest, JSON.stringify(want));
+    run([process.execPath, cli, "set-chapters", input, "--chapters", manifest, "--out", changed]);
+    expect(await extractMp4Chapters({ input: changed })).toEqual(want);
+    await setMp4Chapters({ input: changed, outputLocation: cleared, chapters: [] });
+    expect(await extractMp4Chapters({ input: cleared })).toEqual([]);
+    const subtitleMetadata = (path: string) => run([ffprobe, "-v", "error", "-select_streams", "s",
+      "-show_entries", "stream=codec_name,time_base:stream_tags=language,handler_name:stream_disposition=default,forced",
+      "-of", "json", path]).toString();
+    const sourceMetadata = subtitleMetadata(input);
+    expect(JSON.parse(sourceMetadata).streams.map((s: { disposition: unknown; tags: unknown }) =>
+      [s.disposition, s.tags])).toEqual([[{ default: 0, forced: 0 }, { language: "jpn", handler_name: "Japanese" }],
+      [{ default: 1, forced: 1 }, { language: "eng", handler_name: "English" }]]);
+    const cues = await Promise.all([0, 1].map(track => extractMp4Captions({ input, track })));
+    for (const output of [changed, cleared]) {
+      expect(subtitleMetadata(output)).toBe(sourceMetadata);
+      for (const stream of ["v:0", "a:0", "s:0", "s:1"]) expect(packets(output, stream)).toBe(packets(input, stream));
+      expect(await Promise.all([0, 1].map(track => extractMp4Captions({ input: output, track })))).toEqual(cues);
+    }
+    expect(await Bun.file(input).bytes()).toEqual(sourceBytes);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 20_000);
 
 test.skipIf(!has("libx264"))("set-chapters CLI replaces VFR MP4 chapters while preserving video and AAC priming", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-chapter-edit-"));

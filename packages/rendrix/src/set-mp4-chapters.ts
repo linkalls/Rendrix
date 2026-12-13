@@ -67,10 +67,11 @@ async function packetDigest(stdout: ReadableStream<Uint8Array>) {
   return { count, sha256: digest.digest("hex") };
 }
 
-function videoAndAudio(meta: Probe, allowCaptions = false) {
+function editTracks(meta: Probe, allowCaptions: boolean) {
   const streams = meta.streams ?? [];
   const videos = streams.filter(t => t.codec_type === "video");
   const audios = streams.filter(t => t.codec_type === "audio");
+  const captions = streams.filter(t => t.codec_type === "subtitle");
   const picture = videos[0], audio = audios[0];
   if (videos.length !== 1 || !picture || !pictureCodecs.has(String(picture.codec_name)) ||
       (picture.disposition as { attached_pic?: number } | undefined)?.attached_pic === 1 ||
@@ -79,9 +80,10 @@ function videoAndAudio(meta: Probe, allowCaptions = false) {
       streams.some(t => t.codec_type !== "video" && t.codec_type !== "audio" &&
         !(allowCaptions && t.codec_type === "subtitle" && t.codec_name === "mov_text") &&
         !(meta.chapters?.length && isMp4ChapterTrack(t)))) {
-    throw new Error("Expected a zero-start MP4 with one H.264, HEVC or AV1 video, optional AAC audio and no other media tracks");
+    throw new Error("Expected a zero-start MP4 with one H.264, HEVC or AV1 video, optional AAC audio, " +
+      (allowCaptions ? "optional mov_text subtitles and " : "") + "no other media tracks");
   }
-  return { picture, audio };
+  return { picture, audio, captions };
 }
 
 function sameTrack(a: Track, b: Track) {
@@ -93,7 +95,7 @@ function sameTrack(a: Track, b: Track) {
 
 function isMissing(error: unknown) { return (error as NodeJS.ErrnoException)?.code === "ENOENT"; }
 
-/** Remux replacement chapters, then verify A/V packet bytes and timestamps before publishing. */
+/** Remux replacement chapters, verifying existing media and mov_text tracks before publishing. */
 export async function setMp4Chapters(options: SetMp4ChaptersOptions) {
   for (const key of Object.keys(options)) if (!optionKeys.has(key)) throw new Error("Unsupported setMp4Chapters option: " + key);
   const { captionCount: _captionCount, ...result } = await editMp4(options, { kind: "chapters", chapters: options.chapters });
@@ -178,10 +180,10 @@ async function editMp4(options: Mp4EditOptions, edit: Edit) {
   const probe = async (path: string): Promise<Probe> => JSON.parse((await run(prober, [
     "-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-show_data_hash", "sha256",
     "-show_entries", "format=start_time,duration:stream=" + streamFields +
-       ":stream_tags=language:stream_disposition:stream_side_data=rotation:" + chapterProbeEntries,
+       ":stream_tags=language,handler_name,title:stream_disposition:stream_side_data=rotation:" + chapterProbeEntries,
     "-of", "json", path,
   ], "MP4 inspection", timeoutMs, signal, textOutput)).stdout);
-  const source = await probe(input), { picture, audio } = videoAndAudio(source);
+  const source = await probe(input), { picture, audio, captions } = editTracks(source, edit.kind === "chapters");
   const durationSeconds = Number(source.format?.duration);
   const durationMs = mp4ChapterDurationMs(durationSeconds);
   const chapters = edit.kind === "chapters" ? resolveTimedMp4Chapters(edit.chapters, durationMs) : [];
@@ -193,7 +195,12 @@ async function editMp4(options: Mp4EditOptions, edit: Edit) {
   if (!Number.isSafeInteger(timescale) || timescale < 1 || timescale > 2_147_483_647) {
     throw new Error("Unsupported video time base");
   }
-  const tracks = audio ? ["v:0", "a:0"] : ["v:0"];
+  const captionSelectors = captions.map((_, i) => "s:" + i);
+  const tracks = ["v:0", ...(audio ? ["a:0"] : []), ...captionSelectors];
+  // Without explicit dispositions ffmpeg can mark the first track default when none is authored.
+  const captionDispositions = captions.flatMap((caption, i) => ["-disposition:s:" + i,
+    Object.entries(caption.disposition ?? {}).filter(([, enabled]) => enabled === 1)
+      .map(([name]) => name).join("+") || "0"]);
   const fingerprints = (path: string) => Promise.all(tracks.map(async stream => (await run(prober, [
     "-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-select_streams", stream,
     "-show_packets", "-show_data_hash", "sha256",
@@ -218,25 +225,32 @@ async function editMp4(options: Mp4EditOptions, edit: Edit) {
       ...(chapters.length ? ["-protocol_whitelist", "file", "-f", "ffmetadata", "-i", ffmeta] : []),
       ...(edit.kind === "captions" ? ["-protocol_whitelist", "file", "-f", "srt", "-i", srt] : []),
       "-map", "0:v:0", ...(audio ? ["-map", "0:a:0"] : []),
+      ...captionSelectors.flatMap(selector => ["-map", "0:" + selector]),
       ...(edit.kind === "captions" ? ["-map", "1:s:0"] : []),
       "-map_metadata", "0", "-map_chapters", edit.kind === "captions" ? "0" : chapters.length ? "1" : "-1",
       "-c", "copy",
+      ...captionDispositions,
+      // mov_text extradata already contains the author's tx3g extensions; don't append a second bitrate box.
+      ...(captions.length ? ["-write_btrt", "0"] : []),
       ...(edit.kind === "captions"
         ? ["-c:s", "mov_text", "-metadata:s:s:0", "language=" + edit.language] : []),
       "-video_track_timescale", String(timescale), "-movflags", "+faststart", "-f", "mp4", staged,
     ], "MP4 " + edit.kind + " remux", timeoutMs, signal, textOutput);
-    const result = await probe(staged), patched = videoAndAudio(result, edit.kind === "captions");
+    const result = await probe(staged), patched = editTracks(result, true);
     if (!sameTrack(picture, patched.picture) || Boolean(audio) !== Boolean(patched.audio) ||
         (audio && !sameTrack(audio, patched.audio!)) || result.format?.duration !== source.format?.duration) {
       throw new Error("MP4 remux changed a media track or its duration");
     }
     if (edit.kind === "chapters") {
+      if (patched.captions.length !== captions.length || captions.some((track, i) => !sameTrack(track, patched.captions[i]!))) {
+        throw new Error("Chapter remux changed a subtitle track or its metadata");
+      }
       verifyMp4Chapters(chapters, result.chapters ?? [], 1000, durationMs, .00101, "Chapter remux");
     } else {
       if (JSON.stringify(source.chapters ?? []) !== JSON.stringify(result.chapters ?? [])) {
         throw new Error("Caption remux changed existing chapters");
       }
-      const subtitles = result.streams?.filter(track => track.codec_type === "subtitle") ?? [];
+      const subtitles = patched.captions;
       const track = subtitles[0];
       if (subtitles.length !== 1 || (track?.tags as { language?: string } | undefined)?.language !== edit.language) {
         throw new Error("Caption remux did not write the requested selectable subtitle track");
@@ -251,7 +265,7 @@ async function editMp4(options: Mp4EditOptions, edit: Edit) {
     }
     const after = await fingerprints(staged);
     if (before.some((packet, i) => packet.count !== after[i]?.count || packet.sha256 !== after[i]?.sha256)) {
-      throw new Error("MP4 remux changed video or audio packets, timing, or padding");
+      throw new Error("MP4 remux changed media packets, timing, or padding");
     }
     signal?.throwIfAborted();
     if (force) await rename(staged, outputLocation);
