@@ -1,10 +1,10 @@
 import { link, lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { localAudioPath, runAudioCommand as run, textOutput } from "./audio-command";
-import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, resolveMp4Chapters, verifyMp4Chapters,
-  type ProbedMp4Chapter } from "./mp4-chapters";
+import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, mp4ChapterDurationMs, resolveTimedMp4Chapters, verifyMp4Chapters,
+  type ProbedMp4Chapter, type TimedMp4Chapter } from "./mp4-chapters";
 
-export type TimedMp4Chapter = Readonly<{ startMs: number; title: string }>;
+export type { TimedMp4Chapter } from "./mp4-chapters";
 export type SetMp4ChaptersOptions = {
   input: string;
   outputLocation: string;
@@ -51,23 +51,6 @@ async function packetDigest(stdout: ReadableStream<Uint8Array>) {
   pending += dec.decode();
   if (pending) add(pending);
   return { count, sha256: digest.digest("hex") };
-}
-
-function timedChapters(value: unknown, durationMs: number) {
-  if (!Array.isArray(value) || value.length > 64) throw new Error("Use a chapter array of up to 64 { startMs, title } entries");
-  const frames = value.map((entry, i) => {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
-        !Object.hasOwn(entry, "startMs") || !Object.hasOwn(entry, "title") ||
-        Object.keys(entry).some(key => key !== "startMs" && key !== "title")) {
-      throw new Error("Invalid chapter " + (i + 1) + ": expected { startMs, title }");
-    }
-    return { startFrame: entry.startMs, title: entry.title };
-  });
-  try { return resolveMp4Chapters(frames, durationMs, "MP4"); }
-  catch (cause) {
-    throw new Error(String((cause as Error).message).replaceAll("startFrame", "startMs")
-      .replace("within the output frames", "before the end of the MP4"), { cause });
-  }
 }
 
 function videoAndAudio(meta: Probe) {
@@ -133,12 +116,8 @@ export async function setMp4Chapters(options: SetMp4ChaptersOptions) {
   ], "MP4 chapter inspection", timeoutMs, signal, textOutput)).stdout);
   const source = await probe(input), { picture, audio } = videoAndAudio(source);
   const durationSeconds = Number(source.format?.duration);
-  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0 || durationSeconds > 43_200) {
-    throw new Error("MP4 duration is invalid or exceeds 12 hours");
-  }
-  // Floor the chapter track end to milliseconds so it does not extend the media container.
-  const durationMs = Math.floor(durationSeconds * 1000 + 1e-7);
-  const chapters = timedChapters(options.chapters, durationMs);
+  const durationMs = mp4ChapterDurationMs(durationSeconds);
+  const chapters = resolveTimedMp4Chapters(options.chapters, durationMs);
   const timescale = Number(/^1\/(\d+)$/u.exec(String(picture.time_base))?.[1]);
   if (!Number.isSafeInteger(timescale) || timescale < 1 || timescale > 2_147_483_647) {
     throw new Error("Unsupported video time base");

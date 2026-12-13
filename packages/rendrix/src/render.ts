@@ -1,3 +1,4 @@
+export { extractMp4Chapters, type ExtractMp4ChaptersOptions } from "./extract-mp4-chapters";
 export { setMp4Chapters, type SetMp4ChaptersOptions, type TimedMp4Chapter } from "./set-mp4-chapters";
 export { replaceAudio, type ReplaceAudioOptions } from "./replace-audio";
 export { stitchFramesToVideo, type StitchChapter, type StitchFrame, type StitchFramesOptions } from "./stitch-frames";

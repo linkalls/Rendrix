@@ -6,7 +6,7 @@ import { combineChunks } from "./combine-chunks";
 import { readChapters } from "./cli-chapters";
 import { stitchFramesCli, stitchFramesUsage } from "./cli-stitch-frames";
 import { readAudioTracks } from "./cli-audio-tracks";
-import { extractAudioCli, extractAudioUsage, replaceAudioCli, replaceAudioUsage, setChaptersCli, setChaptersUsage, silentPartsCli, silentPartsUsage } from "./cli-audio-tools";
+import { extractAudioCli, extractAudioUsage, extractChaptersCli, extractChaptersUsage, replaceAudioCli, replaceAudioUsage, setChaptersCli, setChaptersUsage, silentPartsCli, silentPartsUsage } from "./cli-audio-tools";
 import { withCliArtifactDirectory } from "./cli-artifacts";
 import type { OnArtifact } from "./artifact";
 import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, getCompositions, listCompositions, proResSettings, render, renderFrames, renderStill, renderStillWithDefaultOutput, renderWithDefaultOutput, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type RenderOptions, type RenderProgress, type StillFormat, type VideoAudioCodec, type X264Preset } from "./render";
@@ -169,6 +169,7 @@ const usages = {
   "extract-audio": extractAudioUsage,
   "replace-audio": replaceAudioUsage,
   "set-chapters": setChaptersUsage,
+  "extract-chapters": extractChaptersUsage,
   "silent-parts": silentPartsUsage,
   "doctor": "Usage: rendrix doctor [--engine PATH]",
   "check-compatibility": "Usage: rendrix check-compatibility INPUT",
@@ -186,6 +187,7 @@ const commands = {
   "extract-audio": "Copy a local audio track without transcoding",
   "replace-audio": "Replace an MP4 soundtrack without re-encoding video",
   "set-chapters": "Replace or remove MP4 chapters without re-encoding",
+  "extract-chapters": "Print an existing MP4’s editable chapter manifest as JSON",
   "silent-parts": "Print silent and audible audio intervals as JSON",
   doctor: "Check the native render engine",
 } as const;
@@ -306,6 +308,7 @@ async function main(args: string[]) {
   if (args[0] === "extract-audio") return extractAudioCli(args.slice(1));
   if (args[0] === "replace-audio") return replaceAudioCli(args.slice(1));
   if (args[0] === "set-chapters") return setChaptersCli(args.slice(1));
+  if (args[0] === "extract-chapters") return extractChaptersCli(args.slice(1));
   if (args[0] === "silent-parts") return silentPartsCli(args.slice(1));
   if (args[0] === "still") {
     // parseArgs otherwise treats a separate negative frame as another option.

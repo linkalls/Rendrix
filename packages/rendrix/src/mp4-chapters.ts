@@ -1,4 +1,5 @@
 export type Mp4Chapter = Readonly<{ startFrame: number; title: string }>;
+export type TimedMp4Chapter = Readonly<{ startMs: number; title: string }>;
 export type ProbedMp4Chapter = { start_time?: string; end_time?: string; tags?: { title?: string } };
 
 const maxChapters = 64;
@@ -35,6 +36,31 @@ export function resolveMp4Chapters(value: unknown, frameCount: number, context: 
     previous = startFrame;
   }
   return chapters;
+}
+
+export function mp4ChapterDurationMs(durationSeconds: number) {
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0 || durationSeconds > 43_200) {
+    throw new Error("MP4 duration is invalid or exceeds 12 hours");
+  }
+  // Floor the chapter track end to milliseconds so it does not extend the media container.
+  return Math.floor(durationSeconds * 1000 + 1e-7);
+}
+
+export function resolveTimedMp4Chapters(value: unknown, durationMs: number) {
+  if (!Array.isArray(value) || value.length > 64) throw new Error("Use a chapter array of up to 64 { startMs, title } entries");
+  const frames = value.map((entry, i) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
+        !Object.hasOwn(entry, "startMs") || !Object.hasOwn(entry, "title") ||
+        Object.keys(entry).some(key => key !== "startMs" && key !== "title")) {
+      throw new Error("Invalid chapter " + (i + 1) + ": expected { startMs, title }");
+    }
+    return { startFrame: entry.startMs, title: entry.title };
+  });
+  try { return resolveMp4Chapters(frames, durationMs, "MP4"); }
+  catch (cause) {
+    throw new Error(String((cause as Error).message).replaceAll("startFrame", "startMs")
+      .replace("within the output frames", "before the end of the MP4"), { cause });
+  }
 }
 
 export function chapterMetadata(chapters: readonly Mp4Chapter[], fps: number, frameCount: number) {

@@ -258,6 +258,14 @@ bun run rendrix set-chapters lesson.mp4 --chapters labels.json --out labeled.mp4
 
 Use the original MP4 clock in whole milliseconds; the first start is 0, and each later start must increase. Up to 64 chapters are supported. Use an empty array to remove chapters. This is separate from frame-based chapter manifests on newly rendered exports.
 
+To start from the existing chapters, run:
+
+```sh
+bun run rendrix extract-chapters lesson.mp4 > labels.json
+```
+
+It reads only metadata and writes the same editable array to standard output; use a different file for the JSON than for the MP4. A chapterless video returns `[]`. For inputs with chapters it requires a zero-start MP4, unambiguous millisecond positions, nonempty titles and contiguous chapter ranges through the end of the file (within 1 ms timestamp tolerance). It rounds starts to the nearest millisecond and rejects entries that collapse or cannot be preserved by the edit format. Call `extractMp4Chapters({input})` from `rendrix/render` for the same result in Bun.
+
 Use `setMp4Chapters({input, outputLocation, chapters})` from `rendrix/render` with absolute local paths. The input must be a zero-start local MP4 with one H.264, HEVC or AV1 video track, optional AAC audio, and no extra media tracks. VFR is supported. FFmpeg rewrites the container, but is not a render or encoder pass. FFprobe checks chapter titles and times, compressed video/audio packet bytes and clocks, AAC priming/padding, and selected stream metadata before the new file is published. Remuxes that cannot keep those values are rejected. The input is never overwritten; an existing separate output requires `--force`. No registry publication or native renderer setup is required to use this command from a local checkout.
 
 ## Stitch existing frames

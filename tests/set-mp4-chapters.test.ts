@@ -3,7 +3,8 @@ import { link, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { setMp4Chapters } from "rendrix/render";
+import { extractMp4Chapters, setMp4Chapters } from "rendrix/render";
+import { chapterManifestFromProbe } from "../packages/rendrix/src/extract-mp4-chapters";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
@@ -55,6 +56,18 @@ test.skipIf(!has("libx264"))("set-chapters CLI replaces VFR MP4 chapters while p
     expect(packets(changed,"a:0")).toContain("skip_samples=1024");
     expect(decodedAudio(changed)).toBe(decodedAudio(input));
 
+    const extraction = run([process.execPath, cli, "extract-chapters", changed]);
+    expect(JSON.parse(extraction.toString())).toEqual(wanted);
+    expect(extraction[extraction.length - 1]).toBe(10);
+    expect(await extractMp4Chapters({ input: changed })).toEqual(wanted);
+    expect(await extractMp4Chapters({ input })).toEqual([{ startMs: 0, title: "old chapter" }]);
+    const roundTrip = join(dir, "round trip.mp4"), manifest = join(dir, "exported.json");
+    await Bun.write(manifest, extraction);
+    run([process.execPath, cli, "set-chapters", changed, "--chapters", manifest, "--out", roundTrip]);
+    expect(inspect(roundTrip).chapters).toEqual(inspect(changed).chapters);
+    expect(packets(roundTrip, "v:0")).toBe(packets(input, "v:0"));
+    expect(packets(roundTrip, "a:0")).toBe(packets(input, "a:0"));
+
     const outputBytes = await Bun.file(changed).bytes();
     expect(Bun.spawnSync(args).stderr.toString()).toContain("Output already exists");
     await expect(setMp4Chapters({ input, outputLocation: changed, force: true, chapters: [
@@ -68,12 +81,13 @@ test.skipIf(!has("libx264"))("set-chapters CLI replaces VFR MP4 chapters while p
     const without = await setMp4Chapters({ input: changed, outputLocation: clean, chapters: [] });
     expect(without).toMatchObject({ chapterCount: 0, videoPackets: 51, audioPackets: result.audioPackets });
     expect(inspect(clean).chapters).toEqual([]);
+    expect(await extractMp4Chapters({ input: clean })).toEqual([]);
     expect(packets(clean,"v:0")).toBe(packets(input,"v:0"));
     expect(packets(clean,"a:0")).toBe(packets(input,"a:0"));
     expect(await Bun.file(input).bytes()).toEqual(sourceBytes);
     expect(inspect(input).chapters[0].tags.title).toBe("old chapter");
     expect((await readdir(dir)).some(n => n.startsWith(".rendrix-set-chapters-"))).toBe(false);
-    console.log("Chapter remux: 51 VFR video packets and the entire AAC track unchanged at 837 ms chapter start");
+    console.log("Chapter round trip: JSON at 0 and 837 ms, 51 VFR video packets and the entire AAC track unchanged");
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
@@ -103,4 +117,32 @@ test("setMp4Chapters checks cancellation and CLI rejects ambiguous flags", async
   expect(r.exitCode).toBe(1);
   expect(r.stderr.toString()).toContain("Pass --chapters only once");
   expect(run([process.execPath, cli, "set-chapters", "--help"]).toString()).toContain("Usage: rendrix set-chapters");
+  expect(run([process.execPath, cli, "extract-chapters", "--help"]).toString()).toContain("Usage: rendrix extract-chapters");
+  await expect(extractMp4Chapters({ input: join(tmpdir(), "not-opened.mp4"),
+    signal: AbortSignal.abort(new Error("already cancelled")) })).rejects.toThrow("already cancelled");
+  const duplicate = Bun.spawnSync([process.execPath, cli, "extract-chapters", "in.mp4", "--timeout-ms", "1000", "--timeout-ms", "2000"]);
+  expect(duplicate.exitCode).toBe(1);
+  expect(duplicate.stderr.toString()).toContain("Pass --timeout-ms only once");
+});
+
+
+test("chapter extraction preserves text, handles millisecond rounding, and rejects lossy layouts", () => {
+  const meta = { start_time: "0.000000", duration: "2.000000" };
+  const marker = (start_time: string, end_time: string, title: string) => ({ start_time, end_time, tags: { title } });
+  expect(chapterManifestFromProbe({ format: meta })).toEqual([]);
+  expect(chapterManifestFromProbe({ format: meta, chapters: [
+    marker("0.000000", "0.612499", "問題 #1"), marker("0.612499", "2.000000", "答え=四天王"),
+  ] })).toEqual([{ startMs: 0, title: "問題 #1" }, { startMs: 612, title: "答え=四天王" }]);
+  expect(() => chapterManifestFromProbe({ format: { ...meta, start_time: "1.000000" },
+    chapters: [marker("1.000000", "2.000000", "one")] })).toThrow("starting at zero");
+  expect(() => chapterManifestFromProbe({ format: meta, chapters: [
+    marker("0.000000", "0.500000", "a"), marker("0.837000", "2.000000", "gap"),
+  ] })).toThrow("chapter 1 title or timing does not match");
+  expect(() => chapterManifestFromProbe({ format: meta, chapters: [
+    marker("0.000000", "0.000499", "a"), marker("0.000499", "2.000000", "would collapse"),
+  ] })).toThrow("startMs must begin at 0 and increase");
+  expect(() => chapterManifestFromProbe({ format: meta, chapters: [marker("0.000000", "2.000000", " ")] }))
+    .toThrow("nonempty UTF-8 title");
+  expect(() => chapterManifestFromProbe({ format: meta, chapters: [marker("0.000000", "0.000000", "empty time")] }))
+    .toThrow("invalid time range");
 });
