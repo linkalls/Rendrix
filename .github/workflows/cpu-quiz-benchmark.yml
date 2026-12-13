@@ -33,6 +33,7 @@ jobs:
         shell: bash
         env:
           RENDRIX_ENGINE: ${{ github.workspace }}/target/release/rendrix-engine
+          RENDRIX_QUIZ_REPEATS: ${{ startsWith(github.ref_name, 'bench/japanese-quiz-sustained-') && '3' || '1' }}
           VK_DRIVER_FILES: /nonexistent/no-gpu.json
         run: |
           export RENDRIX_QUIZ_FONT=/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf

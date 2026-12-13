@@ -2,6 +2,14 @@ import type { CSSProperties } from "react";
 
 export const quizConfig = { width: 1280, height: 720, fps: 30, durationInFrames: 630 };
 export const quizCueSeconds = [0.2, 6.2, 7.2, 13.2, 14.2, 20.2] as const;
+
+export function quizRunSpec(repeats: number) {
+  if (!Number.isInteger(repeats) || repeats < 1 || repeats > 4) throw new Error("Quiz repeats must be an integer from 1 to 4");
+  const seconds = quizConfig.durationInFrames / quizConfig.fps;
+  const cueSeconds = Array.from({ length: repeats }, (_, index) =>
+    quizCueSeconds.map(at => Math.round((index * seconds + at) * 1000) / 1000)).flat();
+  return { config: { ...quizConfig, durationInFrames: quizConfig.durationInFrames * repeats }, cueSeconds };
+}
 const cards = [
   ["水が固体になると、何と呼ぶ？", "氷"],
   ["日が沈む方角はどっち？", "西"],
@@ -9,8 +17,9 @@ const cards = [
 ] as const;
 
 export function QuizVisual({ frame }: { frame: number }) {
-  const card = Math.floor(frame / 210);
-  const local = frame % 210;
+  const sourceFrame = frame % quizConfig.durationInFrames;
+  const card = Math.floor(sourceFrame / 210);
+  const local = sourceFrame % 210;
   const reveal = local >= 180;
   const counting = local >= 30 && !reveal;
   const beat = Math.max(0, local - 30) % 30;

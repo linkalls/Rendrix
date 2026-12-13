@@ -6,11 +6,14 @@ import { dirname, join, resolve } from "node:path";
 import { bundle } from "@remotion/bundler";
 import { ensureBrowser, renderMedia, RenderInternals, selectComposition } from "@remotion/renderer";
 import { chunkSsim } from "./chunk-export";
-import { quizConfig, quizCueSeconds } from "./quiz-workload";
+import { quizRunSpec } from "./quiz-workload";
 
 if (process.platform !== "linux") throw new Error("Use a Linux CPU runner");
 const font = process.env.RENDRIX_QUIZ_FONT;
 if (!font) throw new Error("Set RENDRIX_QUIZ_FONT to IPA Gothic ipag.ttf");
+const repeats = Number(process.env.RENDRIX_QUIZ_REPEATS ?? "1");
+const { config: quizConfig, cueSeconds: quizCueSeconds } = quizRunSpec(repeats);
+const inputProps = { repeats };
 const reportPath = resolve(process.argv[2] ?? "artifacts/quiz-remotion.json");
 await mkdir(dirname(reportPath), { recursive: true });
 const work = await mkdtemp(join(dirname(reportPath), ".quiz-remotion-"));
@@ -74,9 +77,9 @@ os.execv(binary, [binary, *args])
   await command([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
     `aevalsrc='0.36*sin(2*PI*620*t)*(${envelope})':s=${sampleRate}:d=${frames / fps}`,
     "-ac", "2", "-c:a", "pcm_s16le", cues]);
-  await Bun.write(native, `import { QuizVisual, quizConfig } from ${JSON.stringify(resolve("benchmarks/quiz-workload.tsx"))};
+  await Bun.write(native, `import { QuizVisual } from ${JSON.stringify(resolve("benchmarks/quiz-workload.tsx"))};
 import { useCurrentFrame } from "rendrix";
-export const config = quizConfig;
+export const config = ${JSON.stringify(quizConfig)};
 export default function Scene() { return <QuizVisual frame={useCurrentFrame()}/>; }`);
   const browser = await ensureBrowser({ browserExecutable: process.env.REMOTION_BROWSER });
   if (!("path" in browser)) throw new Error("Remotion browser unavailable");
@@ -84,7 +87,7 @@ export default function Scene() { return <QuizVisual frame={useCurrentFrame()}/>
   const startedBundle = performance.now();
   const serveUrl = await bundle({ entryPoint: resolve("benchmarks/quiz-remotion-root.tsx"), publicDir });
   const bundleMs = performance.now() - startedBundle;
-  const composition = await selectComposition({ serveUrl, id: "Quiz", browserExecutable: browserPath, chromiumOptions, binariesDirectory });
+  const composition = await selectComposition({ serveUrl, id: "Quiz", inputProps, browserExecutable: browserPath, chromiumOptions, binariesDirectory });
   if (composition.width !== width || composition.height !== height || composition.fps !== fps || composition.durationInFrames !== frames) {
     throw new Error("Mismatched quiz composition");
   }
@@ -99,7 +102,7 @@ export default function Scene() { return <QuizVisual frame={useCurrentFrame()}/>
         "--gop", String(config.gopSize), "--audio-wav", cues, "--sample-rate", String(sampleRate), "--audio-bitrate", config.audioBitrate],
         { ...process.env, RENDRIX_FFMPEG: ffmpeg, RENDRIX_FFPROBE: ffprobe })).toString());
     } else {
-      await renderMedia({ serveUrl, composition, codec: "h264", outputLocation: out, binariesDirectory, chromiumOptions,
+      await renderMedia({ serveUrl, composition, inputProps, codec: "h264", outputLocation: out, binariesDirectory, chromiumOptions,
         browserExecutable: browserPath, hardwareAcceleration: "disable", imageFormat: "png", pixelFormat: "yuv420p",
         concurrency: config.concurrency, audioCodec: "aac", audioBitrate: config.audioBitrate, sampleRate, crf: config.crf,
         x264Preset: config.preset, gopSize: config.gopSize,
@@ -171,8 +174,8 @@ export default function Scene() { return <QuizVisual frame={useCurrentFrame()}/>
   }));
   const report = { commit: (await command(["git", "rev-parse", "HEAD"])).toString().trim(),
     bun: Bun.version, remotion: "4.0.547", ffmpeg: (await command([ffmpeg, "-version"])).toString().split("\n")[0],
-    fontSha256: createHash("sha256").update(await Bun.file(localFont).bytes()).digest("hex"), cpu: cpus()[0]?.model, bundleMs, config, summary, runs,
-    boundary: "Same Linux host and system FFmpeg (the Remotion adapter replaces its bundled libfdk_aac request with native AAC), 720p30 and 21 seconds. One full warm-up each; three alternating pairs. Render/encode/mux only; setup, bundle and verification excluded. Synthetic cues, no speech generation. Browser concurrency differs from native scheduling. SSIM is not pixel equality." };
+    fontSha256: createHash("sha256").update(await Bun.file(localFont).bytes()).digest("hex"), cpu: cpus()[0]?.model, bundleMs, repeats, config, summary, runs,
+    boundary: "Same Linux host and system FFmpeg (the Remotion adapter replaces its bundled libfdk_aac request with native AAC), 720p30 with a 21-second authored segment repeated on one continuous timeline. One full warm-up each; three alternating pairs. Render/encode/mux only; setup, bundle and verification excluded. Synthetic cues, no speech generation. Browser concurrency differs from native scheduling. SSIM is not pixel equality." };
   await Bun.write(reportPath, JSON.stringify(report, null, 2) + "\n");
   console.log(report.boundary);
   console.log(JSON.stringify(summary, null, 2));

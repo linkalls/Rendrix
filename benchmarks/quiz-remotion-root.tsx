@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { cancelRender, Composition, continueRender, delayRender, Html5Audio, registerRoot, staticFile, useCurrentFrame } from "remotion";
-import { QuizVisual, quizConfig } from "./quiz-workload";
+import { QuizVisual, quizConfig, quizRunSpec } from "./quiz-workload";
 
-function Scene() {
+function Scene(_props: { repeats: number }) {
   const frame = useCurrentFrame();
   const [handle] = useState(() => delayRender("Load the shared IPA Gothic font"));
   useEffect(() => {
@@ -17,4 +17,5 @@ function Scene() {
     <Html5Audio src={staticFile("cues.wav")}/>
   </>;
 }
-registerRoot(() => <Composition id="Quiz" component={Scene} {...quizConfig}/>);
+registerRoot(() => <Composition id="Quiz" component={Scene} {...quizConfig} defaultProps={{ repeats: 1 }}
+  calculateMetadata={({ props }) => ({ durationInFrames: quizRunSpec(props.repeats).config.durationInFrames })}/>);
