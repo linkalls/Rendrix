@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { withMp4Review } from "rendrix/player";
 
 test("MP4 review serves only the original local bytes and untampered sidecar clock", async () => {
@@ -48,3 +49,58 @@ test("MP4 review serves only the original local bytes and untampered sidecar clo
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
+const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+const encoders = Bun.spawnSync([ffmpeg, "-v", "error", "-encoders"], { stdout: "pipe", stderr: "pipe" });
+const canEmbed = encoders.success && /\bmov_text\b/u.test(encoders.stdout.toString()) && Bun.spawnSync([ffprobe, "-version"]).success;
+
+test("MP4 review rejects conflicting or invalid caption-track flags before reading the file", () => {
+  const run = (...args: string[]) => Bun.spawnSync([process.execPath, cli, "review-mp4", "absent.mp4", ...args]);
+  for (const value of ["-1", "64", "0.5", "1e1"]) {
+    const result = run("--caption-track=" + value);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("zero-based integer");
+  }
+  expect(run("--caption-track", "0", "--caption-track", "1").stderr.toString()).toContain("Usage:");
+  expect(run("--caption-track", "0", "--captions", "a.srt").stderr.toString()).toContain("not both");
+});
+
+test.skipIf(!canEmbed)("MP4 review reads just the selected embedded subtitle track on the saved media clock", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-review-embedded-"));
+  try {
+    const input = join(dir, "既存動画.mp4"), silent = join(dir, "no-subtitles.mp4");
+    const ja = join(dir, "ja.srt"), en = join(dir, "en.srt");
+    await Bun.write(ja, "1\n00:00:00,437 --> 00:00:00,690\n推古朝と飛鳥文化\n");
+    await Bun.write(en, "1\n00:00:00,109 --> 00:00:00,490\nDifferent caption\n");
+    function encode(...args: string[]) {
+      const ret = Bun.spawnSync([ffmpeg, "-nostdin", "-v", "error", ...args], { stdout: "pipe", stderr: "pipe" });
+      if (!ret.success) throw new Error(ret.stderr.toString());
+    }
+    encode("-f", "lavfi", "-i", "color=s=64x64:r=10:d=1", "-c:v", "mpeg4", silent);
+    encode("-i", silent, "-i", en, "-i", ja, "-map", "0:v", "-map", "1:s", "-map", "2:s",
+      "-c:v", "copy", "-c:s", "mov_text", input);
+    const original = await Bun.file(input).bytes();
+    await expect(withMp4Review({ input: silent, embeddedCaptionTrack: 0 }, async () => {})).rejects.toThrow("no selectable subtitle tracks");
+    await expect(withMp4Review({ input, embeddedCaptionTrack: 2 }, async () => {})).rejects.toThrow("no subtitle track 2");
+    await withMp4Review({ input, embeddedCaptionTrack: 0 }, async ({ url }) => {
+      expect(await (await fetch(new URL("caption-cues.json", url))).json()).toEqual([
+        { startMs: 109, endMs: 490, text: "Different caption" },
+      ]);
+    });
+    await withMp4Review({ input, embeddedCaptionTrack: 1 }, async ({ url }) => {
+      const cues = new URL("caption-cues.json", url), vtt = new URL("captions.vtt", url), media = new URL("preview.mp4", url);
+      expect(await (await fetch(cues)).json()).toEqual([{ startMs: 437, endMs: 690, text: "推古朝と飛鳥文化" }]);
+      expect(await (await fetch(vtt)).text()).toContain("00:00:00.437 --> 00:00:00.690\n推古朝と飛鳥文化");
+      const range = await fetch(media, { headers: { Range: "bytes=127-210" } });
+      expect(range.status).toBe(206);
+      expect(new Uint8Array(await range.arrayBuffer())).toEqual(original.slice(127, 211));
+      expect(await Bun.file(input).bytes()).toEqual(original);
+      await Bun.write(input, original.slice(0, 128));
+      for (const route of [cues, vtt, media]) expect((await fetch(route)).status).toBe(409);
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);

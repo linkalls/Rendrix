@@ -359,7 +359,7 @@ async function checkSnapshot(url: string, profile: string) {
   });
 }
 
-async function checkMp4Review(url: string, profile: string) {
+async function checkMp4Review(url: string, profile: string, query = "推古朝 ＜確認＞", expected = "推古朝 <確認>") {
   await inChrome(profile, async (cdp, evaluate) => {
     await cdp("Page.navigate", { url });
     await until(async () => await evaluate("document.querySelector('video')?.readyState >= 2") ? true : null,
@@ -376,16 +376,21 @@ async function checkMp4Review(url: string, profile: string) {
       ? true : null, "Existing MP4 captions did not load");
     assert.deepEqual(await evaluate(`(() => {
       const input = document.querySelector("#caption-search input");
-      input.value = "推古朝 ＜確認＞";
+      input.value = ${JSON.stringify(query)};
       input.dispatchEvent(new Event("input"));
       const row = document.querySelector("#caption-results button");
       row.click();
       return [row.textContent,row.childElementCount];
-    })()`), ["0.437s · 推古朝 <確認>",0]);
+    })()`), ["0.437s · " + expected, 0]);
     await until(async () => await evaluate(`(() => {
       const video = document.querySelector("video");
       return !video.seeking && video.paused && Math.abs(video.currentTime - .437) < .001;
     })()`) ? true : null, "Caption did not seek on the original MP4 clock");
+    await evaluate('document.querySelector("video track").track.mode = "showing"');
+    await until(async () => await evaluate(`(() => {
+      const cue = document.querySelector("video track").track.activeCues?.[0];
+      return cue?.getCueAsHTML().textContent === ${JSON.stringify(expected)};
+    })()`) ? true : null, "The selected subtitle did not show at the search result");
     await evaluate('document.querySelector("#copy-preview-time").click()');
     await until(async () => await evaluate('window.reviewCopied === "0.437"') ? true : null,
       "Existing MP4 time was not copied");
@@ -490,6 +495,39 @@ try {
   await withMp4Review({ input: mp4, captionsFile: reviewText }, ({ url }) => checkMp4Review(url.href, join(dir, "chrome-review")));
   assert.deepEqual(await Bun.file(mp4).bytes(), original);
   console.log("PASS: Chrome reviewed the unchanged existing MP4, searched Japanese captions and copied the original clock");
+  const embedded = join(dir, "内蔵字幕.mp4"), en = join(dir, "first.srt"), ja = join(dir, "second.srt");
+  await Bun.write(en, ["1", "00:00:00,101 --> 00:00:00,400", "Wrong subtitle track", ""].join("\n"));
+  await Bun.write(ja, ["1", "00:00:00,437 --> 00:00:00,690", "推古朝と飛鳥文化", ""].join("\n"));
+  assert.equal(Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-nostdin", "-v", "error",
+    "-i", mp4, "-i", en, "-i", ja, "-map", "0:v", "-map", "0:a", "-map", "1:s", "-map", "2:s",
+    "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text", "-movflags", "+faststart", embedded],
+    { stderr: "inherit" }).exitCode, 0);
+  const embeddedBytes = await Bun.file(embedded).bytes();
+  const reviewProcess = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "review-mp4", embedded, "--caption-track", "1"],
+    { stdout: "pipe", stderr: "inherit", env: { ...process.env, RENDRIX_ENGINE: join(dir, "nonexistent-engine") } });
+  try {
+    const reader = reviewProcess.stdout.getReader();
+    const decoder = new TextDecoder();
+    let line = "";
+    while (!line.includes("\n")) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error("Embedded review exited before printing a URL");
+      line += decoder.decode(value, { stream: true });
+    }
+    reader.releaseLock();
+    const url = new URL(line.trim());
+    assert.equal(url.hostname, "127.0.0.1");
+    assert.deepEqual(await (await fetch(new URL("caption-cues.json", url))).json(), [
+      { startMs: 437, endMs: 690, text: "推古朝と飛鳥文化" },
+    ]);
+    await checkMp4Review(url.href, join(dir, "chrome-embedded"), "飛鳥文化", "推古朝と飛鳥文化");
+  } finally {
+    if (reviewProcess.exitCode === null && reviewProcess.signalCode === null) reviewProcess.kill("SIGTERM");
+    await reviewProcess.exited;
+  }
+  assert.equal(reviewProcess.exitCode, 0);
+  assert.deepEqual(await Bun.file(embedded).bytes(), embeddedBytes);
+  console.log("PASS: Chrome searched the selected embedded subtitle track and copied the unchanged MP4 clock");
   const expected = await Promise.all([9, 10].map(async frame => {
     const out = join(dir, `native-${frame}.png`);
     await renderStill({ input: "tests/preview-range-fixture.tsx", renderer: "cpu", frame, out });

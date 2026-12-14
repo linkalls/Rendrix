@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import type { PlayerProps } from "./preview-player";
 import { createPreviewController } from "./preview-controller";
 import { existingMp4PageBody, snapshotPageBody } from "./preview-snapshot-page";
-import { previewCaptionCues, readPreviewCaptions } from "./preview-captions";
+import { maxCaptionBytes, previewCaptionCues, readPreviewCaptions } from "./preview-captions";
+import { extractMp4Captions } from "./extract-mp4-captions";
 import { writePlainWebVtt } from "./webvtt-text";
 import type { Subtitle } from "./timeline";
 import { resolveMp4Chapters } from "./mp4-chapters";
@@ -129,24 +130,36 @@ export type Mp4ReviewOptions = {
   input: string;
   /** Optional local SRT or VTT already on this exact file's media clock. */
   captionsFile?: string;
+  /** Zero-based mov_text subtitle track on a zero-start MP4; requires FFmpeg and FFprobe. */
+  embeddedCaptionTrack?: number;
   signal?: AbortSignal;
 };
 
 /** Review an already-rendered MP4 without starting the native engine. */
 export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: PreviewSite) => Promise<T>): Promise<T> {
-  const { input, captionsFile, signal } = options;
+  const { input, captionsFile, embeddedCaptionTrack, signal } = options;
   signal?.throwIfAborted();
-  if (typeof input !== "string" || /^[a-z][a-z0-9+.-]*:\/\//i.test(input) || extname(input).toLowerCase() !== ".mp4") {
+  if (typeof input !== "string" || input.includes("://") || input.includes("\0") ||
+      input.startsWith("//") || input.startsWith("\\\\") || extname(input).toLowerCase() !== ".mp4") {
     throw new Error("Review requires a local MP4 path");
+  }
+  if (captionsFile !== undefined && embeddedCaptionTrack !== undefined) {
+    throw new Error("Review accepts either --captions or --caption-track, not both");
   }
   const path = resolve(input);
   const actual = await lstat(path, { bigint: true });
   if (!actual.isFile() || actual.size === 0n || actual.size > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new Error("Review requires a nonempty regular MP4 file");
   }
-  const cues = captionsFile === undefined ? undefined : await readPreviewCaptions(captionsFile, signal);
+  const cues = embeddedCaptionTrack !== undefined
+    ? (await extractMp4Captions({ input: path, track: embeddedCaptionTrack, signal })).cues
+    : captionsFile === undefined ? undefined : await readPreviewCaptions(captionsFile, signal);
+  if (embeddedCaptionTrack !== undefined && !cues?.length) throw new Error("Embedded subtitle track has no timed cues");
   cues?.sort((a, b) => a.startMs - b.startMs);
   const captions = cues === undefined ? undefined : writePlainWebVtt(cues);
+  if (embeddedCaptionTrack !== undefined && Buffer.byteLength(captions!) > maxCaptionBytes) {
+    throw new Error("Review embedded subtitles must fit within 1 MiB of plain WebVTT");
+  }
   const body = existingMp4PageBody(captions !== undefined);
   signal?.throwIfAborted();
   async function sameFile() {
@@ -163,10 +176,12 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
       return serveMp4(Bun.file(path), request);
     }
     if (captions !== undefined && route === "captions.vtt" && (request.method === "GET" || request.method === "HEAD")) {
+      if (embeddedCaptionTrack !== undefined && !await sameFile()) return new Response(null, { status: 409 });
       return new Response(request.method === "HEAD" ? null : captions,
         { headers: { "Content-Type": "text/vtt; charset=utf-8", "Cache-Control": "no-store" } });
     }
     if (cues !== undefined && route === "caption-cues.json" && request.method === "GET") {
+      if (embeddedCaptionTrack !== undefined && !await sameFile()) return new Response(null, { status: 409 });
       return Response.json(cues, { headers: { "Cache-Control": "no-store" } });
     }
     return new Response(null, { status: 404 });

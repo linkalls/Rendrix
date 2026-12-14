@@ -783,6 +783,20 @@ optional and use the saved MP4's time; the original file is not changed.
 This view has playback, caption search and timestamp copying, not source
 composition frame controls. Your browser must support the file's codecs.
 
+If captions are already embedded as selectable text (MP4 `mov_text`),
+open the track without exporting a separate file first:
+
+```sh
+bun run rendrix extract-captions corrected.mp4 --list
+bun run rendrix review-mp4 corrected.mp4 --caption-track 0
+```
+
+Track numbers are zero-based subtitle indexes, not FFmpeg stream indexes.
+Embedded captions require a zero-start MP4 and FFmpeg/FFprobe. Rendrix reads
+one track as plain text for search and display; styling and image-based
+subtitles are not supported. Do not combine `--caption-track` and
+`--captions`. Review without embedded captions still needs neither tool.
+
 For example, `chapters.json` can contain `[{"startFrame":0,"title":"Introduction"},{"startFrame":60,"title":"Demo"}]`.
 `render()` and `renderMedia()` also accept the array directly. Use up to 64 ordered starts, beginning at zero, in the final output's frame clock (after any cuts). Supported for H.264, H.265 and AV1 MP4. A native engine rebuild is required by this option.
 
