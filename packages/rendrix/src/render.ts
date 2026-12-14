@@ -14,8 +14,8 @@ export { combineChunks, type CombineChunksOptions } from "./combine-chunks";
 import { ArtifactThumbnail, type ArtifactProps, type EmittedArtifact, type OnArtifact } from "./artifact";
 import { withCliArtifactDirectory } from "./cli-artifacts";
 import { verifyBatchMp4 } from "./verify-batch-mp4";
-import { prepareMp4CaptionRender, validateRenderCaptionTrack, type RenderCaptionTrack } from "./render-mp4-captions";
-export type { RenderCaptionTrack } from "./render-mp4-captions";
+import { prepareMp4CaptionRender, validateRenderCaptionTrack, type RenderCaptionTrack, type RenderedCaptionTrack } from "./render-mp4-captions";
+export type { RenderCaptionTrack, RenderedCaptionTrack } from "./render-mp4-captions";
 import { resolveMp4Chapters, type Mp4Chapter } from "./mp4-chapters";
 export type { Mp4Chapter } from "./mp4-chapters";
 import { maxExternalAudioTracks } from "./audio-track-limits";
@@ -881,7 +881,7 @@ type WithNullableMediaEncodingDefaults<T> = {
   [K in keyof T]: K extends NullableMediaEncodingKey ? T[K] | null : T[K];
 };
 
-export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOptions,
+type BaseRenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "assetMapFile" | "renderer" | "engine" | "scale" | "muted" | "reuseStaticFrames" |
   "overwrite" | "signal" | "timeoutMs" | "metadataTimeoutMs" | "onStart" | "onArtifact" | "colorSpace" | "configOverrides" | "audioTracks" | "audioWav" | "chapters"> & CancelOptions & {
   composition: { id: string };
@@ -922,6 +922,15 @@ export type RenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOp
       everyNthFrame?: number; transparent?: boolean })
 )>;
 
+type CaptionedRenderMediaOptions = Extract<BaseRenderMediaOptions, { codec: "h264" | "h265" | "av1" }> & {
+  /** Rendrix extension: selectable subtitles on the original composition clock. */
+  captionTrack: RenderCaptionTrack;
+  audioCodec?: "aac";
+  separateAudioTo?: never;
+  metadata?: null;
+};
+export type RenderMediaOptions = (BaseRenderMediaOptions & { captionTrack?: never }) | CaptionedRenderMediaOptions;
+
 type VideoRenderMediaOptions = Pick<RenderOptions, "crf" | "enforceAudioTrack" | "metadata" | "gopSize"> & {
   numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never;
   proResProfile?: never; proResBitsPerMacroblock?: never; imageFormat?: "png";
@@ -941,7 +950,7 @@ const renderMediaKeys = new Set<string>([
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onStart", "onProgress", "onNativeProgress", "onArtifact",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "proResBitsPerMacroblock", "imageFormat",
   "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize", "audioTracks", "audioWav",
-  "metadata", "gopSize", "av1Preset", "colorSpace", "preferLossless", "configOverrides", "chapters",
+  "metadata", "gopSize", "av1Preset", "colorSpace", "preferLossless", "configOverrides", "chapters", "captionTrack",
 ]);
 
 function nativeRenderMediaRange(tuple: unknown): FrameRange {
@@ -991,7 +1000,12 @@ const mediaContentTypes = {
 export type SlowestFrame = Readonly<{ frame: number; time: number }>;
 export type RenderMediaContentType = typeof mediaContentTypes[keyof typeof mediaContentTypes];
 type RenderMediaFileResult = Awaited<ReturnType<typeof render>> & { buffer: null; contentType: RenderMediaContentType };
-type RenderMediaBufferResult = { buffer: Buffer; contentType: RenderMediaContentType; slowestFrames: readonly SlowestFrame[] };
+type RenderMediaBufferResult = {
+  buffer: Buffer;
+  contentType: RenderMediaContentType;
+  slowestFrames: readonly SlowestFrame[];
+  embeddedCaptions?: RenderedCaptionTrack;
+};
 const maxMediaBufferBytes = 256 * 1024 * 1024;
 
 /** Migrate a local video or audio server export without a browser bundle. */
@@ -1101,6 +1115,9 @@ export async function renderMedia(options: RenderMediaOptions) {
       throw new Error("Native renderMedia cannot prefer lossless audio for this output format; use WAV or a supported PCM16 video format");
     }
   }
+  if (native.captionTrack !== undefined) {
+    validateRenderCaptionTrack({ ...native, audioCodec: selectedAudioCodec, out: outputLocation ?? "buffer" + extension });
+  }
   // Resolve from the actual container, not merely the selected codec: AAC
   // from memory is ADTS, but an explicit .m4a file wraps AAC in MP4.
   const contentType = mediaContentTypes[codec === "aac" && typeof outputLocation === "string" &&
@@ -1160,14 +1177,14 @@ export async function renderMedia(options: RenderMediaOptions) {
   try {
     // AAC buffers use the .aac output format, not the optional .m4a container.
     const out = join(dir, `media${extension}`);
-    const { slowestFrames } = await renderWithProfileFallback({ ...args, out }, proResFallback);
+    const { slowestFrames, embeddedCaptions } = await renderWithProfileFallback({ ...args, out }, proResFallback);
     signal?.throwIfAborted();
     if ((await stat(out)).size > maxMediaBufferBytes) {
       throw new Error("Native renderMedia buffer exceeds 256 MiB; specify a file outputLocation");
     }
     const buffer = await readFile(out, { signal });
     complete();
-    return { buffer, contentType, slowestFrames };
+    return { buffer, contentType, slowestFrames, ...(embeddedCaptions === undefined ? {} : { embeddedCaptions }) };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -367,6 +367,33 @@ publishing. An appended track does not take over as the default. The cue count
 in the result is for the new track only. If existing data cannot survive the
 remux unchanged, the command fails without replacing either file.
 
+## Selectable subtitles with `renderMedia()`
+
+For an MP4 export of a local Remotion-style entry, Rendrix accepts
+`captionTrack` with a local SRT or WebVTT. The sidecar stays on the authored
+composition clock; when `frameRange` splices ranges, the text is clipped
+and shifted onto the exported MP4 clock. This is a Rendrix option, not
+a Remotion API property.
+
+```ts
+const { buffer, embeddedCaptions } = await renderMedia({
+  input: "./src/index.tsx",
+  composition: { id: "Lesson" },
+  codec: "h264",
+  frameRange: [[0, 29], [60, 89]],
+  captionTrack: { file: "./lesson.srt", language: "jpn" },
+});
+```
+
+Use H.264, H.265 or AV1 in MP4 with AAC or no audio. Set `outputLocation`
+for a file, or leave it unset for finalized bytes. Both return
+`embeddedCaptions: { language, cueCount }` when captions are requested.
+The tracks are selectable, not burned in. Chapter times and compressed
+video/audio packets are kept during the subtitle pass. Non-MP4 containers,
+PCM/MP3 audio, a separate soundtrack, and custom tags are not supported
+with this option. Progress reaches 1 only after caption validation and
+file publication or the successful buffer read.
+
 ## Match captions to an excerpt or a set of cuts
 
 ```sh

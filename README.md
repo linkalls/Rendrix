@@ -767,7 +767,8 @@ cut, an existing output is left alone.
 With `render()` from `rendrix/render`, pass
 `captionTrack: { file: "./lesson.srt", language: "jpn" }`. The result
 reports the verified language and cue count in `embeddedCaptions`; the
-native `probe` still describes the image/audio render. This option is
+native `probe` still describes the image/audio render. The same option is
+available for [`renderMedia()` MP4 files and buffers](docs/integration-api.md#selectable-subtitles-with-rendermedia). It is
 not available with raw/still frame outputs, a separate audio destination,
 or custom MP4 tags.
 

@@ -12,6 +12,8 @@ export type RenderCaptionTrack = Readonly<{
   language: string;
 }>;
 
+export type RenderedCaptionTrack = Readonly<{ language: string; cueCount: number }>;
+
 type Request = {
   captionTrack?: RenderCaptionTrack;
   out: string;
@@ -79,7 +81,8 @@ export async function prepareMp4CaptionRender(options: Request, timeline: Retime
         throw new Error("Caption file changed during rendering");
       }
       await publishStagedMp4(staged, out, prior, signal);
-      return { rendered, out, embeddedCaptions: { language, cueCount: cues.length } };
+      const embeddedCaptions: RenderedCaptionTrack = { language, cueCount: cues.length };
+      return { rendered, out, embeddedCaptions };
     } finally {
       await rm(scratch, { recursive: true, force: true });
     }
