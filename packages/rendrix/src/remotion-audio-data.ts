@@ -1,5 +1,5 @@
 import { localProbePathSync } from "./remotion-local-asset";
-import { readWavWindow, readWavWindowLayout } from "./remotion-wav-clock";
+import { readWavSampleLayout, readWavWhole, readWavWindow } from "./remotion-wav-clock";
 
 export type MediaUtilsAudioData = {
   channelWaveforms: Float32Array[];
@@ -45,8 +45,24 @@ function audioCommand(tool: "ffmpeg" | "ffprobe", args: string[], timeout: numbe
   return result.stdout;
 }
 
+function maxWholeAudioFrames(rate: number, channels: number) {
+  return Math.min(rate * 1800, Math.floor(maxDecodedBytes / (channels * 4)));
+}
+const wholeAudioLimit = "getAudioData exceeds the 30-minute or 128 MiB decoded-audio limit; shorten the source or use a lower sampleRate";
+
+function wholeAudioResult(channelWaveforms: Float32Array[], rate: number, isRemote: boolean): MediaUtilsAudioData {
+  decodedSpectrumPeaks.set(channelWaveforms[0]!, undefined);
+  return { channelWaveforms, sampleRate: rate, durationInSeconds: channelWaveforms[0]!.length / rate,
+    numberOfChannels: channelWaveforms.length, resultId: crypto.randomUUID(), isRemote };
+}
+
 function decodeLocalAudio(source: string, directory: string, sampleRate: number, isRemote: boolean): MediaUtilsAudioData {
   const file = localProbePathSync(source, directory, "getAudioData", "audio");
+  const direct = process.env.RENDRIX_DIRECT_PCM_WHOLE === "0" ? undefined : readWavSampleLayout(file);
+  if (direct?.rate === sampleRate) {
+    if (direct.samples > maxWholeAudioFrames(sampleRate, direct.channels)) throw new Error(wholeAudioLimit);
+    return wholeAudioResult(readWavWhole(file, direct), sampleRate, isRemote);
+  }
   const metadata = audioCommand("ffprobe", ["-v", "error", ...inputFlags,
     "-select_streams", "a:0", "-show_entries", "stream=channels", "-of", "json", "-i", file], 10_000);
   const { streams } = JSON.parse(metadata.toString()) as { streams?: { channels?: number }[] };
@@ -56,7 +72,7 @@ function decodeLocalAudio(source: string, directory: string, sampleRate: number,
   // Read just beyond the limit so oversized inputs fail rather than quietly
   // providing timing and waveforms for truncated audio. The pipe stays bounded.
   const bytesPerFrame = channels * 4;
-  const maxFrames = Math.min(sampleRate * 1800, Math.floor(maxDecodedBytes / bytesPerFrame));
+  const maxFrames = maxWholeAudioFrames(sampleRate, channels);
   const decodeSeconds = (maxFrames + 2) / sampleRate;
   const pcm = audioCommand("ffmpeg", ["-nostdin", "-hide_banner", "-v", "error", "-xerror",
     ...inputFlags, "-threads", "1", "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn",
@@ -64,7 +80,7 @@ function decodeLocalAudio(source: string, directory: string, sampleRate: number,
     "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"], 30_000);
   if (!pcm.length || pcm.length % bytesPerFrame) throw new Error("getAudioData received no complete PCM sample frames");
   const frames = pcm.length / bytesPerFrame;
-  if (frames > maxFrames) throw new Error("getAudioData exceeds the 30-minute or 128 MiB decoded-audio limit; shorten the source or use a lower sampleRate");
+  if (frames > maxFrames) throw new Error(wholeAudioLimit);
   const values = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
   const channelWaveforms = Array.from({ length: channels }, (_, channel) => {
     const samples = new Float32Array(frames);
@@ -73,9 +89,7 @@ function decodeLocalAudio(source: string, directory: string, sampleRate: number,
     }
     return samples;
   });
-  decodedSpectrumPeaks.set(channelWaveforms[0]!, undefined);
-  return { channelWaveforms, sampleRate, durationInSeconds: frames / sampleRate, numberOfChannels: channels,
-    resultId: crypto.randomUUID(), isRemote };
+  return wholeAudioResult(channelWaveforms, sampleRate, isRemote);
 }
 
 type WindowedAudioOptions = {
@@ -96,7 +110,7 @@ function floorAudioBoundary(value: number) {
 
 type WindowedTrack = {
   file: string; container: "wav" | "flac" | "mp3"; sampleRate: number; channels: number; samples: number;
-  directPcm?: NonNullable<ReturnType<typeof readWavWindowLayout>>;
+  directPcm?: NonNullable<ReturnType<typeof readWavSampleLayout>>;
 };
 type WindowedResult = { audioData: MediaUtilsAudioData | null; dataOffsetInSeconds: number };
 
@@ -159,7 +173,7 @@ function mp3DecodedSampleCount(file: string, sampleRate: number, timeBase: strin
 
 function probeWindowedTrack(src: string, directory: string): WindowedTrack {
   const file = localProbePathSync(src, directory, windowedAudio, "audio");
-  const directPcm = process.env.RENDRIX_DIRECT_PCM_WINDOWS === "0" ? undefined : readWavWindowLayout(file);
+  const directPcm = process.env.RENDRIX_DIRECT_PCM_WINDOWS === "0" ? undefined : readWavSampleLayout(file);
   if (directPcm) return { file, container: "wav", sampleRate: directPcm.rate,
     channels: directPcm.channels, samples: directPcm.samples, directPcm };
   const metadata = audioCommand("ffprobe", ["-v", "error", ...inputFlags, "-select_streams", "a:0",

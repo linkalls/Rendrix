@@ -26,8 +26,8 @@ function samplesWav(channelValues: number[][], sampleRate = 8000) {
   return bytes;
 }
 
-function run(args: string[]) {
-  const p = Bun.spawnSync(args, { stderr: "pipe" });
+function run(args: string[], extraEnv?: Record<string, string>) {
+  const p = Bun.spawnSync(args, { stderr: "pipe", ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}) });
   if (p.exitCode !== 0) throw new Error(p.stderr.toString());
   return p.stdout;
 }
@@ -108,6 +108,64 @@ test.skipIf(!ffmpeg || !ffprobe)("waveform decoding preserves channels, resample
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
+test.skipIf(!ffmpeg || !ffprobe)("direct full WAV waveform preserves all channels and exact PCM without subprocesses", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-whole-wav-"));
+  const binary = { ffmpeg: process.env.RENDRIX_FFMPEG, ffprobe: process.env.RENDRIX_FFPROBE };
+  const previous = process.env.RENDRIX_DIRECT_PCM_WHOLE;
+  function restore(name: string, value: string | undefined) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  try {
+    const frames = 33_131, rate = 48_000;
+    const left = Array.from({ length: frames }, (_, i) => (((i * 17139) % 65_536) - 32_768) / 32_768);
+    const right = left.map((x, i) => (i % 2 ? x / 2 : -.5));
+    const path = join(dir, "両チャンネル.wav");
+    await Bun.write(path, samplesWav([left, right], rate));
+    const pcm24 = join(dir, "24-bit.wav");
+    run([ffmpeg!, "-v", "error", "-i", path, "-af", "volume=0.3333333333333333",
+      "-c:a", "pcm_s24le", pcm24]);
+    for (const src of [path, pcm24]) {
+      process.env.RENDRIX_DIRECT_PCM_WHOLE = "0";
+      const baseline = createLocalAudioDataReader(dir).read(src);
+      delete process.env.RENDRIX_DIRECT_PCM_WHOLE;
+      process.env.RENDRIX_FFMPEG = join(dir, "no-ffmpeg");
+      process.env.RENDRIX_FFPROBE = join(dir, "no-ffprobe");
+      const reader = createLocalAudioDataReader(dir), actual = reader.read(src, {}, true);
+      expect(actual).toMatchObject({ sampleRate: rate, durationInSeconds: frames / rate, numberOfChannels: 2, isRemote: true });
+      expect(reader.read(src, { sampleRate: rate }, true)).toBe(actual);
+      const raw = (wave: Float32Array) => Buffer.from(wave.buffer, wave.byteOffset, wave.byteLength);
+      for (let i = 0; i < 2; i++) expect(raw(actual.channelWaveforms[i]!).equals(raw(baseline.channelWaveforms[i]!))).toBe(true);
+      expect(() => reader.read(src, { sampleRate: 44_100 })).toThrow("ffprobe");
+      restore("RENDRIX_FFMPEG", binary.ffmpeg);
+      restore("RENDRIX_FFPROBE", binary.ffprobe);
+    }
+    console.log("Direct full WAV matches every FFmpeg channel sample without spawning a process");
+  } finally {
+    restore("RENDRIX_DIRECT_PCM_WHOLE", previous);
+    restore("RENDRIX_FFMPEG", binary.ffmpeg);
+    restore("RENDRIX_FFPROBE", binary.ffprobe);
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("direct full WAV enforces decoded byte and duration budgets before allocation", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-whole-wav-limit-"));
+  try {
+    for (const [rate, channels, frames] of [[8_000, 1, 8_000 * 1800 + 1], [96_000, 2, 16_777_217]] as const) {
+      const file = join(dir, "too-large-" + rate + ".wav");
+      const header = samplesWav(Array.from({ length: channels }, () => [0]), rate).subarray(0, 44);
+      const bytes = frames * channels * 2;
+      header.writeUInt32LE(bytes + 36, 4); header.writeUInt32LE(bytes, 40);
+      const handle = await open(file, "w");
+      try { await handle.writeFile(header); await handle.truncate(bytes + 44); }
+      finally { await handle.close(); }
+      expect(() => createLocalAudioDataReader(dir).read(file, { sampleRate: rate }))
+        .toThrow("30-minute or 128 MiB decoded-audio limit");
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test.skipIf(!ffmpeg || !ffprobe)("scoped audio data resolves an explicit HTTP asset mapping locally", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-waveform-mapping-"));
   try {
@@ -161,6 +219,16 @@ test.skipIf(!process.env.RENDRIX_ENGINE || !ffmpeg || !ffprobe)("scoped audio-da
     expect(levels.map((_, frame) =>
       Array.from({ length: 40 }, (_, row) => decoded[(frame * 40 + row) * 64 + 6]! > 200).filter(Boolean).length))
       .toEqual([5, 20, 10, 30]);
+    const reference = join(dir, "reference.mp4");
+    run([process.execPath, cli, "render", fixture, "LocalWaveform", reference, "--remotion-entry", "--renderer", "cpu",
+      "--public-dir", dir, "--crf", "0", "--audio-codec", "pcm-16"], { RENDRIX_DIRECT_PCM_WHOLE: "0" });
+    const expected = run([ffmpeg!, "-v", "error", "-i", reference, "-map", "0:v:0", "-pix_fmt", "gray",
+      "-threads", "1", "-f", "rawvideo", "pipe:1"]);
+    expect(decoded).toEqual(expected);
+    const audio = (file: string) => run([ffmpeg!, "-v", "error", "-i", file, "-map", "0:a:0", "-f", "s16le", "pipe:1"]);
+    expect(audio(out)).toEqual(audio(reference));
+    console.log("Whole WAV native waveform pixels and PCM equal the FFmpeg-reader export");
+
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 

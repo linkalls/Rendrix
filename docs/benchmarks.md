@@ -182,3 +182,15 @@ window path; the program toggles that setting on the same build and host.
 Source generation is excluded. The time includes sample verification hashing,
 not React rendering, rasterization, audio mixing or export. A
 `bench/windowed-pcm-*` branch records the results in CPU-first CI.
+
+## Paired full WAV waveform-load benchmark (Linux)
+
+Run `bun benchmarks/whole-pcm.ts`. It loads a generated four-minute stereo
+48 kHz PCM16 WAV in a fresh Bun process per trial, first using FFmpeg, then the
+direct reader (alternating the order each pair). The five measured pairs follow
+one warmup pair. All channel samples must have the same byte-level SHA-256.
+`RENDRIX_DIRECT_PCM_WHOLE=0` forces the old reader; the windowed sampler has its
+own switch. Timing covers the waveform load, not process startup, source
+creation, hashing or rendering. RSS is the Bun reader process's peak at the
+end of the load, not the process tree or the FFmpeg child's memory.
+A `bench/whole-pcm-*` branch saves the results to CPU-first CI.

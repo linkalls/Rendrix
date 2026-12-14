@@ -14,7 +14,7 @@ function sameWavRevision(a: BigIntStats, b: BigIntStats) {
 
 // Only classic, uncompressed PCM with a complete data chunk. Container
 // durations for compressed audio can include delay/padding, so do not use them.
-function readWavPcmLayout(file: string, purpose: "loop" | "duration" | "window"): WavPcmLayout | undefined {
+function readWavPcmLayout(file: string, purpose: "loop" | "duration" | "samples"): WavPcmLayout | undefined {
   const fd = openSync(file, "r");
   try {
     const revision = fstatSync(fd, { bigint: true });
@@ -74,23 +74,31 @@ export function readWavPcmClock(file: string, purpose: "loop" | "duration"): Wav
   return layout && { samples: layout.samples, rate: layout.rate };
 }
 
-export function readWavWindowLayout(file: string) {
-  return readWavPcmLayout(file, "window");
+export function readWavSampleLayout(file: string) {
+  return readWavPcmLayout(file, "samples");
 }
 
+const maxFloatBytes = 128 * 1024 * 1024;
+
 /** Read interleaved RIFF PCM on its integer sample clock without starting FFmpeg. */
-export function readWavWindow(file: string, layout: WavPcmLayout, first: number, count: number, channel: number) {
+function readWavFloats(file: string, layout: WavPcmLayout, first: number, count: number,
+  operation: string, channel?: number): Float32Array[] {
   const { sampleBytes, stride, dataOffset, revision, samples, channels } = layout;
+  const outputChannels = channel === undefined ? channels : 1;
   if (!Number.isSafeInteger(first) || first < 0 || !Number.isSafeInteger(count) || count < 1 ||
-      count > 32 * 1024 * 1024 || first + count > samples || !Number.isInteger(channel) || channel < 0 || channel >= channels) {
-    throw new RangeError("useWindowedAudioData received an invalid PCM window");
+      count > maxFloatBytes / (outputChannels * 4) || first + count > samples ||
+      (channel !== undefined && (!Number.isInteger(channel) || channel < 0 || channel >= channels))) {
+    throw new RangeError(operation + " received an invalid PCM window");
   }
   const fd = openSync(file, "r");
   try {
-    if (!sameWavRevision(revision, fstatSync(fd, { bigint: true }))) {
-      throw new Error("useWindowedAudioData PCM source changed; open a new audio reader");
-    }
-    const output = new Float32Array(count);
+    const checkRevision = () => {
+      if (!sameWavRevision(revision, fstatSync(fd, { bigint: true }))) {
+        throw new Error(operation + " PCM source changed; open a new audio reader");
+      }
+    };
+    checkRevision();
+    const output = Array.from({ length: outputChannels }, () => new Float32Array(count));
     const blockFrames = Math.min(count, 16_384);
     const block = Buffer.allocUnsafe(blockFrames * stride);
     for (let i = 0; i < count; i += blockFrames) {
@@ -98,21 +106,31 @@ export function readWavWindow(file: string, layout: WavPcmLayout, first: number,
       const sourceOffset = dataOffset + (first + i) * stride;
       for (let read = 0; read < bytes;) {
         const got = readSync(fd, block, read, bytes - read, sourceOffset + read);
-        if (got === 0) throw new Error("useWindowedAudioData received an incomplete PCM window");
+        if (got === 0) throw new Error(operation + " received an incomplete PCM window");
         read += got;
       }
-      let offset = channel * sampleBytes;
-      if (sampleBytes === 2) {
-        for (let j = 0; j < frames; j++, offset += stride) output[i + j] = block.readInt16LE(offset) / 32_768;
-      } else {
-        for (let j = 0; j < frames; j++, offset += stride) output[i + j] = block.readIntLE(offset, 3) / 8_388_608;
+      for (let c = 0; c < outputChannels; c++) {
+        let offset = (channel ?? c) * sampleBytes;
+        const target = output[c]!;
+        if (sampleBytes === 2) {
+          for (let j = 0; j < frames; j++, offset += stride) target[i + j] = block.readInt16LE(offset) / 32_768;
+        } else {
+          for (let j = 0; j < frames; j++, offset += stride) target[i + j] = block.readIntLE(offset, 3) / 8_388_608;
+        }
       }
     }
-    if (!sameWavRevision(revision, fstatSync(fd, { bigint: true }))) {
-      throw new Error("useWindowedAudioData PCM source changed; open a new audio reader");
-    }
+    checkRevision();
     return output;
   } finally {
     closeSync(fd);
   }
+}
+
+export function readWavWindow(file: string, layout: WavPcmLayout, first: number, count: number, channel: number) {
+  return readWavFloats(file, layout, first, count, "useWindowedAudioData", channel)[0]!;
+}
+
+/** Materialize only the output channels, not a second full-size interleaved PCM buffer. */
+export function readWavWhole(file: string, layout: WavPcmLayout) {
+  return readWavFloats(file, layout, 0, layout.samples, "getAudioData");
 }
