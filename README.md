@@ -667,15 +667,19 @@ Native image rendering and scoped `getImageDimensions()` agree on ordinary JPEG 
 ```bash
 bun run rendrix replace-audio source.mp4 --audio-wav corrected.wav --out corrected.mp4
 bun run rendrix replace-audio source.mp4 --audio-mp3 narration.mp3 --out corrected.mp4 --pad-shorter
+bun run rendrix replace-audio source.mp4 --audio-m4a recording.m4a --out corrected.mp4 --pad-shorter
 ```
 
 Choose a mono/stereo PCM16 WAV (16, 22.05, 24, 32, 44.1, 48 or 96 kHz) or a plain mono/stereo MP3
 (16, 22.05, 24, 32, 44.1 or 48 kHz; no cover art). Rendrix checks the
 decoded MP3 sample count rather than the packet duration, using FFmpeg's
 recognition of gapless MP3 metadata when present. If padding remains after
-decoding, Rendrix counts it rather than guessing what to trim. Use PCM16
-WAV if you control the source and need exact timing. It starts the decoded
-track at zero without writing an intermediate WAV.
+decoding, Rendrix counts it rather than guessing what to trim. M4A is
+supported for single-track, zero-start mono/stereo AAC-LC at the WAV sample
+rates above. Rendrix checks its decoded clock and trims to the container's
+audio sample count before any resampling, so AAC tail padding does not extend
+a correction. ALAC, HE-AAC, cover art and discontinuous audio are not supported.
+The audio starts at zero without writing an intermediate WAV.
 By default the audio must match the video duration within about 2 ms.
 If the new narration is shorter, add `--pad-shorter` (`padShorter: true` in
 the API) to append silence instead of speeding up or cutting speech. This
@@ -685,7 +689,7 @@ Rendrix verifies that the original video, selectable `mov_text`
 subtitle tracks, and chapter markers survive unchanged before publishing.
 This supports zero-start H.264, HEVC, or AV1 MP4s with at most one existing
 audio track. Other extra media streams are not supported.
-It never writes over either input. The Bun API is `replaceAudio()` from `rendrix/render`; for a single replacement, pass exactly one of `audioWav` or `audioMp3`.
+It never writes over either input. The Bun API is `replaceAudio()` from `rendrix/render`; for a single replacement, pass exactly one of `audioWav`, `audioMp3` or `audioM4a`.
 
 To fix one phrase without shifting the rest of a video, supply a start time
 on the MP4's playback clock:
@@ -711,7 +715,7 @@ only once:
 ```json
 [
   { "atSeconds": 12.350, "audioWav": "takes/first.wav" },
-  { "atSeconds": 54.120, "audioMp3": "takes/second.mp3" }
+  { "atSeconds": 54.120, "audioM4a": "takes/second.m4a" }
 ]
 ```
 

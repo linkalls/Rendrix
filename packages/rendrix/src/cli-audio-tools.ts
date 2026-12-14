@@ -9,7 +9,7 @@ import { readChapterArray } from "./cli-chapters";
 import { extractMp4Captions, listMp4CaptionTracks } from "./extract-mp4-captions";
 import { extractMp4Chapters } from "./extract-mp4-chapters";
 
-export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 (--audio-wav REPLACEMENT.wav | --audio-mp3 REPLACEMENT.mp3) --out OUTPUT.mp4 [--pad-shorter | --at SECONDS] [--timeout-ms N] [--force]\n       rendrix replace-audio INPUT.mp4 --edits EDITS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
+export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 (--audio-wav REPLACEMENT.wav | --audio-mp3 REPLACEMENT.mp3 | --audio-m4a REPLACEMENT.m4a) --out OUTPUT.mp4 [--pad-shorter | --at SECONDS] [--timeout-ms N] [--force]\n       rendrix replace-audio INPUT.mp4 --edits EDITS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--audio-stream-index N] [--timeout-ms N] [--force]";
 export const extractChaptersUsage = "Usage: rendrix extract-chapters INPUT.mp4 [--timeout-ms N]";
 export const extractCaptionsUsage = "Usage: rendrix extract-captions INPUT.mp4 [--list | [--track N] [--format srt|json]] [--timeout-ms N]";
@@ -76,15 +76,16 @@ export async function extractAudioCli(args: string[]) {
 
 export async function replaceAudioCli(args: string[]) {
   const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
-    options: { "audio-wav": { type: "string" }, "audio-mp3": { type: "string" }, out: { type: "string" }, "pad-shorter": { type: "boolean" },
+    options: { "audio-wav": { type: "string" }, "audio-mp3": { type: "string" }, "audio-m4a": { type: "string" }, out: { type: "string" }, "pad-shorter": { type: "boolean" },
       at: { type: "string" }, edits: { type: "string" }, "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
   const videoSource = checkInput(positionals, tokens, replaceAudioUsage);
-  const wav = values["audio-wav"], mp3 = values["audio-mp3"], manifest = values.edits;
+  const wav = values["audio-wav"], mp3 = values["audio-mp3"], m4a = values["audio-m4a"], manifest = values.edits;
+  const singleInputs = [wav, mp3, m4a].filter(x => x !== undefined).length;
   if (values.out === undefined) throw new Error(replaceAudioUsage);
-  if (manifest !== undefined && (wav !== undefined || mp3 !== undefined || values.at !== undefined || values["pad-shorter"] !== undefined)) {
-    throw new Error("--edits cannot be combined with --audio-wav, --audio-mp3, --at or --pad-shorter");
+  if (manifest !== undefined && (singleInputs || values.at !== undefined || values["pad-shorter"] !== undefined)) {
+    throw new Error("--edits cannot be combined with --audio-wav, --audio-mp3, --audio-m4a, --at or --pad-shorter");
   }
-  if (manifest === undefined && (wav === undefined) === (mp3 === undefined)) throw new Error(replaceAudioUsage);
+  if (manifest === undefined && singleInputs !== 1) throw new Error(replaceAudioUsage);
   const outputLocation = local(values.out);
   const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
   const atSeconds = numberFlag(values.at, "--at");
@@ -103,13 +104,15 @@ export async function replaceAudioCli(args: string[]) {
       if (bytes.length > limit) throw new Error("--edits JSON exceeds 64 KiB");
       const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
       validateAudioEdits(data);
-      const edits = data.map(({ atSeconds, audioWav, audioMp3 }) => audioWav !== undefined
+      const edits = data.map(({ atSeconds, audioWav, audioMp3, audioM4a }) => audioWav !== undefined
         ? { atSeconds, audioWav: local(audioWav, "Audio edits", base) }
-        : { atSeconds, audioMp3: local(audioMp3!, "Audio edits", base) });
+        : audioMp3 !== undefined ? { atSeconds, audioMp3: local(audioMp3, "Audio edits", base) }
+        : { atSeconds, audioM4a: local(audioM4a!, "Audio edits", base) });
       console.log(JSON.stringify(await replaceAudio({ ...common, edits })));
       return;
     }
-    const replacement = wav === undefined ? { audioMp3: local(mp3!) } : { audioWav: local(wav) };
+    const replacement = wav !== undefined ? { audioWav: local(wav) }
+      : mp3 !== undefined ? { audioMp3: local(mp3) } : { audioM4a: local(m4a!) };
     console.log(JSON.stringify(await replaceAudio({ ...common, ...replacement, padShorter: values["pad-shorter"], atSeconds })));
   });
 }

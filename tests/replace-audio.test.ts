@@ -337,11 +337,70 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame
   }, 40_000,
 );
 
-test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame") || !hasEncoder("mov_text"))(
-  "replace-audio --at and --edits splice WAV or MP3 without moving adjacent audio, video, subtitles or chapters", async () => {
+test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("aac") || !hasEncoder("mov_text"))(
+  "replace-audio takes whole M4A narration without moving video, subtitles or chapters", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-m4a-replace-"));
+    try {
+      const source = join(dir, "原本.mp4"), srt = join(dir, "字幕.srt"), meta = join(dir, "chapters.txt");
+      await Bun.write(srt, "1\n00:00:00,193 --> 00:00:01,607\n文化史の復習\n");
+      await Bun.write(meta, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=812\ntitle=問題\n" +
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=812\nEND=2000\ntitle=答え\n");
+      command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x64:r=20:d=2",
+        "-i", srt, "-f", "ffmetadata", "-i", meta, "-map", "0:v", "-map", "1:s", "-map_chapters", "2",
+        "-c:v", "libx264", "-threads:v", "1", "-c:s", "mov_text", "-metadata:s:s:0", "language=jpn", source]);
+      const picture = videoPackets(source), caption = subtitlePackets(source, 0);
+      const chapters = await extractMp4Chapters({ input: source });
+      const original = await Bun.file(source).bytes();
+      const audio = join(dir, "読み上げ.m4a"), out = join(dir, "短い.mp4"), exact = join(dir, "同じ長さ.mp4");
+      const makeM4a = (path: string, duration: number, rate: number, channels: number, codec = "aac") =>
+        command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", `sine=f=620:r=${rate}:d=${duration}`,
+          "-c:a", codec, "-ac", String(channels), path]);
+      const samples = (path: string) => JSON.parse(command([ffprobe, "-v", "error", "-select_streams", "a:0",
+        "-show_entries", "stream=codec_name,profile,start_time,duration_ts,sample_rate,channels", "-of", "json", path]).toString()).streams[0];
+      makeM4a(audio, 1.5, 24000, 1);
+      expect(samples(audio)).toMatchObject({ codec_name: "aac", profile: "LC", start_time: "0.000000", duration_ts: 36000 });
+      await expect(replaceAudio({ videoSource: source, audioM4a: audio, outputLocation: out })).rejects.toThrow("duration must match");
+      const cliArgs = [process.execPath, cli, "replace-audio", source, "--audio-m4a", audio, "--pad-shorter", "--out", out];
+      expect(JSON.parse(command(cliArgs).toString())).toMatchObject({ durationSeconds: 2, audioSampleRate: 24000, audioChannels: 1, chapterCount: 2 });
+      expect(samples(out)).toMatchObject({ codec_name: "aac", profile: "LC", start_time: "0.000000", duration_ts: 48000, channels: 1 });
+      expect(audioRate(out)).toBeWithin(610, 630);
+      expect(audioPeak(out, "1.80")).toBeLessThanOrEqual(1);
+
+      const same = join(dir, "全長.m4a");
+      makeM4a(same, 2, 44100, 2);
+      expect(samples(same).duration_ts).toBe(88200);
+      await replaceAudio({ videoSource: source, audioM4a: same, outputLocation: exact });
+      expect(samples(exact)).toMatchObject({ codec_name: "aac", profile: "LC", start_time: "0.000000", duration_ts: 88200, channels: 2 });
+      for (const path of [out, exact]) {
+        expect(videoPackets(path)).toBe(picture);
+        expect(subtitlePackets(path, 0)).toBe(caption);
+        expect(await extractMp4Chapters({ input: path })).toEqual(chapters);
+      }
+
+      const long = join(dir, "長い.m4a"), unsupported = join(dir, "非対応.m4a"), gap = join(dir, "途切れ.m4a");
+      makeM4a(long, 2.1, 24000, 1);
+      makeM4a(unsupported, 2, 24000, 1, "alac");
+      command([ffmpeg, "-v", "error", "-i", same, "-map", "0:a:0", "-c", "copy",
+        "-bsf:a", "setts=ts=TS+480*eq(N\\,20)", gap]);
+      const published = await Bun.file(out).bytes();
+      const check = (audioM4a: string) => replaceAudio({ videoSource: source, audioM4a, outputLocation: out, padShorter: true, force: true });
+      await expect(check(long)).rejects.toThrow("--pad-shorter does not trim audio");
+      await expect(check(unsupported)).rejects.toThrow("zero-start mono/stereo AAC-LC");
+      await expect(check(gap)).rejects.toThrow("continuous decoded AAC-LC clock");
+      expect(Bun.spawnSync([...cliArgs, "--audio-wav", audio]).success).toBe(false);
+      expect(await Bun.file(out).bytes()).toEqual(published);
+      expect(await Bun.file(source).bytes()).toEqual(original);
+      expect((await readdir(dir)).every(name => !name.startsWith(".rendrix-replace-audio-"))).toBe(true);
+      console.log("M4A narration: verified mono silence tail, stereo full length, Japanese subtitle packets and chapters, and rejected broken AAC clock");
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 40_000,
+);
+
+test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame") || !hasEncoder("aac") || !hasEncoder("mov_text"))(
+  "replace-audio --at and --edits splice WAV, MP3 or M4A without moving adjacent audio, video, subtitles or chapters", async () => {
     const dir = await mkdtemp(join(tmpdir(), "rendrix-partial-voice-"));
     try {
-      const video = join(dir, "音読.mp4"), wav = join(dir, "一節.wav"), mp3 = join(dir, "一節.mp3");
+      const video = join(dir, "音読.mp4"), wav = join(dir, "一節.wav"), mp3 = join(dir, "一節.mp3"), m4a = join(dir, "一節.m4a");
       const srt = join(dir, "日本語.srt"), meta = join(dir, "chapters.txt");
       await Bun.write(srt, "1\n00:00:00,813 --> 00:00:01,313\n推古朝\n");
       await Bun.write(meta, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=813\ntitle=問題\n" +
@@ -352,6 +411,7 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame
         "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-c:s", "mov_text", "-metadata:s:s:0", "language=jpn", video]);
       command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=660:r=24000:d=0.5", "-c:a", "pcm_s16le", wav]);
       command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=660:r=44100:d=0.5", "-c:a", "libmp3lame", "-q:a", "3", mp3]);
+      command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=660:r=44100:d=0.5", "-c:a", "aac", m4a]);
       const pcm = (path: string) => command([ffmpeg, "-v", "error", "-i", path, "-map", "0:a", "-f", "s16le", "pipe:1"]);
       const original = await Bun.file(video).bytes();
       const originalPcm = pcm(video);
@@ -364,13 +424,14 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame
         }
         return Math.hypot(real, imaginary) / length;
       };
-      for (const [path, flag] of [[wav, "--audio-wav"], [mp3, "--audio-mp3"]] as const) {
+      for (const [path, flag] of [[wav, "--audio-wav"], [mp3, "--audio-mp3"], [m4a, "--audio-m4a"]] as const) {
         const out = join(dir, flag + ".mp4");
         const info = JSON.parse(command([process.execPath, cli, "replace-audio", video, flag, path,
           "--at", ".813", "--out", out]).toString());
         expect(info).toMatchObject({ durationSeconds: 3, audioChannels: 2, audioSampleRate: 48000, chapterCount: 2 });
         expect(info.replacedRange.startSeconds).toBe(.813);
         expect(info.replacedRange.endSeconds).toBeWithin(1.3129, 1.314);
+        if (flag === "--audio-m4a") expect(info.replacedRange.endSeconds).toBe(1.313);
         const decoded = pcm(out);
         expect(decoded.length).toBe(originalPcm.length);
         for (const [i, before, after] of [[0,440,330], [1,510,380]] as const) {
@@ -422,6 +483,18 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame
       expect(videoPackets(batchOut)).toBe(videoPackets(video));
       expect(subtitlePackets(batchOut, 0)).toBe(subtitlePackets(video, 0));
       expect(await extractMp4Chapters({ input: batchOut })).toEqual(await extractMp4Chapters({ input: video }));
+
+      const mixed = join(dir, "録音を含む.mp4");
+      await Bun.write(manifest, JSON.stringify([{ atSeconds: 1.913, audioMp3: "二節.mp3" }, { atSeconds: .513, audioM4a: "一節.m4a" }]));
+      const mixedResult = JSON.parse(command([process.execPath, cli, "replace-audio", video, "--edits", manifest, "--out", mixed]).toString());
+      expect(mixedResult.replacedRanges).toEqual(info.replacedRanges);
+      expect(videoPackets(mixed)).toBe(videoPackets(video));
+      expect(subtitlePackets(mixed, 0)).toBe(subtitlePackets(video, 0));
+      const mixedPcm = pcm(mixed);
+      expect(mixedPcm.length).toBe(originalPcm.length);
+      expect(energy(mixedPcm, 0, 660, 33000, 2400)).toBeGreaterThan(650);
+      expect(energy(mixedPcm, 0, 790, 96000, 2400)).toBeGreaterThan(650);
+      console.log("M4A phrase: 0.500 s after trimming AAC padding and resampling 44.1 to 48 kHz, including in a mixed edits manifest");
 
       const adjacent = join(dir, "adjacent.mp4");
       const adjacentResult = await replaceAudio({ videoSource: video, outputLocation: adjacent,

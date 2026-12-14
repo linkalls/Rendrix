@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Replace a whole MP4 soundtrack or a timed phrase directly from an AAC-LC M4A recording. Verify its decoded clock and trim encoder padding before resampling while preserving video, subtitles and chapters.
+
 - Append a selectable subtitle track to an already-captioned MP4, verifying that the existing subtitle, video, audio, and chapter data survives unchanged.
 
 - Show a selectable WebVTT sidecar in the MP4-backed React Player. The Bun component preview can clip and shift a local SRT/WebVTT file onto the snapshot clock.
