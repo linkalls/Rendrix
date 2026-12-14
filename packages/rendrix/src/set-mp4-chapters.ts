@@ -148,7 +148,12 @@ export async function addMp4Captions(options: AddMp4CaptionsOptions) {
 }
 
 /** Add several selectable tracks in one verified remux, in this order. */
-export async function addMp4CaptionTracks(options: AddMp4CaptionTracksOptions) {
+export function addMp4CaptionTracks(options: AddMp4CaptionTracksOptions) {
+  return addMp4CaptionTracksOnMovieClock(options);
+}
+
+// Internal: a caller that created the input can preserve its sub-millisecond chapter clock.
+export async function addMp4CaptionTracksOnMovieClock(options: AddMp4CaptionTracksOptions, movieTimescale?: number) {
   for (const key of Object.keys(options)) {
     if (key === "chapters" || !(optionKeys.has(key) || key === "tracks" || key === "append")) {
       throw new Error("Unsupported addMp4CaptionTracks option: " + key);
@@ -158,7 +163,7 @@ export async function addMp4CaptionTracks(options: AddMp4CaptionTracksOptions) {
   if (typeof append !== "boolean") throw new TypeError("Invalid addMp4CaptionTracks append option");
   validateMp4CaptionTracks(options.tracks);
   const tracks = options.tracks.map(track => checkedCaptionInput(track, "addMp4CaptionTracks"));
-  return { ...await editMp4(options, { kind: "captions", tracks, append }), tracksAdded: tracks.length };
+  return { ...await editMp4(options, { kind: "captions", tracks, append }, movieTimescale), tracksAdded: tracks.length };
 }
 
 export function normalizedCaptions(cues: Subtitle[], durationMs: number) {
@@ -188,7 +193,7 @@ function srtText(cues: readonly Subtitle[]) {
     "\n" + cue.text + "\n\n").join("");
 }
 
-async function editMp4(options: Mp4EditOptions, edit: Edit) {
+async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: number) {
   const operation = edit.kind === "chapters" ? "setMp4Chapters" : "addMp4Captions";
   const input = localAudioPath(options.input, "input", operation);
   const outputLocation = localAudioPath(options.outputLocation, "outputLocation", operation);
@@ -293,7 +298,9 @@ async function editMp4(options: Mp4EditOptions, edit: Edit) {
         return ["-c:s:" + index, "mov_text", "-metadata:s:s:" + index, "language=" + language,
           "-disposition:s:" + index, index === 0 ? "default" : "0"];
       }),
-      "-video_track_timescale", String(timescale), "-movflags", "+faststart", "-f", "mp4", staged,
+      "-video_track_timescale", String(timescale),
+      ...(movieTimescale === undefined ? [] : ["-movie_timescale", String(movieTimescale)]),
+      "-movflags", "+faststart", "-f", "mp4", staged,
     ], "MP4 " + edit.kind + " remux", timeoutMs, signal, textOutput);
     const result = await probe(staged), patched = editTracks(result, true);
     if (!sameTrack(picture, patched.picture) || Boolean(audio) !== Boolean(patched.audio) ||

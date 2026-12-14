@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { combineChunks, makeCancelSignal, render } from "../packages/rendrix/src/render";
+import { combineChunks, extractMp4Captions, listMp4CaptionTracks, makeCancelSignal, render } from "../packages/rendrix/src/render";
 
 const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
 const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
@@ -194,10 +194,15 @@ test("combines chaptered 29-fps chunks without changing encoded pictures or audi
     const packets = (file: string, specifier: string) => run(ffprobe, ["-select_streams", specifier,
       "-show_packets", "-show_data_hash", "sha256", "-show_entries", "packet=pts,dts,duration,data_hash:packet_side_data=",
       "-of", "compact", file]);
+    const captionsFile = join(dir, "29.srt");
+    await Bun.write(captionsFile, "1\n00:00:00,042 --> 00:00:00,275\n二十九\n");
     for (const [label, audioWav] of [["silent", undefined], ["sound", wav]] as const) {
       const plain = join(dir, label + ".mp4"), outputLocation = join(dir, label + "-chapters.mp4");
       await combineChunks({ ...common, outputLocation: plain, audioWav });
-      await combineChunks({ ...common, outputLocation, audioWav, chapters });
+      await combineChunks({ ...common, outputLocation, audioWav, chapters,
+        captionTracks: [{ captionsFile, language: "jpn" }] });
+      expect((await extractMp4Captions({ input: outputLocation })).cues)
+        .toEqual([{ startMs: 42, endMs: 275, text: "二十九" }]);
       verifyChapters(outputLocation, 29, 10, chapters);
       expect(packets(outputLocation, "v:0").equals(packets(plain, "v:0"))).toBe(true);
       if (audioWav !== undefined) {
@@ -308,6 +313,41 @@ test("combine-chunks CLI joins local files in argument order without clobbering"
       expect(rejected.exitCode).not.toBe(0);
       expect(rejected.stderr.toString()).toContain(error);
     }
+    const beforeSubtitles = join(dir, "baseline.mp4");
+    await writeFile(beforeSubtitles, await readFile(output));
+    const subtitleDir = join(dir, "subtitles");
+    await Bun.write(join(subtitleDir, "ja.srt"), "1\n00:00:00,071 --> 00:00:00,171\n切り替え\n");
+    await Bun.write(join(subtitleDir, "en.vtt"), "WEBVTT\n\n00:00.018 --> 00:00.100\nFirst part\n");
+    const trackFile = join(subtitleDir, "tracks.json");
+    await Bun.write(trackFile, JSON.stringify([{ captionsFile: "ja.srt", language: "jpn" },
+      { captionsFile: "en.vtt", language: "eng" }]));
+    const add = () => cli([...flags, "--caption-manifest", trackFile, "--force", ...inputs]);
+    const joined = add();
+    if (joined.exitCode) throw new Error(joined.stderr.toString());
+    expect((await listMp4CaptionTracks({ input: output })).map(x => [x.language, x.isDefault]))
+      .toEqual([["jpn", true], ["eng", false]]);
+    expect((await extractMp4Captions({ input: output, track: 0 })).cues)
+      .toEqual([{ startMs: 71, endMs: 171, text: "切り替え" }]);
+    expect((await extractMp4Captions({ input: output, track: 1 })).cues)
+      .toEqual([{ startMs: 18, endMs: 100, text: "First part" }]);
+    verifyChapters(output, 30, 6, chapters);
+    verifySoundtrack(output, 9600);
+    const packets = (path: string, stream: string) => run(ffprobe, ["-select_streams", stream, "-show_packets",
+      "-show_data_hash", "sha256", "-show_entries", "packet=pts,dts,duration,data_hash:packet_side_data=skip_samples,discard_padding",
+      "-of", "compact=p=0", path]);
+    for (const stream of ["v:0", "a:0"]) {
+      const original = packets(beforeSubtitles, stream);
+      expect(original.length).toBeGreaterThan(0);
+      expect(packets(output, stream)).toEqual(original);
+    }
+    const verified = await readFile(output);
+    await Bun.write(join(subtitleDir, "en.vtt"), "WEBVTT\n\n00:00.018 --> 00:00.100\n<b>Bad markup</b>\n");
+    const bad = add();
+    expect(bad.exitCode).not.toBe(0);
+    expect(bad.stderr.toString()).toContain("plain text");
+    expect(await readFile(output)).toEqual(verified);
+    expect((await readdir(dir)).find(p => p.startsWith(".rendrix-combine-"))).toBeUndefined();
+    console.log("Joined chunk subtitles retain the output clock and existing AAC, video packets, and chapters");
     const help = cli(["--help"]);
     expect(help.exitCode).toBe(0);
     expect(help.stdout.toString()).toContain("Usage: rendrix combine-chunks");

@@ -1,7 +1,10 @@
-import { link, lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join, sep } from "node:path";
 import { isNarrationWavRate, localAudioPath, narrationWavRates, runAudioCommand as runMediaCommand, textOutput } from "./audio-command";
 import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, resolveMp4Chapters, verifyMp4Chapters, type Mp4Chapter, type ProbedMp4Chapter } from "./mp4-chapters";
+
+import { addMp4CaptionTracksOnMovieClock, validateMp4CaptionTracks, type Mp4CaptionInput } from "./set-mp4-chapters";
+import { mp4FileStatus, publishStagedMp4, sameFileRevision } from "./publish-mp4";
 
 export type CombineChunksOptions = {
   videoFiles: readonly string[];
@@ -15,6 +18,8 @@ export type CombineChunksOptions = {
   audioWav?: string;
   /** Optional MP4 navigation chapters, relative to the joined output (not the source composition). */
   chapters?: readonly Mp4Chapter[];
+  /** Selectable local SRT/WebVTT tracks on the joined output clock. */
+  captionTracks?: readonly Mp4CaptionInput[];
   audioFiles?: readonly [];
   audioCodec?: null;
   preferLossless?: boolean;
@@ -26,7 +31,7 @@ export type CombineChunksOptions = {
 };
 
 const keys = new Set(["videoFiles", "outputLocation", "codec", "fps", "framesPerChunk", "compositionDurationInFrames",
-  "frameRange", "audioWav", "chapters", "audioFiles", "audioCodec", "preferLossless", "everyNthFrame", "force", "timeoutMs", "signal", "cancelSignal"]);
+  "frameRange", "audioWav", "chapters", "captionTracks", "audioFiles", "audioCodec", "preferLossless", "everyNthFrame", "force", "timeoutMs", "signal", "cancelSignal"]);
 const codecFields = ["codec_name", "codec_tag_string", "profile", "level", "width", "height", "pix_fmt", "sample_aspect_ratio",
   "field_order", "color_range", "color_space", "color_transfer", "color_primaries", "chroma_location", "extradata_hash"] as const;
 const videoFormats = {
@@ -230,11 +235,20 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
   signal?.throwIfAborted();
   const sources = videoFiles.map(path => absoluteMp4(path, "videoFiles"));
   const output = absoluteMp4(outputLocation, "outputLocation");
-  const target = await lstat(output).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
+  const target = await mp4FileStatus(output);
   if (target && (!target.isFile() || !force)) throw new Error("Video output already exists or is not a regular file");
+  const captionTracks = options.captionTracks;
+  if (captionTracks !== undefined) validateMp4CaptionTracks(captionTracks);
+  const captions = [];
+  for (const track of captionTracks ?? []) {
+    const captionsFile = localAudioPath(track.captionsFile, "captionsFile", "combineChunks");
+    const revision = await stat(captionsFile, { bigint: true });
+    if (!revision.isFile()) throw new Error("Captions must be regular local files");
+    if (captionsFile === output || (target?.dev === revision.dev && target.ino === revision.ino)) {
+      throw new Error("Video output must differ from the captions file");
+    }
+    captions.push({ captionsFile, language: track.language, revision });
+  }
   const soundtrack = audioWav === undefined ? undefined : localAudioPath(audioWav, "audioWav", "combineChunks");
   if (soundtrack !== undefined) await validateSoundtrack(soundtrack, timeoutMs, signal);
   const audioSamples = soundtrack === undefined ? undefined : Math.round(frames * audioHz / fps);
@@ -243,7 +257,7 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
   let reorderDelay = 0;
   let list = "ffconcat version 1.0\n";
   for (const [i, path] of sources.entries()) {
-    const info = await lstat(path);
+    const info = await lstat(path, { bigint: true });
     if (!info.isFile()) throw new Error("Video chunks must be regular local files");
     if (path === output || (target && info.dev === target.dev && info.ino === target.ino)) throw new Error("Video output must differ from chunks");
     const begin = i * framesPerChunk, end = Math.min(begin + framesPerChunk, frames);
@@ -302,9 +316,18 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
     const result = outputInfo ?? scanned.meta;
     if (result?.signature !== expected.signature) throw new Error("Combined MP4 encoding parameters changed");
     if (inputs.digest("hex") !== digest.digest("hex")) throw new Error("Combined MP4 changed the encoded video packets");
-    signal?.throwIfAborted();
-    if (force) await rename(staged, output);
-    else await link(staged, output);
+    let ready = staged;
+    if (captions.length) {
+      ready = join(dir, "captioned.mp4");
+      await addMp4CaptionTracksOnMovieClock({ input: staged, outputLocation: ready,
+        tracks: captions.map(({ captionsFile, language }) => ({ captionsFile, language })), signal, timeoutMs }, movieScale);
+      for (const { captionsFile, revision } of captions) {
+        if (!sameFileRevision(revision, await stat(captionsFile, { bigint: true }).catch(() => null))) {
+          throw new Error("Caption file changed during chunk joining");
+        }
+      }
+    }
+    await publishStagedMp4(ready, output, target, signal);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
