@@ -419,7 +419,7 @@ container metadata, not a new image cut, new keyframes or an on-screen chapter m
 
 
 Without `audioWav`, the MP4 has no audio. Pass one premixed local 16-bit PCM WAV, mono or stereo at
-24, 44.1 or 48 kHz. This includes 24 kHz mono WAV files from text-to-speech engines without preconversion.
+16, 22.05, 24, 32, 44.1, 48 or 96 kHz. This includes mono WAV files from text-to-speech engines without preconversion.
 It starts at video time zero, is encoded to stereo 48 kHz AAC, and is trimmed or padded
 with silence to the nearest sample at the end of the selected frames. The resulting MP4 audio track's
 actual start and duration are verified. For a two-stage render of a composition, export a WAV with
@@ -513,7 +513,7 @@ Render each part separately at the same integer FPS, with no audio and identical
 
 The join preserves encoded video packet bytes and builds a consistent decode clock across cuts, including a short final chunk. It verifies the output frame timestamps, packet count, and packet fingerprints before publishing. The previous output is protected unless `force: true`; errors and cancellation leave it untouched.
 
-Without `audioWav`, the assembled MP4 is silent. To add one soundtrack, pass an absolute path to a premixed, 16-bit PCM WAV at 24, 44.1 or 48 kHz, mono or stereo. The WAV starts at zero in the joined output even for a nonzero `frameRange`: export the WAV for the same range, not the whole original composition. The WAV is encoded once to stereo 48 kHz AAC, trimmed or padded with silence to the nearest sample at the end of the joined video, and checked for correct start and duration. This leaves the encoded video packets unchanged. Per-chunk audio, Remotion's `audioFiles`/`audioCodec` inputs, and automatic parallel rendering are not supported.
+Without `audioWav`, the assembled MP4 is silent. To add one soundtrack, pass an absolute path to a premixed, 16-bit PCM WAV at 16, 22.05, 24, 32, 44.1, 48 or 96 kHz, mono or stereo. The WAV starts at zero in the joined output even for a nonzero `frameRange`: export the WAV for the same range, not the whole original composition. The WAV is encoded once to stereo 48 kHz AAC, trimmed or padded with silence to the nearest sample at the end of the joined video, and checked for correct start and duration. This leaves the encoded video packets unchanged. Per-chunk audio, Remotion's `audioFiles`/`audioCodec` inputs, and automatic parallel rendering are not supported.
 
 
 ### Static preview cache

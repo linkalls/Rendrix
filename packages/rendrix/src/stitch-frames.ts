@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { link, lstat, mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
+import { isNarrationWavRate, narrationWavRates } from "./audio-command";
 import { waitForRenderOperation } from "./render-wait";
 import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, resolveMp4Chapters, verifyMp4Chapters, type Mp4Chapter, type ProbedMp4Chapter } from "./mp4-chapters";
 
@@ -20,7 +21,7 @@ export type StitchFramesOptions = {
   codec?: "h264";
   pixelFormat?: "yuv420p";
   crf?: number;
-  /** Optional premixed mono/stereo PCM16 WAV at 24, 44.1 or 48 kHz, starting at video time zero. */
+  /** Optional premixed mono/stereo PCM16 WAV at 16, 22.05, 24, 32, 44.1, 48 or 96 kHz, starting at video time zero. */
   audioWav?: string;
   outputLocation?: string | null;
   /** Overwrite the output only after a complete, verified encode. Default: false. */
@@ -300,13 +301,13 @@ async function validateSoundtrack(path: string, timeoutMs: number, signal?: Abor
     throw new Error("audioWav must be a readable local WAV file", { cause: error });
   })).isFile()) throw new Error("audioWav must be a regular local WAV file");
   const { streams = [] } = await probeMedia([
-    "-f", "wav", "-show_entries", "stream=codec_name,codec_type,sample_rate,channels,duration_ts", "-of", "json", path,
+    "-f", "wav", "-show_entries", "stream=codec_name,codec_type,sample_rate,channels,duration_ts,time_base", "-of", "json", path,
   ], "stitch audio input verification", timeoutMs, signal);
   const audio = streams[0];
   if (streams.length !== 1 || audio.codec_type !== "audio" || audio.codec_name !== "pcm_s16le" ||
-    (audio.channels !== 1 && audio.channels !== 2) || !["24000", "44100", "48000"].includes(String(audio.sample_rate)) ||
-    !(Number(audio.duration_ts) > 0)) {
-    throw new Error("audioWav requires a nonempty mono or stereo, 24, 44.1 or 48 kHz, 16-bit PCM WAV");
+    (audio.channels !== 1 && audio.channels !== 2) || !isNarrationWavRate(audio.sample_rate) ||
+    audio.time_base !== `1/${audio.sample_rate}` || !Number.isSafeInteger(Number(audio.duration_ts)) || Number(audio.duration_ts) < 1) {
+    throw new Error(`audioWav requires a nonempty mono or stereo, ${narrationWavRates}, 16-bit PCM WAV`);
   }
 }
 

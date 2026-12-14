@@ -9,6 +9,13 @@ export function localAudioPath(value: unknown, name: string, operation: string) 
   return resolve(value);
 }
 
+// Editing helpers use resampling to keep their existing 48 kHz output clock.
+export const narrationWavRates = "16, 22.05, 24, 32, 44.1, 48 or 96 kHz";
+const narrationWavSampleRates = new Set(["16000", "22050", "24000", "32000", "44100", "48000", "96000"]);
+export function isNarrationWavRate(rate: unknown): boolean {
+  return narrationWavSampleRates.has(String(rate));
+}
+
 export const textOutput = (stdout: ReadableStream<Uint8Array>) => new Response(stdout).text();
 const opusEofDiagnostic = /^\[opus @ 0x[\da-f]+\] Error parsing Opus packet header\.$/iu;
 

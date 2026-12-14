@@ -45,7 +45,7 @@ function maxLeftChannel(bytes: Buffer, from: number, until: number) {
   return max;
 }
 
-test("combineChunks trims or pads one premixed WAV and preserves video packets", async () => {
+test("combineChunks trims or pads narration WAV at seven input rates and preserves video packets", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-sound-"));
   try {
     const first = join(dir, "a.mp4"), second = join(dir, "b.mp4"), wav = join(dir, "ミックス 'tone'.wav");
@@ -56,6 +56,8 @@ test("combineChunks trims or pads one premixed WAV and preserves video packets",
     for (const [label, duration, rate, channels, padded] of [
       ["padded", 0.12, 44100, 1, true], ["trimmed", 0.65, 48000, 2, false],
       ["tts-padded", 0.12, 24000, 1, true], ["tts-trimmed", 0.65, 24000, 2, false],
+      ["voice-16k", 0.12, 16000, 1, true], ["voice-22k", 0.65, 22050, 2, false],
+      ["voice-32k", 0.12, 32000, 1, true], ["studio-96k", 0.65, 96000, 2, false],
     ] as const) {
       await rm(wav, { force: true });
       makeWav(wav, duration, rate, channels);
@@ -74,8 +76,8 @@ test("combineChunks trims or pads one premixed WAV and preserves video packets",
     await expect(combineChunks({ ...options, outputLocation, audioWav: wav, force: true })).rejects.toThrow("16-bit PCM WAV");
     expect((await readFile(outputLocation)).equals(before)).toBe(true);
     await rm(wav, { force: true });
-    makeWav(wav, 0.12, 16000);
-    await expect(combineChunks({ ...options, outputLocation, audioWav: wav, force: true })).rejects.toThrow("24, 44.1 or 48 kHz");
+    makeWav(wav, 0.12, 88200);
+    await expect(combineChunks({ ...options, outputLocation, audioWav: wav, force: true })).rejects.toThrow("16-bit PCM WAV");
     expect((await readFile(outputLocation)).equals(before)).toBe(true);
   } finally { await rm(dir, { force: true, recursive: true }); }
 }, 45_000);

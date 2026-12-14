@@ -266,7 +266,7 @@ exec sleep 90
   }, 20_000,
 );
 
-test.skipIf(!ffmpegAvailable)("stitch anchors stereo audio at zero and pads/trims to the exact sample clock", async () => {
+test.skipIf(!ffmpegAvailable)("stitch pads/trims narration WAV at seven input rates on the exact AAC clock", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-stitch-wav-"));
   try {
     const frame = join(dir, "source.png");
@@ -284,6 +284,8 @@ test.skipIf(!ffmpegAvailable)("stitch anchors stereo audio at zero and pads/trim
     for (const [role, length, rate, padded] of [
       ["short", 0.10, 44100, true], ["long", 0.60, 44100, false],
       ["short-tts", 0.10, 24000, true], ["long-tts", 0.60, 24000, false],
+      ["voice-16k", 0.10, 16000, true], ["voice-22k", 0.60, 22050, false],
+      ["voice-32k", 0.10, 32000, true], ["studio-96k", 0.60, 96000, false], ["native-48k", 0.60, 48000, false],
     ] as const) {
       const audioWav = join(dir, role + " 左右.wav");
       command(ffmpeg, "-v", "error", "-f", "lavfi", "-i",
@@ -349,7 +351,7 @@ test.skipIf(!ffmpegAvailable)("held stills preserve every frame and the exact WA
     const green = join(dir, greenName);
     for (const [file, color] of [[red, "red"], [blue, "blue"], [green, "lime"]] as const) makeFrame(file, color);
     const sound = join(dir, "声.wav");
-    command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000:duration=0.10", "-c:a", "pcm_s16le", sound);
+    command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=22050:duration=0.10", "-c:a", "pcm_s16le", sound);
     const out = join(dir, "held.mp4");
     const legacy = join(dir, "legacy.mp4");
     const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));

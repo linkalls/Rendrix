@@ -1,6 +1,6 @@
 import { link, lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, extname, join, sep } from "node:path";
-import { localAudioPath, runAudioCommand as runMediaCommand, textOutput } from "./audio-command";
+import { isNarrationWavRate, localAudioPath, narrationWavRates, runAudioCommand as runMediaCommand, textOutput } from "./audio-command";
 import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, resolveMp4Chapters, verifyMp4Chapters, type Mp4Chapter, type ProbedMp4Chapter } from "./mp4-chapters";
 
 export type CombineChunksOptions = {
@@ -11,7 +11,7 @@ export type CombineChunksOptions = {
   framesPerChunk: number;
   compositionDurationInFrames: number;
   frameRange?: readonly [number, number | null] | number | null;
-  /** One premixed local PCM16 WAV at 24, 44.1 or 48 kHz, starting at the first selected frame. */
+  /** One premixed local PCM16 WAV at 16, 22.05, 24, 32, 44.1, 48 or 96 kHz, starting at the first selected frame. */
   audioWav?: string;
   /** Optional MP4 navigation chapters, relative to the joined output (not the source composition). */
   chapters?: readonly Mp4Chapter[];
@@ -193,9 +193,9 @@ async function validateSoundtrack(path: string, timeoutMs: number, signal?: Abor
   const { streams = [] } = JSON.parse(stdout) as { streams?: Record<string, unknown>[] };
   const audio = streams[0];
   if (streams.length !== 1 || audio.codec_type !== "audio" || audio.codec_name !== "pcm_s16le" ||
-      (audio.channels !== 1 && audio.channels !== 2) || !["24000", "44100", "48000"].includes(String(audio.sample_rate)) ||
+      (audio.channels !== 1 && audio.channels !== 2) || !isNarrationWavRate(audio.sample_rate) ||
       audio.time_base !== `1/${String(audio.sample_rate)}` || !integer(audio.duration_ts, 1, Number.MAX_SAFE_INTEGER)) {
-    throw new Error("combineChunks audioWav requires a nonempty mono or stereo, 24, 44.1 or 48 kHz, 16-bit PCM WAV");
+    throw new Error(`combineChunks audioWav requires a nonempty mono or stereo, ${narrationWavRates}, 16-bit PCM WAV`);
   }
 }
 
