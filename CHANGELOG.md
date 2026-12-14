@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Expose fitted composition scale and resize events on the MP4-backed React Player without seeking or rebuilding the snapshot.
+
 - Accept 16, 22.05, 32 and 96 kHz PCM16 narration for full-track and phrase replacement in MP4. Preserve the recording rate for whole replacements and the existing AAC rate for phrase edits.
 
 - Accept 16, 22.05, 32 and 96 kHz PCM16 narration in `stitch-frames` and `combine-chunks`, with the same verified 48 kHz output timeline.

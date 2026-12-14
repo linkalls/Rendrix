@@ -503,6 +503,43 @@ void (async () => {
       clearTimeout(timer);
     }
   };
+  await phase("React MP4 fitted scale updates");
+  const sizeProps = {compositionWidth: 160, compositionHeight: 160, initialFrame: 1};
+  mediaHost.style.width = "160px";
+  renderMedia({...sizeProps, style: {width: "100%", height: 160}}, "layout-scale");
+  await checkDecoded(1, 1, "responsive fixture begins on the green frame");
+  const sized = mediaRef.current;
+  const sizedElement = mediaHost.querySelector("video");
+  good(sized.getScale() === 1, "initial fitted scale follows CSS size");
+  const scales = [];
+  const reportScale = event => {
+    scales.push(event.detail.scale);
+    good(sized.getScale() === event.detail.scale, "scale ref is updated before emitting");
+  };
+  sized.addEventListener("scalechange", reportScale);
+  mediaHost.style.width = "80px";
+  await waitFor(() => scales.length === 1 && scales[0] === 0.5, "parent-only resize emits fitted scale");
+  mediaHost.style.width = "160px";
+  renderMedia({...sizeProps, style: {width: "100%", height: 80}}, "layout-scale");
+  await new Promise(resolve => setTimeout(resolve, 45));
+  good(scales.length === 1 && sized.getScale() === 0.5, "changing only the letterbox does not emit the same scale");
+  renderMedia({...sizeProps, style: {width: "100%", height: 120}}, "layout-scale");
+  await waitFor(() => scales.length === 2 && scales[1] === 0.75, "height-limited fit emits the new scale");
+  renderMedia({...sizeProps, style: {width: "100%", height: 120, transform: "scale(.75)"}}, "layout-scale");
+  await new Promise(resolve => setTimeout(resolve, 45));
+  good(scales.length === 2 && sized.getScale() === 0.75, "outer CSS transforms do not redefine layout scale");
+  good(mediaHost.querySelector("video") === sizedElement && mediaRef.current === sized,
+    "scale changes do not remount the video or the ref");
+  await checkDecoded(1, 1, "resizing does not change the decoded frame");
+  sized.removeEventListener("scalechange", reportScale);
+  renderMedia({...sizeProps, style: {boxSizing: "border-box", width: 88, height: 88, padding: 2, border: "2px solid black"}}, "layout-scale");
+  await waitFor(() => sized.getScale() === 0.5, "padding and borders are excluded from scale");
+  good(scales.length === 2, "removed scale listener stays removed");
+  mediaHost.style.removeProperty("width");
+  renderMedia({style: {width: 15.5, height: 16}}, "intrinsic-scale");
+  await waitFor(() => mediaRef.current.getScale() === 15.5 / 32, "without composition dimensions, scale uses intrinsic decoded width");
+  console.log("PASS: fitted React MP4 scale, parent resize, borders, resize deduplication and unchanged decoded frame");
+
   await phase("React MP4 progress: paused seek");
   renderMedia({inFrame: 1, outFrame: 80, initiallyMuted: true}, "media-events");
   await checkDecoded(1, 1, "event test decodes the start of the MP4 range");

@@ -1,9 +1,10 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 
-export type PlayerEvent = "play" | "pause" | "ended" | "frameupdate" | "timeupdate" | "seeked" | "mutechange" | "volumechange" | "ratechange" | "fullscreenchange" | "error" | "waiting" | "resume" | "bufferingchange";
+export type PlayerEvent = "play" | "pause" | "ended" | "frameupdate" | "timeupdate" | "seeked" | "mutechange" | "volumechange" | "ratechange" | "fullscreenchange" | "scalechange" | "error" | "waiting" | "resume" | "bufferingchange";
 type BufferingEvent = "waiting" | "resume" | "bufferingchange";
 type PlayerDetail = { frame: number; muted: boolean; volume: number; playbackRate: number };
 type PlayerListener<K extends PlayerEvent> = (event: CustomEvent<
+  K extends "scalechange" ? { scale: number } :
   K extends "fullscreenchange" ? PlayerDetail & { isFullscreen: boolean } :
   K extends "error" ? PlayerDetail & { error: PreviewMediaError } :
   K extends "mutechange" ? PlayerDetail & { isMuted: boolean } :
@@ -33,6 +34,8 @@ export interface PlayerRef {
   toggle(): Promise<void>;
   seekTo(frame: number): void;
   getCurrentFrame(): number;
+  /** Fitted composition size relative to the authored dimensions, in CSS pixels. */
+  getScale(): number;
   isPlaying(): boolean;
   /** True while active playback is waiting for the MP4. */
   isBuffering(): boolean;
@@ -158,20 +161,6 @@ export function Player({
   const [posterPlayback, setPosterPlayback] = useState({ paused: true, ended: false, seeking: false });
   // A bounded range finishes without the browser's native ended flag.
   const rangeEndFrame = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    const element = video.current;
-    if (!posterLayout || !element) return;
-    const measure = () => {
-      const { clientWidth: width, clientHeight: height } = element;
-      if (width > 0 && height > 0) setPosterSize(previous =>
-        previous?.width === width && previous.height === height ? previous : { width, height });
-    };
-    measure();
-    const Observer = element.ownerDocument.defaultView?.ResizeObserver;
-    const observer = Observer ? new Observer(measure) : null;
-    observer?.observe(element);
-    return () => observer?.disconnect();
-  }, [posterLayout]);
   const lastVolume = useRef<number>(1);
   const buffering = useRef(false);
   const initializedSource = useRef<string | undefined>(undefined);
@@ -212,6 +201,59 @@ export function Player({
   const lastRate = useRef(1);
   const lastMuted = useRef<boolean>(muted ?? initialAudio.muted);
   const [events] = useState(() => new EventTarget());
+  // Geometry changes are independent of the MP4 clock. Keep the last fitted
+  // scale on the ref rather than notifying React on every resize/layout pass.
+  const scale = useRef(1);
+  useLayoutEffect(() => {
+    const element = video.current;
+    const view = element?.ownerDocument.defaultView;
+    if (!element || !view) return;
+    const px = (s: string) => Number.parseFloat(s) || 0;
+    const measure = (content?: DOMRectReadOnly) => {
+      if (posterLayout) {
+        const { clientWidth: width, clientHeight: height } = element;
+        if (width > 0 && height > 0) setPosterSize(previous =>
+          previous?.width === width && previous.height === height ? previous : { width, height });
+      }
+      const sourceWidth = compositionWidth ?? element.videoWidth;
+      const sourceHeight = compositionHeight ?? element.videoHeight;
+      if (!(sourceWidth > 0 && sourceHeight > 0)) return;
+      // ResizeObserver reports the CSS content box without layout transforms.
+      // Measure it synchronously on mount and when the intrinsic size changes.
+      let width: number, height: number;
+      if (content) {
+        ({ width, height } = content);
+      } else {
+        if (!element.getClientRects().length) return;
+        const css = view.getComputedStyle(element);
+        width = px(css.width); height = px(css.height);
+        if (css.boxSizing === "border-box") {
+          width -= px(css.paddingLeft) + px(css.paddingRight) + px(css.borderLeftWidth) + px(css.borderRightWidth);
+          height -= px(css.paddingTop) + px(css.paddingBottom) + px(css.borderTopWidth) + px(css.borderBottomWidth);
+        }
+      }
+      const next = Math.min(width / sourceWidth, height / sourceHeight);
+      if (!Number.isFinite(next) || next <= 0 || next === scale.current) return;
+      scale.current = next;
+      events.dispatchEvent(new CustomEvent("scalechange", { detail: { scale: next } }));
+    };
+    const remeasure = () => measure();
+    const Observer = view.ResizeObserver;
+    const observer = Observer ? new Observer(([entry]) => {
+      if (entry) measure(entry.contentRect);
+    }) : null;
+    observer?.observe(element);
+    if (!observer) view.addEventListener("resize", remeasure);
+    element.addEventListener("loadedmetadata", remeasure);
+    element.addEventListener("resize", remeasure);
+    remeasure();
+    return () => {
+      observer?.disconnect();
+      if (!observer) view.removeEventListener("resize", remeasure);
+      element.removeEventListener("loadedmetadata", remeasure);
+      element.removeEventListener("resize", remeasure);
+    };
+  }, [compositionWidth, compositionHeight, events, posterLayout]);
   const clampFrame = (frame: number) => Math.max(0, Math.min(durationInFrames - 1, frame));
   const rawFrame = (element: HTMLVideoElement | null) =>
     clampFrame(Math.floor((element?.currentTime ?? 0) * fps + 1e-7));
@@ -235,7 +277,7 @@ export function Player({
   const eventDetail = (element: HTMLVideoElement, frame = frameAt(element)): PlayerDetail => ({
     frame, muted: element.muted, volume: element.volume, playbackRate: element.playbackRate,
   });
-  const notify = (name: Exclude<PlayerEvent, "fullscreenchange" | "error" | "mutechange" | BufferingEvent>, element: HTMLVideoElement, frame = frameAt(element)) => {
+  const notify = (name: Exclude<PlayerEvent, "fullscreenchange" | "scalechange" | "error" | "mutechange" | BufferingEvent>, element: HTMLVideoElement, frame = frameAt(element)) => {
     events.dispatchEvent(new CustomEvent<PlayerDetail>(name, {
       detail: eventDetail(element, frame),
     }));
@@ -414,6 +456,7 @@ export function Player({
       element.currentTime = mediaTimeForFrame(clampRange(frame), fps);
       syncPosterPlayback(element);
     },
+    getScale: () => scale.current,
     getCurrentFrame: () => frameAt(video.current),
     isPlaying: () => wantsPlayback(video.current),
     isBuffering: () => buffering.current && wantsPlayback(video.current),
