@@ -749,6 +749,17 @@ For a clipped or disjoint preview, this is the downloaded preview MP4's time,
 not the uncut source's time. If clipboard access is denied, copy the selected
 time manually.
 
+Already have the exported MP4? Review it without rerendering the composition:
+
+```sh
+bun run rendrix review-mp4 corrected.mp4 --captions subtitles.srt
+```
+
+Open the printed local URL and stop it with Ctrl+C when done. Captions are
+optional and use the saved MP4's time; the original file is not changed.
+This view has playback, caption search and timestamp copying, not source
+composition frame controls. Your browser must support the file's codecs.
+
 For example, `chapters.json` can contain `[{"startFrame":0,"title":"Introduction"},{"startFrame":60,"title":"Demo"}]`.
 `render()` and `renderMedia()` also accept the array directly. Use up to 64 ordered starts, beginning at zero, in the final output's frame clock (after any cuts). Supported for H.264, H.265 and AV1 MP4. A native engine rebuild is required by this option.
 

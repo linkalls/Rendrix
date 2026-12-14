@@ -4,6 +4,142 @@ function optionText(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
+function previewTimeControls() {
+  return '<p><button id="copy-preview-time" type="button" disabled>Copy preview time</button> ' +
+    '<input id="preview-time-value" type="text" size="12" readonly hidden aria-label="Preview MP4 time in seconds"> ' +
+    '<span id="preview-time-status" role="status"></span></p>';
+}
+
+function captionSearchControls(hasCaptions: boolean) {
+  return (hasCaptions ? '<details id="caption-search"><summary>Find a caption</summary>' +
+      '<p><label>Search captions <input type="search" maxlength="256" disabled></label></p>' +
+      '<p id="caption-search-status" role="status"></p><ol id="caption-results"></ol>' +
+      '<p><button id="caption-back" type="button" disabled>Previous matches</button> ' +
+      '<button id="caption-next" type="button" disabled>Next matches</button></p></details>' : "");
+}
+
+// Shared render-preview and file-review controls. Only authored previews
+// supply hooks for mapping source frames or clearing a selection loop.
+const playbackToolsSource = `function attachPlaybackTools(video, beforeSeek = () => {}, afterSeek = () => {}) {
+  const copyTime = document.querySelector("#copy-preview-time");
+  const timeValue = document.querySelector("#preview-time-value");
+  const timeStatus = document.querySelector("#preview-time-status");
+  let copyingTime = false;
+  const unavailable = () => video.readyState < 1 || video.error !== null;
+  copyTime.addEventListener("click", async () => {
+    const time = video.currentTime;
+    if (copyTime.disabled || !Number.isFinite(time) || time < 0) return;
+    // Use the packed MP4 clock, not a source frame number or range offset.
+    const seconds = time.toFixed(3);
+    timeValue.value = seconds;
+    timeValue.hidden = false;
+    copyingTime = true;
+    copyTime.disabled = true;
+    timeStatus.textContent = "";
+    try {
+      await navigator.clipboard.writeText(seconds);
+      timeStatus.textContent = "Copied " + seconds + " s on the preview MP4.";
+    } catch {
+      timeValue.focus();
+      timeValue.select();
+      timeStatus.textContent = "Copy the selected time manually (preview MP4 seconds).";
+    } finally {
+      copyingTime = false;
+      copyTime.disabled = video.readyState < 1 || video.error !== null;
+    }
+  });
+  // Use the same clipped/retimed cues as the VTT, independent of the user's
+  // native text-track visibility. Never insert caption text as HTML.
+  const captionSearch = document.querySelector("#caption-search");
+  const captionQuery = captionSearch?.querySelector("input");
+  const captionStatus = document.querySelector("#caption-search-status");
+  const captionResults = document.querySelector("#caption-results");
+  const captionBack = document.querySelector("#caption-back");
+  const captionNext = document.querySelector("#caption-next");
+  const pageSize = 20;
+  let captionIndex = null, loadingCaptions = false, captionPage = 0;
+  const searchText = text => text.normalize("NFKC").toLowerCase().replace(/\\s+/gu, " ").trim();
+  function updateCaptionAvailability() {
+    if (!captionResults) return;
+    for (const jump of captionResults.querySelectorAll("button")) jump.disabled = unavailable();
+  }
+  function showCaptionMatches() {
+    if (captionIndex === null) return;
+    const query = searchText(captionQuery.value);
+    const matches = captionIndex.filter(row => row.search.includes(query));
+    const start = captionPage * pageSize, end = Math.min(start + pageSize, matches.length);
+    captionResults.replaceChildren();
+    captionBack.disabled = start === 0;
+    captionNext.disabled = end >= matches.length;
+    captionStatus.textContent = end === 0 ? (query ? "No matching captions." : "No captions in this preview.")
+      : "Showing " + (start + 1) + "–" + end + " of " + matches.length + " captions.";
+    for (const { text, startMs } of matches.slice(start, end)) {
+      const item = document.createElement("li");
+      const jump = document.createElement("button");
+      jump.type = "button";
+      const seconds = (startMs / 1000).toFixed(3);
+      jump.textContent = seconds + "s · " + text;
+      jump.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;text-align:start;max-width:100%";
+      jump.disabled = unavailable();
+      jump.addEventListener("click", () => {
+        if (unavailable() || startMs / 1000 >= video.duration) return;
+        beforeSeek();
+        video.currentTime = startMs / 1000;
+        afterSeek();
+      });
+      item.append(jump);
+      captionResults.append(item);
+    }
+  }
+  captionSearch?.addEventListener("toggle", async () => {
+    if (!captionSearch.open || captionIndex !== null || loadingCaptions) return;
+    loadingCaptions = true;
+    captionStatus.textContent = "Loading captions…";
+    try {
+      const response = await fetch("./caption-cues.json", {cache:"no-store"});
+      if (!response.ok) throw new Error("Captions unavailable");
+      captionIndex = (await response.json()).map(cue => ({ ...cue, search: searchText(cue.text) }));
+      showCaptionMatches();
+      captionQuery.disabled = false;
+    } catch {
+      captionIndex = null;
+      captionStatus.textContent = "Could not load captions. Close and reopen to retry.";
+    } finally {
+      loadingCaptions = false;
+    }
+  });
+  captionQuery?.addEventListener("input", () => { captionPage = 0; showCaptionMatches(); });
+  captionBack?.addEventListener("click", () => { captionPage--; showCaptionMatches(); });
+  captionNext?.addEventListener("click", () => { captionPage++; showCaptionMatches(); });
+  return () => {
+    copyTime.disabled = unavailable() || copyingTime;
+    updateCaptionAvailability();
+  };
+}
+`;
+
+export function existingMp4PageBody(hasCaptions: boolean) {
+  return '<h1>Review an existing MP4</h1>' +
+    '<p>Playback uses the original file. No render or re-encode.</p>' +
+    '<video controls playsinline preload="metadata" src="./preview.mp4" style="max-width:100%">' +
+    (hasCaptions ? '<track kind="captions" label="Captions" src="./captions.vtt" default>' : "") +
+    '</video><p id="playback-status" role="status"></p>' +
+    previewTimeControls() + captionSearchControls(hasCaptions) +
+    `<script>
+(() => {
+  const video = document.querySelector("video");
+  ${playbackToolsSource}
+  const update = attachPlaybackTools(video);
+  for (const event of ["loadedmetadata", "emptied", "error"]) video.addEventListener(event, update);
+  const problem = document.querySelector("#playback-status");
+  video.addEventListener("error", () => {
+    problem.textContent = "Could not play this MP4. Check that your browser supports its codecs.";
+  });
+  update();
+})();
+</script>`;
+}
+
 /** A/V snapshots let the browser play the already-muxed audio and video together. */
 export function snapshotPageBody(fps: number, firstFrame: number, frameCount: number, initialFrame = firstFrame, initialLoop = false, chapters: readonly Mp4Chapter[] = [], hasCaptions = false,
   sourceRanges?: readonly { startFrame: number; endFrame: number }[], canSaveSourceFrame = false): string {
@@ -53,20 +189,14 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     '</p>' +
     (canSaveSourceFrame ? '<p><button id="save-source-frame" type="button" disabled>Save source frame PNG</button> ' +
       '<span id="save-source-status" role="status"></span></p>' : "") +
-    '<p><button id="copy-preview-time" type="button" disabled>Copy preview time</button> ' +
-    '<input id="preview-time-value" type="text" size="12" readonly hidden aria-label="Preview MP4 time in seconds"> ' +
-    '<span id="preview-time-status" role="status"></span></p>' +
+    previewTimeControls() +
     `<p id="frame-position">Source frame ${firstFrame} (range ${rangeLabel})</p>` +
     '<p><button id="previous-frame" type="button" disabled>Previous frame</button> ' +
     '<button id="next-frame" type="button" disabled>Next frame</button></p>' +
     `<form id="jump"><label>Jump to source frame <input type="number" min="${firstFrame}" max="${lastFrame}" step="1" required disabled></label> ` +
     '<button type="submit" disabled>Go</button></form>' +
     chapterPicker +
-    (hasCaptions ? '<details id="caption-search"><summary>Find a caption</summary>' +
-      '<p><label>Search captions <input type="search" maxlength="256" disabled></label></p>' +
-      '<p id="caption-search-status" role="status"></p><ol id="caption-results"></ol>' +
-      '<p><button id="caption-back" type="button" disabled>Previous matches</button> ' +
-      '<button id="caption-next" type="button" disabled>Next matches</button></p></details>' : "") +
+    captionSearchControls(hasCaptions) +
     `<p><label>Playback speed <select id="speed">${speeds}</select></label></p>` +
     `<p><label><input id="loop-range" type="checkbox"${initialLoop ? " checked" : ""}> Loop range</label></p>` +
     '<form id="loop-selection"><fieldset><legend>Listen to a selection</legend>' +
@@ -98,10 +228,6 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const loopClear = document.querySelector("#loop-clear");
   const loopStatus = document.querySelector("#loop-status");
   const position = document.querySelector("#frame-position");
-  const copyTime = document.querySelector("#copy-preview-time");
-  const timeValue = document.querySelector("#preview-time-value");
-  const timeStatus = document.querySelector("#preview-time-status");
-  let copyingTime = false;
   const saveFrame = document.querySelector("#save-source-frame");
   const saveStatus = document.querySelector("#save-source-status");
   let savingFrame = false;
@@ -143,8 +269,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     loopClear.disabled = unavailable || selection === null;
     if (chapterSelect) chapterSelect.disabled = chapterGo.disabled = field.disabled;
     if (saveFrame) saveFrame.disabled = unavailable || savingFrame;
-    copyTime.disabled = unavailable || copyingTime;
-    updateCaptionAvailability();
+    updatePlaybackTools();
     if (!selection) video.loop = loop.checked;
     showPosition();
   }
@@ -234,28 +359,6 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   loopIn.addEventListener("click", () => { loopFirst.value = String(currentFrame()); });
   loopOut.addEventListener("click", () => { loopLast.value = String(currentFrame()); });
   loopClear.addEventListener("click", clearSelection);
-  copyTime.addEventListener("click", async () => {
-    const time = video.currentTime;
-    if (copyTime.disabled || !Number.isFinite(time) || time < 0) return;
-    // Use the packed MP4 clock, not a source frame number or range offset.
-    const seconds = time.toFixed(3);
-    timeValue.value = seconds;
-    timeValue.hidden = false;
-    copyingTime = true;
-    copyTime.disabled = true;
-    timeStatus.textContent = "";
-    try {
-      await navigator.clipboard.writeText(seconds);
-      timeStatus.textContent = "Copied " + seconds + " s on the preview MP4.";
-    } catch {
-      timeValue.focus();
-      timeValue.select();
-      timeStatus.textContent = "Copy the selected time manually (preview MP4 seconds).";
-    } finally {
-      copyingTime = false;
-      copyTime.disabled = video.readyState < 1 || video.error !== null;
-    }
-  });
   saveFrame?.addEventListener("click", async () => {
     if (saveFrame.disabled) return;
     const frame = currentFrame();
@@ -346,69 +449,8 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     }
     speed.value = value;
   });
-  // Use the same clipped/retimed cues as the VTT, independent of the user's
-  // native text-track visibility. Never insert caption text as HTML.
-  const captionSearch = document.querySelector("#caption-search");
-  const captionQuery = captionSearch?.querySelector("input");
-  const captionStatus = document.querySelector("#caption-search-status");
-  const captionResults = document.querySelector("#caption-results");
-  const captionBack = document.querySelector("#caption-back");
-  const captionNext = document.querySelector("#caption-next");
-  const pageSize = 20;
-  let captionIndex = null, loadingCaptions = false, captionPage = 0;
-  const searchText = text => text.normalize("NFKC").toLowerCase().replace(/\\s+/gu, " ").trim();
-  function updateCaptionAvailability() {
-    if (!captionResults) return;
-    for (const jump of captionResults.querySelectorAll("button")) jump.disabled = field.disabled;
-  }
-  function showCaptionMatches() {
-    if (captionIndex === null) return;
-    const query = searchText(captionQuery.value);
-    const matches = captionIndex.filter(row => row.search.includes(query));
-    const start = captionPage * pageSize, end = Math.min(start + pageSize, matches.length);
-    captionResults.replaceChildren();
-    captionBack.disabled = start === 0;
-    captionNext.disabled = end >= matches.length;
-    captionStatus.textContent = end === 0 ? (query ? "No matching captions." : "No captions in this preview.")
-      : "Showing " + (start + 1) + "–" + end + " of " + matches.length + " captions.";
-    for (const { text, startMs } of matches.slice(start, end)) {
-      const item = document.createElement("li");
-      const jump = document.createElement("button");
-      jump.type = "button";
-      const seconds = (startMs / 1000).toFixed(3);
-      jump.textContent = seconds + "s · " + text;
-      jump.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;text-align:start;max-width:100%";
-      jump.disabled = field.disabled;
-      jump.addEventListener("click", () => {
-        if (field.disabled || startMs / 1000 >= video.duration) return;
-        clearSelection();
-        video.currentTime = startMs / 1000;
-        showPosition();
-      });
-      item.append(jump);
-      captionResults.append(item);
-    }
-  }
-  captionSearch?.addEventListener("toggle", async () => {
-    if (!captionSearch.open || captionIndex !== null || loadingCaptions) return;
-    loadingCaptions = true;
-    captionStatus.textContent = "Loading captions…";
-    try {
-      const response = await fetch("./caption-cues.json", {cache:"no-store"});
-      if (!response.ok) throw new Error("Captions unavailable");
-      captionIndex = (await response.json()).map(cue => ({ ...cue, search: searchText(cue.text) }));
-      showCaptionMatches();
-      captionQuery.disabled = false;
-    } catch {
-      captionIndex = null;
-      captionStatus.textContent = "Could not load captions. Close and reopen to retry.";
-    } finally {
-      loadingCaptions = false;
-    }
-  });
-  captionQuery?.addEventListener("input", () => { captionPage = 0; showCaptionMatches(); });
-  captionBack?.addEventListener("click", () => { captionPage--; showCaptionMatches(); });
-  captionNext?.addEventListener("click", () => { captionPage++; showCaptionMatches(); });
+  ${playbackToolsSource}
+  const updatePlaybackTools = attachPlaybackTools(video, clearSelection, showPosition);
   initializePosition();
 })();
 </script>`;
