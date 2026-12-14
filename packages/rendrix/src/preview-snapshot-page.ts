@@ -26,9 +26,9 @@ function captionSearchControls(hasCaptions: boolean) {
       '<button id="caption-next" type="button" disabled>Next matches</button></p></details>' : "");
 }
 
-// Shared render-preview and file-review controls. Only authored previews
-// supply hooks for mapping source frames or clearing a selection loop.
-const playbackToolsSource = `function attachPlaybackTools(video, beforeSeek = () => {}, afterSeek = () => {}) {
+// Shared render-preview and file-review controls. Optional hooks let the
+// host reset a loop, report a source seek or use an exact saved cue range.
+const playbackToolsSource = `function attachPlaybackTools(video, beforeSeek = () => {}, afterSeek = () => {}, useRange) {
   const copyTime = document.querySelector("#copy-preview-time");
   const timeValue = document.querySelector("#preview-time-value");
   const timeStatus = document.querySelector("#preview-time-status");
@@ -70,7 +70,10 @@ const playbackToolsSource = `function attachPlaybackTools(video, beforeSeek = ()
   const searchText = text => text.normalize("NFKC").toLowerCase().replace(/\\s+/gu, " ").trim();
   function updateCaptionAvailability() {
     if (!captionResults) return;
-    for (const jump of captionResults.querySelectorAll("button")) jump.disabled = unavailable();
+    for (const button of captionResults.querySelectorAll("button")) {
+      button.disabled = unavailable() || (button.hasAttribute("data-caption-range") &&
+        (!Number.isFinite(video.duration) || Number(button.dataset.captionEndMs) > Math.floor(video.duration * 1000 + 1e-6)));
+    }
   }
   function showCaptionMatches() {
     if (captionIndex === null) return;
@@ -82,10 +85,11 @@ const playbackToolsSource = `function attachPlaybackTools(video, beforeSeek = ()
     captionNext.disabled = end >= matches.length;
     captionStatus.textContent = end === 0 ? (query ? "No matching captions." : "No captions in this preview.")
       : "Showing " + (start + 1) + "–" + end + " of " + matches.length + " captions.";
-    for (const { text, startMs } of matches.slice(start, end)) {
+    for (const { text, startMs, endMs } of matches.slice(start, end)) {
       const item = document.createElement("li");
       const jump = document.createElement("button");
       jump.type = "button";
+      jump.setAttribute("data-caption-jump", "");
       const seconds = (startMs / 1000).toFixed(3);
       jump.textContent = seconds + "s · " + text;
       jump.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;text-align:start;max-width:100%";
@@ -97,8 +101,19 @@ const playbackToolsSource = `function attachPlaybackTools(video, beforeSeek = ()
         afterSeek();
       });
       item.append(jump);
+      if (useRange && Number.isSafeInteger(startMs) && Number.isSafeInteger(endMs) && startMs >= 0 && endMs > startMs) {
+        const range = document.createElement("button");
+        range.type = "button";
+        range.setAttribute("data-caption-range", "");
+        range.dataset.captionEndMs = String(endMs);
+        range.textContent = "Use range";
+        range.setAttribute("aria-label", "Use caption range from " + seconds + " to " + (endMs / 1000).toFixed(3) + " seconds");
+        range.addEventListener("click", () => useRange(startMs, endMs));
+        item.append(" ", range);
+      }
       captionResults.append(item);
     }
+    updateCaptionAvailability();
   }
   async function loadCaptionSearch() {
     if (!captionSearch?.open || captionIndex !== null || captionRequest !== null) return;
@@ -189,7 +204,10 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     '<p><label>End (seconds) <input id="mp4-loop-end" type="number" min="0" step="0.001" required></label> ' +
     '<button id="mp4-mark-end" type="button">Mark current time as end</button></p>' +
     '<p><button id="mp4-loop-play" type="submit">Repeat section</button> ' +
-    '<button id="mp4-loop-clear" type="button" disabled>Stop repeating</button></p>' +
+    '<button id="mp4-loop-clear" type="button" disabled>Stop repeating</button> ' +
+    '<button id="mp4-copy-retake" type="button" disabled>Copy retake times</button></p>' +
+    '<p><input id="mp4-retake-value" type="text" size="30" readonly hidden aria-label="Audio replacement time flags"> ' +
+    '<span id="mp4-retake-status" role="status"></span></p>' +
     '<p id="mp4-loop-status" role="status">Choose at least 0.25 seconds on the original MP4 clock.</p></fieldset></form>' +
     chapterPicker(chapters.map(({ startMs, title }) => ({ value: startMs, label: title }))) +
     subtitlePicker(subtitleTracks) +
@@ -198,7 +216,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
 (() => {
   const video = document.querySelector("video");
   ${playbackToolsSource}
-  const updatePlaybackTools = attachPlaybackTools(video, clearSelection);
+  const updatePlaybackTools = attachPlaybackTools(video, clearSelection, undefined, useCaptionRange);
   const chapterForm = document.querySelector("#chapter-jump");
   const chapterSelect = chapterForm?.querySelector("select");
   const chapterGo = chapterForm?.querySelector("button");
@@ -211,9 +229,12 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   const markEnd = document.querySelector("#mp4-mark-end");
   const repeat = document.querySelector("#mp4-loop-play");
   const stop = document.querySelector("#mp4-loop-clear");
+  const retake = document.querySelector("#mp4-copy-retake");
+  const retakeValue = document.querySelector("#mp4-retake-value");
+  const retakeStatus = document.querySelector("#mp4-retake-status");
   const sectionStatus = document.querySelector("#mp4-loop-status");
   const sectionHint = sectionStatus.textContent;
-  let selection = null, tick = null;
+  let selection = null, tick = null, copyingRetake = false, rangeRevision = 0;
   function cancelTick() {
     if (tick !== null) cancelAnimationFrame(tick);
     tick = null;
@@ -246,11 +267,64 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
       sectionStatus.textContent = "Could not start repeat playback.";
     });
   }
+  function insideMedia(a, b) {
+    return !unavailable() && Number.isFinite(a) && Number.isFinite(b) && a >= 0 && b > a &&
+      b <= video.duration + 1e-9;
+  }
+  function refreshRetake() {
+    retake.disabled = copyingRetake || startField.validity.stepMismatch || endField.validity.stepMismatch ||
+      !insideMedia(startField.valueAsNumber, endField.valueAsNumber);
+  }
+  function rangeChanged() {
+    rangeRevision++;
+    retakeStatus.textContent = retakeValue.value = "";
+    retakeValue.hidden = true;
+    refreshRetake();
+  }
+  function useCaptionRange(startMs, endMs) {
+    const a = startMs / 1000, b = endMs / 1000;
+    if (!insideMedia(a, b)) return;
+    // Set the actual subtitle boundaries. Do not move the playhead or
+    // silently pad a short cue just to make it long enough for a loop.
+    clearSelection();
+    startField.value = a.toFixed(3);
+    endField.value = b.toFixed(3);
+    sectionStatus.textContent = b - a >= 0.25 - 1e-9
+      ? "Caption range loaded. Repeat it or copy its retake times."
+      : "Caption range loaded. This cue is too short to repeat, but you can copy its retake times.";
+    rangeChanged();
+  }
+  retake.addEventListener("click", async () => {
+    if (retake.disabled || !insideMedia(startField.valueAsNumber, endField.valueAsNumber)) return;
+    const flags = "--at " + startField.valueAsNumber.toFixed(3) + " --until " + endField.valueAsNumber.toFixed(3);
+    const revision = rangeRevision;
+    retakeValue.value = flags;
+    retakeValue.hidden = false;
+    copyingRetake = true;
+    refreshRetake();
+    try {
+      await navigator.clipboard.writeText(flags);
+      if (revision === rangeRevision) retakeStatus.textContent = "Copied replace-audio time flags.";
+    } catch {
+      if (revision !== rangeRevision) return;
+      retakeValue.focus();
+      retakeValue.select();
+      retakeStatus.textContent = "Copy the selected time flags manually.";
+    } finally {
+      copyingRetake = false;
+      refreshRetake();
+    }
+  });
+  for (const field of [startField, endField]) field.addEventListener("input", () => {
+    sectionStatus.textContent = sectionHint;
+    rangeChanged();
+  });
   function markTime(field) {
     if (field.disabled || unavailable()) return;
     const milliseconds = Math.min(Math.round(video.currentTime * 1000), Math.floor(video.duration * 1000));
     field.value = (milliseconds / 1000).toFixed(3);
     sectionStatus.textContent = sectionHint;
+    rangeChanged();
   }
   markStart.addEventListener("click", () => markTime(startField));
   markEnd.addEventListener("click", () => markTime(endField));
@@ -258,7 +332,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     event.preventDefault();
     if (unavailable() || selection !== null) return;
     const a = startField.valueAsNumber, b = endField.valueAsNumber;
-    if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b > video.duration || b - a < 0.25 - 1e-9) {
+    if (!insideMedia(a, b) || b - a < 0.25 - 1e-9) {
       sectionStatus.textContent = "Choose a start and end inside the video, at least 0.25 seconds apart.";
       return;
     }
@@ -290,6 +364,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     sectionFields.disabled = unavailable();
     startField.disabled = endField.disabled = markStart.disabled = markEnd.disabled = repeat.disabled = selection !== null;
     stop.disabled = selection === null;
+    refreshRetake();
     if (chapterSelect) chapterSelect.disabled = chapterGo.disabled = unavailable();
   }
   for (const event of ["loadedmetadata", "durationchange", "emptied", "error"]) video.addEventListener(event, update);

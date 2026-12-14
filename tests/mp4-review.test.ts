@@ -28,6 +28,8 @@ test("MP4 review serves only the original local bytes and untampered sidecar clo
       expect(page).toContain("Mark current time as start");
       expect(page).toContain("Stop repeating");
       expect(page).toContain("Find a caption");
+      expect(page).toContain("Copy retake times");
+      expect(page).toContain('aria-label="Audio replacement time flags"');
       expect(page).not.toContain("Jump to source frame");
       expect(page).not.toContain(input);
       const mp4 = new URL("preview.mp4", url);

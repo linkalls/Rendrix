@@ -409,7 +409,7 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
       const input = document.querySelector("#caption-search input");
       input.value = ${JSON.stringify(query)};
       input.dispatchEvent(new Event("input"));
-      const row = document.querySelector("#caption-results button");
+      const row = document.querySelector("#caption-results [data-caption-jump]");
       row.click();
       return [row.textContent,row.childElementCount];
     })()`), ["0.437s · " + expected, 0]);
@@ -425,6 +425,30 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
     await evaluate('document.querySelector("#copy-preview-time").click()');
     await until(async () => await evaluate('window.reviewCopied === "0.437"') ? true : null,
       "Existing MP4 time was not copied");
+    assert.deepEqual(await evaluate(`(() => {
+      const video = document.querySelector("video");
+      const a = document.querySelector("#mp4-loop-start"), b = document.querySelector("#mp4-loop-end");
+      const button = document.querySelector("#caption-results [data-caption-range]");
+      button.click();
+      const copy = document.querySelector("#mp4-copy-retake");
+      copy.click();
+      return [a.value, b.value, copy.disabled, video.paused, Math.round(video.currentTime * 1000)];
+    })()`), ["0.437", "0.690", true, true, 437]);
+    await until(async () => await evaluate('window.reviewCopied === "--at 0.437 --until 0.690"') ? true : null,
+      "Caption selection should copy the exact replace-audio flags");
+    await evaluate(`(() => {
+      const b = document.querySelector("#mp4-loop-end");
+      b.value = "0.450";
+      b.dispatchEvent(new Event("input"));
+      navigator.clipboard.writeText = async () => { throw new Error("clipboard denied"); };
+      document.querySelector("#mp4-copy-retake").click();
+    })()`);
+    await until(async () => await evaluate(`(() => {
+      const field = document.querySelector("#mp4-retake-value");
+      return !field.hidden && document.activeElement === field && field.value === "--at 0.437 --until 0.450" &&
+        field.selectionStart === 0 && field.selectionEnd === field.value.length;
+    })()`) ? true : null, "Clipboard denial should leave short valid time flags selected for manual copying");
+    console.log("PASS: saved MP4 loaded a cue range and copied exact replace-audio flags, with a selectable fallback");
     if (chapter) {
       // Use an overlapping point where Chrome has an active cue in both languages.
       assert.deepEqual(await evaluate(`(() => {
@@ -449,7 +473,7 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
         const input = document.querySelector("#caption-search input");
         input.value = "english";
         input.dispatchEvent(new Event("input"));
-        return [...document.querySelectorAll("#caption-results button")].map(row => row.textContent);
+        return [...document.querySelectorAll("#caption-results [data-caption-jump]")].map(row => row.textContent);
       })()`), ["0.101s · English subtitle"]);
       // Rapidly reverse the selection while an earlier request is still settling.
       await evaluate(`(() => {
@@ -464,7 +488,7 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
       })()`);
       await until(async () => await evaluate(`(() => {
         const video = document.querySelector("video");
-        const tracks = video.querySelectorAll("track"), results = document.querySelectorAll("#caption-results button");
+        const tracks = video.querySelectorAll("track"), results = document.querySelectorAll("#caption-results [data-caption-jump]");
         return video === window.reviewMedia && video.paused && !video.seeking && Math.abs(video.currentTime - .437) < .001 &&
           video.playbackRate === .5 && tracks.length === 1 && tracks[0].track.activeCues?.[0]?.text === "推古朝と飛鳥文化" &&
           results.length === 1 && results[0].textContent === "0.437s · 推古朝と飛鳥文化";

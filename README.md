@@ -835,6 +835,14 @@ or jumping to a chapter or caption also clears the loop. These are playback
 controls, not sample-accurate audio cuts or source-frame controls.
 Your browser must support the file's codecs.
 
+For a narration retake, search captions and click **Use range** next to a
+result. It fills the exact start and end times without seeking or playing.
+Choose **Repeat section** to listen, or **Copy retake times** to paste the
+`--at … --until …` flags into `replace-audio`. A cue shorter than 0.25 s
+can still be copied but cannot loop. If the browser blocks clipboard access,
+the flags stay selected for manual copying.
+
+
 If captions are already embedded as selectable text (MP4 `mov_text`),
 open the track without exporting a separate file first:
 
