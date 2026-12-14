@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkCompatibility } from "../packages/rendrix/src/check-compatibility";
 import { probeLocalAudioDuration } from "../packages/rendrix/src/remotion-audio-metadata";
+import { readFlacClock } from "../packages/rendrix/src/remotion-flac-clock";
 import { readWavPcmClock } from "../packages/rendrix/src/remotion-wav-clock";
 
 const ffprobe = process.env.RENDRIX_FFPROBE || Bun.which("ffprobe");
@@ -67,6 +68,48 @@ test("canonical PCM WAV duration does not start FFprobe in the scoped CLI", asyn
     expect(JSON.parse(out)[0]?.durationInFrames).toBe(6);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
+
+test.skipIf(!ffprobe || !(process.env.RENDRIX_FFMPEG || Bun.which("ffmpeg")))(
+  "FLAC durations match FFprobe, including scoped metadata with no probe executable", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-flac-duration-"));
+    try {
+      const root = join(dir, "public");
+      await mkdir(root);
+      for (const [sampleCount, rate, channels, bitDepth] of [
+        [2200, 8000, 1, 16], [8193, 44100, 2, 24], [9001, 48000, 2, 16], [15463, 96000, 1, 24],
+      ] as const) {
+        const input = join(dir, "source.wav");
+        const output = join(root, rate === 8000 ? "音 声.flac" : rate + ".flac");
+        await writeFile(input, wav(sampleCount, rate));
+        const enc = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", input,
+          "-ac", String(channels), "-c:a", "flac", "-sample_fmt", bitDepth === 24 ? "s32" : "s16",
+          ...(bitDepth === 24 ? ["-bits_per_raw_sample", "24"] : []), output]);
+        if (!enc.success) throw new Error(enc.stderr.toString());
+        expect(readFlacClock(output)).toEqual({ samples: sampleCount, rate });
+        const ref = Bun.spawnSync([ffprobe!, "-v", "error", "-show_entries", "stream=duration",
+          "-of", "default=noprint_wrappers=1:nokey=1", output]);
+        if (!ref.success) throw new Error(ref.stderr.toString());
+        expect(await probeLocalAudioDuration(output, dir)).toBe(Number(ref.stdout.toString()));
+      }
+      const source = join(root, "音 声.flac"), input = join(dir, "input.jsx");
+      await writeFile(input, entry.replace("音 声.wav", "音 声.flac"));
+      const p = Bun.spawnSync([process.execPath, cli, "compositions", input, "--remotion-entry"],
+        { env: { ...process.env, RENDRIX_FFPROBE: join(dir, "does-not-exist"), RENDRIX_DIRECT_FLAC_DURATION: "1" } });
+      if (!p.success) throw new Error(p.stderr.toString());
+      expect(JSON.parse(p.stdout.toString())[0]?.durationInFrames).toBe(6);
+      const original = await readFile(source);
+      const unknown = Buffer.from(original);
+      unknown[21]! &= 0xf0;
+      unknown.fill(0, 22, 26);
+      const invalid = join(dir, "unknown.flac");
+      await writeFile(invalid, unknown);
+      expect(readFlacClock(invalid)).toBeUndefined();
+      await writeFile(invalid, original.subarray(0, 42));
+      expect(readFlacClock(invalid)).toBeUndefined();
+      console.log("Canonical FLAC metadata matches FFprobe and drives scoped composition length without it");
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 30_000,
+);
 
 test("the WAV metadata fast path defers alternate layouts, unknown chunks and truncation", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-wave-metadata-bounds-"));

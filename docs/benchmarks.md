@@ -194,3 +194,11 @@ own switch. Timing covers the waveform load, not process startup, source
 creation, hashing or rendering. RSS is the Bun reader process's peak at the
 end of the load, not the process tree or the FFmpeg child's memory.
 A `bench/whole-pcm-*` branch saves the results to CPU-first CI.
+
+## Paired FLAC duration metadata benchmark
+
+Run `bun benchmarks/flac-duration.ts`. It measures 24 generated FLACs across
+four rates, mono and stereo, in five alternating pairs plus one warmup.
+`RENDRIX_DIRECT_FLAC_DURATION=0` uses FFprobe on the same build. Every reported
+duration must match. The benchmark excludes source generation and rendering.
+A `bench/flac-duration-*` branch captures the output in CPU-first CI.

@@ -1,3 +1,5 @@
+import { extname } from "node:path";
+import { readFlacClock } from "./remotion-flac-clock";
 import { localProbePath } from "./remotion-local-asset";
 import { readWavPcmClock } from "./remotion-wav-clock";
 
@@ -10,7 +12,9 @@ function positiveSeconds(value: unknown): number | undefined {
 /** Read an audio stream's duration without decoding PCM or opening a browser. */
 export async function probeLocalAudioDuration(source: string, directory: string): Promise<number> {
   const local = await localProbePath(source, directory, "getAudioDurationInSeconds", "audio");
-  const pcm = readWavPcmClock(local, "duration");
+  const pcm = extname(local).toLowerCase() === ".flac"
+    ? process.env.RENDRIX_DIRECT_FLAC_DURATION === "0" ? undefined : readFlacClock(local)
+    : readWavPcmClock(local, "duration");
   if (pcm) {
     // Keep FFprobe JSON's six-decimal precision. Leave exact half-microsecond
     // cases to FFprobe: the old duration can round either way after its

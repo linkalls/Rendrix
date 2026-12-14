@@ -71,6 +71,20 @@ jobs:
         with:
           name: whole-pcm-paired
           path: artifacts/whole-pcm-paired.json
+      - name: Measure FLAC duration metadata reads
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/flac-duration-')
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p artifacts
+          bun benchmarks/flac-duration.ts | tee artifacts/flac-duration-paired.json
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/flac-duration-')
+        with:
+          name: flac-duration-paired
+          path: artifacts/flac-duration-paired.json
       - name: Compare two-stop color interpolation with its parent and Remotion
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/color-pair-')
         timeout-minutes: 4
@@ -384,6 +398,7 @@ jobs:
           export RENDRIX_ENGINE="$PWD/target/debug/rendrix-engine"
           test -x "$RENDRIX_ENGINE"
           bun test tests/replace-audio.test.ts tests/set-mp4-chapters.test.ts tests/add-mp4-captions.test.ts tests/extract-mp4-captions.test.ts tests/render-batch.test.tsx tests/remotion-image-metadata.test.ts tests/remotion-fonts.test.ts tests/transparent-png.test.ts tests/remotion-angular-paths.test.tsx tests/remotion-still-default-output.test.ts tests/remotion-animated-crop.test.ts tests/remotion-alpha-video.test.ts tests/remotion-video-style.test.tsx tests/remotion-audio-metadata.test.ts tests/remotion-video-metadata.test.ts tests/encoder-diagnostics.test.ts tests/video-cover-art.test.ts tests/video-sampling-grid.test.ts tests/remotion-colors.test.ts tests/remotion-transform.test.ts tests/remotion-pixel-density.test.ts tests/frame-lookahead.test.ts tests/remotion-wav-loop.test.tsx tests/remotion-transition-default.test.tsx
+          bun test tests/remotion-audio-metadata.test.ts --test-name-pattern "FLAC durations"
           bun test tests/remotion-audio-data.test.ts --test-name-pattern 'direct full WAV|scoped audio-data hooks|direct PCM windows|windowed WAV and FLAC drive'
           bun test tests/render-config.test.ts --test-name-pattern 'metadata sample rate reaches real CLI|CLI and renderMedia share config overrides'
           bun test tests/remotion-layout-utils.test.ts --test-name-pattern 'numeric spacing|digit measurements'
