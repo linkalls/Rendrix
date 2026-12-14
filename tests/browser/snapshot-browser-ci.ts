@@ -425,6 +425,52 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
     await evaluate('document.querySelector("#copy-preview-time").click()');
     await until(async () => await evaluate('window.reviewCopied === "0.437"') ? true : null,
       "Existing MP4 time was not copied");
+    if (chapter) {
+      // Use an overlapping point where Chrome has an active cue in both languages.
+      assert.deepEqual(await evaluate(`(() => {
+        const video = document.querySelector("video");
+        window.reviewMedia = video;
+        video.playbackRate = .5;
+        const picker = document.querySelector("#caption-track-select");
+        if (!picker) throw new Error("Missing subtitle track selector");
+        const options = Array.from(picker.options, option => option.textContent);
+        const initial = picker.value;
+        picker.value = "0";
+        picker.dispatchEvent(new Event("change"));
+        return [initial, options, video.paused, video.seeking, Math.round(video.currentTime * 1000), video.playbackRate];
+      })()`), ["1", ["eng (#0)", "jpn (#1)"], true, false, 437, .5]);
+      await until(async () => await evaluate(`(() => {
+        const track = document.querySelector("video track").track;
+        return track.mode === "showing" && track.activeCues?.[0]?.text === "English subtitle" &&
+          document.querySelector("#caption-search input").disabled === false &&
+          document.querySelector("#caption-search-status").textContent === "No matching captions.";
+      })()`) ? true : null, "Changing to English should replace display and update the same search");
+      assert.deepEqual(await evaluate(`(() => {
+        const input = document.querySelector("#caption-search input");
+        input.value = "english";
+        input.dispatchEvent(new Event("input"));
+        return [...document.querySelectorAll("#caption-results button")].map(row => row.textContent);
+      })()`), ["0.101s · English subtitle"]);
+      // Rapidly reverse the selection while an earlier request is still settling.
+      await evaluate(`(() => {
+        const picker = document.querySelector("#caption-track-select");
+        for (const value of ["1", "0", "1"]) {
+          picker.value = value;
+          picker.dispatchEvent(new Event("change"));
+        }
+        const input = document.querySelector("#caption-search input");
+        input.value = "飛鳥文化";
+        input.dispatchEvent(new Event("input"));
+      })()`);
+      await until(async () => await evaluate(`(() => {
+        const video = document.querySelector("video");
+        const tracks = video.querySelectorAll("track"), results = document.querySelectorAll("#caption-results button");
+        return video === window.reviewMedia && video.paused && !video.seeking && Math.abs(video.currentTime - .437) < .001 &&
+          video.playbackRate === .5 && tracks.length === 1 && tracks[0].track.activeCues?.[0]?.text === "推古朝と飛鳥文化" &&
+          results.length === 1 && results[0].textContent === "0.437s · 推古朝と飛鳥文化";
+      })()`) ? true : null, "Rapid subtitle changes should not reset the media or restore stale cues");
+      console.log("PASS: existing MP4 switched English/Japanese overlays and search at the same paused media time");
+    }
     if (!chapter) {
       assert.deepEqual(await evaluate(`(() => {
         const video = document.querySelector("video"), first = document.querySelector("#mp4-loop-start"),
@@ -579,7 +625,7 @@ try {
   console.log("PASS: Chrome reviewed the unchanged existing MP4, searched Japanese captions and copied the original clock");
   const embedded = join(dir, "内蔵字幕.mp4"), en = join(dir, "first.srt"), ja = join(dir, "second.srt"),
     chapterMetadata = join(dir, "review chapters.txt");
-  await Bun.write(en, ["1", "00:00:00,101 --> 00:00:00,400", "Wrong subtitle track", ""].join("\n"));
+  await Bun.write(en, ["1", "00:00:00,101 --> 00:00:00,600", "English subtitle", ""].join("\n"));
   await Bun.write(ja, ["1", "00:00:00,437 --> 00:00:00,690", "推古朝と飛鳥文化", ""].join("\n"));
   const duration = Bun.spawnSync([process.env.RENDRIX_FFPROBE ?? "ffprobe", "-v", "error", "-show_entries", "format=duration",
     "-of", "default=nokey=1:noprint_wrappers=1", mp4]);
@@ -592,10 +638,11 @@ try {
   assert.equal(Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-nostdin", "-v", "error",
     "-i", mp4, "-i", en, "-i", ja, "-f", "ffmetadata", "-i", chapterMetadata,
     "-map", "0:v", "-map", "0:a", "-map", "1:s", "-map", "2:s", "-map_chapters", "3",
-    "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text", "-movflags", "+faststart", embedded],
+    "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text", "-metadata:s:s:0", "language=eng",
+    "-metadata:s:s:1", "language=jpn", "-movflags", "+faststart", embedded],
     { stderr: "inherit" }).exitCode, 0);
   const embeddedBytes = await Bun.file(embedded).bytes();
-  const reviewProcess = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "review-mp4", embedded, "--caption-track", "1", "--embedded-chapters"],
+  const reviewProcess = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "review-mp4", embedded, "--embedded-captions", "--caption-track", "1", "--embedded-chapters"],
     { stdout: "pipe", stderr: "inherit", env: { ...process.env, RENDRIX_ENGINE: join(dir, "nonexistent-engine") } });
   try {
     const reader = reviewProcess.stdout.getReader();
@@ -609,7 +656,7 @@ try {
     reader.releaseLock();
     const url = new URL(line.trim());
     assert.equal(url.hostname, "127.0.0.1");
-    assert.deepEqual(await (await fetch(new URL("caption-cues.json", url))).json(), [
+    assert.deepEqual(await (await fetch(new URL("subtitle/1.json", url))).json(), [
       { startMs: 437, endMs: 690, text: "推古朝と飛鳥文化" },
     ]);
     await checkMp4Review(url.href, join(dir, "chrome-embedded"), "飛鳥文化", "推古朝と飛鳥文化", chapter);

@@ -814,6 +814,16 @@ one track as plain text for search and display; styling and image-based
 subtitles are not supported. Do not combine `--caption-track` and
 `--captions`. Review with just a sidecar or no embedded metadata still needs neither tool.
 
+For bilingual review, pass `--embedded-captions` and change **Subtitle track**
+while the same movie stays open. **Find a caption** follows the selected track.
+The default track (or first text track) opens initially; add `--caption-track N`
+to choose a different starting track. Other text tracks load when selected.
+Do not mix this picker with `--captions FILE`.
+
+```sh
+bun run rendrix review-mp4 corrected.mp4 --embedded-captions --caption-track 1
+```
+
 To navigate chapters already in the MP4, add `--embedded-chapters`.
 It only requires FFprobe and can be combined with either caption option:
 

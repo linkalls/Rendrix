@@ -68,10 +68,12 @@ test("MP4 review rejects conflicting or invalid caption-track flags before readi
   }
   expect(run("--caption-track", "0", "--caption-track", "1").stderr.toString()).toContain("Usage:");
   expect(run("--caption-track", "0", "--captions", "a.srt").stderr.toString()).toContain("not both");
+  expect(run("--embedded-captions", "--captions", "a.srt").stderr.toString()).toContain("not both");
+  expect(run("--embedded-captions", "--embedded-captions").stderr.toString()).toContain("Usage:");
   expect(run("--embedded-chapters", "--embedded-chapters").stderr.toString()).toContain("Usage:");
 });
 
-test.skipIf(!canEmbed)("MP4 review reads just the selected embedded subtitle track on the saved media clock", async () => {
+test.skipIf(!canEmbed)("MP4 review serves fixed or selectable embedded subtitles on the saved media clock", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-review-embedded-"));
   try {
     const input = join(dir, "既存動画.mp4"), silent = join(dir, "no-subtitles.mp4");
@@ -84,10 +86,30 @@ test.skipIf(!canEmbed)("MP4 review reads just the selected embedded subtitle tra
     }
     encode("-f", "lavfi", "-i", "color=s=64x64:r=10:d=1", "-c:v", "mpeg4", silent);
     encode("-i", silent, "-i", en, "-i", ja, "-map", "0:v", "-map", "1:s", "-map", "2:s",
-      "-c:v", "copy", "-c:s", "mov_text", input);
+      "-c:v", "copy", "-c:s", "mov_text", "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=jpn",
+      "-disposition:s:0", "0", "-disposition:s:1", "default", input);
     const original = await Bun.file(input).bytes();
     await expect(withMp4Review({ input: silent, embeddedCaptionTrack: 0 }, async () => {})).rejects.toThrow("no selectable subtitle tracks");
     await expect(withMp4Review({ input, embeddedCaptionTrack: 2 }, async () => {})).rejects.toThrow("no subtitle track 2");
+    await expect(withMp4Review({ input: silent, embeddedCaptions: true }, async () => {})).rejects.toThrow("no selectable mov_text");
+    await expect(withMp4Review({ input, embeddedCaptions: true, embeddedCaptionTrack: 2 }, async () => {}))
+      .rejects.toThrow("no selectable mov_text subtitle track 2");
+    await withMp4Review({ input, embeddedCaptions: true }, async ({ url }) => {
+      const page = await (await fetch(url)).text();
+      expect(page).toContain('<option value="0">eng (#0)</option>');
+      expect(page).toContain('<option value="1" selected>jpn (#1)</option>');
+      const enCues = new URL("subtitle/0.json", url), enVtt = new URL("subtitle/0.vtt", url);
+      const [json, vtt] = await Promise.all([fetch(enCues), fetch(enVtt)]);
+      expect(await json.json()).toEqual([{ startMs: 109, endMs: 490, text: "Different caption" }]);
+      expect(await vtt.text()).toContain("00:00:00.109 --> 00:00:00.490\nDifferent caption");
+      expect(await (await fetch(new URL("subtitle/1.json", url))).json()).toEqual([
+        { startMs: 437, endMs: 690, text: "推古朝と飛鳥文化" },
+      ]);
+      expect((await fetch(enVtt, { method: "HEAD" })).headers.get("Content-Type")).toContain("text/vtt");
+      expect((await fetch(enCues, { method: "POST" })).status).toBe(404);
+      expect((await fetch(new URL("subtitle/2.json", url))).status).toBe(404);
+      expect((await fetch(new URL("caption-cues.json", url))).status).toBe(404);
+    });
     await withMp4Review({ input, embeddedCaptionTrack: 0 }, async ({ url }) => {
       expect(await (await fetch(new URL("caption-cues.json", url))).json()).toEqual([
         { startMs: 109, endMs: 490, text: "Different caption" },
@@ -101,8 +123,15 @@ test.skipIf(!canEmbed)("MP4 review reads just the selected embedded subtitle tra
       expect(range.status).toBe(206);
       expect(new Uint8Array(await range.arrayBuffer())).toEqual(original.slice(127, 211));
       expect(await Bun.file(input).bytes()).toEqual(original);
+    });
+    await withMp4Review({ input, embeddedCaptions: true, embeddedCaptionTrack: 0 }, async ({ url }) => {
+      const page = await (await fetch(url)).text();
+      expect(page).toContain('<option value="0" selected>eng (#0)</option>');
+      expect(await Bun.file(input).bytes()).toEqual(original);
       await Bun.write(input, original.slice(0, 128));
-      for (const route of [cues, vtt, media]) expect((await fetch(route)).status).toBe(409);
+      for (const route of ["", "subtitle/0.json", "subtitle/1.vtt", "preview.mp4"]) {
+        expect((await fetch(new URL(route, url))).status).toBe(409);
+      }
     });
   } finally {
     await rm(dir, { recursive: true, force: true });

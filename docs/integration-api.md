@@ -390,6 +390,12 @@ bun run rendrix extract-captions lesson.mp4 --track 0 --format json
 
 Requires a zero-start local MP4 and a selectable text track stored as `mov_text` (the format written by `add-captions`). Extracts up to 10,000 cues or 2 MiB of SRT without touching the MP4 or decoding its picture or sound. Burned-in and bitmap subtitles cannot be extracted this way. SRT conversion does not preserve arbitrary placement or styling. Import `listMp4CaptionTracks({input})` and `extractMp4Captions({input, track})` from `rendrix/render` for the same behavior with absolute paths.
 
+For an existing video, `withMp4Review({ input, embeddedCaptions: true }, use)`
+from `rendrix/player` exposes a caption picker and searches the selected track.
+Set `embeddedCaptionTrack` to override the initial MP4 default. This mode reads
+only local `mov_text` tracks, keeps the original MP4 clock and file bytes, and
+cannot be combined with a sidecar `captionsFile`.
+
 ## Stitch existing frames
 
 If the images already exist, `stitchFramesToVideo` does not rerender the composition:

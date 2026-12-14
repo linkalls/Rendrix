@@ -179,7 +179,7 @@ const usages = {
   "stitch-frames": stitchFramesUsage,
   "combine-chunks": "Usage: rendrix combine-chunks --out OUTPUT.mp4 [--codec h264|h265|av1] --fps N --frames-per-chunk N --duration N [--frames START-END|START-] [--audio-wav MIX.wav] [--chapters CHAPTERS.json] [--timeout-ms N] [--force] -- CHUNK.mp4 [CHUNK.mp4 ...]",
   "extract-audio": extractAudioUsage,
-  "review-mp4": "Usage: rendrix review-mp4 INPUT.mp4 [--captions INPUT.srt|INPUT.vtt | --caption-track N] [--embedded-chapters]",
+  "review-mp4": "Usage: rendrix review-mp4 INPUT.mp4 [--captions INPUT.srt|INPUT.vtt | [--embedded-captions] [--caption-track N]] [--embedded-chapters]",
   "replace-audio": replaceAudioUsage,
   "add-captions": addCaptionsUsage,
   "set-chapters": setChaptersUsage,
@@ -432,9 +432,9 @@ async function cutTimelineCli(kind: "cut-captions" | "cut-chapters", args: strin
 async function reviewMp4Cli(args: string[]) {
   const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true,
     options: { captions: { type: "string", multiple: true }, "caption-track": { type: "string", multiple: true },
-      "embedded-chapters": { type: "boolean", multiple: true } } });
+      "embedded-chapters": { type: "boolean", multiple: true }, "embedded-captions": { type: "boolean", multiple: true } } });
   if (positionals.length !== 1 || (values.captions?.length ?? 0) > 1 || (values["caption-track"]?.length ?? 0) > 1 ||
-      (values["embedded-chapters"]?.length ?? 0) > 1) {
+      (values["embedded-chapters"]?.length ?? 0) > 1 || (values["embedded-captions"]?.length ?? 0) > 1) {
     throw new Error(usages["review-mp4"]);
   }
   const track = values["caption-track"]?.[0];
@@ -448,7 +448,7 @@ async function reviewMp4Cli(args: string[]) {
   try {
     await withMp4Review({ input: positionals[0]!, captionsFile: values.captions?.[0],
       embeddedCaptionTrack: track === undefined ? undefined : Number(track),
-      embeddedChapters: values["embedded-chapters"]?.[0], signal: stop.signal }, async ({ url }) => {
+      embeddedCaptions: values["embedded-captions"]?.[0], embeddedChapters: values["embedded-chapters"]?.[0], signal: stop.signal }, async ({ url }) => {
       console.log(url.href);
       if (!stop.signal.aborted) await new Promise<void>(done => stop.signal.addEventListener("abort", () => done(), { once: true }));
     });

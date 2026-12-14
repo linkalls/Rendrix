@@ -65,7 +65,8 @@ const playbackToolsSource = `function attachPlaybackTools(video, beforeSeek = ()
   const captionBack = document.querySelector("#caption-back");
   const captionNext = document.querySelector("#caption-next");
   const pageSize = 20;
-  let captionIndex = null, loadingCaptions = false, captionPage = 0;
+  const captionPicker = document.querySelector("#caption-track-select");
+  let captionIndex = null, captionRequest = null, captionPage = 0;
   const searchText = text => text.normalize("NFKC").toLowerCase().replace(/\\s+/gu, " ").trim();
   function updateCaptionAvailability() {
     if (!captionResults) return;
@@ -99,23 +100,62 @@ const playbackToolsSource = `function attachPlaybackTools(video, beforeSeek = ()
       captionResults.append(item);
     }
   }
-  captionSearch?.addEventListener("toggle", async () => {
-    if (!captionSearch.open || captionIndex !== null || loadingCaptions) return;
-    loadingCaptions = true;
+  async function loadCaptionSearch() {
+    if (!captionSearch?.open || captionIndex !== null || captionRequest !== null) return;
+    const request = new AbortController();
+    captionRequest = request;
     captionStatus.textContent = "Loading captions…";
     try {
-      const response = await fetch("./caption-cues.json", {cache:"no-store"});
+      const route = captionPicker ? "./subtitle/" + captionPicker.value + ".json" : "./caption-cues.json";
+      const response = await fetch(route, {cache:"no-store", signal:request.signal});
       if (!response.ok) throw new Error("Captions unavailable");
-      captionIndex = (await response.json()).map(cue => ({ ...cue, search: searchText(cue.text) }));
+      const cues = await response.json();
+      if (captionRequest !== request) return;
+      captionIndex = cues.map(cue => ({ ...cue, search: searchText(cue.text) }));
       showCaptionMatches();
       captionQuery.disabled = false;
     } catch {
+      if (captionRequest !== request) return;
       captionIndex = null;
       captionStatus.textContent = "Could not load captions. Close and reopen to retry.";
     } finally {
-      loadingCaptions = false;
+      if (captionRequest === request) captionRequest = null;
     }
-  });
+  }
+  captionSearch?.addEventListener("toggle", loadCaptionSearch);
+  if (captionPicker) {
+    const trackStatus = document.querySelector("#caption-track-status");
+    function showSelectedTrack() {
+      const oldTrack = video.querySelector("track");
+      if (oldTrack) {
+        oldTrack.track.mode = "disabled";
+        oldTrack.remove();
+      }
+      const track = document.createElement("track");
+      track.kind = "captions";
+      track.label = captionPicker.selectedOptions[0].textContent;
+      track.src = "./subtitle/" + captionPicker.value + ".vtt";
+      trackStatus.textContent = "Loading subtitle track…";
+      track.addEventListener("load", () => {
+        if (track.isConnected) trackStatus.textContent = "";
+      }, {once:true});
+      track.addEventListener("error", () => {
+        if (track.isConnected) trackStatus.textContent = "Could not load this subtitle track.";
+      }, {once:true});
+      video.append(track);
+      track.track.mode = "showing";
+      captionRequest?.abort();
+      captionRequest = null;
+      captionIndex = null;
+      captionPage = 0;
+      captionQuery.disabled = captionBack.disabled = captionNext.disabled = true;
+      captionResults.replaceChildren();
+      captionStatus.textContent = "";
+      void loadCaptionSearch();
+    }
+    captionPicker.addEventListener("change", showSelectedTrack);
+    showSelectedTrack();
+  }
   captionQuery?.addEventListener("input", () => { captionPage = 0; showCaptionMatches(); });
   captionBack?.addEventListener("click", () => { captionPage--; showCaptionMatches(); });
   captionNext?.addEventListener("click", () => { captionPage++; showCaptionMatches(); });
@@ -126,7 +166,17 @@ const playbackToolsSource = `function attachPlaybackTools(video, beforeSeek = ()
 }
 `;
 
-export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly TimedMp4Chapter[] = []) {
+type ReviewCaptionTracks = { tracks: readonly { value: number; label: string }[]; initial: number };
+
+function subtitlePicker(picker: ReviewCaptionTracks | undefined) {
+  if (!picker) return "";
+  const options = picker.tracks.map(({ value, label }) =>
+    `<option value="${value}"${value === picker.initial ? " selected" : ""}>${optionText(label)}</option>`).join("");
+  return '<p><label>Subtitle track <select id="caption-track-select">' + options +
+    '</select></label> <span id="caption-track-status" role="status"></span></p>';
+}
+
+export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly TimedMp4Chapter[] = [], subtitleTracks?: ReviewCaptionTracks) {
   return '<h1>Review an existing MP4</h1>' +
     '<p>Playback uses the original file. No render or re-encode.</p>' +
     '<video controls playsinline preload="metadata" src="./preview.mp4" style="max-width:100%">' +
@@ -142,7 +192,8 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     '<button id="mp4-loop-clear" type="button" disabled>Stop repeating</button></p>' +
     '<p id="mp4-loop-status" role="status">Choose at least 0.25 seconds on the original MP4 clock.</p></fieldset></form>' +
     chapterPicker(chapters.map(({ startMs, title }) => ({ value: startMs, label: title }))) +
-    captionSearchControls(hasCaptions) +
+    subtitlePicker(subtitleTracks) +
+    captionSearchControls(hasCaptions || subtitleTracks !== undefined) +
     `<script>
 (() => {
   const video = document.querySelector("video");

@@ -7,7 +7,7 @@ import type { PlayerProps } from "./preview-player";
 import { createPreviewController } from "./preview-controller";
 import { existingMp4PageBody, snapshotPageBody } from "./preview-snapshot-page";
 import { maxCaptionBytes, previewCaptionCues, readPreviewCaptions } from "./preview-captions";
-import { extractMp4Captions } from "./extract-mp4-captions";
+import { extractMp4Captions, listMp4CaptionTracks } from "./extract-mp4-captions";
 import { extractMp4Chapters } from "./extract-mp4-chapters";
 import { writePlainWebVtt } from "./webvtt-text";
 import type { Subtitle } from "./timeline";
@@ -131,8 +131,10 @@ export type Mp4ReviewOptions = {
   input: string;
   /** Optional local SRT or VTT already on this exact file's media clock. */
   captionsFile?: string;
-  /** Zero-based mov_text subtitle track on a zero-start MP4; requires FFmpeg and FFprobe. */
+  /** Zero-based mov_text track to display, or the initial track with embeddedCaptions. */
   embeddedCaptionTrack?: number;
+  /** Enable in-page selection of local mov_text tracks (FFmpeg and FFprobe). */
+  embeddedCaptions?: boolean;
   /** Load editable zero-start MP4 chapter metadata with FFprobe. */
   embeddedChapters?: boolean;
   signal?: AbortSignal;
@@ -140,7 +142,7 @@ export type Mp4ReviewOptions = {
 
 /** Review an already-rendered MP4 without starting the native engine. */
 export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: PreviewSite) => Promise<T>): Promise<T> {
-  const { input, captionsFile, embeddedCaptionTrack, embeddedChapters = false, signal } = options;
+  const { input, captionsFile, embeddedCaptionTrack, embeddedCaptions = false, embeddedChapters = false, signal } = options;
   signal?.throwIfAborted();
   if (typeof input !== "string" || input.includes("://") || input.includes("\0") ||
       input.startsWith("//") || input.startsWith("\\\\") || extname(input).toLowerCase() !== ".mp4") {
@@ -149,24 +151,52 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
   if (captionsFile !== undefined && embeddedCaptionTrack !== undefined) {
     throw new Error("Review accepts either --captions or --caption-track, not both");
   }
+  if (captionsFile !== undefined && embeddedCaptions) {
+    throw new Error("Review accepts either --captions or --embedded-captions, not both");
+  }
+  if (typeof embeddedCaptions !== "boolean") throw new TypeError("Review embeddedCaptions must be a boolean");
   if (typeof embeddedChapters !== "boolean") throw new TypeError("Review embeddedChapters must be a boolean");
   const path = resolve(input);
   const actual = await lstat(path, { bigint: true });
   if (!actual.isFile() || actual.size === 0n || actual.size > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new Error("Review requires a nonempty regular MP4 file");
   }
-  const cues = embeddedCaptionTrack !== undefined
-    ? (await extractMp4Captions({ input: path, track: embeddedCaptionTrack, signal })).cues
-    : captionsFile === undefined ? undefined : await readPreviewCaptions(captionsFile, signal);
-  if (embeddedCaptionTrack !== undefined && !cues?.length) throw new Error("Embedded subtitle track has no timed cues");
-  cues?.sort((a, b) => a.startMs - b.startMs);
-  const captions = cues === undefined ? undefined : writePlainWebVtt(cues);
-  if (embeddedCaptionTrack !== undefined && Buffer.byteLength(captions!) > maxCaptionBytes) {
-    throw new Error("Review embedded subtitles must fit within 1 MiB of plain WebVTT");
+  async function extract(track: number) {
+    const { cues } = await extractMp4Captions({ input: path, track, signal });
+    if (!cues.length) throw new Error("Embedded subtitle track has no timed cues");
+    cues.sort((a, b) => a.startMs - b.startMs);
+    const vtt = writePlainWebVtt(cues);
+    if (Buffer.byteLength(vtt) > maxCaptionBytes) {
+      throw new Error("Review embedded subtitles must fit within 1 MiB of plain WebVTT");
+    }
+    return { cues, vtt };
   }
+  const tracks = embeddedCaptions ? (await listMp4CaptionTracks({ input: path, signal }))
+    .filter(track => track.codec === "mov_text") : [];
+  const initial = embeddedCaptions
+    ? (embeddedCaptionTrack === undefined ? tracks.find(track => track.isDefault) ?? tracks[0]
+      : tracks.find(track => track.track === embeddedCaptionTrack))
+    : undefined;
+  if (embeddedCaptions && !initial) {
+    throw new Error(embeddedCaptionTrack === undefined ? "MP4 has no selectable mov_text subtitle tracks"
+      : "MP4 has no selectable mov_text subtitle track " + embeddedCaptionTrack);
+  }
+  const fixed = embeddedCaptionTrack !== undefined && !embeddedCaptions ? await extract(embeddedCaptionTrack)
+    : captionsFile === undefined ? undefined : await readPreviewCaptions(captionsFile, signal).then(cues => {
+      cues.sort((a, b) => a.startMs - b.startMs);
+      return { cues, vtt: writePlainWebVtt(cues) };
+    });
+  // Only the initial track is extracted before startup. Keep a small cache
+  // across the browser's independent VTT and search-data requests.
+  const cached = new Map<number, Awaited<ReturnType<typeof extract>>>();
+  const pending = new Map<number, Promise<Awaited<ReturnType<typeof extract>>>>();
+  if (initial) cached.set(initial.track, await extract(initial.track));
   const chapters = embeddedChapters ? await extractMp4Chapters({ input: path, signal }) : [];
   if (embeddedChapters && !chapters.length) throw new Error("Review MP4 has no embedded chapters");
-  const body = existingMp4PageBody(captions !== undefined, chapters);
+  const body = existingMp4PageBody(fixed !== undefined, chapters, initial && {
+    tracks: tracks.map(track => ({ value: track.track, label: (track.language ?? "Unknown language") + " (#" + track.track + ")" })),
+    initial: initial.track,
+  });
   signal?.throwIfAborted();
   async function sameFile() {
     const now = await lstat(path, { bigint: true }).catch(() => null);
@@ -177,21 +207,51 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
   return withLoopbackSite(async (route, request) => {
     if (signal?.aborted) return new Response(null, { status: 503 });
     if (route === "" && request.method === "GET") {
-      if (embeddedChapters && !await sameFile()) return new Response(null, { status: 409 });
+      if ((embeddedChapters || initial) && !await sameFile()) return new Response(null, { status: 409 });
       return previewPage(body);
     }
     if (route === "preview.mp4" && (request.method === "GET" || request.method === "HEAD")) {
       if (!await sameFile()) return new Response(null, { status: 409 });
       return serveMp4(Bun.file(path), request);
     }
-    if (captions !== undefined && route === "captions.vtt" && (request.method === "GET" || request.method === "HEAD")) {
+    const vttHeaders = { "Content-Type": "text/vtt; charset=utf-8", "Cache-Control": "no-store" };
+    if (fixed && route === "captions.vtt" && (request.method === "GET" || request.method === "HEAD")) {
       if (embeddedCaptionTrack !== undefined && !await sameFile()) return new Response(null, { status: 409 });
-      return new Response(request.method === "HEAD" ? null : captions,
-        { headers: { "Content-Type": "text/vtt; charset=utf-8", "Cache-Control": "no-store" } });
+      return new Response(request.method === "HEAD" ? null : fixed.vtt, { headers: vttHeaders });
     }
-    if (cues !== undefined && route === "caption-cues.json" && request.method === "GET") {
+    if (fixed && route === "caption-cues.json" && request.method === "GET") {
       if (embeddedCaptionTrack !== undefined && !await sameFile()) return new Response(null, { status: 409 });
-      return Response.json(cues, { headers: { "Cache-Control": "no-store" } });
+      return Response.json(fixed.cues, { headers: { "Cache-Control": "no-store" } });
+    }
+    const match = initial && /^subtitle\/(0|[1-9][0-9]?)\.(vtt|json)$/u.exec(route);
+    if (match && (request.method === "GET" || (match[2] === "vtt" && request.method === "HEAD"))) {
+      const track = Number(match[1]);
+      if (!tracks.some(item => item.track === track)) return new Response(null, { status: 404 });
+      if (!await sameFile()) return new Response(null, { status: 409 });
+      try {
+        let data = cached.get(track);
+        if (data) {
+          cached.delete(track);
+          cached.set(track, data);
+        } else {
+          let job = pending.get(track);
+          if (!job) {
+            if (pending.size >= 4) return new Response(null, { status: 503 });
+            job = extract(track).then(result => {
+              cached.set(track, result);
+              if (cached.size > 4) cached.delete(cached.keys().next().value!);
+              return result;
+            }).finally(() => { pending.delete(track); });
+            pending.set(track, job);
+          }
+          data = await job;
+        }
+        if (!await sameFile()) return new Response(null, { status: 409 });
+        return match[2] === "json" ? Response.json(data.cues, { headers: { "Cache-Control": "no-store" } })
+          : new Response(request.method === "HEAD" ? null : data.vtt, { headers: vttHeaders });
+      } catch {
+        return new Response(null, { status: await sameFile() ? 422 : 409 });
+      }
     }
     return new Response(null, { status: 404 });
   }, use);
