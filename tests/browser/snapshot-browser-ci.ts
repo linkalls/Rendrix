@@ -359,7 +359,8 @@ async function checkSnapshot(url: string, profile: string) {
   });
 }
 
-async function checkMp4Review(url: string, profile: string, query = "推古朝 ＜確認＞", expected = "推古朝 <確認>") {
+async function checkMp4Review(url: string, profile: string, query = "推古朝 ＜確認＞", expected = "推古朝 <確認>",
+  chapter?: { startMs: number; title: string }) {
   await inChrome(profile, async (cdp, evaluate) => {
     await cdp("Page.navigate", { url });
     await until(async () => await evaluate("document.querySelector('video')?.readyState >= 2") ? true : null,
@@ -374,6 +375,36 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
     })()`);
     await until(async () => await evaluate("Boolean(document.querySelector('#caption-search input:not(:disabled)'))")
       ? true : null, "Existing MP4 captions did not load");
+    if (chapter) {
+      assert.deepEqual(await evaluate(`(() => {
+        const select = document.querySelector("#chapter-jump select"), option = select.options[1];
+        return [select.disabled, option.value, option.textContent, option.childElementCount];
+      })()`), [false, String(chapter.startMs), chapter.title, 0]);
+      await evaluate(`(() => {
+        const select = document.querySelector("#chapter-jump select");
+        select.selectedIndex = 1;
+        select.form.requestSubmit();
+      })()`);
+      await until(async () => await evaluate(`(() => {
+        const video = document.querySelector("video");
+        return !video.seeking && video.paused && Math.abs(video.currentTime - ${chapter.startMs / 1000}) < .001;
+      })()`) ? true : null, "Chapter jump did not preserve pause or the saved clock");
+      await evaluate('document.querySelector("#copy-preview-time").click()');
+      await until(async () => await evaluate('window.reviewCopied === ' + JSON.stringify((chapter.startMs / 1000).toFixed(3)))
+        ? true : null, "Chapter position was not copied");
+      await evaluate(`(async () => {
+        const video = document.querySelector("video"), select = document.querySelector("#chapter-jump select");
+        video.playbackRate = 0.5;
+        await video.play();
+        select.selectedIndex = 0;
+        select.form.requestSubmit();
+      })()`, true);
+      await until(async () => await evaluate(`(() => {
+        const video = document.querySelector("video");
+        return !video.seeking && !video.paused && video.playbackRate === .5 && video.currentTime < .35;
+      })()`) ? true : null, "Chapter jump interrupted active playback");
+      await evaluate('document.querySelector("video").pause()');
+    }
     assert.deepEqual(await evaluate(`(() => {
       const input = document.querySelector("#caption-search input");
       input.value = ${JSON.stringify(query)};
@@ -495,15 +526,25 @@ try {
   await withMp4Review({ input: mp4, captionsFile: reviewText }, ({ url }) => checkMp4Review(url.href, join(dir, "chrome-review")));
   assert.deepEqual(await Bun.file(mp4).bytes(), original);
   console.log("PASS: Chrome reviewed the unchanged existing MP4, searched Japanese captions and copied the original clock");
-  const embedded = join(dir, "内蔵字幕.mp4"), en = join(dir, "first.srt"), ja = join(dir, "second.srt");
+  const embedded = join(dir, "内蔵字幕.mp4"), en = join(dir, "first.srt"), ja = join(dir, "second.srt"),
+    chapterMetadata = join(dir, "review chapters.txt");
   await Bun.write(en, ["1", "00:00:00,101 --> 00:00:00,400", "Wrong subtitle track", ""].join("\n"));
   await Bun.write(ja, ["1", "00:00:00,437 --> 00:00:00,690", "推古朝と飛鳥文化", ""].join("\n"));
+  const duration = Bun.spawnSync([process.env.RENDRIX_FFPROBE ?? "ffprobe", "-v", "error", "-show_entries", "format=duration",
+    "-of", "default=nokey=1:noprint_wrappers=1", mp4]);
+  assert.equal(duration.exitCode, 0);
+  const chapter = { startMs: 311, title: '飛鳥 <史料> & "確認"' };
+  const endMs = Math.round(Number(duration.stdout.toString().trim()) * 1000);
+  assert(endMs > chapter.startMs);
+  await Bun.write(chapterMetadata, [";FFMETADATA1", "[CHAPTER]", "TIMEBASE=1/1000", "START=0", "END=" + chapter.startMs,
+    "title=導入", "[CHAPTER]", "TIMEBASE=1/1000", "START=" + chapter.startMs, "END=" + endMs, "title=" + chapter.title, ""].join("\n"));
   assert.equal(Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-nostdin", "-v", "error",
-    "-i", mp4, "-i", en, "-i", ja, "-map", "0:v", "-map", "0:a", "-map", "1:s", "-map", "2:s",
+    "-i", mp4, "-i", en, "-i", ja, "-f", "ffmetadata", "-i", chapterMetadata,
+    "-map", "0:v", "-map", "0:a", "-map", "1:s", "-map", "2:s", "-map_chapters", "3",
     "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text", "-movflags", "+faststart", embedded],
     { stderr: "inherit" }).exitCode, 0);
   const embeddedBytes = await Bun.file(embedded).bytes();
-  const reviewProcess = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "review-mp4", embedded, "--caption-track", "1"],
+  const reviewProcess = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "review-mp4", embedded, "--caption-track", "1", "--embedded-chapters"],
     { stdout: "pipe", stderr: "inherit", env: { ...process.env, RENDRIX_ENGINE: join(dir, "nonexistent-engine") } });
   try {
     const reader = reviewProcess.stdout.getReader();
@@ -520,14 +561,14 @@ try {
     assert.deepEqual(await (await fetch(new URL("caption-cues.json", url))).json(), [
       { startMs: 437, endMs: 690, text: "推古朝と飛鳥文化" },
     ]);
-    await checkMp4Review(url.href, join(dir, "chrome-embedded"), "飛鳥文化", "推古朝と飛鳥文化");
+    await checkMp4Review(url.href, join(dir, "chrome-embedded"), "飛鳥文化", "推古朝と飛鳥文化", chapter);
   } finally {
     if (reviewProcess.exitCode === null && reviewProcess.signalCode === null) reviewProcess.kill("SIGTERM");
     await reviewProcess.exited;
   }
   assert.equal(reviewProcess.exitCode, 0);
   assert.deepEqual(await Bun.file(embedded).bytes(), embeddedBytes);
-  console.log("PASS: Chrome searched the selected embedded subtitle track and copied the unchanged MP4 clock");
+  console.log("PASS: Chrome searched embedded subtitles and jumped to the saved MP4 chapters without changing its bytes");
   const expected = await Promise.all([9, 10].map(async frame => {
     const out = join(dir, `native-${frame}.png`);
     await renderStill({ input: "tests/preview-range-fixture.tsx", renderer: "cpu", frame, out });

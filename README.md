@@ -795,7 +795,19 @@ Track numbers are zero-based subtitle indexes, not FFmpeg stream indexes.
 Embedded captions require a zero-start MP4 and FFmpeg/FFprobe. Rendrix reads
 one track as plain text for search and display; styling and image-based
 subtitles are not supported. Do not combine `--caption-track` and
-`--captions`. Review without embedded captions still needs neither tool.
+`--captions`. Review with just a sidecar or no embedded metadata still needs neither tool.
+
+To navigate chapters already in the MP4, add `--embedded-chapters`.
+It only requires FFprobe and can be combined with either caption option:
+
+```sh
+bun run rendrix review-mp4 corrected.mp4 --embedded-chapters --caption-track 0
+```
+
+Choose a title in **Jump to chapter** and press **Go to chapter**. An ordinary
+chapter jump preserves playback or pause and uses the saved media's clock.
+The reader accepts the same zero-start, contiguous, named chapters supported
+by `extract-chapters`; it does not add or modify chapters.
 
 For example, `chapters.json` can contain `[{"startFrame":0,"title":"Introduction"},{"startFrame":60,"title":"Demo"}]`.
 `render()` and `renderMedia()` also accept the array directly. Use up to 64 ordered starts, beginning at zero, in the final output's frame clock (after any cuts). Supported for H.264, H.265 and AV1 MP4. A native engine rebuild is required by this option.

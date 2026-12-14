@@ -1,7 +1,15 @@
-import type { Mp4Chapter } from "./mp4-chapters";
+import type { Mp4Chapter, TimedMp4Chapter } from "./mp4-chapters";
 
 function optionText(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+function chapterPicker(choices: readonly { value: number; label: string }[]) {
+  if (!choices.length) return "";
+  const options = choices.map(({ value, label }) =>
+    `<option value="${value}">${optionText(label)}</option>`).join("");
+  return '<form id="chapter-jump"><label>Jump to chapter <select disabled>' + options +
+    '</select></label> <button type="submit" disabled>Go to chapter</button></form>';
 }
 
 function previewTimeControls() {
@@ -118,19 +126,37 @@ const playbackToolsSource = `function attachPlaybackTools(video, beforeSeek = ()
 }
 `;
 
-export function existingMp4PageBody(hasCaptions: boolean) {
+export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly TimedMp4Chapter[] = []) {
   return '<h1>Review an existing MP4</h1>' +
     '<p>Playback uses the original file. No render or re-encode.</p>' +
     '<video controls playsinline preload="metadata" src="./preview.mp4" style="max-width:100%">' +
     (hasCaptions ? '<track kind="captions" label="Captions" src="./captions.vtt" default>' : "") +
     '</video><p id="playback-status" role="status"></p>' +
-    previewTimeControls() + captionSearchControls(hasCaptions) +
+    previewTimeControls() +
+    chapterPicker(chapters.map(({ startMs, title }) => ({ value: startMs, label: title }))) +
+    captionSearchControls(hasCaptions) +
     `<script>
 (() => {
   const video = document.querySelector("video");
   ${playbackToolsSource}
-  const update = attachPlaybackTools(video);
-  for (const event of ["loadedmetadata", "emptied", "error"]) video.addEventListener(event, update);
+  const updatePlaybackTools = attachPlaybackTools(video);
+  const chapterForm = document.querySelector("#chapter-jump");
+  const chapterSelect = chapterForm?.querySelector("select");
+  const chapterGo = chapterForm?.querySelector("button");
+  const unavailable = () => video.readyState < 1 || video.error !== null || !Number.isFinite(video.duration);
+  chapterForm?.addEventListener("submit", event => {
+    event.preventDefault();
+    const start = Number(chapterSelect.value);
+    if (unavailable() || chapterSelect.selectedIndex < 0 || !Number.isSafeInteger(start) ||
+        start < 0 || start / 1000 >= video.duration) return;
+    // These offsets are on the existing file's clock, not authored frames.
+    video.currentTime = start / 1000;
+  });
+  function update() {
+    updatePlaybackTools();
+    if (chapterSelect) chapterSelect.disabled = chapterGo.disabled = unavailable();
+  }
+  for (const event of ["loadedmetadata", "durationchange", "emptied", "error"]) video.addEventListener(event, update);
   const problem = document.querySelector("#playback-status");
   video.addEventListener("error", () => {
     problem.textContent = "Could not play this MP4. Check that your browser supports its codecs.";
@@ -175,11 +201,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const rangeLabel = map.map(([a,b]) => a + "–" + (b - 1)).join(", ");
   const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
     .map(rate => `<option value="${rate}"${rate === 1 ? " selected" : ""}>${rate}×</option>`).join("");
-  const chapterOptions = chapters.map(({ startFrame, title }) =>
-    `<option value="${sourceAt(startFrame)}">${optionText(title)}</option>`).join("");
-  const chapterPicker = !chapterOptions ? "" :
-    '<form id="chapter-jump"><label>Jump to chapter <select disabled>' + chapterOptions +
-    '</select></label> <button type="submit" disabled>Go to chapter</button></form>';
+  const chapterMenu = chapterPicker(chapters.map(({ startFrame, title }) => ({ value: sourceAt(startFrame), label: title })));
   return '<section id="snapshot" tabindex="0" aria-label="Audio and video preview" aria-describedby="snapshot-shortcuts">' +
     `<video controls playsinline preload="metadata"${initialLoop ? " loop" : ""} src="./preview.mp4" style="max-width:100%">` +
     (hasCaptions ? '<track kind="captions" label="Captions" src="./captions.vtt" default>' : "") +
@@ -195,7 +217,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     '<button id="next-frame" type="button" disabled>Next frame</button></p>' +
     `<form id="jump"><label>Jump to source frame <input type="number" min="${firstFrame}" max="${lastFrame}" step="1" required disabled></label> ` +
     '<button type="submit" disabled>Go</button></form>' +
-    chapterPicker +
+    chapterMenu +
     captionSearchControls(hasCaptions) +
     `<p><label>Playback speed <select id="speed">${speeds}</select></label></p>` +
     `<p><label><input id="loop-range" type="checkbox"${initialLoop ? " checked" : ""}> Loop range</label></p>` +

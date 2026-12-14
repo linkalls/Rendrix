@@ -8,6 +8,7 @@ import { createPreviewController } from "./preview-controller";
 import { existingMp4PageBody, snapshotPageBody } from "./preview-snapshot-page";
 import { maxCaptionBytes, previewCaptionCues, readPreviewCaptions } from "./preview-captions";
 import { extractMp4Captions } from "./extract-mp4-captions";
+import { extractMp4Chapters } from "./extract-mp4-chapters";
 import { writePlainWebVtt } from "./webvtt-text";
 import type { Subtitle } from "./timeline";
 import { resolveMp4Chapters } from "./mp4-chapters";
@@ -132,12 +133,14 @@ export type Mp4ReviewOptions = {
   captionsFile?: string;
   /** Zero-based mov_text subtitle track on a zero-start MP4; requires FFmpeg and FFprobe. */
   embeddedCaptionTrack?: number;
+  /** Load editable zero-start MP4 chapter metadata with FFprobe. */
+  embeddedChapters?: boolean;
   signal?: AbortSignal;
 };
 
 /** Review an already-rendered MP4 without starting the native engine. */
 export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: PreviewSite) => Promise<T>): Promise<T> {
-  const { input, captionsFile, embeddedCaptionTrack, signal } = options;
+  const { input, captionsFile, embeddedCaptionTrack, embeddedChapters = false, signal } = options;
   signal?.throwIfAborted();
   if (typeof input !== "string" || input.includes("://") || input.includes("\0") ||
       input.startsWith("//") || input.startsWith("\\\\") || extname(input).toLowerCase() !== ".mp4") {
@@ -146,6 +149,7 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
   if (captionsFile !== undefined && embeddedCaptionTrack !== undefined) {
     throw new Error("Review accepts either --captions or --caption-track, not both");
   }
+  if (typeof embeddedChapters !== "boolean") throw new TypeError("Review embeddedChapters must be a boolean");
   const path = resolve(input);
   const actual = await lstat(path, { bigint: true });
   if (!actual.isFile() || actual.size === 0n || actual.size > BigInt(Number.MAX_SAFE_INTEGER)) {
@@ -160,7 +164,9 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
   if (embeddedCaptionTrack !== undefined && Buffer.byteLength(captions!) > maxCaptionBytes) {
     throw new Error("Review embedded subtitles must fit within 1 MiB of plain WebVTT");
   }
-  const body = existingMp4PageBody(captions !== undefined);
+  const chapters = embeddedChapters ? await extractMp4Chapters({ input: path, signal }) : [];
+  if (embeddedChapters && !chapters.length) throw new Error("Review MP4 has no embedded chapters");
+  const body = existingMp4PageBody(captions !== undefined, chapters);
   signal?.throwIfAborted();
   async function sameFile() {
     const now = await lstat(path, { bigint: true }).catch(() => null);
@@ -170,7 +176,10 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
   if (!await sameFile()) throw new Error("Review source changed before playback");
   return withLoopbackSite(async (route, request) => {
     if (signal?.aborted) return new Response(null, { status: 503 });
-    if (route === "" && request.method === "GET") return previewPage(body);
+    if (route === "" && request.method === "GET") {
+      if (embeddedChapters && !await sameFile()) return new Response(null, { status: 409 });
+      return previewPage(body);
+    }
     if (route === "preview.mp4" && (request.method === "GET" || request.method === "HEAD")) {
       if (!await sameFile()) return new Response(null, { status: 409 });
       return serveMp4(Bun.file(path), request);

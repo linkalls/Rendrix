@@ -65,6 +65,7 @@ test("MP4 review rejects conflicting or invalid caption-track flags before readi
   }
   expect(run("--caption-track", "0", "--caption-track", "1").stderr.toString()).toContain("Usage:");
   expect(run("--caption-track", "0", "--captions", "a.srt").stderr.toString()).toContain("not both");
+  expect(run("--embedded-chapters", "--embedded-chapters").stderr.toString()).toContain("Usage:");
 });
 
 test.skipIf(!canEmbed)("MP4 review reads just the selected embedded subtitle track on the saved media clock", async () => {
@@ -99,6 +100,43 @@ test.skipIf(!canEmbed)("MP4 review reads just the selected embedded subtitle tra
       expect(await Bun.file(input).bytes()).toEqual(original);
       await Bun.write(input, original.slice(0, 128));
       for (const route of [cues, vtt, media]) expect((await fetch(route)).status).toBe(409);
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test.skipIf(!canEmbed)("MP4 review exposes embedded chapter titles only on request and escapes them", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-review-chapters-"));
+  try {
+    const input = join(dir, "chaptered.mp4"), plain = join(dir, "plain.mp4"), metadata = join(dir, "metadata.txt");
+    await Bun.write(metadata, [
+      ";FFMETADATA1", "[CHAPTER]", "TIMEBASE=1/1000", "START=0", "END=311", "title=導入",
+      "[CHAPTER]", "TIMEBASE=1/1000", "START=311", "END=1000", 'title=飛鳥 <史料> & "確認"', "",
+    ].join("\n"));
+    function encode(...args: string[]) {
+      const result = Bun.spawnSync([ffmpeg, "-nostdin", "-v", "error", ...args], { stderr: "pipe" });
+      if (!result.success) throw new Error(result.stderr.toString());
+    }
+    encode("-f", "lavfi", "-i", "color=s=64x64:r=10:d=1", "-c:v", "mpeg4", plain);
+    encode("-i", plain, "-f", "ffmetadata", "-i", metadata, "-map", "0:v", "-map_chapters", "1", "-c:v", "copy", input);
+    const bytes = await Bun.file(input).bytes();
+    await expect(withMp4Review({ input: plain, embeddedChapters: true }, async () => {})).rejects.toThrow("no embedded chapters");
+    await withMp4Review({ input }, async ({ url }) => {
+      expect(await (await fetch(url)).text()).not.toContain('<form id="chapter-jump">');
+    });
+    await withMp4Review({ input, embeddedChapters: true }, async ({ url }) => {
+      const page = await (await fetch(url)).text();
+      expect(page).toContain('<form id="chapter-jump">');
+      expect(page).toContain('<option value="0">導入</option>');
+      expect(page).toContain('<option value="311">飛鳥 &lt;史料&gt; &amp; "確認"</option>');
+      expect(page).not.toContain("<史料>");
+      const media = new URL("preview.mp4", url);
+      expect(new Uint8Array(await (await fetch(media)).arrayBuffer())).toEqual(bytes);
+      expect(await Bun.file(input).bytes()).toEqual(bytes);
+      await Bun.write(input, bytes.slice(0, 100));
+      expect((await fetch(url)).status).toBe(409);
+      expect((await fetch(media)).status).toBe(409);
     });
   } finally {
     await rm(dir, { recursive: true, force: true });
