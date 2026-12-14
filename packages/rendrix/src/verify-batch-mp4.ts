@@ -1,4 +1,4 @@
-import { runAudioCommand, textOutput } from "./audio-command";
+import { runAudioCommand } from "./audio-command";
 
 type ExpectedBatchMp4 = Readonly<{
   out: string;
@@ -15,6 +15,50 @@ function positiveRatio(input: unknown): [bigint, bigint] | undefined {
   return [BigInt(numerator!), BigInt(denominator!)];
 }
 
+function unsigned(value: string | undefined) {
+  return value !== undefined && /^\d{1,16}$/u.test(value) ? BigInt(value) : undefined;
+}
+
+// Packets arrive in decode order. Keep only the small out-of-order portion
+// so even hours of video do not make validation accumulate per-frame state.
+async function scanMp4(stdout: ReadableStream<Uint8Array>, frames: number) {
+  const decoder = new TextDecoder();
+  const streams: Record<string, string>[] = [];
+  const pending = new Set<number>();
+  let tail = "", count = 0, next = 0, tick: bigint | undefined, badClock = false;
+  function record(line: string) {
+    const parts = line.trimEnd().split("|");
+    if (parts[0] !== "stream" && (parts[0] !== "packet" || !parts.includes("codec_type=video"))) return;
+    const fields = Object.fromEntries(parts.slice(1).map(field => {
+      const at = field.indexOf("=");
+      return at < 0 ? [field, ""] : [field.slice(0, at), field.slice(at + 1)];
+    }));
+    if (parts[0] === "stream") { streams.push(fields); return; }
+    count++;
+    if (badClock) return;
+    const pts = unsigned(fields.pts), duration = unsigned(fields.duration);
+    tick ??= duration;
+    if (pts === undefined || !tick || duration !== tick || pts % tick !== 0n) { badClock = true; return; }
+    const slot = pts / tick;
+    if (slot >= BigInt(frames) || slot < BigInt(next) || pending.has(Number(slot))) { badClock = true; return; }
+    if (slot === BigInt(next)) {
+      next++;
+      while (pending.delete(next)) next++;
+    } else {
+      pending.add(Number(slot));
+      if (pending.size > 256) badClock = true;
+    }
+  }
+  for await (const chunk of stdout) {
+    const lines = (tail + decoder.decode(chunk, { stream: true })).split("\n");
+    tail = lines.pop()!;
+    for (const line of lines) record(line);
+    if (tail.length > 4096) throw new Error("Unexpected existing MP4 probe metadata");
+  }
+  record(tail + decoder.decode());
+  return { streams, count, tick, badClock: badClock || next !== frames };
+}
+
 /** Count actual packets, not the frame count claimed by the container header. */
 export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: number, signal?: AbortSignal) {
   const codec = expected.codec === "h265" ? "hevc"
@@ -24,30 +68,33 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
   }
   const { stdout } = await runAudioCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
     "-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-max_streams", "16",
-    "-count_packets", "-show_entries",
-    "stream=codec_type,codec_name,width,height,avg_frame_rate,time_base,start_pts,duration_ts,nb_read_packets",
-    "-of", "json", expected.out,
-  ], "Existing MP4 packet check", timeoutMs, signal, textOutput);
-  const { streams } = JSON.parse(stdout) as { streams: Record<string, unknown>[] };
+    "-show_packets", "-show_streams", "-show_entries",
+    "packet=codec_type,pts,duration:packet_side_data=:stream=codec_type,codec_name,width,height,avg_frame_rate,time_base,start_pts,duration_ts:stream_disposition=:stream_tags=",
+    "-of", "compact=p=1:nk=0", expected.out,
+  ], "Existing MP4 packet check", timeoutMs, signal, output => scanMp4(output, expected.frames));
+  const { streams, count, tick, badClock } = stdout;
   const videos = streams.filter(stream => stream.codec_type === "video");
   const video = videos[0];
   if (videos.length !== 1 || video?.codec_name !== codec) {
     throw new Error(`Expected exactly one ${codec} video stream`);
   }
   const { width, height } = expected.dimensions;
-  if (video.width !== width || video.height !== height) {
+  if (Number(video.width) !== width || Number(video.height) !== height) {
     throw new Error(`Expected ${width}×${height} video, found ${String(video.width)}×${String(video.height)}`);
   }
-  if (Number(video.nb_read_packets) !== expected.frames) {
-    throw new Error(`Expected ${expected.frames} video packets, found ${video.nb_read_packets ?? 0}`);
+  if (count !== expected.frames) {
+    throw new Error(`Expected ${expected.frames} video packets, found ${count}`);
   }
   const rate = positiveRatio(video.avg_frame_rate), base = positiveRatio(video.time_base);
   const fps = BigInt(expected.fps);
   if (!rate || rate[0] !== fps * rate[1]) throw new Error(`Expected ${expected.fps} fps, found ${String(video.avg_frame_rate)}`);
-  const ticks = video.duration_ts;
-  if (video.start_pts !== 0 || !base || typeof ticks !== "number" || !Number.isSafeInteger(ticks) || ticks <= 0 ||
-      BigInt(ticks) * base[0] * fps !== BigInt(expected.frames) * base[1]) {
+  const ticks = unsigned(video.duration_ts);
+  if (video.start_pts !== "0" || !base || !ticks ||
+      ticks * base[0] * fps !== BigInt(expected.frames) * base[1]) {
     throw new Error("Video start or duration does not match the selected frames");
+  }
+  if (badClock || !tick || tick * BigInt(count) !== ticks) {
+    throw new Error("Video packet timestamps do not follow the planned frame clock");
   }
   if (expected.muted && streams.some(s => s.codec_type === "audio")) {
     throw new Error("Expected a muted video, found an audio stream");
