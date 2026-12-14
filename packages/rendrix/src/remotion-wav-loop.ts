@@ -2,6 +2,9 @@ import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { localProbePathSync } from "./remotion-local-asset";
 
 const mixerRate = 48_000n;
+// Rates used by narration exporters as well as the existing CD/studio rates.
+// File, frame and mixer alignment are still checked separately for each cue.
+const supportedWavClockRates = new Set([16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 96_000]);
 // KSDATAFORMAT_SUBTYPE_PCM in RIFF GUID byte order.
 const pcmSubformat = Buffer.from("0100000000001000800000aa00389b71", "hex");
 type WavClock = { samples: number; rate: number };
@@ -33,7 +36,7 @@ function wavClock(file: string): WavClock | undefined {
         rate = header.readUInt32LE(4);
         const bits = header.readUInt16LE(14);
         if ((channels !== 1 && channels !== 2) || (bits !== 16 && bits !== 24) ||
-            (rate !== 44_100 && rate !== 48_000 && rate !== 96_000)) return;
+            !supportedWavClockRates.has(rate)) return;
         if (length === 40) {
           const mask = header.readUInt32LE(20);
           if (tag !== 0xfffe || header.readUInt16LE(16) !== 22 || header.readUInt16LE(18) !== bits ||

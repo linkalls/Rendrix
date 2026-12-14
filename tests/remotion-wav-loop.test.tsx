@@ -61,7 +61,12 @@ test("natural WAV loop accepts complete frame-aligned classic and extensible PCM
     await Bun.write(join(dir, "mix-unaligned.wav"), wav(900, 44_100)); // 1 frame at 49 fps, but not a mixer sample.
     await Bun.write(join(dir, "trim-unaligned.wav"), wav(1_470, 44_100)); // 4 frames at 120 fps, odd trims split a source sample.
     await Bun.write(join(dir, "mix-trim-unaligned.wav"), wav(44_100, 44_100)); // 49 frames, but a 1-frame trim splits a mixer sample.
-    await Bun.write(join(dir, "wrong-rate.wav"), wav(12_800, 32_000));
+    await Bun.write(join(dir, "wrong-rate.wav"), wav(4_410, 11_025));
+    for (const [name, rate] of [["voice16.wav", 16_000], ["voice22.wav", 22_050],
+      ["voice24.wav", 24_000], ["voice32.wav", 32_000]] as const) {
+      await Bun.write(join(dir, name), wav(rate * 2 / 5, rate));
+    }
+    await Bun.write(join(dir, "voice24-fraction.wav"), wav(9_601, 24_000));
     await Bun.write(join(dir, "truncated.wav"), wav(19_200).subarray(0, 120));
     await Bun.write(join(dir, "24.wav"), wav(19_200, 48_000, 1, 24));
     await Bun.write(join(dir, "24-stereo-ext.wav"), wav(38_400, 96_000, 2, 24, true));
@@ -98,6 +103,12 @@ test("natural WAV loop accepts complete frame-aligned classic and extensible PCM
     expect(end("trim-unaligned.wav", 120, 1)).toBeUndefined();
     expect(end("mix-trim-unaligned.wav", 49, 0)).toBe(49);
     expect(end("mix-trim-unaligned.wav", 49, 1)).toBeUndefined();
+    for (const name of ["voice16.wav", "voice22.wav", "voice24.wav", "voice32.wav"]) {
+      expect(end(name, 30, 3)).toBe(12);
+    }
+    expect(end("voice16.wav", 30, 1)).toBeUndefined();
+    expect(end("voice32.wav", 30, 1)).toBeUndefined();
+    expect(end("voice24-fraction.wav", 30, 0)).toBeUndefined();
     expect(end("wrong-rate.wav", 30, 0)).toBeUndefined();
     expect(end("cd.wav", 30, 0.5)).toBeUndefined();
     expect(end("truncated.wav", 30, 0)).toBeUndefined();
@@ -143,6 +154,10 @@ test.skipIf(!engine)("scoped audio aliases render the exact same PCM with natura
       [false, 1.5, 6, 17_640, 44_100, 2, 16, false],
       [true, 1, 9, 19_200, 48_000, 1, 24, false],
       [false, 1.5, 6, 38_400, 96_000, 2, 24, true],
+      [true, 1, 9, 6_400, 16_000, 1, 16, false],
+      [false, 1.5, 6, 8_820, 22_050, 2, 24, true],
+      [true, 1.5, 6, 9_600, 24_000, 1, 16, false],
+      [false, 1, 9, 12_800, 32_000, 1, 24, false],
     ] as const) {
       await Bun.write(source, wav(samples, sampleRate, channels, bits, extensible));
       await Bun.write(input, entry(legacy, rate, "trimAfter={12}"));
