@@ -13,7 +13,7 @@ export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 (--audi
 export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--audio-stream-index N] [--timeout-ms N] [--force]";
 export const extractChaptersUsage = "Usage: rendrix extract-chapters INPUT.mp4 [--timeout-ms N]";
 export const extractCaptionsUsage = "Usage: rendrix extract-captions INPUT.mp4 [--list | [--track N] [--format srt|json]] [--timeout-ms N]";
-export const addCaptionsUsage = "Usage: rendrix add-captions INPUT.mp4 --captions FILE.srt|FILE.vtt --out OUTPUT.mp4 [--language jpn] [--timeout-ms N] [--force]";
+export const addCaptionsUsage = "Usage: rendrix add-captions INPUT.mp4 --captions FILE.srt|FILE.vtt --out OUTPUT.mp4 [--language jpn] [--append] [--timeout-ms N] [--force]";
 export const setChaptersUsage = "Usage: rendrix set-chapters INPUT.mp4 --chapters CHAPTERS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const silentPartsUsage = "Usage: rendrix silent-parts INPUT [--threshold-db N] [--min-duration SECONDS] [--audio-stream-index N] [--timeout-ms N]";
 
@@ -160,14 +160,14 @@ export async function extractCaptionsCli(args: string[]) {
 export async function addCaptionsCli(args: string[]) {
   const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
     options: { captions: { type: "string" }, out: { type: "string" }, language: { type: "string" },
-      "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
+      append: { type: "boolean" }, "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
   const input = checkInput(positionals, tokens, addCaptionsUsage, "Caption commands");
   if (values.out === undefined || values.captions === undefined) throw new Error(addCaptionsUsage);
   const outputLocation = local(values.out, "Caption commands"), captionsFile = local(values.captions, "Caption commands");
   const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
   await withCancellation("add-captions", async signal => {
     console.log(JSON.stringify(await addMp4Captions({ input, outputLocation, captionsFile,
-      language: values.language, timeoutMs, force: values.force, signal })));
+      language: values.language, append: values.append, timeoutMs, force: values.force, signal })));
   });
 }
 

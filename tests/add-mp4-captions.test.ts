@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addMp4Captions, extractMp4Captions } from "rendrix/render";
+import { addMp4Captions, extractMp4Captions, listMp4CaptionTracks } from "rendrix/render";
 import { parseSrt } from "../packages/rendrix/src/timeline";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
@@ -75,8 +75,33 @@ test.skipIf(!/\blibx264\b/u.test(encoders))("CLI adds timed Japanese subtitles a
     await expect(addMp4Captions({ input, outputLocation: output, captionsFile: overlap, force: true })).rejects.toThrow("must not overlap");
     expect(await Bun.file(output).bytes()).toEqual(outputBefore);
     await expect(addMp4Captions({ input: output, outputLocation: join(dir, "extra.mp4"), captionsFile: vtt })).rejects.toThrow("no other media tracks");
+    const english = join(dir, "English.srt"), bilingual = join(dir, "日英字幕.mp4");
+    const englishCues = [
+      { startMs: 120, endMs: 970, text: "Think before looking at the answer." },
+      { startMs: 1037, endMs: 1792, text: "Asuka culture" },
+    ];
+    await Bun.write(english, "1\n00:00:00,120 --> 00:00:00,970\nThink before looking at the answer.\n\n" +
+      "2\n00:00:01,037 --> 00:00:01,792\nAsuka culture\n");
+    const jp = (await listMp4CaptionTracks({ input: output }))[0]!;
+    expect(JSON.parse(run([process.execPath, cli, "add-captions", output, "--captions", english,
+      "--language", "eng", "--append", "--out", bilingual])))
+      .toMatchObject({ chapterCount: 2, captionCount: 2, durationSeconds: 2, videoPackets: 51 });
+    expect(await listMp4CaptionTracks({ input: bilingual })).toEqual([
+      jp, { track: 1, codec: "mov_text", language: "eng", isDefault: false },
+    ]);
+    for (const stream of ["v:0", "a:0", "s:0"]) expect(packets(bilingual, stream)).toBe(packets(output, stream));
+    expect(inspect(bilingual).chapters).toEqual(source.chapters);
+    expect(inspect(bilingual).format).toEqual(source.format);
+    expect((await extractMp4Captions({ input: bilingual, track: 0 })).cues).toEqual(wanted);
+    expect((await extractMp4Captions({ input: bilingual, track: 1 })).cues).toEqual(englishCues);
+    expect(await Bun.file(output).bytes()).toEqual(outputBefore);
+    const trilingual = join(dir, "trilingual.mp4");
+    await addMp4Captions({ input: bilingual, captionsFile: english, language: "fra", append: true, outputLocation: trilingual });
+    expect((await listMp4CaptionTracks({ input: trilingual })).map(t => t.language)).toEqual(["jpn", "eng", "fra"]);
+    expect(packets(trilingual, "s:0")).toBe(packets(bilingual, "s:0"));
+    expect(packets(trilingual, "s:1")).toBe(packets(bilingual, "s:1"));
     expect((await readdir(dir)).filter(n => n.startsWith(".rendrix-add-captions-"))).toEqual([]);
-    console.log("Exact Japanese cue text and times, 51 VFR video packets, AAC priming and chapter table verified");
+    console.log("CLI append preserves exact Japanese subtitle packets, independent English cues, 51 VFR video packets, AAC priming and chapters");
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
@@ -108,6 +133,7 @@ test("add-captions checks cancellation and CLI disallows duplicate paths", async
   const signal = AbortSignal.abort(new Error("caption job cancelled"));
   await expect(addMp4Captions({ input, outputLocation, captionsFile, signal })).rejects.toThrow("caption job cancelled");
   await expect(addMp4Captions({ input, outputLocation, captionsFile, language: "ja" })).rejects.toThrow("ISO 639-2");
+  await expect(addMp4Captions({ input, outputLocation, captionsFile, append: "yes" as never })).rejects.toThrow("append option");
   const invalid = result([process.execPath, cli, "add-captions", input, "--out", outputLocation,
     "--captions", "a.vtt", "--captions", "b.srt"]);
   expect(invalid.exitCode).toBe(1);

@@ -341,7 +341,21 @@ bun run rendrix add-captions lesson.mp4 --captions narration.ja.srt --language j
 
 Or call `addMp4Captions({ input, captionsFile, outputLocation, language: "jpn" })` from `rendrix/render`. The API takes absolute local paths. It adds a `mov_text` subtitle track; the picture and sound are stream-copied, not rendered again. The playback app controls whether to display the track. Rendrix verifies the decoded subtitle text and millisecond times, existing chapter titles/times, and the picture/audio packet hashes, clocks and AAC priming before publishing. The original stays untouched. An existing destination is rejected unless `--force` (API: `force: true`) is explicit, and a failed verification still leaves it alone.
 
-Use one UTF-8 SRT or WebVTT file, up to 1 MiB and 10,000 cues, with plain multiline text and no markup, overlap, timestamps past the end, or custom placement. Time zero is the beginning of this MP4, not the uncut source composition; use timestamps relative to the finished clip. The input must be a zero-start MP4 with one H.264, HEVC or AV1 picture track, optional AAC, optional chapters, and no existing subtitle or other media tracks. This is a local FFmpeg/FFprobe operation; no renderer, browser or hard-coded subtitles are involved.
+Use one UTF-8 SRT or WebVTT file, up to 1 MiB and 10,000 cues, with plain multiline text and no markup, overlap, timestamps past the end, or custom placement. Time zero is the beginning of this MP4, not the uncut source composition; use timestamps relative to the finished clip. The input must be a zero-start MP4 with one H.264, HEVC or AV1 picture track, optional AAC and optional chapters. By default, an existing subtitle or other media track is rejected. This is a local FFmpeg/FFprobe operation; no renderer, browser or hard-coded subtitles are involved.
+
+To add a second language without replacing the first one, use:
+
+```sh
+bun run rendrix add-captions subtitled.mp4 --captions narration.en.vtt --language eng --append --out bilingual.mp4
+bun run rendrix extract-captions bilingual.mp4 --list
+```
+
+Pass `append: true` in the API. Each invocation adds one track, up to 16 total.
+Supported existing subtitle tracks are `mov_text` only. Their order, language,
+default/forced flags, and packet clocks and hashes are verified before
+publishing. An appended track does not take over as the default. The cue count
+in the result is for the new track only. If existing data cannot survive the
+remux unchanged, the command fails without replacing either file.
 
 ## Match captions to an excerpt or a set of cuts
 

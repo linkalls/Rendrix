@@ -25,10 +25,12 @@ export type AddMp4CaptionsOptions = Mp4EditOptions & {
   captionsFile: string;
   /** Three lower-case ISO 639-2 letters, e.g. "jpn". Default "und". */
   language?: string;
+  /** Preserve existing selectable mov_text tracks and add one after them. */
+  append?: boolean;
 };
 type Edit =
   | { kind: "chapters"; chapters: readonly TimedMp4Chapter[] }
-  | { kind: "captions"; captionsFile: string; language: string };
+  | { kind: "captions"; captionsFile: string; language: string; append: boolean };
 type Track = Record<string, unknown>;
 type Probe = {
   format?: { start_time?: string; duration?: string };
@@ -105,7 +107,7 @@ export async function setMp4Chapters(options: SetMp4ChaptersOptions) {
 /** Add one selectable text track, without re-encoding the picture or sound. */
 export async function addMp4Captions(options: AddMp4CaptionsOptions) {
   for (const key of Object.keys(options)) {
-    if (key === "chapters" || !(optionKeys.has(key) || ["captionsFile", "language"].includes(key))) {
+    if (key === "chapters" || !(optionKeys.has(key) || ["captionsFile", "language", "append"].includes(key))) {
       throw new Error("Unsupported addMp4Captions option: " + key);
     }
   }
@@ -113,8 +115,10 @@ export async function addMp4Captions(options: AddMp4CaptionsOptions) {
   if (typeof language !== "string" || !/^[a-z]{3}$/u.test(language)) {
     throw new Error("Caption language must be a three-letter ISO 639-2 code, e.g. jpn");
   }
+  const { append = false } = options;
+  if (typeof append !== "boolean") throw new TypeError("Invalid addMp4Captions append option");
   const captionsFile = localAudioPath(options.captionsFile, "captionsFile", "addMp4Captions");
-  return editMp4(options, { kind: "captions", captionsFile, language });
+  return editMp4(options, { kind: "captions", captionsFile, language, append });
 }
 
 function normalizedCaptions(cues: Subtitle[], durationMs: number) {
@@ -183,7 +187,10 @@ async function editMp4(options: Mp4EditOptions, edit: Edit) {
        ":stream_tags=language,handler_name,title:stream_disposition:stream_side_data=rotation:" + chapterProbeEntries,
     "-of", "json", path,
   ], "MP4 inspection", timeoutMs, signal, textOutput)).stdout);
-  const source = await probe(input), { picture, audio, captions } = editTracks(source, edit.kind === "chapters");
+  const source = await probe(input);
+  const { picture, audio, captions } = editTracks(source, edit.kind === "chapters" || edit.append);
+  const newCaptionIndex = captions.length;
+  if (edit.kind === "captions" && newCaptionIndex >= 16) throw new Error("MP4 supports at most 16 subtitle tracks for add-captions");
   const durationSeconds = Number(source.format?.duration);
   const durationMs = mp4ChapterDurationMs(durationSeconds);
   const chapters = edit.kind === "chapters" ? resolveTimedMp4Chapters(edit.chapters, durationMs) : [];
@@ -232,8 +239,10 @@ async function editMp4(options: Mp4EditOptions, edit: Edit) {
       ...captionDispositions,
       // mov_text extradata already contains the author's tx3g extensions; don't append a second bitrate box.
       ...(captions.length ? ["-write_btrt", "0"] : []),
-      ...(edit.kind === "captions"
-        ? ["-c:s", "mov_text", "-metadata:s:s:0", "language=" + edit.language] : []),
+      ...(edit.kind === "captions" ? [
+        "-c:s:" + newCaptionIndex, "mov_text", "-metadata:s:s:" + newCaptionIndex, "language=" + edit.language,
+        ...(newCaptionIndex ? ["-disposition:s:" + newCaptionIndex, "0"] : []),
+      ] : []),
       "-video_track_timescale", String(timescale), "-movflags", "+faststart", "-f", "mp4", staged,
     ], "MP4 " + edit.kind + " remux", timeoutMs, signal, textOutput);
     const result = await probe(staged), patched = editTracks(result, true);
@@ -251,13 +260,18 @@ async function editMp4(options: Mp4EditOptions, edit: Edit) {
         throw new Error("Caption remux changed existing chapters");
       }
       const subtitles = patched.captions;
-      const track = subtitles[0];
-      if (subtitles.length !== 1 || (track?.tags as { language?: string } | undefined)?.language !== edit.language) {
+      const track = subtitles[newCaptionIndex];
+      if (subtitles.length !== newCaptionIndex + 1 ||
+          (track?.tags as { language?: string } | undefined)?.language !== edit.language ||
+          (newCaptionIndex > 0 && (track?.disposition as { default?: number } | undefined)?.default !== 0)) {
         throw new Error("Caption remux did not write the requested selectable subtitle track");
+      }
+      if (captions.some((caption, i) => !sameTrack(caption, subtitles[i]!))) {
+        throw new Error("Caption remux changed an existing subtitle track or its metadata");
       }
       const decoded = (await run(encoder, [
         "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-i", staged,
-        "-map", "0:s:0", "-c:s", "srt", "-f", "srt", "pipe:1",
+        "-map", "0:s:" + newCaptionIndex, "-c:s", "srt", "-f", "srt", "pipe:1",
       ], "MP4 caption verification", timeoutMs, signal, textOutput)).stdout;
       if (JSON.stringify(parseSrt(decoded)) !== JSON.stringify(cues)) {
         throw new Error("Caption remux did not preserve all subtitle text and millisecond times");

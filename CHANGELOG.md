@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Append a selectable subtitle track to an already-captioned MP4, verifying that the existing subtitle, video, audio, and chapter data survives unchanged.
+
 - Show a selectable WebVTT sidecar in the MP4-backed React Player. The Bun component preview can clip and shift a local SRT/WebVTT file onto the snapshot clock.
 
 - Expose fitted composition scale and resize events on the MP4-backed React Player without seeking or rebuilding the snapshot.
