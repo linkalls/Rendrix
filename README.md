@@ -793,8 +793,12 @@ bun run rendrix review-mp4 corrected.mp4 --captions subtitles.srt
 
 Open the printed local URL and stop it with Ctrl+C when done. Captions are
 optional and use the saved MP4's time; the original file is not changed.
-This view has playback, caption search and timestamp copying, not source
-composition frame controls. Your browser must support the file's codecs.
+To check a narration edit, mark the current position or type the start and end
+in seconds, then press **Repeat section**. The section must be at least 0.25 s.
+**Stop repeating** keeps ordinary playback going; scrubbing outside the section
+or jumping to a chapter or caption also clears the loop. These are playback
+controls, not sample-accurate audio cuts or source-frame controls.
+Your browser must support the file's codecs.
 
 If captions are already embedded as selectable text (MP4 `mov_text`),
 open the track without exporting a separate file first:

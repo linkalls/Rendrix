@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Repeat a seconds-based A/B section in the saved-MP4 review page without changing the file.
+
 - Join matching H.264 4:2:2 or 4:4:4 MP4 chunks by verified packet copy, including supported odd dimensions.
 
 - Stitch existing images into opaque H.264 with optional 4:2:2 or 4:4:4 chroma, preserving supported odd dimensions without padding. The default remains 4:2:0.

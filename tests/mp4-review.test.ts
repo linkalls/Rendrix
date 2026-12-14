@@ -24,6 +24,9 @@ test("MP4 review serves only the original local bytes and untampered sidecar clo
       expect((await fetch(new URL("other.mp4", url))).status).toBe(404);
       const page = await (await fetch(url)).text();
       expect(page).toContain("Copy preview time");
+      expect(page).toContain('id="mp4-loop"><fieldset disabled>');
+      expect(page).toContain("Mark current time as start");
+      expect(page).toContain("Stop repeating");
       expect(page).toContain("Find a caption");
       expect(page).not.toContain("Jump to source frame");
       expect(page).not.toContain(input);

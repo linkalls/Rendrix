@@ -425,6 +425,57 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
     await evaluate('document.querySelector("#copy-preview-time").click()');
     await until(async () => await evaluate('window.reviewCopied === "0.437"') ? true : null,
       "Existing MP4 time was not copied");
+    if (!chapter) {
+      assert.deepEqual(await evaluate(`(() => {
+        const video = document.querySelector("video"), first = document.querySelector("#mp4-loop-start"),
+          last = document.querySelector("#mp4-loop-end");
+        document.querySelector("#mp4-mark-end").click();
+        first.value = "0.300";
+        first.form.requestSubmit();
+        return [last.value, video.paused, document.querySelector("#mp4-loop-status").textContent];
+      })()`), ["0.437", true, "Choose a start and end inside the video, at least 0.25 seconds apart."]);
+      await evaluate(`(() => {
+        const video = document.querySelector("video");
+        window.reviewMedia = video;
+        video.currentTime = .101;
+        video.playbackRate = .5;
+      })()`);
+      await until(async () => await evaluate('!window.reviewMedia.seeking') ? true : null, "Seek to the repeat start did not finish");
+      assert.equal(await evaluate(`(() => {
+        const video = window.reviewMedia, first = document.querySelector("#mp4-loop-start");
+        document.querySelector("#mp4-mark-start").click();
+        window.reviewWraps = 0;
+        video.addEventListener("seeked", () => {
+          if (!video.paused && Math.abs(video.currentTime - .101) < .002) window.reviewWraps++;
+        });
+        first.form.requestSubmit();
+        return first.value;
+      })()`, true), "0.101");
+      await until(async () => await evaluate(`window.reviewWraps >= 3 &&
+        window.reviewMedia.playbackRate === .5 && !window.reviewMedia.paused && !window.reviewMedia.ended &&
+        window.reviewMedia === document.querySelector("video") &&
+        document.querySelector("#mp4-loop-status").textContent === "Repeating 0.101–0.437 s."`) ? true : null,
+        "The saved MP4 did not naturally repeat twice from the marked boundary");
+      await evaluate(`(() => {
+        const video = window.reviewMedia;
+        video.pause();
+        video.currentTime = .700;
+      })()`);
+      await until(async () => await evaluate(`!window.reviewMedia.seeking &&
+        Math.abs(window.reviewMedia.currentTime - .7) < .002 &&
+        document.querySelector("#mp4-loop-clear").disabled`) ? true : null,
+        "A native seek outside the repeated section did not clear it");
+      await evaluate(`(() => {
+        const form = document.querySelector("#mp4-loop");
+        form.requestSubmit();
+        document.querySelector("#mp4-loop-clear").click();
+      })()`, true);
+      await until(async () => await evaluate(`window.reviewMedia.currentTime > .50 && !window.reviewMedia.paused &&
+        document.querySelector("#mp4-loop-clear").disabled`) ? true : null,
+        "Stop repeating should allow ordinary playback beyond the end of the section");
+      await evaluate('window.reviewMedia.pause()');
+      console.log("PASS: existing MP4 repeated 0.101–0.437 s at half speed, then exited by scrubbing or Stop");
+    }
   });
 }
 

@@ -133,27 +133,112 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     (hasCaptions ? '<track kind="captions" label="Captions" src="./captions.vtt" default>' : "") +
     '</video><p id="playback-status" role="status"></p>' +
     previewTimeControls() +
+    '<form id="mp4-loop"><fieldset disabled><legend>Repeat a section</legend>' +
+    '<p><label>Start (seconds) <input id="mp4-loop-start" type="number" min="0" step="0.001" required></label> ' +
+    '<button id="mp4-mark-start" type="button">Mark current time as start</button></p>' +
+    '<p><label>End (seconds) <input id="mp4-loop-end" type="number" min="0" step="0.001" required></label> ' +
+    '<button id="mp4-mark-end" type="button">Mark current time as end</button></p>' +
+    '<p><button id="mp4-loop-play" type="submit">Repeat section</button> ' +
+    '<button id="mp4-loop-clear" type="button" disabled>Stop repeating</button></p>' +
+    '<p id="mp4-loop-status" role="status">Choose at least 0.25 seconds on the original MP4 clock.</p></fieldset></form>' +
     chapterPicker(chapters.map(({ startMs, title }) => ({ value: startMs, label: title }))) +
     captionSearchControls(hasCaptions) +
     `<script>
 (() => {
   const video = document.querySelector("video");
   ${playbackToolsSource}
-  const updatePlaybackTools = attachPlaybackTools(video);
+  const updatePlaybackTools = attachPlaybackTools(video, clearSelection);
   const chapterForm = document.querySelector("#chapter-jump");
   const chapterSelect = chapterForm?.querySelector("select");
   const chapterGo = chapterForm?.querySelector("button");
-  const unavailable = () => video.readyState < 1 || video.error !== null || !Number.isFinite(video.duration);
+  const unavailable = () => video.readyState < 1 || video.error !== null || !Number.isFinite(video.duration) || video.duration <= 0;
+  const sectionForm = document.querySelector("#mp4-loop");
+  const sectionFields = sectionForm.querySelector("fieldset");
+  const startField = document.querySelector("#mp4-loop-start");
+  const endField = document.querySelector("#mp4-loop-end");
+  const markStart = document.querySelector("#mp4-mark-start");
+  const markEnd = document.querySelector("#mp4-mark-end");
+  const repeat = document.querySelector("#mp4-loop-play");
+  const stop = document.querySelector("#mp4-loop-clear");
+  const sectionStatus = document.querySelector("#mp4-loop-status");
+  const sectionHint = sectionStatus.textContent;
+  let selection = null, tick = null;
+  function cancelTick() {
+    if (tick !== null) cancelAnimationFrame(tick);
+    tick = null;
+  }
+  function clearSelection() {
+    if (!selection) return;
+    selection = null;
+    cancelTick();
+    sectionStatus.textContent = sectionHint;
+    update();
+  }
+  function wrapSelection() {
+    if (selection && !video.paused && !video.ended && !video.seeking && video.currentTime >= selection.end) {
+      video.currentTime = selection.start;
+    }
+  }
+  function armTick() {
+    if (tick !== null || !selection || video.paused || video.ended || video.error) return;
+    tick = requestAnimationFrame(() => {
+      tick = null;
+      wrapSelection();
+      armTick();
+    });
+  }
+  function playSelection(current) {
+    video.currentTime = current.start;
+    void video.play().catch(() => {
+      if (selection !== current) return;
+      clearSelection();
+      sectionStatus.textContent = "Could not start repeat playback.";
+    });
+  }
+  function markTime(field) {
+    if (field.disabled || unavailable()) return;
+    const milliseconds = Math.min(Math.round(video.currentTime * 1000), Math.floor(video.duration * 1000));
+    field.value = (milliseconds / 1000).toFixed(3);
+    sectionStatus.textContent = sectionHint;
+  }
+  markStart.addEventListener("click", () => markTime(startField));
+  markEnd.addEventListener("click", () => markTime(endField));
+  sectionForm.addEventListener("submit", event => {
+    event.preventDefault();
+    if (unavailable() || selection !== null) return;
+    const a = startField.valueAsNumber, b = endField.valueAsNumber;
+    if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b > video.duration || b - a < 0.25 - 1e-9) {
+      sectionStatus.textContent = "Choose a start and end inside the video, at least 0.25 seconds apart.";
+      return;
+    }
+    selection = { start: a, end: b };
+    sectionStatus.textContent = "Repeating " + a.toFixed(3) + "–" + b.toFixed(3) + " s.";
+    update();
+    playSelection(selection);
+  });
+  stop.addEventListener("click", clearSelection);
+  for (const name of ["play", "playing", "seeked"]) video.addEventListener(name, armTick);
+  video.addEventListener("timeupdate", wrapSelection);
+  video.addEventListener("pause", cancelTick);
+  video.addEventListener("seeking", () => {
+    if (selection && (video.currentTime < selection.start - 0.001 || video.currentTime >= selection.end)) clearSelection();
+  });
+  video.addEventListener("ended", () => { if (selection) playSelection(selection); });
+  for (const name of ["emptied", "error"]) video.addEventListener(name, clearSelection);
   chapterForm?.addEventListener("submit", event => {
     event.preventDefault();
     const start = Number(chapterSelect.value);
     if (unavailable() || chapterSelect.selectedIndex < 0 || !Number.isSafeInteger(start) ||
         start < 0 || start / 1000 >= video.duration) return;
     // These offsets are on the existing file's clock, not authored frames.
+    clearSelection();
     video.currentTime = start / 1000;
   });
   function update() {
     updatePlaybackTools();
+    sectionFields.disabled = unavailable();
+    startField.disabled = endField.disabled = markStart.disabled = markEnd.disabled = repeat.disabled = selection !== null;
+    stop.disabled = selection === null;
     if (chapterSelect) chapterSelect.disabled = chapterGo.disabled = unavailable();
   }
   for (const event of ["loadedmetadata", "durationchange", "emptied", "error"]) video.addEventListener(event, update);
