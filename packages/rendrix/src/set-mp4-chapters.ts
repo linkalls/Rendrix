@@ -120,7 +120,7 @@ export async function addMp4Captions(options: AddMp4CaptionsOptions) {
   return editMp4(options, { kind: "captions", captionsFile, language, append });
 }
 
-function normalizedCaptions(cues: Subtitle[], durationMs: number) {
+export function normalizedCaptions(cues: Subtitle[], durationMs: number) {
   const sorted = cues.toSorted((a, b) => a.startMs - b.startMs);
   let last = 0;
   for (const [i, cue] of sorted.entries()) {

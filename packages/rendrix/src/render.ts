@@ -14,6 +14,8 @@ export { combineChunks, type CombineChunksOptions } from "./combine-chunks";
 import { ArtifactThumbnail, type ArtifactProps, type EmittedArtifact, type OnArtifact } from "./artifact";
 import { withCliArtifactDirectory } from "./cli-artifacts";
 import { verifyBatchMp4 } from "./verify-batch-mp4";
+import { prepareMp4CaptionRender, validateRenderCaptionTrack, type RenderCaptionTrack } from "./render-mp4-captions";
+export type { RenderCaptionTrack } from "./render-mp4-captions";
 import { resolveMp4Chapters, type Mp4Chapter } from "./mp4-chapters";
 export type { Mp4Chapter } from "./mp4-chapters";
 import { maxExternalAudioTracks } from "./audio-track-limits";
@@ -88,7 +90,7 @@ export type X265Preset = X264Preset;
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; reuseStaticFrames?: boolean; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; chapters?: readonly Mp4Chapter[]; x264Preset?: X264Preset; x265Preset?: X265Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
+export type RenderOptions = { input: string; out: string; captionTrack?: RenderCaptionTrack; reuseStaticFrames?: boolean; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; chapters?: readonly Mp4Chapter[]; x264Preset?: X264Preset; x265Preset?: X265Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
 export { resolveEngine };
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
@@ -487,6 +489,7 @@ export function render(options: RenderOptions) {
 }
 
 async function renderWithProfileFallback(options: RenderOptions, proResFallback?: ProResProfile) {
+  validateRenderCaptionTrack(options);
   // Remotion codecs with no explicit encoder must be validated after the
   // composition metadata is resolved. All other requests still preflight.
   const canInherit = options.remotionEntry && options.encoder === undefined &&
@@ -1965,6 +1968,10 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
     ? multiRanges.reduce((total, range) => total + range.endFrame - range.startFrame, 0)
     : endFrame - startFrame;
   const frames = Math.ceil(sourceFrames / step);
+  const captioned = options.captionTrack === undefined ? undefined : await prepareMp4CaptionRender(options, {
+    fps: config.fps, durationInFrames: config.durationInFrames,
+    ...(multiRanges ? { frameRanges: multiRanges } : { startFrame, endFrame }),
+  });
   const chapters = resolveMp4Chapters(options.chapters, frames, "render");
   if (chapters.length && !isMp4Output(options.out)) throw new Error("Chapters require MP4 video output");
   if (gif && 100 * Math.min(sourceFrames, step) > 65535 * config.fps) {
@@ -2014,20 +2021,30 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
     input, out: resolve(options.out), config: Object.freeze({ ...config }),
     inputProps: Object.freeze({ ...props }), startFrame, endFrame, renderer, signal: options.signal,
   })) : undefined;
+  let closedForPublication = false;
   try {
+    if (captioned) {
+      const { rendered, out, embeddedCaptions } = await captioned(async staged => {
+        const result = await renderNative(staged);
+        await pipeline?.close();
+        closedForPublication = true;
+        return result;
+      });
+      return { ...rendered, out, embeddedCaptions, end_to_end_ms: performance.now() - started };
+    }
     const result = await renderNative();
     await pipeline?.close();
     return result;
   } catch (error) {
     try {
-      await pipeline?.close();
+      if (!closedForPublication) await pipeline?.close();
     } catch (cleanupError) {
       throw new AggregateError([error, cleanupError], "Rendrix render and plugin teardown failed");
     }
     throw error;
   }
 
-  async function renderNative() {
+  async function renderNative(stagedOutput?: string) {
     // Snapshot current values explicitly: Bun on Windows can otherwise inherit the
     // startup environment instead of later process.env updates.
     const timeout = options.timeoutMs;
@@ -2039,7 +2056,7 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
       throw new Error("onArtifact must be a function");
     }
     const emittedNames = onArtifact ? new Set<string>() : undefined;
-    const out = resolve(options.out);
+    const out = stagedOutput ?? resolve(options.out);
     const rawFrames = options.rawFrames ? resolve(options.rawFrames) : undefined;
     const env = { ...process.env };
     if (options.reuseStaticFrames !== undefined) env.RENDRIX_STATIC_CACHE = options.reuseStaticFrames ? "1" : "0";

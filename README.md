@@ -749,6 +749,28 @@ If you explicitly replace an existing output but it changes during the
 edit, Rendrix refuses to publish over it. A changed input also stops
 publication; close other editors and rerun against the latest file.
 
+### Render an MP4 with selectable subtitles
+
+```sh
+bun run rendrix render lesson.tsx --renderer cpu --out lesson.mp4 \
+  --frames 0-29,60-89 --captions lesson.srt --embed-captions jpn
+```
+
+The SRT or WebVTT uses the original composition clock. Rendrix clips it
+to the kept frames, puts the resulting cues on the exported MP4 clock,
+and verifies the selectable text track before saving the final file.
+Use plain, nonoverlapping cues; only MP4 with AAC or no audio is supported.
+Video and audio are rendered once. Embedding copies their compressed
+packets and retains any exported chapters. If no subtitle survives the
+cut, an existing output is left alone.
+
+With `render()` from `rendrix/render`, pass
+`captionTrack: { file: "./lesson.srt", language: "jpn" }`. The result
+reports the verified language and cue count in `embeddedCaptions`; the
+native `probe` still describes the image/audio render. This option is
+not available with raw/still frame outputs, a separate audio destination,
+or custom MP4 tags.
+
 ### MP4 navigation chapters
 
 ```sh
