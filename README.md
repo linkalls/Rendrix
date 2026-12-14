@@ -708,13 +708,24 @@ still verified unchanged. Start and end are reported as
 applied. A phrase that would overrun the track is rejected. Do not combine
 `--at` with `--pad-shorter`. In the Bun API use `atSeconds: 12.350`.
 
+If the old line was longer than the new take, also specify its end time.
+The remainder of that interval is silent, so the old tail cannot play.
+A take longer than the interval is rejected, not clipped or sped up.
+Both boundaries are rounded to the existing track's audio samples.
+
+```sh
+bun run rendrix replace-audio source.mp4 --at 12.350 --until 14.100 --audio-wav phrase.wav --out corrected.mp4
+```
+
+In a manifest or the Bun API, the optional end field is `endSeconds`.
+
 
 For several corrections, put them in one manifest so the AAC is encoded
 only once:
 
 ```json
 [
-  { "atSeconds": 12.350, "audioWav": "takes/first.wav" },
+  { "atSeconds": 12.350, "endSeconds": 14.100, "audioWav": "takes/first.wav" },
   { "atSeconds": 54.120, "audioM4a": "takes/second.m4a" }
 ]
 ```
@@ -729,7 +740,7 @@ after resampling, and must end within the source track. Adjacent edits are
 allowed. No overwrite or new result is published if validation fails.
 The command reports the actual times in `replacedRanges` in playback
 order. Use `edits` with absolute audio paths in the Bun API.
-Do not combine `--edits` with `--at`, a separate audio file or `--pad-shorter`.
+Do not combine `--edits` with `--at`, `--until`, a separate audio file or `--pad-shorter`. The full padded interval counts for overlap validation.
 
 
 ### MP4 navigation chapters
