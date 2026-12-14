@@ -43,6 +43,8 @@ try {
   const profile = join(out, "profile");
   const finished = Promise.withResolvers<void>();
   const fullscreenReady = Promise.withResolvers<void>();
+  const controlsReady = Promise.withResolvers<void>();
+  const spaceReady = Promise.withResolvers<void>();
   // Hold the actual HTTP response until the browser has observed a pending play.
   const gates = new Map(["ready", "paused", "replaced", "failed", "quickbuffer", "slowbuffer", "cancelbuffer"].map(
     name => [name, Promise.withResolvers<void>()],
@@ -98,6 +100,11 @@ try {
           if (request.method !== "POST") return new Response(null, { status: 405 });
           fullscreenReady.resolve();
           return new Response(null, { status: 204 });
+        case "/click-control-ready":
+        case "/space-control-ready":
+          if (request.method !== "POST") return new Response(null, { status: 405 });
+          (path === "/click-control-ready" ? controlsReady : spaceReady).resolve();
+          return new Response(null, { status: 204 });
         case "/phase":
           if (request.method !== "POST") return new Response(null, { status: 405 });
           lastPhase = await request.text();
@@ -125,13 +132,17 @@ try {
       timedOut = true;
       chrome.kill();
     }, budgetMs);
+    const whenReady = (ready: Promise<void>, gesture: () => Promise<void>) =>
+      Promise.race([ready.then(() => true), finished.promise.then(() => false),
+        chrome.exited.then(() => false)]).then(async ready => {
+        if (ready) await gesture();
+      });
     try {
       const [status, stdout, stderr] = await Promise.all([
         chrome.exited, new Response(chrome.stdout).text(), new Response(chrome.stderr).text(),
-        Promise.race([fullscreenReady.promise.then(() => true), finished.promise.then(() => false),
-          chrome.exited.then(() => false)]).then(async ready => {
-          if (ready) await runFullscreenGesture(profile, server.url.href);
-        }),
+        whenReady(fullscreenReady.promise, () => runFullscreenGesture(profile, server.url.href)),
+        whenReady(controlsReady.promise, () => runPreviewGesture(profile, server.url.href, "click")),
+        whenReady(spaceReady.promise, () => runPreviewGesture(profile, server.url.href, "space")),
       ]);
       if (status !== 0 || !stdout.includes('data-result="PASS"')) {
         const outcome = stdout.match(/<output[^>]*>(.*?)<\/output>/s)?.[1] ??
@@ -147,41 +158,75 @@ try {
     for (const latch of gates.values()) latch.resolve();
     await server.stop(true);
   }
-  console.log("PASS: Chromium timeline, real H.264 pixels, fullscreen, controlled HTTP buffering and delayed posters, failed MP4 recovery, trimmed snapshot jumps, speed, pitch, audio and stored volume, bounded MP4 playback, paused/ended posters, fitted layout scale, Japanese WebVTT on decoded frame clock, throttled progress events, and rewind");
+  console.log("PASS: Chromium timeline, real H.264 pixels, fullscreen, controlled HTTP buffering and delayed posters, failed MP4 recovery, trimmed snapshot jumps, speed, pitch, audio and stored volume, bounded MP4 playback, paused/ended posters, fitted layout scale, Japanese WebVTT on decoded frame clock, native click and Space on custom playback, throttled progress events, and rewind");
 } finally {
   await rm(out, { recursive: true, force: true });
 }
 
-// The real browser requires user activation for fullscreen. Give it only to the
-// local test page via CDP instead of mocking the Fullscreen API in the fixture.
-async function runFullscreenGesture(profile: string, pageUrl: string) {
+type CdpReply = { id?: number; error?: unknown; result?: { exceptionDetails?: unknown; result?: { value?: unknown } } };
+
+async function withCdp(profile: string, pageUrl: string, callback: (send: (method: string, params: object) => Promise<CdpReply["result"]>) => Promise<void>) {
   const port = (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]!.trim();
   if (!/^\d{1,5}$/.test(port)) throw new Error("No Chromium debug port");
   const listing = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) });
   const tabs = await listing.json() as { url: string; webSocketDebuggerUrl: string }[];
   const tab = tabs.find(target => target.url === pageUrl);
-  if (!tab) throw new Error("Fullscreen test page not found");
+  if (!tab) throw new Error("Local Chromium test page not found");
   const websocket = new WebSocket(tab.webSocketDebuggerUrl);
+  let next = 0;
   try {
     await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error("Fullscreen trigger timed out")), 4000);
-      const settle = (error?: Error) => { clearTimeout(timeout); error ? reject(error) : resolve(); };
-      websocket.addEventListener("open", () => websocket.send(JSON.stringify({
-        id: 1,
-        method: "Runtime.evaluate",
-        params: { expression: "window.rendrixFullscreenGesture()", userGesture: true },
-      })), { once: true });
-      websocket.addEventListener("message", event => {
-        const response = JSON.parse(String(event.data));
-        if (response.id !== 1) return;
-        if (response.error || response.result?.exceptionDetails)
-          settle(new Error("Browser could not invoke fullscreen test: " + JSON.stringify(response)));
-        else settle();
-      });
-      websocket.addEventListener("error", () => settle(new Error("Chromium debug connection failed")), { once: true });
-      websocket.addEventListener("close", () => settle(new Error("Chromium debug connection closed")), { once: true });
+      const timeout = setTimeout(() => reject(new Error("Chromium debug connection timed out")), 4000);
+      websocket.addEventListener("open", () => { clearTimeout(timeout); resolve(); }, { once: true });
+      websocket.addEventListener("error", () => { clearTimeout(timeout); reject(new Error("Chromium debug connection failed")); }, { once: true });
     });
+    await callback((method, params) => new Promise((resolve, reject) => {
+      const id = ++next;
+      const onMessage = (event: MessageEvent) => {
+        const response = JSON.parse(String(event.data)) as CdpReply;
+        if (response.id !== id) return;
+        cleanup();
+        if (response.error || response.result?.exceptionDetails) reject(new Error(method + ": " + JSON.stringify(response)));
+        else resolve(response.result);
+      };
+      const cleanup = () => { clearTimeout(timeout); websocket.removeEventListener("message", onMessage); };
+      const timeout = setTimeout(() => { cleanup(); reject(new Error(method + " timed out")); }, 4000);
+      websocket.addEventListener("message", onMessage);
+      websocket.send(JSON.stringify({ id, method, params }));
+    }));
   } finally {
     websocket.close();
   }
+}
+
+// Require the actual native fullscreen activation and browser input dispatch,
+// not DOM-synthesized click or key events which skip browser default behavior.
+function runFullscreenGesture(profile: string, pageUrl: string) {
+  return withCdp(profile, pageUrl, async send => {
+    await send("Runtime.evaluate", { expression: "window.rendrixFullscreenGesture()", userGesture: true });
+  });
+}
+
+function runPreviewGesture(profile: string, pageUrl: string, kind: "click" | "space") {
+  return withCdp(profile, pageUrl, async send => {
+    if (kind === "space") {
+      const key = { key: " ", code: "Space", windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 };
+      await send("Input.dispatchKeyEvent", { ...key, type: "keyDown", text: " " });
+      await send("Input.dispatchKeyEvent", { ...key, type: "keyUp" });
+      return;
+    }
+    const result = await send("Runtime.evaluate", {
+      expression: `(() => {
+        const button = document.querySelector('#clickable-player button[aria-label="Play preview"]');
+        button.scrollIntoView({block: "center"});
+        const box = button.getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      })()`,
+      returnByValue: true,
+    });
+    const position = result?.result?.value as { x: number; y: number };
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await send("Input.dispatchMouseEvent", { ...position, type, button: "left", clickCount: 1 });
+    }
+  });
 }

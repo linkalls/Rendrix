@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Opt into pointer and keyboard playback on the embedded MP4 Player with native controls hidden, without replacing the media node or rebuilding a snapshot.
+
 - Replace a whole MP4 soundtrack or a timed phrase directly from an AAC-LC M4A recording. Verify its decoded clock and trim encoder padding before resampling while preserving video, subtitles and chapters.
 
 - Append a selectable subtitle track to an already-captioned MP4, verifying that the existing subtitle, video, audio, and chapter data survives unchanged.

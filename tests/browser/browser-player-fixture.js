@@ -869,6 +869,43 @@ void (async () => {
   good(await failed.playResult === "NotSupportedError" && !failed.player.isBuffering() &&
     poster() === null && JSON.stringify(failed.edges.slice(2)) === '[["bufferingchange",false]]',
     "HTTP failure clears buffering and uses the error UI, not resume");
+
+  await phase("native click and Space with custom playback");
+  const basicCustom = { controls: false, muted: true, compositionWidth: 96, compositionHeight: 64 };
+  renderMedia(basicCustom, "hidden-controls");
+  good(mediaHost.querySelector("button") === null, "hiding native controls alone does not enable the custom target");
+  const clickable = { ...basicCustom, clickToPlay: true, initialFrame: 1, playbackRate: 0.25 };
+  renderMedia(clickable, "clickable");
+  mediaHost.id = "clickable-player";
+  await checkDecoded(1, 1, "clickable preview retains the initial green frame");
+  const clickPlayer = mediaRef.current;
+  const clickVideo = mediaHost.querySelector("video");
+  const clickButton = mediaHost.querySelector("button");
+  const edges = [];
+  clickPlayer.addEventListener("play", () => edges.push("play"));
+  clickPlayer.addEventListener("pause", () => edges.push("pause"));
+  good(!clickVideo.controls && clickButton?.getAttribute("aria-label") === "Play preview" &&
+    clickButton.tabIndex === 0 && clickButton.getBoundingClientRect().width === 96,
+    "one full-picture tabbable play target with no native controls");
+  await fetch("/click-control-ready", { method: "POST" });
+  await untilMedia(() => clickPlayer.isPlaying() && clickVideo.currentTime > 0.045 &&
+    clickButton.getAttribute("aria-label") === "Pause preview", "real pointer click did not start the MP4");
+  clickButton.focus();
+  good(document.activeElement === clickButton, "the playback target accepts keyboard focus");
+  await fetch("/space-control-ready", { method: "POST" });
+  await untilMedia(() => clickVideo.paused && clickButton.getAttribute("aria-label") === "Play preview",
+    "the focused button did not pause on a real Space key");
+  good(edges.join(",") === "play,pause", "each input changes playback once through the shared player events");
+  const retainedTime = clickVideo.currentTime;
+  renderMedia({ ...clickable, clickToPlay: false }, "clickable");
+  good(!mediaHost.querySelector("button") && mediaHost.querySelector("video") === clickVideo,
+    "turning the custom target off does not reload the MP4");
+  renderMedia({ ...clickable, controls: true }, "clickable");
+  good(!mediaHost.querySelector("button") && clickVideo.controls && clickVideo.currentTime === retainedTime,
+    "returning to native controls does not add an overlay or move the video clock");
+  renderMedia(clickable, "clickable");
+  good(mediaHost.querySelector("button") && mediaHost.querySelector("video") === clickVideo &&
+    clickVideo.currentTime === retainedTime, "re-enabling the target retains the same media element and frame");
   flushSync(() => mediaRoot.unmount());
   mediaHost.remove();
 

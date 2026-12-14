@@ -210,6 +210,16 @@ For a visual overlay, pass `renderPoster={({width, height, isBuffering}) => …}
 
 Use `getScale()` for the current fitted size and subscribe to `scalechange` for `event.detail.scale` when positioning browser UI. For example, a 960 CSS-pixel-wide box fitting a 1920-pixel composition has scale `0.5` if height does not limit it. The ratio uses the video content box and the authored dimensions (or the MP4 dimensions if omitted). It ignores padding, borders and CSS transforms, and does not represent custom `object-fit: cover` or stretched content. Read the initial value after layout; the fallback before a measurement is `1`. Resizing does not rerender the snapshot or seek.
 
+For an embedded preview with its own toolbar, mount
+`<Player {...playerProps} controls={false} clickToPlay />`. The transparent,
+focusable button over the picture toggles the same playback as the ref
+when clicked or activated with Space or Enter. It does not add a global
+keyboard shortcut or rebuild the snapshot. Leave out `clickToPlay` to
+keep a noninteractive picture when native controls are hidden. Once opted
+in, hiding the target or restoring native controls keeps the video node
+and current position. Mount with both props to reserve the overlay; it
+does not replace native controls or extend into native video fullscreen.
+
 On a Bun host, call `withComponentPreview` from `rendrix/player` with a React component, its `inputProps`, `compositionWidth`, `compositionHeight`, `durationInFrames`, `fps`, and an `input` path to anchor relative assets. The callback receives a loopback URL and serializable `playerProps` to pass to the browser adapter. Keep the callback open for the browser session. Changing component props requires a new snapshot. Import the browser adapter from `rendrix/preview-player`.
 
 For selectable captions in the embedded React Player, give the Bun host

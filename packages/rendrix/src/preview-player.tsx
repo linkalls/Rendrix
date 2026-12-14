@@ -67,6 +67,8 @@ export type PlayerProps = {
   compositionWidth?: number;
   compositionHeight?: number;
   controls?: boolean;
+  /** Enable a keyboard-accessible play target over the picture. Opt in on mount with controls={false}. */
+  clickToPlay?: boolean;
   /** Same-origin WebVTT sidecar; this does not modify the MP4. */
   captionTrack?: PreviewCaptionTrack;
   /** Enable the browser's fullscreen affordance and ref method. On by default. */
@@ -119,7 +121,7 @@ function isVideoFullscreen(element: HTMLVideoElement | null) {
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight, captionTrack,
-  controls = true, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
+  controls = true, clickToPlay = false, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderPoster, showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
   showPosterWhenBuffering = false, bufferStateDelayInMilliseconds = 0, style, ref,
@@ -154,6 +156,10 @@ export function Player({
   });
   const video = useRef<HTMLVideoElement>(null);
   const [posterLayout] = useState(() => typeof renderPoster === "function");
+  // Keep the same video node if the author hides the target later. Adding
+  // a wrapping box to an already-mounted player would reload playback.
+  const [clickLayout] = useState(() => clickToPlay && !controls);
+  const layeredLayout = posterLayout || clickLayout;
   const [posterSize, setPosterSize] = useState<{ width: number; height: number } | null>(null);
   const [playedSource, setPlayedSource] = useState<string | null>(null);
   const [posterWait, setPosterWait] = useState<{ src: string; since: number } | null>(null);
@@ -276,7 +282,7 @@ export function Player({
     if (target !== frame) element.currentTime = mediaTimeForFrame(target, fps);
   };
   const syncPosterPlayback = (element: HTMLVideoElement) => {
-    if (!posterLayout) return;
+    if (!layeredLayout) return;
     if (!element.paused || (rangeEndFrame.current !== null && rawFrame(element) !== rangeEndFrame.current))
       rangeEndFrame.current = null;
     const paused = element.paused;
@@ -313,10 +319,8 @@ export function Player({
     initializedSource.current = src;
     setBuffering(element, false);
     rangeEndFrame.current = null;
-    if (posterLayout) {
-      setPlayedSource(null);
-      setPosterPlayback({ paused: true, ended: false, seeking: false });
-    }
+    if (posterLayout) setPlayedSource(null);
+    if (layeredLayout) setPosterPlayback({ paused: true, ended: false, seeking: false });
     playStart.current = null;
     if (failedSource.current && failedSource.current.src !== src) {
       failedSource.current = null;
@@ -443,6 +447,11 @@ export function Player({
       throw error;
     }
   };
+  const togglePlayback = async () => {
+    const element = video.current;
+    if (element && (element.paused || element.ended)) await requestPlay(element);
+    else element?.pause();
+  };
 
   useImperativeHandle(ref, () => ({
     play: async () => { if (video.current) await requestPlay(video.current); },
@@ -454,11 +463,7 @@ export function Player({
       element.pause();
       element.currentTime = mediaTimeForFrame(clampRange(start), fps);
     },
-    async toggle() {
-      const element = video.current;
-      if (element && (element.paused || element.ended)) await requestPlay(element);
-      else element?.pause();
-    },
+    toggle: togglePlayback,
     seekTo(frame) {
       if (!Number.isSafeInteger(frame) || frame < 0 || frame >= durationInFrames)
         throw new RangeError("Player frame is outside the composition");
@@ -499,7 +504,7 @@ export function Player({
   const picture = <video ref={video} src={src} width={compositionWidth} height={compositionHeight} controls={controls}
     controlsList={allowFullscreen ? undefined : "nofullscreen"}
     autoPlay={autoPlay} loop={loop && !restricted} muted={muted ?? initialAudio.muted}
-    style={mediaError ? { ...style, display: "none" } : posterLayout ? { verticalAlign: "top", ...style } : style}
+    style={mediaError ? { ...style, display: "none" } : layeredLayout ? { verticalAlign: "top", ...style } : style}
     playsInline preload="metadata"
     onLoadStart={() => { lastFrame.current = -1; lastTimeUpdate.current = null; }}
     onEmptied={event => {
@@ -623,7 +628,7 @@ export function Player({
   const alert = mediaError && <div role="alert" style={{ width: compositionWidth, ...style }}>
     {errorFallback ? errorFallback({ error: mediaError }) : mediaError.message}
   </div>;
-  if (!posterLayout) return <>{picture}{alert}</>;
+  if (!layeredLayout) return <>{picture}{alert}</>;
   const isBuffering = playedSource === src && posterWait?.src === src &&
     (bufferStateDelayInMilliseconds === 0 || revealedWait === posterWait);
   const showPoster = !mediaError && (isBuffering ? showPosterWhenBuffering
@@ -635,5 +640,10 @@ export function Player({
     {showPoster && posterSize && renderPoster && <div style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
       {renderPoster({ ...posterSize, isBuffering })}
     </div>}
+    {clickLayout && clickToPlay && !controls && !mediaError &&
+      <button type="button" aria-label={posterPlayback.paused || posterPlayback.ended ? "Play preview" : "Pause preview"}
+        onClick={() => { void togglePlayback().catch(() => {}); }}
+        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", background: "transparent",
+          border: 0, padding: 0, outlineOffset: -3, cursor: "pointer", touchAction: "manipulation" }} />}
   </div>{alert}</>;
 }
