@@ -382,6 +382,65 @@ test.skipIf(!ffmpeg || !ffprobe)("windowed tagged MP3 matches the full gapless d
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
+test.skipIf(!ffmpeg || !ffprobe)("direct PCM windows match FFmpeg byte for byte on both channels, at varied clock boundaries", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-direct-window-"));
+  const previous = process.env.RENDRIX_DIRECT_PCM_WINDOWS;
+  const binary = { ffmpeg: process.env.RENDRIX_FFMPEG, ffprobe: process.env.RENDRIX_FFPROBE };
+  function restore(name: string, value: string | undefined) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  try {
+    for (const [rate, bytesPerSample, channels] of [[48_000, 2, 2], [44_100, 3, 2], [96_000, 2, 1]] as const) {
+      const frames = rate + 137, shift = (bytesPerSample * 8) - 1, limit = 2 ** shift, stride = channels * bytesPerSample;
+      const bytes = Buffer.alloc(56 + frames * stride);
+      bytes.write("RIFF"); bytes.writeUInt32LE(bytes.length - 8, 4); bytes.write("WAVEJUNK", 8);
+      bytes.writeUInt32LE(3, 16); bytes.write("abc", 20);
+      bytes.write("fmt ", 24); bytes.writeUInt32LE(16, 28); bytes.writeUInt16LE(1, 32);
+      bytes.writeUInt16LE(channels, 34); bytes.writeUInt32LE(rate, 36); bytes.writeUInt32LE(rate * stride, 40);
+      bytes.writeUInt16LE(stride, 44); bytes.writeUInt16LE(shift + 1, 46);
+      bytes.write("data", 48); bytes.writeUInt32LE(frames * stride, 52);
+      for (let i = 0; i < frames; i++) for (let c = 0; c < channels; c++) {
+        const signed = ((i * 52943 + c * 91237) % (2 * limit)) - limit;
+        bytes.writeIntLE(signed, 56 + i * stride + c * bytesPerSample, bytesPerSample);
+      }
+      const src = join(dir, "波形-" + rate + ".wav");
+      await Bun.write(src, bytes);
+      const inputs = [0, 19, 43, 59, 66].flatMap(frame =>
+        Array.from({ length: channels }, (_, channelIndex) => ({ src, frame, fps: 60, windowInSeconds: .1737, channelIndex })));
+      process.env.RENDRIX_DIRECT_PCM_WINDOWS = "0";
+      const baseline = createLocalAudioDataReader(dir);
+      const expected = inputs.map(options => baseline.readWindow(options));
+      delete process.env.RENDRIX_DIRECT_PCM_WINDOWS;
+      const actual = createLocalAudioDataReader(dir);
+      // Missing binaries ensure a canonical WAV never opens either subprocess.
+      process.env.RENDRIX_FFMPEG = join(dir, "no-ffmpeg");
+      process.env.RENDRIX_FFPROBE = join(dir, "no-ffprobe");
+      for (const [i, options] of inputs.entries()) {
+        const a = actual.readWindow(options), b = expected[i]!;
+        expect(a.dataOffsetInSeconds).toBe(b.dataOffsetInSeconds);
+        if (!b.audioData) { expect(a.audioData).toBeNull(); continue; }
+        expect(a.audioData).toMatchObject({ sampleRate: rate, durationInSeconds: frames / rate, numberOfChannels: 1 });
+        const buf = (wave: Float32Array) => Buffer.from(wave.buffer, wave.byteOffset, wave.byteLength);
+        expect(buf(a.audioData!.channelWaveforms[0]!).equals(buf(b.audioData.channelWaveforms[0]!))).toBe(true);
+      }
+      const changed = Buffer.from(bytes);
+      changed.writeIntLE(1, 56, bytesPerSample);
+      await Bun.write(src, Buffer.concat([changed, Buffer.from([0])]));
+      expect(() => actual.readWindow({ src, frame: 32, fps: 60, windowInSeconds: .137, channelIndex: 0 }))
+        .toThrow("PCM source changed");
+      restore("RENDRIX_FFMPEG", binary.ffmpeg);
+      restore("RENDRIX_FFPROBE", binary.ffprobe);
+    }
+    console.log("Direct RIFF PCM waveform windows matched FFmpeg exactly without spawning a process");
+  } finally {
+    restore("RENDRIX_DIRECT_PCM_WINDOWS", previous);
+    restore("RENDRIX_FFMPEG", binary.ffmpeg);
+    restore("RENDRIX_FFPROBE", binary.ffprobe);
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
 async function writeLongWindowFixture(path: string) {
   const sampleRate = 8000, start = 3600 * sampleRate;
   const tones = [500, 2250, 500, 2250].flatMap(hz =>

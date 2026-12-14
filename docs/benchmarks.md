@@ -170,3 +170,15 @@ to compare the two modes on the same executable. The benchmark alternates the
 order, includes render setup, and checks identical pre-encode RGBA, decoded
 audio and final MP4 bytes. Compare end-to-end time; individual frame latencies
 can include time waiting behind a previously sent frame in lookahead mode.
+
+## Paired WAV window-read benchmark
+
+Run `bun benchmarks/windowed-pcm.ts` with Bun, FFmpeg and FFprobe available.
+It compares 30 unique window reads on one generated 10-minute stereo PCM16 WAV,
+including the initial probe and a late seek. Five alternating measured pairs
+follow one warmup pair. Both paths must have identical data offsets and decoded
+Float32 samples. Set `RENDRIX_DIRECT_PCM_WINDOWS=0` to use the prior FFmpeg
+window path; the program toggles that setting on the same build and host.
+Source generation is excluded. The time includes sample verification hashing,
+not React rendering, rasterization, audio mixing or export. A
+`bench/windowed-pcm-*` branch records the results in CPU-first CI.

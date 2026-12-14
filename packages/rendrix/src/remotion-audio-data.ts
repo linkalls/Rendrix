@@ -1,4 +1,5 @@
 import { localProbePathSync } from "./remotion-local-asset";
+import { readWavWindow, readWavWindowLayout } from "./remotion-wav-clock";
 
 export type MediaUtilsAudioData = {
   channelWaveforms: Float32Array[];
@@ -93,7 +94,10 @@ function floorAudioBoundary(value: number) {
     ? rounded : Math.floor(value);
 }
 
-type WindowedTrack = { file: string; container: "wav" | "flac" | "mp3"; sampleRate: number; channels: number; samples: number };
+type WindowedTrack = {
+  file: string; container: "wav" | "flac" | "mp3"; sampleRate: number; channels: number; samples: number;
+  directPcm?: NonNullable<ReturnType<typeof readWavWindowLayout>>;
+};
 type WindowedResult = { audioData: MediaUtilsAudioData | null; dataOffsetInSeconds: number };
 
 type PacketTiming = {
@@ -155,6 +159,9 @@ function mp3DecodedSampleCount(file: string, sampleRate: number, timeBase: strin
 
 function probeWindowedTrack(src: string, directory: string): WindowedTrack {
   const file = localProbePathSync(src, directory, windowedAudio, "audio");
+  const directPcm = process.env.RENDRIX_DIRECT_PCM_WINDOWS === "0" ? undefined : readWavWindowLayout(file);
+  if (directPcm) return { file, container: "wav", sampleRate: directPcm.rate,
+    channels: directPcm.channels, samples: directPcm.samples, directPcm };
   const metadata = audioCommand("ffprobe", ["-v", "error", ...inputFlags, "-select_streams", "a:0",
     "-show_entries", "stream=codec_name,channels,sample_rate,duration_ts,time_base,start_pts:format=format_name",
     "-of", "json", "-i", file], 10_000, windowedAudio);
@@ -179,9 +186,8 @@ function probeWindowedTrack(src: string, directory: string): WindowedTrack {
   return { file, container, sampleRate, channels, samples };
 }
 
-function decodeWindow(track: WindowedTrack, first: number, count: number, channel: number,
-  isRemote: boolean): MediaUtilsAudioData {
-  const { file, container, sampleRate, samples } = track;
+function decodeWindowWithFfmpeg(track: WindowedTrack, first: number, count: number, channel: number) {
+  const { file, container, sampleRate } = track;
   // Compressed formats may not decode stably immediately after seeking.
   // Discard a bounded lead-in by sample count; sparse VBR MP3 needs more
   // preroll than FLAC with some FFmpeg versions.
@@ -200,6 +206,14 @@ function decodeWindow(track: WindowedTrack, first: number, count: number, channe
   if (pcm.length !== count * 4) throw new Error(`${windowedAudio} received an incomplete PCM window`);
   const floats = new Float32Array(count), source = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
   for (let i = 0; i < count; i++) floats[i] = source.getFloat32(i * 4, true);
+  return floats;
+}
+
+function decodeWindow(track: WindowedTrack, first: number, count: number, channel: number,
+  isRemote: boolean): MediaUtilsAudioData {
+  const { file, directPcm, sampleRate, samples } = track;
+  const floats = directPcm ? readWavWindow(file, directPcm, first, count, channel)
+    : decodeWindowWithFfmpeg(track, first, count, channel);
   decodedSpectrumPeaks.set(floats, undefined);
   return { channelWaveforms: [floats], sampleRate, durationInSeconds: samples / sampleRate, numberOfChannels: 1,
     resultId: crypto.randomUUID(), isRemote };
