@@ -331,6 +331,31 @@ async function checkSnapshot(url: string, profile: string) {
       return [video.currentTime, video.paused, video.currentSrc === window.chapterVideo[1],
         document.querySelector("video track").track.mode];
     })()`), [0.2, true, true, "disabled"], "Caption jump reuses the MP4 and does not turn subtitles back on");
+    await evaluate(`(() => {
+      const video = document.querySelector("video");
+      video.currentTime = 0.437;
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true, value: { writeText: async value => { window.copiedPreviewTime = value; } },
+      });
+    })()`);
+    await assertFrame(12, 1);
+    await evaluate('document.querySelector("#copy-preview-time").click()');
+    await until(async () => await evaluate('window.copiedPreviewTime === "0.437"') ? true : null,
+      "Copy must use the packed MP4 seconds, not the source frame time");
+    assert.equal(await evaluate('document.querySelector("#preview-time-value").value'), "0.437");
+    assert.equal(await evaluate('document.querySelector("video").paused'), true);
+    await evaluate(`(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true, value: { writeText: async () => { throw new DOMException("Denied", "NotAllowedError"); } },
+      });
+      document.querySelector("#copy-preview-time").click();
+    })()`);
+    await until(async () => await evaluate('document.querySelector("#preview-time-status").textContent.includes("manually")')
+      ? true : null, "Clipboard denial must leave a selectable time");
+    assert.deepEqual(await evaluate(`(() => {
+      const input = document.querySelector("#preview-time-value");
+      return [input.value, input.hidden, input.selectionStart, input.selectionEnd];
+    })()`), ["0.437", false, 0, 5]);
   });
 }
 

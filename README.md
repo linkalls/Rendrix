@@ -743,6 +743,12 @@ Search works with captions turned off, recognizes Japanese, and lists only
 cues kept in the preview. Captions do not change the MP4 or its exports.
 Use plain-text cues; styling and cue positioning are not supported.
 
+Use **Copy preview time** to copy the playback position in decimal seconds.
+Paste it after `replace-audio --at` when editing that same MP4.
+For a clipped or disjoint preview, this is the downloaded preview MP4's time,
+not the uncut source's time. If clipboard access is denied, copy the selected
+time manually.
+
 For example, `chapters.json` can contain `[{"startFrame":0,"title":"Introduction"},{"startFrame":60,"title":"Demo"}]`.
 `render()` and `renderMedia()` also accept the array directly. Use up to 64 ordered starts, beginning at zero, in the final output's frame clock (after any cuts). Supported for H.264, H.265 and AV1 MP4. A native engine rebuild is required by this option.
 

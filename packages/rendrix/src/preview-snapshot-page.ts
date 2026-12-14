@@ -53,6 +53,9 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     '</p>' +
     (canSaveSourceFrame ? '<p><button id="save-source-frame" type="button" disabled>Save source frame PNG</button> ' +
       '<span id="save-source-status" role="status"></span></p>' : "") +
+    '<p><button id="copy-preview-time" type="button" disabled>Copy preview time</button> ' +
+    '<input id="preview-time-value" type="text" size="12" readonly hidden aria-label="Preview MP4 time in seconds"> ' +
+    '<span id="preview-time-status" role="status"></span></p>' +
     `<p id="frame-position">Source frame ${firstFrame} (range ${rangeLabel})</p>` +
     '<p><button id="previous-frame" type="button" disabled>Previous frame</button> ' +
     '<button id="next-frame" type="button" disabled>Next frame</button></p>' +
@@ -95,6 +98,10 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const loopClear = document.querySelector("#loop-clear");
   const loopStatus = document.querySelector("#loop-status");
   const position = document.querySelector("#frame-position");
+  const copyTime = document.querySelector("#copy-preview-time");
+  const timeValue = document.querySelector("#preview-time-value");
+  const timeStatus = document.querySelector("#preview-time-status");
+  let copyingTime = false;
   const saveFrame = document.querySelector("#save-source-frame");
   const saveStatus = document.querySelector("#save-source-status");
   let savingFrame = false;
@@ -136,6 +143,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     loopClear.disabled = unavailable || selection === null;
     if (chapterSelect) chapterSelect.disabled = chapterGo.disabled = field.disabled;
     if (saveFrame) saveFrame.disabled = unavailable || savingFrame;
+    copyTime.disabled = unavailable || copyingTime;
     updateCaptionAvailability();
     if (!selection) video.loop = loop.checked;
     showPosition();
@@ -226,6 +234,28 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   loopIn.addEventListener("click", () => { loopFirst.value = String(currentFrame()); });
   loopOut.addEventListener("click", () => { loopLast.value = String(currentFrame()); });
   loopClear.addEventListener("click", clearSelection);
+  copyTime.addEventListener("click", async () => {
+    const time = video.currentTime;
+    if (copyTime.disabled || !Number.isFinite(time) || time < 0) return;
+    // Use the packed MP4 clock, not a source frame number or range offset.
+    const seconds = time.toFixed(3);
+    timeValue.value = seconds;
+    timeValue.hidden = false;
+    copyingTime = true;
+    copyTime.disabled = true;
+    timeStatus.textContent = "";
+    try {
+      await navigator.clipboard.writeText(seconds);
+      timeStatus.textContent = "Copied " + seconds + " s on the preview MP4.";
+    } catch {
+      timeValue.focus();
+      timeValue.select();
+      timeStatus.textContent = "Copy the selected time manually (preview MP4 seconds).";
+    } finally {
+      copyingTime = false;
+      copyTime.disabled = video.readyState < 1 || video.error !== null;
+    }
+  });
   saveFrame?.addEventListener("click", async () => {
     if (saveFrame.disabled) return;
     const frame = currentFrame();
