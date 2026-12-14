@@ -416,9 +416,13 @@ With enough repeated frames and a bounded number of hold boundaries, the stitche
 image once (plus one final timing sentinel) and repeats decoded pixels on the output clock. Short
 or overly complex hold plans use the original repeated-input path. Both paths use the same constant
 frame rate, color conversion, H.264 settings, soundtrack and chapter positions.
-It accepts static local PNG, JPEG or WebP (one format per call), with the same even dimensions.
+It accepts static local PNG, JPEG or WebP (one format per call), all with the same dimensions.
 PNG and WebP transparency is composited onto black. The output is software
-H.264 MP4, at integer fps from 1 to 240. It verifies size, frame count and duration before publishing.
+H.264 MP4, at integer fps from 1 to 240. The default `pixelFormat: "yuv420p"` requires even
+width and height. Use `"yuv422p"` for even width and any height, or `"yuv444p"` for full
+chroma and even or odd dimensions; images are neither resized nor padded. Higher-chroma
+H.264 is useful for fine colored text and graphics. Keep the default for broad playback
+compatibility. It verifies chroma format, size, frame count and duration before publishing.
 An existing output is protected unless `force: true`; cancellation or failure leaves it untouched.
 Pass `signal` or Rendrix's `cancelSignal`. Omit `outputLocation` for a finalized buffer (up to 256 MiB).
 
@@ -447,6 +451,7 @@ bun run rendrix stitch-frames cards.json --out review.mp4 --audio-wav mix.wav
 
 Image paths are relative to the manifest. The output and optional WAV path are relative to the
 working directory unless absolute. The optional manifest `crf` sets H.264 quality.
+Set `pixelFormat` in the manifest or override it with `--pixel-format yuv444p`.
 `--force` allows replacing the existing output only after the new file has been verified.
 
 Use the optional `chapters` array in the API or manifest to add up to 64 named MP4 navigation

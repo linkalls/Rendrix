@@ -2,15 +2,15 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { dirname, extname, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { resolveStitchChapters, resolveStitchFrames, stitchFramesToVideo, type StitchFramesOptions } from "./stitch-frames";
+import { isStitchPixelFormat, resolveStitchChapters, resolveStitchFrames, stitchFramesToVideo, type StitchFramesOptions } from "./stitch-frames";
 
 export const stitchFramesUsage =
-  "Usage: rendrix stitch-frames MANIFEST.json --out OUTPUT.mp4 [--audio-wav MIX.wav] [--timeout-ms N] [--force]";
+  "Usage: rendrix stitch-frames MANIFEST.json --out OUTPUT.mp4 [--pixel-format yuv420p|yuv422p|yuv444p] [--audio-wav MIX.wav] [--timeout-ms N] [--force]";
 
 const maxManifestBytes = 16 * 1024 * 1024;
-const manifestKeys = new Set(["frames", "chapters", "width", "height", "fps", "imageFormat", "crf"]);
+const manifestKeys = new Set(["frames", "chapters", "width", "height", "fps", "imageFormat", "pixelFormat", "crf"]);
 
-async function readManifest(path: string): Promise<Pick<StitchFramesOptions, "frames" | "chapters" | "width" | "height" | "fps" | "imageFormat" | "crf"> & { frameCount: number }> {
+async function readManifest(path: string): Promise<Pick<StitchFramesOptions, "frames" | "chapters" | "width" | "height" | "fps" | "imageFormat" | "pixelFormat" | "crf"> & { frameCount: number }> {
   if (path.includes("://") || path.includes("\0") || extname(path).toLowerCase() !== ".json") {
     throw new Error("stitch-frames expects a local .json manifest");
   }
@@ -49,9 +49,13 @@ async function readManifest(path: string): Promise<Pick<StitchFramesOptions, "fr
     throw new Error("The stitch manifest imageFormat must be png, jpeg or webp");
   }
   if (m.crf !== undefined && typeof m.crf !== "number") throw new Error("The stitch manifest crf must be a number");
+  if (m.pixelFormat !== undefined && !isStitchPixelFormat(m.pixelFormat)) {
+    throw new Error("The stitch manifest pixelFormat must be yuv420p, yuv422p or yuv444p");
+  }
   const { inputs: frames, frameCount } = resolveStitchFrames(m.frames, dirname(resolve(path)));
   const chapters = resolveStitchChapters(m.chapters, frameCount);
-  return { frames, chapters, frameCount, width: m.width, height: m.height, fps: m.fps, imageFormat: m.imageFormat, crf: m.crf };
+  return { frames, chapters, frameCount, width: m.width, height: m.height, fps: m.fps,
+    imageFormat: m.imageFormat, pixelFormat: m.pixelFormat, crf: m.crf };
 }
 
 export async function stitchFramesCli(args: string[]) {
@@ -59,6 +63,7 @@ export async function stitchFramesCli(args: string[]) {
     args, strict: true, allowPositionals: true, tokens: true,
     options: {
       out: { type: "string" }, output: { type: "string" }, "audio-wav": { type: "string" },
+      "pixel-format": { type: "string" },
       "timeout-ms": { type: "string" }, force: { type: "boolean" },
     },
   });
@@ -73,13 +78,18 @@ export async function stitchFramesCli(args: string[]) {
   if (positionals.length !== 1 || !out) throw new Error(stitchFramesUsage);
   const timeoutFlag = values["timeout-ms"];
   if (timeoutFlag !== undefined && !/^\d+$/.test(timeoutFlag)) throw new Error("--timeout-ms requires a positive integer");
+  const pixelFormat = values["pixel-format"];
+  if (pixelFormat !== undefined && !isStitchPixelFormat(pixelFormat)) {
+    throw new Error("--pixel-format must be yuv420p, yuv422p or yuv444p for stitch-frames");
+  }
   const { frameCount, ...options } = await readManifest(positionals[0]!);
   const controller = new AbortController();
   const cancel = () => controller.abort(new Error("stitch-frames cancelled"));
   process.on("SIGINT", cancel);
   process.on("SIGTERM", cancel);
   try {
-    await stitchFramesToVideo({ ...options, outputLocation: out, audioWav: values["audio-wav"], force: values.force,
+    await stitchFramesToVideo({ ...options, pixelFormat: pixelFormat ?? options.pixelFormat,
+      outputLocation: out, audioWav: values["audio-wav"], force: values.force,
       timeoutMs: timeoutFlag === undefined ? undefined : Number(timeoutFlag), signal: controller.signal });
     console.log(JSON.stringify({ outputLocation: resolve(out), frameCount, fps: options.fps }));
   } finally {

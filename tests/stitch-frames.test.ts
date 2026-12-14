@@ -37,6 +37,8 @@ test("stitch rejects remote paths, ambiguous cancellation, foreign assets and in
   await expect(stitchFramesToVideo({ ...base, frames: [{ path: "https://example.test/img.png", holdFrames: 4 }] })).rejects.toThrow("local frame");
 
   await expect(stitchFramesToVideo({ ...base, width: 63 })).rejects.toThrow("even dimensions");
+  await expect(stitchFramesToVideo({ ...base, width: 63, pixelFormat: "yuv422p" })).rejects.toThrow("even width");
+  await expect(stitchFramesToVideo({ ...base, pixelFormat: "yuv444p10le" as never })).rejects.toThrow("opaque H.264");
   await expect(stitchFramesToVideo({ ...base, fps: 240.1 })).rejects.toThrow("integer fps");
   await expect(stitchFramesToVideo({ ...base, outputLocation: "unused.webm" })).rejects.toThrow("local .mp4");
   await expect(stitchFramesToVideo({ ...base, cancelSignal: new AbortController().signal,
@@ -75,6 +77,77 @@ test.skipIf(!ffmpegAvailable)("PNG stitch respects explicit order, retains const
     expect(timestamps).toHaveLength(3);
     for (const [index, pts] of timestamps.entries()) expect(pts).toBeCloseTo(index / size.fps, 5);
     expect((await readdir(dir)).sort()).toEqual(["a 青 [2].png", "b 赤 [1] %.png", "movie.mp4"]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 20_000);
+
+test.skipIf(!ffmpegAvailable)("chaptered 29fps stitch preserves full chroma, odd sizes and AAC timing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-stitch-chroma-"));
+  try {
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const paint = (name: string, width: number, height: number, phase = 0) => {
+      const frame = join(dir, name);
+      const bytes = Buffer.alloc(width * height * 3);
+      for (let i = 0; i < width * height; i++) {
+        bytes[3 * i + ((i % width + phase) % 2 === 0 ? 0 : 2)] = 255;
+      }
+      const result = Bun.spawnSync([ffmpeg, "-v", "error", "-f", "rawvideo", "-pixel_format", "rgb24",
+        "-video_size", `${width}x${height}`, "-i", "pipe:0", "-frames:v", "1", "-threads", "1", frame], { stdin: bytes, stderr: "pipe" });
+      if (!result.success) throw new Error(result.stderr.toString());
+      return { frame, bytes };
+    };
+    const inspect = (path: string) => JSON.parse(command(ffprobe, "-v", "error", "-count_frames",
+      "-show_streams", "-show_chapters", "-of", "json", path).toString());
+    const even = paint("図版.png", 64, 36);
+    const standard = join(dir, "standard.mp4"), full = join(dir, "full.mp4");
+    const base = { width: 64, height: 36, fps: 24, frames: [even.frame], crf: 0 };
+    await stitchFramesToVideo({ ...base, outputLocation: standard });
+    await Bun.write(full, await stitchFramesToVideo({ ...base, pixelFormat: "yuv444p" }));
+    expect(inspect(standard).streams[0].pix_fmt).toBe("yuv420p");
+    expect(inspect(full).streams[0].pix_fmt).toBe("yuv444p");
+    const error = (path: string) => {
+      const actual = readVideo(path);
+      expect(actual.length).toBe(even.bytes.length);
+      return actual.reduce((sum, value, i) => sum + Math.abs(value - even.bytes[i]!), 0) / actual.length;
+    };
+    expect(error(full)).toBeLessThan(5);
+    expect(error(standard)).toBeGreaterThan(25);
+    const odd = paint("奇数.png", 65, 35).frame;
+    const oddOut = join(dir, "odd.mp4");
+    await stitchFramesToVideo({ width: 65, height: 35, fps: 29, frames: [odd], pixelFormat: "yuv444p", outputLocation: oddOut });
+    expect(inspect(oddOut).streams[0]).toMatchObject({ pix_fmt: "yuv444p", width: 65, height: 35 });
+
+    const first = paint("問題.png", 64, 35).frame, next = paint("答え.png", 64, 35, 1).frame;
+    const manifest = join(dir, "cards.json"), output = join(dir, "復習.mp4"), wav = join(dir, "音声.wav");
+    command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=490:sample_rate=24000:duration=2",
+      "-c:a", "pcm_s16le", wav);
+    await Bun.write(manifest, JSON.stringify({ width: 64, height: 35, fps: 29, crf: 0, pixelFormat: "yuv422p",
+      frames: [{ path: "問題.png", holdFrames: 21 }, { path: "答え.png", holdFrames: 9 }],
+      chapters: [{ startFrame: 0, title: "問題" }, { startFrame: 21, title: "答え" }] }));
+    const run = (dest: string, ...extra: string[]) => command(process.execPath, cli, "stitch-frames", manifest,
+      "--out", dest, "--audio-wav", wav, ...extra);
+    expect(JSON.parse(run(output).toString())).toMatchObject({ frameCount: 30, fps: 29 });
+    const info = inspect(output);
+    expect(info.streams[0]).toMatchObject({ pix_fmt: "yuv422p", width: 64, height: 35, nb_read_frames: "30", avg_frame_rate: "29/1" });
+    expect(info.streams[1]).toMatchObject({ codec_name: "aac", sample_rate: "48000", start_pts: 0, duration_ts: Math.round(48000 * 30 / 29) });
+    expect(info.chapters.map((entry: { tags: { title: string } }) => entry.tags.title)).toEqual(["問題", "答え"]);
+    expect(Number(info.chapters[1].start_time)).toBeCloseTo(21 / 29, 4);
+    const over = join(dir, "override.mp4");
+    run(over, "--pixel-format", "yuv444p");
+    expect(inspect(over).streams[0].pix_fmt).toBe("yuv444p");
+    expect((await readFile(first)).equals(await readFile(next))).toBe(false);
+    const actual = readVideo(output), frameSize = 64 * 35 * 3;
+    expect(actual.length).toBe(frameSize * 30);
+    expect(actual[8 * 64 * 3]).toBeGreaterThan(80);
+    expect(actual[20 * frameSize + 8 * 64 * 3]).toBe(actual[8 * 64 * 3]);
+    expect([...actual.subarray(21 * frameSize + 8 * 64 * 3, 21 * frameSize + 8 * 64 * 3 + 3)])
+      .not.toEqual([...actual.subarray(8 * 64 * 3, 8 * 64 * 3 + 3)]);
+    const before = await readFile(output);
+    const invalid = Bun.spawnSync([process.execPath, cli, "stitch-frames", manifest, "--out", output,
+      "--pixel-format", "yuv420p", "--force"], { stdout: "pipe", stderr: "pipe" });
+    expect(invalid.success).toBe(false);
+    expect(invalid.stderr.toString()).toContain("even dimensions");
+    expect((await readFile(output)).equals(before)).toBe(true);
+    console.log("Chroma stitch: 4:4:4 preserves adjacent red/blue pixels, 65x35 needs no padding, and 29fps held frames, AAC and Japanese chapters survive 4:2:2");
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 20_000);
 

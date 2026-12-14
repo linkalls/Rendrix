@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Stitch existing images into opaque H.264 with optional 4:2:2 or 4:4:4 chroma, preserving supported odd dimensions without padding. The default remains 4:2:0.
+
 - Opt into pointer and keyboard playback on the embedded MP4 Player with native controls hidden, without replacing the media node or rebuilding a snapshot.
 
 - Replace a whole MP4 soundtrack or a timed phrase directly from an AAC-LC M4A recording. Verify its decoded clock and trim encoder padding before resampling while preserving video, subtitles and chapters.

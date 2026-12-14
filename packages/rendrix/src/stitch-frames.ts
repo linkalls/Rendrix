@@ -8,6 +8,11 @@ import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, resolveMp4Chap
 
 export type StitchFrame = string | Readonly<{ path: string; holdFrames: number }>;
 export type StitchChapter = Mp4Chapter;
+type StitchPixelFormat = "yuv420p" | "yuv422p" | "yuv444p";
+
+export function isStitchPixelFormat(value: unknown): value is StitchPixelFormat {
+  return value === "yuv420p" || value === "yuv422p" || value === "yuv444p";
+}
 
 export type StitchFramesOptions = {
   /** Trusted local images in playback order. A plain path lasts exactly one output frame. */
@@ -19,7 +24,8 @@ export type StitchFramesOptions = {
   fps: number;
   imageFormat?: "png" | "jpeg" | "webp";
   codec?: "h264";
-  pixelFormat?: "yuv420p";
+  /** Opaque H.264 chroma format. Defaults to yuv420p. */
+  pixelFormat?: StitchPixelFormat;
   crf?: number;
   /** Optional premixed mono/stereo PCM16 WAV at 16, 22.05, 24, 32, 44.1, 48 or 96 kHz, starting at video time zero. */
   audioWav?: string;
@@ -323,13 +329,15 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     audioWav, outputLocation, force = false, crf = 18, timeoutMs = 120_000, cancelSignal } = options;
   const { inputs, frameCount } = resolveStitchFrames(frames);
   const chapters = resolveStitchChapters(options.chapters, frameCount);
-  if (![width, height].every(n => Number.isSafeInteger(n) && n > 0 && n <= 8192 && n % 2 === 0) ||
+  if (![width, height].every(n => Number.isSafeInteger(n) && n > 0 && n <= 8192) ||
     !Number.isSafeInteger(fps) || fps < 1 || fps > 240) {
-    throw new Error("Expected even dimensions up to 8192 and integer fps from 1 to 240");
+    throw new Error("Expected positive integer dimensions up to 8192 and integer fps from 1 to 240");
   }
   if ((imageFormat !== "png" && imageFormat !== "jpeg" && imageFormat !== "webp") ||
-    codec !== "h264" || pixelFormat !== "yuv420p")
-    throw new Error("Stitching supports PNG, JPEG or static WebP input and opaque H.264 yuv420p output");
+    codec !== "h264" || !isStitchPixelFormat(pixelFormat))
+    throw new Error("Stitching supports PNG, JPEG or static WebP input and opaque H.264 yuv420p, yuv422p or yuv444p output");
+  if (pixelFormat === "yuv420p" && (width % 2 || height % 2)) throw new Error("H.264 yuv420p requires even dimensions");
+  if (pixelFormat === "yuv422p" && width % 2) throw new Error("H.264 yuv422p requires even width");
   const [inputCodec, dimensions] = imageFormat === "jpeg" ? ["mjpeg", jpegDimensions] as const
     : imageFormat === "webp" ? ["webp", webpDimensions] as const : ["png", pngDimensions] as const;
   if (!Number.isSafeInteger(crf) || crf < 0 || crf > 51) throw new Error("crf must be an integer from 0 to 51");
@@ -352,8 +360,8 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   const schedule = imageFormat === "png" ? heldFrameFilter(inputs, fps, frameCount) : undefined;
   const holdProfile = schedule ? await stableHoldInputs(inputs, signal) : undefined;
   const held = holdProfile !== undefined ? schedule : undefined;
-  const colorFilter = imageFormat === "jpeg" ? "scale=out_range=tv,format=yuv420p"
-    : "format=gbrap,premultiply=inplace=1:planes=7,format=yuv420p";
+  const colorFilter = (imageFormat === "jpeg" ? "scale=out_range=tv"
+    : "format=gbrap,premultiply=inplace=1:planes=7") + ",format=" + pixelFormat;
   const parent = out === null ? tmpdir() : dirname(out);
   if (out !== null) {
     const exists = await lstat(out).then(info => info, error => {
@@ -390,7 +398,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
       "-filter_threads", "1", "-vf", held ? colorFilter + "," + held : colorFilter,
       ...(held ? ["-fps_mode", "passthrough"] : []),
       "-color_range", "tv",
-      "-c:v", "libx264", "-preset", "veryfast", "-crf", String(crf), "-pix_fmt", "yuv420p",
+      "-c:v", "libx264", "-preset", "veryfast", "-crf", String(crf), "-pix_fmt", pixelFormat,
       "-movflags", "+faststart", "-f", "mp4", stage,
     ], "pipe");
     const encoding = new Response(encoder.stderr).text();
@@ -446,7 +454,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     verifyMp4Chapters(chapters, written, fps, frameCount, chapterTolerance, "Stitched MP4");
     const video = streams[0];
     if (streams.length !== (soundtrack === undefined ? 1 : 2) || video?.codec_type !== "video" || video.codec_name !== "h264" ||
-      video.pix_fmt !== "yuv420p" || video.width !== width || video.height !== height ||
+      video.pix_fmt !== pixelFormat || video.width !== width || video.height !== height ||
       Number(video.nb_read_frames) !== frameCount || video.avg_frame_rate !== `${fps}/1` ||
       !(Math.abs(Number(video.duration) - frameCount / fps) < 0.001)) {
       throw new Error("Stitched MP4 does not match the requested frame count, timeline or dimensions");
