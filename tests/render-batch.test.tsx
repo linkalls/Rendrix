@@ -289,6 +289,48 @@ test("verified resume is opt-in and refuses unsupported existing containers rath
   expect(await Bun.file(wav).text()).toBe("existing WAV placeholder");
 }));
 
+test("verified resume rejects a single shifted PTS even when aggregate MP4 metadata agrees", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "resume"), output = join(outDir, "第一章.mp4");
+  const good = join(dir, "ordered.mp4"), bframes = join(dir, "reordered.mp4");
+  await Bun.write(entry, fixture());
+  await mkdir(outDir);
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  const make = (binary: string, args: string[]) => {
+    const result = Bun.spawnSync([binary, "-v", "error", ...args], { stdout: "pipe", stderr: "pipe" });
+    if (!result.success) throw new Error(result.stderr.toString());
+    return result.stdout.toString();
+  };
+  for (const [path, bf] of [[good, "0"], [bframes, "2"]] as const) {
+    make(ffmpeg, ["-f", "lavfi", "-i", "testsrc2=s=64x64:r=30", "-frames:v", "7",
+      "-an", "-c:v", "libx264", "-threads", "1", "-bf", bf, "-x264-params", "b-adapt=0",
+      "-video_track_timescale", "15360", path]);
+  }
+  const args = [entry, "--out-dir", outDir, "--fps", "30", "--props", '{"frames":7}', "--composition", "First",
+    "--muted", "--skip-existing", "--verify-existing", "--dry-run"];
+  const countProbe = (file: string) => JSON.parse(make(ffprobe, ["-count_packets", "-show_entries",
+    "stream=codec_name,width,height,avg_frame_rate,time_base,start_pts,duration_ts,nb_read_packets", "-of", "json", file]));
+  const pts = (file: string) => make(ffprobe, ["-select_streams", "v:0", "-show_packets", "-show_entries",
+    "packet=pts", "-of", "csv=p=0", file]).trim().split(/\r?\n/u).map(Number);
+  expect(pts(bframes)).not.toEqual([...pts(bframes)].sort((a, b) => a - b));
+  for (const path of [good, bframes]) {
+    await Bun.write(output, Bun.file(path));
+    const checked = await run(...args);
+    if (checked.code) throw new Error(checked.err);
+    expect(JSON.parse(checked.out).plan[0]?.verification).toBe("mp4-packets");
+  }
+  make(ffmpeg, ["-y", "-i", good, "-c", "copy", "-bsf:v", "setts=pts=if(eq(N\\,2)\\,PTS+1\\,PTS)",
+    "-video_track_timescale", "15360", output]);
+  expect(countProbe(output)).toEqual(countProbe(good));
+  expect(pts(good)).toEqual([0, 512, 1024, 1536, 2048, 2560, 3072]);
+  expect(pts(output)).toEqual([0, 512, 1025, 1536, 2048, 2560, 3072]);
+  const before = Buffer.from(await Bun.file(output).arrayBuffer());
+  const rejected = await run(...args);
+  expect(rejected.code).toBe(1);
+  expect(rejected.err).toContain("Video packet timestamps do not follow the planned frame clock");
+  expect(Buffer.from(await Bun.file(output).arrayBuffer())).toEqual(before);
+  console.log("Verified batch resume rejects an off-grid MP4 PTS with identical aggregate metadata");
+}), 30_000);
+
 test.skipIf(!nativeAvailable)("verified resume counts real 29 fps cut MP4 packets and never repairs mismatched files", () => workspace(async dir => {
   const entry = join(dir, "entry.tsx"), outDir = join(dir, "review");
   await Bun.write(entry, fixture());
