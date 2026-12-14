@@ -367,6 +367,29 @@ publishing. An appended track does not take over as the default. The cue count
 in the result is for the new track only. If existing data cannot survive the
 remux unchanged, the command fails without replacing either file.
 
+### Add several tracks in one remux
+
+```json
+[
+  { "captionsFile": "lesson.ja.srt", "language": "jpn" },
+  { "captionsFile": "lesson.en.vtt", "language": "eng" }
+]
+```
+
+```sh
+bun run rendrix add-captions lesson.mp4 --caption-manifest tracks.json --out bilingual.mp4
+```
+
+Paths in the manifest are relative to its directory. Tracks are added in
+list order. The first track is default if the input has no subtitles;
+use `--append` to preserve all already embedded tracks and their default
+flags. The 16-track total limit applies. Each track is verified on the
+existing MP4 clock before any destination is published, so an invalid
+track does not leave a partially captioned output. The command reports
+`tracksAdded` and the total new `captionCount`. In Bun, use
+`addMp4CaptionTracks({ input, outputLocation, tracks, append })` with
+absolute local paths.
+
 ## Selectable subtitles with `renderMedia()`
 
 For an MP4 export of a local Remotion-style entry, Rendrix accepts

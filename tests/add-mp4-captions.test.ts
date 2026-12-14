@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addMp4Captions, extractMp4Captions, listMp4CaptionTracks } from "rendrix/render";
+import { addMp4Captions, addMp4CaptionTracks, extractMp4Captions, listMp4CaptionTracks } from "rendrix/render";
 import { parseSrt } from "../packages/rendrix/src/timeline";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
@@ -102,6 +102,65 @@ test.skipIf(!/\blibx264\b/u.test(encoders))("CLI adds timed Japanese subtitles a
     expect(packets(trilingual, "s:1")).toBe(packets(bilingual, "s:1"));
     expect((await readdir(dir)).filter(n => n.startsWith(".rendrix-add-captions-"))).toEqual([]);
     console.log("CLI append preserves exact Japanese subtitle packets, independent English cues, 51 VFR video packets, AAC priming and chapters");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test.skipIf(!/\blibx264\b/u.test(encoders))("caption manifest writes ordered tracks in one verified MP4", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-caption-manifest-"));
+  try {
+    const input = join(dir, "original.mp4"), multi = join(dir, "日英.mp4"), appended = join(dir, "日英仏.mp4");
+    const ja = join(dir, "日本語.vtt"), en = join(dir, "english.srt"), fr = join(dir, "français.srt");
+    const meta = join(dir, "chapters.txt"), metadataDir = join(dir, "notes");
+    await mkdir(metadataDir);
+    const list = join(metadataDir, "tracks.json");
+    await Bun.write(meta, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=913\ntitle=問題\n" +
+      "[CHAPTER]\nTIMEBASE=1/1000\nSTART=913\nEND=2000\ntitle=解答\n");
+    run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x64:r=20:d=2",
+      "-f", "lavfi", "-i", "sine=f=440:r=48000:d=2", "-f", "ffmetadata", "-i", meta,
+      "-map", "0:v:0", "-map", "1:a:0", "-map_chapters", "2", "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", input]);
+    await Bun.write(ja, "WEBVTT\n\n00:00:00.117 --> 00:00:00.891\n飛鳥文化\n");
+    await Bun.write(en, "1\n00:00:00,090 --> 00:00:01,801\nAsuka culture\n");
+    await Bun.write(fr, "1\n00:00:00,155 --> 00:00:01,333\nCulture d’Asuka\n");
+    const jaTrack = { captionsFile: "../日本語.vtt", language: "jpn" };
+    const enTrack = { captionsFile: "../english.srt", language: "eng" };
+    await Bun.write(list, JSON.stringify([jaTrack, enTrack]));
+    const runArgs = [process.execPath, cli, "add-captions", input, "--caption-manifest", list, "--out", multi];
+    expect(JSON.parse(run(runArgs))).toMatchObject({ tracksAdded: 2, captionCount: 2, chapterCount: 2, videoPackets: 40 });
+    expect(await listMp4CaptionTracks({ input: multi })).toEqual([
+      { track: 0, codec: "mov_text", language: "jpn", isDefault: true },
+      { track: 1, codec: "mov_text", language: "eng", isDefault: false },
+    ]);
+    expect((await extractMp4Captions({ input: multi, track: 0 })).cues)
+      .toEqual([{ startMs: 117, endMs: 891, text: "飛鳥文化" }]);
+    expect((await extractMp4Captions({ input: multi, track: 1 })).cues)
+      .toEqual([{ startMs: 90, endMs: 1801, text: "Asuka culture" }]);
+    const saved = await Bun.file(multi).bytes();
+    const extra = await addMp4CaptionTracks({ input: multi, outputLocation: appended, append: true,
+      tracks: [{ captionsFile: fr, language: "fra" }, { captionsFile: en, language: "und" }] });
+    expect(extra).toMatchObject({ tracksAdded: 2, captionCount: 2, chapterCount: 2, videoPackets: 40 });
+    const languages = await listMp4CaptionTracks({ input: appended });
+    expect(languages.map(track => [track.language, track.isDefault]))
+      .toEqual([["jpn", true], ["eng", false], ["fra", false], ["und", false]]);
+    expect((await extractMp4Captions({ input: appended, track: 2 })).cues)
+      .toEqual([{ startMs: 155, endMs: 1333, text: "Culture d’Asuka" }]);
+    expect((await extractMp4Captions({ input: appended, track: 3 })).cues)
+      .toEqual([{ startMs: 90, endMs: 1801, text: "Asuka culture" }]);
+    for (const out of [multi, appended]) {
+      expect(inspect(out).chapters).toEqual(inspect(input).chapters);
+      for (const stream of ["v:0", "a:0"]) expect(packets(out, stream)).toBe(packets(input, stream));
+    }
+    for (const stream of ["s:0", "s:1"]) expect(packets(appended, stream)).toBe(packets(multi, stream));
+    await Bun.write(en, "1\n00:00:00,090 --> 00:00:02,300\nPast the MP4\n");
+    expect(result([...runArgs, "--force"]).stderr.toString()).toContain("run past the MP4");
+    expect(await Bun.file(multi).bytes()).toEqual(saved);
+    await Bun.write(list, JSON.stringify(Array.from({ length: 17 }, () => jaTrack)));
+    expect(result([...runArgs, "--force"]).stderr.toString()).toContain("1 to 16");
+    await Bun.write(list, JSON.stringify([{ captionsFile: "https://example.invalid/remote.srt", language: "eng" }]));
+    expect(result([...runArgs, "--force"]).stderr.toString()).toContain("local file paths");
+    expect(result([...runArgs, "--language", "jpn"]).stderr.toString()).toContain("cannot be combined");
+    expect(await Bun.file(multi).bytes()).toEqual(saved);
+    expect((await readdir(dir)).filter(n => n.startsWith(".rendrix-add-captions-"))).toEqual([]);
+    console.log("One verified MP4 caption remux added ordered Japanese/English tracks and retained old packets, chapters, and AAC priming on append");
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 

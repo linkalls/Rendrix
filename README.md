@@ -772,6 +772,10 @@ available for [`renderMedia()` MP4 files and buffers](docs/integration-api.md#se
 not available with raw/still frame outputs, a separate audio destination,
 or custom MP4 tags.
 
+For an existing MP4, add several subtitle languages together with
+`rendrix add-captions INPUT.mp4 --caption-manifest tracks.json --out OUTPUT.mp4`.
+See [the multi-track manifest](docs/integration-api.md#add-several-tracks-in-one-remux).
+
 ### MP4 navigation chapters
 
 ```sh

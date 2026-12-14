@@ -266,3 +266,14 @@ The same source and 720p/60 fps/120-frame composition were also rendered through
 | MP4 size | 305,668 B | 308,303 B |
 
 The first measured pair agreed on all 120 decoded timestamps. Decoded SSIM was 0.978291. This comparison uses a silent local video fixture and provides no A/V synchronization measurement. In the Rendrix samples, rasterization was the largest profiled stage (median 539 ms), followed by native layout (465 ms) and encoder pipe writes (416 ms). The video lookup timer (270 ms) is part of layout. JS frame preparation was 98 ms. Future work should repeat this comparison for animated DOM, graphics and audio-heavy workloads.
+
+### Bilingual MP4 caption remux
+
+Run `bun benchmarks/mp4-caption-manifest.ts` to compare adding Japanese and
+English subtitles in two successive edits with the single manifest edit.
+Both paths use the same 63-second, 720p30 H.264/AAC input, generated once
+before timing. Take one warm-up and alternate the order across five measured
+pairs. The script independently checks both tracks' cue text, clocks and
+dispositions plus the original video and AAC packet hashes. The timing
+includes validating and publishing each edit, not generating the input or
+rendering new frames. This is not a Remotion or an encoding-speed comparison.

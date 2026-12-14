@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { replaceAudio, validateAudioEdits } from "./replace-audio";
 import { extractAudio } from "./extract-audio";
 import { getSilentParts } from "./silent-parts";
-import { addMp4Captions, setMp4Chapters, type TimedMp4Chapter } from "./set-mp4-chapters";
+import { addMp4Captions, addMp4CaptionTracks, setMp4Chapters, validateMp4CaptionTracks, type TimedMp4Chapter } from "./set-mp4-chapters";
 import { readChapterArray } from "./cli-chapters";
 import { extractMp4Captions, listMp4CaptionTracks } from "./extract-mp4-captions";
 import { extractMp4Chapters } from "./extract-mp4-chapters";
@@ -13,7 +13,7 @@ export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 (--audi
 export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--audio-stream-index N] [--timeout-ms N] [--force]";
 export const extractChaptersUsage = "Usage: rendrix extract-chapters INPUT.mp4 [--timeout-ms N]";
 export const extractCaptionsUsage = "Usage: rendrix extract-captions INPUT.mp4 [--list | [--track N] [--format srt|json]] [--timeout-ms N]";
-export const addCaptionsUsage = "Usage: rendrix add-captions INPUT.mp4 --captions FILE.srt|FILE.vtt --out OUTPUT.mp4 [--language jpn] [--append] [--timeout-ms N] [--force]";
+export const addCaptionsUsage = "Usage: rendrix add-captions INPUT.mp4 (--captions FILE.srt|FILE.vtt [--language jpn] | --caption-manifest TRACKS.json) --out OUTPUT.mp4 [--append] [--timeout-ms N] [--force]";
 export const setChaptersUsage = "Usage: rendrix set-chapters INPUT.mp4 --chapters CHAPTERS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const silentPartsUsage = "Usage: rendrix silent-parts INPUT [--threshold-db N] [--min-duration SECONDS] [--audio-stream-index N] [--timeout-ms N]";
 
@@ -163,15 +163,41 @@ export async function extractCaptionsCli(args: string[]) {
 
 export async function addCaptionsCli(args: string[]) {
   const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
-    options: { captions: { type: "string" }, out: { type: "string" }, language: { type: "string" },
-      append: { type: "boolean" }, "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
+    options: { captions: { type: "string" }, "caption-manifest": { type: "string" }, out: { type: "string" },
+      language: { type: "string" }, append: { type: "boolean" }, "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
   const input = checkInput(positionals, tokens, addCaptionsUsage, "Caption commands");
-  if (values.out === undefined || values.captions === undefined) throw new Error(addCaptionsUsage);
-  const outputLocation = local(values.out, "Caption commands"), captionsFile = local(values.captions, "Caption commands");
+  const single = values.captions, list = values["caption-manifest"];
+  if (values.out === undefined || (single === undefined && list === undefined)) throw new Error(addCaptionsUsage);
+  if (list !== undefined && (single !== undefined || values.language !== undefined)) {
+    throw new Error("--caption-manifest cannot be combined with --captions or --language");
+  }
+  const outputLocation = local(values.out, "Caption commands");
   const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
   await withCancellation("add-captions", async signal => {
-    console.log(JSON.stringify(await addMp4Captions({ input, outputLocation, captionsFile,
-      language: values.language, append: values.append, timeoutMs, force: values.force, signal })));
+    const common = { input, outputLocation, append: values.append, timeoutMs, force: values.force, signal };
+    if (list !== undefined) {
+      const manifest = local(list, "Caption manifest"), limit = 65_536;
+      if (manifest === outputLocation) throw new Error("Output must differ from the caption manifest");
+      const current = await lstat(manifest, { bigint: true });
+      if (!current.isFile() || current.size > limit) throw new Error("Caption manifest must be a regular JSON file up to 64 KiB");
+      const out = await lstat(outputLocation, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (out?.dev === current.dev && out.ino === current.ino) throw new Error("Output must differ from the caption manifest");
+      const bytes = await Bun.file(manifest).slice(0, limit + 1).bytes();
+      if (bytes.length > limit) throw new Error("Caption manifest exceeds 64 KiB");
+      const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      validateMp4CaptionTracks(data);
+      signal.throwIfAborted();
+      const tracks = data.map(({ captionsFile, language }) => ({
+        captionsFile: local(captionsFile, "Caption manifest", dirname(manifest)), language,
+      }));
+      console.log(JSON.stringify(await addMp4CaptionTracks({ ...common, tracks })));
+      return;
+    }
+    console.log(JSON.stringify(await addMp4Captions({ ...common,
+      captionsFile: local(single!, "Caption commands"), language: values.language })));
   });
 }
 
