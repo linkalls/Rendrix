@@ -669,7 +669,7 @@ bun run rendrix replace-audio source.mp4 --audio-wav corrected.wav --out correct
 bun run rendrix replace-audio source.mp4 --audio-mp3 narration.mp3 --out corrected.mp4 --pad-shorter
 ```
 
-Choose a mono/stereo PCM16 WAV (24, 44.1 or 48 kHz) or a plain mono/stereo MP3
+Choose a mono/stereo PCM16 WAV (16, 22.05, 24, 32, 44.1, 48 or 96 kHz) or a plain mono/stereo MP3
 (16, 22.05, 24, 32, 44.1 or 48 kHz; no cover art). Rendrix checks the
 decoded MP3 sample count rather than the packet duration, using FFmpeg's
 recognition of gapless MP3 metadata when present. If padding remains after
@@ -680,7 +680,8 @@ By default the audio must match the video duration within about 2 ms.
 If the new narration is shorter, add `--pad-shorter` (`padShorter: true` in
 the API) to append silence instead of speeding up or cutting speech. This
 mode rejects a longer recording; it does not shift the original cue times.
-Rendrix writes AAC and verifies that the original video, selectable `mov_text`
+For whole-track replacement, the AAC retains the recording's sample rate and channel count.
+Rendrix verifies that the original video, selectable `mov_text`
 subtitle tracks, and chapter markers survive unchanged before publishing.
 This supports zero-start H.264, HEVC, or AV1 MP4s with at most one existing
 audio track. Other extra media streams are not supported.
@@ -696,9 +697,9 @@ bun run rendrix replace-audio source.mp4 --at 12.350 --audio-wav phrase.wav --ou
 This replaces exactly the decoded phrase length, not the rest of the file.
 It requires an existing continuous, zero-start mono or stereo AAC-LC track
 spanning the MP4, with standard 1024-sample packets. The phrase is resampled
-to the source track's rate and
-channels. The full audio track is re-encoded; the video and existing subtitles
-and chapters are still verified unchanged. Start and end are reported as
+to the existing AAC track's sample rate and channel count. The full audio
+track is re-encoded; the video and existing subtitles and chapters are
+still verified unchanged. Start and end are reported as
 `replacedRange`. Use a quiet boundary for cuts; no crossfade or leveling is
 applied. A phrase that would overrun the track is rejected. Do not combine
 `--at` with `--pad-shorter`. In the Bun API use `atSeconds: 12.350`.

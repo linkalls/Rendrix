@@ -51,6 +51,86 @@ const encoderList = toolsAvailable ? command([ffmpeg, "-v", "error", "-encoders"
 const hasEncoder = (name: string) => new RegExp(`\\b${name}\\b`, "u").test(encoderList);
 
 test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("mov_text"))(
+  "replace-audio keeps WAV rates for whole tracks and preserves the AAC clock for phrase edits", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-narration-rates-"));
+    try {
+      const source = join(dir, "原本.mp4"), captions = join(dir, "字幕.srt"), meta = join(dir, "章.txt");
+      await Bun.write(captions, "1\n00:00:00,135 --> 00:00:01,855\n読み上げの字幕\n");
+      await Bun.write(meta, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=復習\n");
+      command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x64:r=20:d=2",
+        "-f", "lavfi", "-i", "sine=f=440:r=48000:d=2", "-i", captions, "-f", "ffmetadata", "-i", meta,
+        "-map", "0:v", "-map", "1:a", "-map", "2:s", "-map_chapters", "3",
+        "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-c:s", "mov_text", source]);
+      const picture = videoPackets(source), text = subtitlePackets(source, 0);
+      const chapterList = await extractMp4Chapters({ input: source });
+      const fixture = (file: string, sampleRate: number, frequency: number, duration: number) =>
+        command([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+          "sine=f=" + frequency + ":r=" + sampleRate + ":d=" + duration, "-c:a", "pcm_s16le", file]);
+      const edits: Array<{ atSeconds: number; audioWav: string; frequency: number }> = [];
+      const verify = async (file: string, rate: number) => {
+        expect(videoPackets(file)).toBe(picture);
+        expect(subtitlePackets(file, 0)).toBe(text);
+        expect(await extractMp4Chapters({ input: file })).toEqual(chapterList);
+        const actual = JSON.parse(command([ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries",
+          "stream=codec_name,sample_rate,channels,start_pts,duration_ts", "-of", "json", file]).toString()).streams;
+        expect(actual).toEqual([{ codec_name: "aac", sample_rate: String(rate), channels: 1, start_pts: 0, duration_ts: 2 * rate }]);
+      };
+      let highRate = "";
+      for (const [i, rate] of [16000, 22050, 32000, 96000].entries()) {
+        const wav = join(dir, "通し" + rate + ".wav"), phrase = join(dir, "部分" + rate + ".wav");
+        const output = join(dir, "全体" + rate + ".mp4");
+        const frequency = 510 + i * 110;
+        fixture(wav, rate, frequency, 2);
+        fixture(phrase, rate, frequency, 0.3);
+        if (rate === 22050) {
+          command([process.execPath, cli, "replace-audio", source, "--audio-wav", wav, "--out", output]);
+        } else {
+          expect(await replaceAudio({ videoSource: source, audioWav: wav, outputLocation: output }))
+            .toMatchObject({ audioSampleRate: rate, audioChannels: 1, durationSeconds: 2 });
+        }
+        await verify(output, rate);
+        expect(audioRate(output)).toBeWithin(frequency - 2, frequency + 3);
+        if (rate === 96000) highRate = output;
+        edits.push({ atSeconds: [0.16, 0.56, 0.96, 1.36][i]!, audioWav: phrase, frequency });
+      }
+      const edited = join(dir, "部分修正.mp4");
+      const actual = await replaceAudio({ videoSource: source, outputLocation: edited,
+        edits: edits.map(({ atSeconds, audioWav }) => ({ atSeconds, audioWav })) });
+      await verify(edited, 48000);
+      expect(actual.replacedRanges).toHaveLength(edits.length);
+      for (const [i, edit] of edits.entries()) {
+        const range = actual.replacedRanges![i]!;
+        expect(range.startSeconds).toBe(edit.atSeconds);
+        expect(range.endSeconds).toBeCloseTo(edit.atSeconds + 0.3, 5);
+      }
+      const pitchAt = (file: string, start: number) => {
+        const pcm = command([ffmpeg, "-v", "error", "-ss", start.toFixed(3), "-i", file, "-map", "0:a:0",
+          "-t", "0.1", "-ar", "24000", "-ac", "1", "-f", "s16le", "pipe:1"]);
+        expect(pcm.length).toBe(4800);
+        let count = 0;
+        for (let i = 2; i < pcm.length; i += 2) if (pcm.readInt16LE(i - 2) < 0 && pcm.readInt16LE(i) >= 0) count++;
+        return count * 10;
+      };
+      for (const edit of edits) expect(pitchAt(edited, edit.atSeconds + 0.08)).toBeWithin(edit.frequency - 12, edit.frequency + 13);
+      expect(pitchAt(edited, 0.02)).toBeWithin(427, 453);
+      expect(pitchAt(edited, 1.78)).toBeWithin(427, 453);
+
+      const fixedHigh = join(dir, "高レート修正.mp4");
+      const highInfo = await replaceAudio({ videoSource: highRate, audioWav: edits[0]!.audioWav, atSeconds: 0.8, outputLocation: fixedHigh });
+      expect(highInfo).toMatchObject({ audioSampleRate: 96000, replacedRange: { startSeconds: 0.8, endSeconds: 1.1 } });
+      await verify(fixedHigh, 96000);
+      expect(pitchAt(fixedHigh, 0.88)).toBeWithin(498, 523);
+      expect(pitchAt(fixedHigh, 1.36)).toBeWithin(828, 853);
+      const rejected = join(dir, "非対応.wav"), previous = await Bun.file(edited).bytes();
+      fixture(rejected, 88200, 610, 2);
+      await expect(replaceAudio({ videoSource: source, outputLocation: edited,
+        audioWav: rejected, force: true })).rejects.toThrow("PCM16 WAV");
+      expect(await Bun.file(edited).bytes()).toEqual(previous);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 45_000,
+);
+
+test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("mov_text"))(
   "replace-audio changes the soundtrack without changing two selectable subtitle tracks and chapters", async () => {
     const dir = await mkdtemp(join(tmpdir(), "rendrix-captioned-voice-"));
     try {

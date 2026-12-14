@@ -1,6 +1,6 @@
 import { link, lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
-import { localAudioPath, runAudioCommand as run, textOutput } from "./audio-command";
+import { isNarrationWavRate, localAudioPath, narrationWavRates, runAudioCommand as run, textOutput } from "./audio-command";
 import { chapterProbeEntries, isMp4ChapterTrack, type ProbedMp4Chapter } from "./mp4-chapters";
 
 type AudioFile = { audioWav: string; audioMp3?: never } | { audioWav?: never; audioMp3: string };
@@ -20,6 +20,8 @@ export type ReplaceAudioOptions = {
 
 const allowed = new Set(["videoSource", "audioWav", "audioMp3", "edits", "outputLocation", "padShorter", "atSeconds", "force", "timeoutMs", "signal"]);
 const maxEdits = 16;
+const mp3Rates = [16000, 22050, 24000, 32000, 44100, 48000];
+const invalidWav = `Replacement audio must be mono/stereo PCM16 WAV at ${narrationWavRates}`;
 
 function validateStart(at: unknown): asserts at is number {
   if (typeof at !== "number" || !Number.isFinite(at) || at < 0 || at > 43_200) {
@@ -232,11 +234,11 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
   const inspectReplacement = async ({ path, format }: typeof replacements[number]) => {
     const audio = (await probe(path, format)).streams ?? [], [track] = audio;
     const rate = Number(track?.sample_rate), channels = Number(track?.channels);
-    const rates = format === "wav" ? [24000, 44100, 48000] : [16000, 22050, 24000, 32000, 44100, 48000];
+    const supportedRate = format === "wav" ? isNarrationWavRate(rate) : mp3Rates.includes(rate);
     if (audio.length !== 1 || track?.codec_type !== "audio" || track.codec_name !== (format === "wav" ? "pcm_s16le" : "mp3") ||
-        !rates.includes(rate) || ![1, 2].includes(channels) || (format === "wav" && track.time_base !== `1/${rate}`)) {
+        !supportedRate || ![1, 2].includes(channels) || (format === "wav" && track.time_base !== `1/${rate}`)) {
       throw new Error(format === "wav"
-        ? "Replacement audio must be mono/stereo PCM16 WAV at 24, 44.1 or 48 kHz"
+        ? invalidWav
         : "Replacement audio must be one mono/stereo MP3 track at 16, 22.05, 24, 32, 44.1 or 48 kHz, without other streams");
     }
     return { rate, channels, track };
@@ -251,7 +253,7 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
   const samples = partial ? Number(oldAudio?.duration_ts) : expectedSamples;
   if (partial && (!oldAudio || oldAudio.codec_name !== "aac" || oldAudio.profile !== "LC" || Number(oldAudio.start_time) !== 0 ||
       oldAudio.time_base !== `1/${outputRate}` || ![1, 2].includes(outputChannels) ||
-      ![16000, 22050, 24000, 32000, 44100, 48000].includes(outputRate) ||
+      !isNarrationWavRate(outputRate) ||
       !Number.isSafeInteger(samples) || samples <= 0 || Math.abs(samples - expectedSamples) > tolerance)) {
     throw new Error("Partial replacement requires one zero-start mono/stereo AAC-LC track spanning the MP4");
   }
@@ -291,7 +293,7 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
     })).stdout;
     if (!Number.isSafeInteger(originalSamples) || originalSamples < 1) {
       throw new Error(partial ? "Replacement audio contains no samples after decoding and conversion" : entry.format === "wav"
-        ? "Replacement audio must be mono/stereo PCM16 WAV at 24, 44.1 or 48 kHz" : "Replacement MP3 contains no decoded audio");
+        ? invalidWav : "Replacement MP3 contains no decoded audio");
     }
     if (originalSamples > maxSamples || (!padShorter && !partial && originalSamples < samples - tolerance)) throw wrongDuration(originalSamples);
     ranges.push({ start: entry.start, end: entry.start + originalSamples });
