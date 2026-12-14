@@ -39,7 +39,7 @@ type CheckedCaptionInput = { captionsFile: string; language: string };
 type Edit =
   | { kind: "chapters"; chapters: readonly TimedMp4Chapter[] }
   | { kind: "captions"; tracks: readonly CheckedCaptionInput[]; append: boolean };
-const maxCaptionTracks = 16;
+export const maxCaptionTracks = 16;
 type Track = Record<string, unknown>;
 type Probe = {
   format?: { start_time?: string; duration?: string };

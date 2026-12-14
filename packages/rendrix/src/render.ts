@@ -90,7 +90,7 @@ export type X265Preset = X264Preset;
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; captionTrack?: RenderCaptionTrack; reuseStaticFrames?: boolean; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; chapters?: readonly Mp4Chapter[]; x264Preset?: X264Preset; x265Preset?: X265Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
+export type RenderOptions = { input: string; out: string; captionTrack?: RenderCaptionTrack; captionTracks?: readonly RenderCaptionTrack[]; reuseStaticFrames?: boolean; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; chapters?: readonly Mp4Chapter[]; x264Preset?: X264Preset; x265Preset?: X265Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
 export { resolveEngine };
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
@@ -922,14 +922,16 @@ type BaseRenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOptio
       everyNthFrame?: number; transparent?: boolean })
 )>;
 
-type CaptionedRenderMediaOptions = Extract<BaseRenderMediaOptions, { codec: "h264" | "h265" | "av1" }> & {
-  /** Rendrix extension: selectable subtitles on the original composition clock. */
-  captionTrack: RenderCaptionTrack;
+/** Rendrix extension: selectable subtitles on the original composition clock. */
+type CaptionedRenderMediaOptions = Extract<BaseRenderMediaOptions, { codec: "h264" | "h265" | "av1" }> & (
+  { captionTrack: RenderCaptionTrack; captionTracks?: never } |
+  { captionTrack?: never; captionTracks: readonly RenderCaptionTrack[] }
+) & {
   audioCodec?: "aac";
   separateAudioTo?: never;
   metadata?: null;
 };
-export type RenderMediaOptions = (BaseRenderMediaOptions & { captionTrack?: never }) | CaptionedRenderMediaOptions;
+export type RenderMediaOptions = (BaseRenderMediaOptions & { captionTrack?: never; captionTracks?: never }) | CaptionedRenderMediaOptions;
 
 type VideoRenderMediaOptions = Pick<RenderOptions, "crf" | "enforceAudioTrack" | "metadata" | "gopSize"> & {
   numberOfGifLoops?: never; everyNthFrame?: never; transparent?: never;
@@ -950,7 +952,7 @@ const renderMediaKeys = new Set<string>([
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onStart", "onProgress", "onNativeProgress", "onArtifact",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "proResBitsPerMacroblock", "imageFormat",
   "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize", "audioTracks", "audioWav",
-  "metadata", "gopSize", "av1Preset", "colorSpace", "preferLossless", "configOverrides", "chapters", "captionTrack",
+  "metadata", "gopSize", "av1Preset", "colorSpace", "preferLossless", "configOverrides", "chapters", "captionTrack", "captionTracks",
 ]);
 
 function nativeRenderMediaRange(tuple: unknown): FrameRange {
@@ -1005,6 +1007,7 @@ type RenderMediaBufferResult = {
   contentType: RenderMediaContentType;
   slowestFrames: readonly SlowestFrame[];
   embeddedCaptions?: RenderedCaptionTrack;
+  embeddedCaptionTracks?: readonly RenderedCaptionTrack[];
 };
 const maxMediaBufferBytes = 256 * 1024 * 1024;
 
@@ -1115,7 +1118,7 @@ export async function renderMedia(options: RenderMediaOptions) {
       throw new Error("Native renderMedia cannot prefer lossless audio for this output format; use WAV or a supported PCM16 video format");
     }
   }
-  if (native.captionTrack !== undefined) {
+  if (native.captionTrack !== undefined || native.captionTracks !== undefined) {
     validateRenderCaptionTrack({ ...native, audioCodec: selectedAudioCodec, out: outputLocation ?? "buffer" + extension });
   }
   // Resolve from the actual container, not merely the selected codec: AAC
@@ -1177,14 +1180,16 @@ export async function renderMedia(options: RenderMediaOptions) {
   try {
     // AAC buffers use the .aac output format, not the optional .m4a container.
     const out = join(dir, `media${extension}`);
-    const { slowestFrames, embeddedCaptions } = await renderWithProfileFallback({ ...args, out }, proResFallback);
+    const { slowestFrames, embeddedCaptions, embeddedCaptionTracks } = await renderWithProfileFallback({ ...args, out }, proResFallback);
     signal?.throwIfAborted();
     if ((await stat(out)).size > maxMediaBufferBytes) {
       throw new Error("Native renderMedia buffer exceeds 256 MiB; specify a file outputLocation");
     }
     const buffer = await readFile(out, { signal });
     complete();
-    return { buffer, contentType, slowestFrames, ...(embeddedCaptions === undefined ? {} : { embeddedCaptions }) };
+    return { buffer, contentType, slowestFrames,
+      ...(embeddedCaptions === undefined ? {} : { embeddedCaptions }),
+      ...(embeddedCaptionTracks === undefined ? {} : { embeddedCaptionTracks }) };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -1985,10 +1990,11 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
     ? multiRanges.reduce((total, range) => total + range.endFrame - range.startFrame, 0)
     : endFrame - startFrame;
   const frames = Math.ceil(sourceFrames / step);
-  const captioned = options.captionTrack === undefined ? undefined : await prepareMp4CaptionRender(options, {
-    fps: config.fps, durationInFrames: config.durationInFrames,
-    ...(multiRanges ? { frameRanges: multiRanges } : { startFrame, endFrame }),
-  });
+  const captioned = options.captionTrack === undefined && options.captionTracks === undefined
+    ? undefined : await prepareMp4CaptionRender(options, {
+      fps: config.fps, durationInFrames: config.durationInFrames,
+      ...(multiRanges ? { frameRanges: multiRanges } : { startFrame, endFrame }),
+    });
   const chapters = resolveMp4Chapters(options.chapters, frames, "render");
   if (chapters.length && !isMp4Output(options.out)) throw new Error("Chapters require MP4 video output");
   if (gif && 100 * Math.min(sourceFrames, step) > 65535 * config.fps) {
@@ -2041,13 +2047,13 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
   let closedForPublication = false;
   try {
     if (captioned) {
-      const { rendered, out, embeddedCaptions } = await captioned(async staged => {
+      const { rendered, out, ...subtitles } = await captioned(async staged => {
         const result = await renderNative(staged);
         await pipeline?.close();
         closedForPublication = true;
         return result;
       });
-      return { ...rendered, out, embeddedCaptions, end_to_end_ms: performance.now() - started };
+      return { ...rendered, out, ...subtitles, end_to_end_ms: performance.now() - started };
     }
     const result = await renderNative();
     await pipeline?.close();

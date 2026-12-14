@@ -161,6 +161,28 @@ export async function extractCaptionsCli(args: string[]) {
   });
 }
 
+export async function readCaptionManifest(file: string, outputLocation: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const manifest = local(file, "Caption manifest"), limit = 65_536;
+  const output = local(outputLocation, "Caption manifest");
+  if (manifest === output) throw new Error("Output must differ from the caption manifest");
+  const current = await lstat(manifest, { bigint: true });
+  if (!current.isFile() || current.size > limit) throw new Error("Caption manifest must be a regular JSON file up to 64 KiB");
+  const out = await lstat(output, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (out?.dev === current.dev && out.ino === current.ino) throw new Error("Output must differ from the caption manifest");
+  const bytes = await Bun.file(manifest).slice(0, limit + 1).bytes();
+  if (bytes.length > limit) throw new Error("Caption manifest exceeds 64 KiB");
+  const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  validateMp4CaptionTracks(data);
+  signal?.throwIfAborted();
+  return data.map(({ captionsFile, language }) => ({
+    captionsFile: local(captionsFile, "Caption manifest", dirname(manifest)), language,
+  }));
+}
+
 export async function addCaptionsCli(args: string[]) {
   const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
     options: { captions: { type: "string" }, "caption-manifest": { type: "string" }, out: { type: "string" },
@@ -176,23 +198,7 @@ export async function addCaptionsCli(args: string[]) {
   await withCancellation("add-captions", async signal => {
     const common = { input, outputLocation, append: values.append, timeoutMs, force: values.force, signal };
     if (list !== undefined) {
-      const manifest = local(list, "Caption manifest"), limit = 65_536;
-      if (manifest === outputLocation) throw new Error("Output must differ from the caption manifest");
-      const current = await lstat(manifest, { bigint: true });
-      if (!current.isFile() || current.size > limit) throw new Error("Caption manifest must be a regular JSON file up to 64 KiB");
-      const out = await lstat(outputLocation, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return null;
-        throw error;
-      });
-      if (out?.dev === current.dev && out.ino === current.ino) throw new Error("Output must differ from the caption manifest");
-      const bytes = await Bun.file(manifest).slice(0, limit + 1).bytes();
-      if (bytes.length > limit) throw new Error("Caption manifest exceeds 64 KiB");
-      const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-      validateMp4CaptionTracks(data);
-      signal.throwIfAborted();
-      const tracks = data.map(({ captionsFile, language }) => ({
-        captionsFile: local(captionsFile, "Caption manifest", dirname(manifest)), language,
-      }));
+      const tracks = await readCaptionManifest(list, outputLocation, signal);
       console.log(JSON.stringify(await addMp4CaptionTracks({ ...common, tracks })));
       return;
     }

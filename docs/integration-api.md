@@ -390,7 +390,7 @@ track does not leave a partially captioned output. The command reports
 `addMp4CaptionTracks({ input, outputLocation, tracks, append })` with
 absolute local paths.
 
-## Selectable subtitles with `renderMedia()`
+## Selectable subtitles with `render` and `renderMedia()`
 
 For an MP4 export of a local Remotion-style entry, Rendrix accepts
 `captionTrack` with a local SRT or WebVTT. The sidecar stays on the authored
@@ -416,6 +416,26 @@ video/audio packets are kept during the subtitle pass. Non-MP4 containers,
 PCM/MP3 audio, a separate soundtrack, and custom tags are not supported
 with this option. Progress reaches 1 only after caption validation and
 file publication or the successful buffer read.
+
+### Export a multilingual MP4
+
+```sh
+bun run rendrix render lesson.tsx Lesson --renderer cpu --frames 0-29,120-149 \
+  --out bilingual.mp4 --caption-manifest tracks.json
+```
+
+Use the [same ordered manifest format](#add-several-tracks-in-one-remux)
+as `add-captions`, with local paths relative to the JSON file and an explicit
+MP4 output. Here each input subtitle is on the original composition clock,
+not the final cut clock. The first listed track is the default. All tracks
+are added in one verified stream-copy remux after the single native render.
+
+For `render()` and `renderMedia()`, pass an ordered `captionTracks` array of
+1 to 16 `{ file, language }` entries instead of `captionTrack`. The result
+contains `embeddedCaptionTracks: [{ language, cueCount }, …]` in input order.
+Do not mix the single-track and array options. The existing single-track
+result is unchanged. If any track is invalid or has no cues in the retained
+ranges, the export fails without publishing a partial MP4.
 
 ## Match captions to an excerpt or a set of cuts
 

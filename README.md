@@ -772,6 +772,11 @@ available for [`renderMedia()` MP4 files and buffers](docs/integration-api.md#se
 not available with raw/still frame outputs, a separate audio destination,
 or custom MP4 tags.
 
+To export multiple selectable languages, use
+`rendrix render INPUT COMPOSITION --out OUTPUT.mp4 --caption-manifest tracks.json`,
+or pass `captionTracks` to `render` or `renderMedia`. All tracks use the same
+original composition clock and are clipped together through any cuts.
+
 For an existing MP4, add several subtitle languages together with
 `rendrix add-captions INPUT.mp4 --caption-manifest tracks.json --out OUTPUT.mp4`.
 See [the multi-track manifest](docs/integration-api.md#add-several-tracks-in-one-remux).

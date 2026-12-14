@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { extractMp4Captions, extractMp4Chapters, renderMedia, type RenderMediaOptions, type RenderMediaProgress } from "rendrix/render";
+import { extractMp4Captions, extractMp4Chapters, listMp4CaptionTracks, renderMedia, type RenderMediaOptions, type RenderMediaProgress } from "rendrix/render";
 
 const input = "tests/fixtures/remotion-scope/render-media.jsx";
 const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
@@ -31,14 +31,15 @@ test("renderMedia rejects captioned non-MP4 or incompatible audio requests befor
 });
 
 test.skipIf(!process.env.RENDRIX_ENGINE)(
-  "renderMedia returns final MP4 subtitle bytes and publishes the same cut cues and chapters to file",
+  "renderMedia returns a bilingual MP4 buffer and publishes equal cut cues and chapters to file",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "rendrix-compat-captions-"));
     try {
-      const file = join(dir, "日本語.srt"), received = join(dir, "from-buffer.mp4"), published = join(dir, "published.mp4");
+      const file = join(dir, "日本語.srt"), english = join(dir, "english.srt"), received = join(dir, "from-buffer.mp4"), published = join(dir, "published.mp4");
       await Bun.write(file, srt);
+      await Bun.write(english, srt.replace("飛鳥文化", "Asuka culture").replace("白鳳文化", "Hakuho culture"));
       const base = { input, composition: { id: "Native" }, codec: "h264", renderer: "cpu",
-        captionTrack: { file, language: "jpn" },
+        captionTracks: [{ file, language: "jpn" }, { file: english, language: "eng" }],
         frameRange: [[0, 0], [3, 4]], enforceAudioTrack: true, chapters: [
           { startFrame: 0, title: "問題" }, { startFrame: 1, title: "解答" },
         ] } as const satisfies RenderMediaOptions;
@@ -46,7 +47,8 @@ test.skipIf(!process.env.RENDRIX_ENGINE)(
       const memory = await renderMedia({ ...base, onProgress: event => bufferProgress.push(event) });
       expect(memory.contentType).toBe("video/mp4");
       expect(Buffer.isBuffer(memory.buffer)).toBe(true);
-      expect(memory.embeddedCaptions).toEqual({ language: "jpn", cueCount: 2 });
+      expect(memory.embeddedCaptions).toBeUndefined();
+      expect(memory.embeddedCaptionTracks).toEqual([{ language: "jpn", cueCount: 2 }, { language: "eng", cueCount: 2 }]);
       expect(bufferProgress.map(x => x.phase)).toEqual(["rendering", "rendering", "finalizing", "complete"]);
       await Bun.write(received, memory.buffer);
       const exported = await renderMedia({ ...base, outputLocation: published,
@@ -55,11 +57,14 @@ test.skipIf(!process.env.RENDRIX_ENGINE)(
           fileProgress.push(event);
         } });
       expect(exported.buffer).toBeNull();
-      expect(exported.embeddedCaptions).toEqual(memory.embeddedCaptions);
+      expect(exported.embeddedCaptionTracks).toEqual(memory.embeddedCaptionTracks);
       expect(fileProgress.map(x => x.phase)).toEqual(bufferProgress.map(x => x.phase));
       expect((await readFile(published)).equals(memory.buffer)).toBe(true);
       for (const path of [received, published]) {
-        const embedded = await extractMp4Captions({ input: path });
+        expect((await listMp4CaptionTracks({ input: path })).map(track => track.language)).toEqual(["jpn", "eng"]);
+        const embedded = await extractMp4Captions({ input: path, track: 0 });
+        expect((await extractMp4Captions({ input: path, track: 1 })).cues)
+          .toEqual(expected.map((cue, index) => ({ ...cue, text: ["Asuka culture", "Hakuho culture"][index]! })));
         expect(embedded.track).toMatchObject({ codec: "mov_text", language: "jpn" });
         expect(embedded.cues).toEqual(expected);
         expect(await extractMp4Chapters({ input: path })).toEqual([
@@ -68,12 +73,20 @@ test.skipIf(!process.env.RENDRIX_ENGINE)(
       }
       const failedProgress: RenderMediaProgress[] = [];
       const previous = await readFile(published);
-      await Bun.write(file, "1\n00:00:00,120 --> 00:00:00,240\nカット区間\n");
+      await Bun.write(english, "1\n00:00:00,120 --> 00:00:00,240\nカット区間\n");
       await expect(renderMedia({ ...base, outputLocation: published, onProgress: event => failedProgress.push(event) }))
-        .rejects.toThrow("No captions are inside");
+        .rejects.toThrow("track 2 (eng)");
       expect(failedProgress).toEqual([]);
       expect(await readFile(published)).toEqual(previous);
-      console.log("renderMedia finalized equal subtitle-bearing MP4 buffers and files with clipped cues and chapter clocks");
+      await Bun.write(english, srt);
+      await expect(renderMedia({ ...base, outputLocation: published,
+        onStart: () => writeFileSync(english, srt + "\n"),
+        onProgress: event => failedProgress.push(event),
+      })).rejects.toThrow("Caption file changed during rendering");
+      expect(failedProgress.at(-1)?.phase).toBe("finalizing");
+      expect(failedProgress.some(event => event.phase === "complete")).toBe(false);
+      expect(await readFile(published)).toEqual(previous);
+      console.log("renderMedia finalized equal bilingual MP4 buffers and files with both clipped cue tracks and chapter clocks");
     } finally { await rm(dir, { recursive: true, force: true }); }
   }, 30_000,
 );
