@@ -200,6 +200,21 @@ export function interpolateColors(
     const { r, g, b, a } = stops[0]!;
     return format(r, g, b, a);
   }
+  const hasTail = typeof easing === "function" ? easing.remotionShouldExtendRight === true
+    : easing?.some(curve => curve?.remotionShouldExtendRight === true) ?? false;
+  if (hasTail) {
+    // Only spring tails need the full keyframe calculation. Keep the common
+    // cached-color paths below, and use the original clock only for marked easing.
+    const palette = stops ?? [from!, to!];
+    const sample = (channel: (color: RGBA) => number) => remotionInterpolate(
+      frame, input, palette.map(channel), { easing, extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+    );
+    const r = Math.round(sample(c => c.r));
+    const g = Math.round(sample(c => c.g));
+    const b = Math.round(sample(c => c.b));
+    const a = Number(sample(c => c.a / 255).toFixed(3));
+    return `rgba(${r}, ${g}, ${b}, ${a})`;
+  }
   const last = input.length - 1;
   const bounded = Math.max(input[0]!, Math.min(frame, input[last]!));
   let i = 0;

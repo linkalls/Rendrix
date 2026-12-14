@@ -3,9 +3,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { interpolateColors as reference } from "remotion";
+import { Easing as ReferenceEasing, interpolateColors as reference } from "remotion";
 import { interpolateColors } from "../packages/rendrix/src/interpolation";
 import { render } from "../packages/rendrix/src/render";
+import { remotionEasing } from "../packages/rendrix/src/remotion-spring";
 
 const fixture = fileURLToPath(new URL("fixtures/remotion-scope/colors.jsx", import.meta.url));
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
@@ -33,6 +34,28 @@ test("scoped color interpolation matches the pinned reference", () => {
     for (const options of [{}, { posterize: 3.5 }, { easing: (t: number) => 1.5 * t }, { easing, posterize: 2 }]) {
       for (const frame of frames) expect(interpolateColors(frame, input, colors, options)).toBe(
         reference(frame, input, colors, options));
+    }
+  }
+});
+
+test("marked spring tails match reference RGBA across later stops and the final clamp", () => {
+  const spring = { damping: 9, stiffness: 92, mass: 1, durationRestThreshold: 0.08, allowTail: true };
+  const tested = remotionEasing.spring(spring);
+  const expected = ReferenceEasing.spring(spring);
+  for (const {clock, palette} of [
+    {clock: [0, 20], palette: ["#23649845", "#fe7296fe"]},
+    {clock: [0, 20, 38], palette: ["#23649845", "#fe7296fe", "#31dd3180"]},
+  ]) {
+    for (const frame of [-6, 0, 3, 19, 20, 21, 27, 37, 40, 58]) {
+      for (const posterize of [undefined, 2.5]) {
+        const separate = clock.length > 2;
+        const actual = interpolateColors(frame, clock, palette, {
+          easing: separate ? [tested, remotionEasing.linear] : tested, posterize,
+        });
+        expect(actual).toBe(reference(frame, clock, palette, {
+          easing: separate ? [expected, ReferenceEasing.linear] : expected, posterize,
+        }));
+      }
     }
   }
 });
@@ -91,10 +114,23 @@ console.log(JSON.stringify({complete:true, format:"png", frame:request.frame,
       "--out", out, "--remotion-entry", "--renderer", "cpu");
     if (still.code !== 0) throw new Error(still.err);
     expect(await Bun.file(out).text()).toContain("background-color:rgba(0, 128, 128, 1)");
+    const springOut = join(dir, "spring.png");
+    const tail = run("still", fixture, "--engine", worker, "--composition", "SpringPalette", "--frame", "3",
+      "--out", springOut, "--remotion-entry", "--renderer", "cpu");
+    if (tail.code !== 0) throw new Error(tail.err);
+    expect(await Bun.file(springOut).text()).toContain("background-color:" + springPaletteReference(3));
+
   } finally {
     await rm(dir, {recursive: true, force: true});
   }
 });
+
+function springPaletteReference(frame: number) {
+  return reference(frame, [0, 2, 4], ["#236498", "#977296", "#31dd31"], {
+    easing: [ReferenceEasing.spring({ damping: 9, stiffness: 92, mass: 1,
+      durationRestThreshold: 0.08, allowTail: true }), ReferenceEasing.linear],
+  });
+}
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("CPU export paints the scoped color ramp", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-color-pixels-"));
@@ -113,6 +149,17 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("CPU export paints the scoped color ram
     expect(pair.length).toBe(16 * 16 * 4 * 5);
     const pairColors = Array.from({length: 5}, (_, i) => Array.from(pair.slice(i * 1024, i * 1024 + 4)));
     expect(pairColors).toEqual([[255,0,0,255], [239,0,16,255], [191,0,64,255], [112,0,143,255], [0,0,255,255]]);
+    const rawSpring = join(dir, "spring.rgba");
+    await render({ input: fixture, out: join(dir, "spring.mp4"), rawFrames: rawSpring, renderer: "cpu",
+      composition: "SpringPalette", remotionEntry: true });
+    const spring = new Uint8Array(await Bun.file(rawSpring).arrayBuffer());
+    expect(spring.length).toBe(16 * 16 * 4 * 7);
+    const expected = Array.from({length: 7}, (_, i) => {
+      const rgba = springPaletteReference(i);
+      return [...rgba.slice(5, -1).split(",").slice(0, 3).map(Number), 255];
+    });
+    expect(Array.from({length: 7}, (_, i) => Array.from(spring.slice(i * 1024, i * 1024 + 4)))).toEqual(expected);
+
   } finally {
     await rm(dir, {recursive: true, force: true});
   }
