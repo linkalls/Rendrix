@@ -113,6 +113,14 @@ bun run render tests/fixtures/remotion-scope/entry.jsx --remotion-entry --compos
 
 Migrated entries can import `measureText`, `fitText`, `fillTextBox` and `fitTextOnNLines` from `@remotion/layout-utils` to measure native captions, calculate a font size from a target width, lay out successive text spans, or size and split text within a line limit, using bundled Roboto or a registered local TTF/OTF. The [compatibility matrix](docs/compatibility-matrix.md) lists the supported CSS options and browser differences. For Japanese without spaces, Rendrix also accepts `fitTextOnNLines({ ...options, wrap: "japanese" })` with a local Japanese font. It keeps explicit line breaks and avoids common punctuation at the wrong line edge. Use `wrap: "japanese-character"` in narrow captions to allow breaks inside long kanji or kana words instead of shrinking the whole caption. You can pass the measured lines to `createRoundedTextBox` from `@remotion/rounded-text-box` to draw an SVG backdrop that follows their widths. For tables and counters, set `fontVariantNumeric: "tabular-nums"` (or `"proportional-nums"`) on both the measurement and the rendered text, using a face that includes those OpenType alternates.
 
+For mixed Latin and Japanese captions, register both local faces and set
+`fontFamily: '"Quiz Latin", "Quiz Japanese"'` in both the text layout helper
+and the rendered CSS. Rendrix measures the list in priority order, not just
+the first face. Use up to four declared local families (or bundled Roboto
+Regular) with the requested normal-style weight; generic system family
+names are not accepted by the measurement API. Rebuild the native engine
+for this option.
+
 Video, audio, and still exports also accept the Remotion argument order: `INPUT COMPOSITION OUTPUT`. Keep `--remotion-entry` for a Remotion project. Use `--out` or `--output` in place of the output argument, or keep the existing `INPUT OUTPUT --composition ID` form. For a scoped `render` or `still`, a single bare composition ID after INPUT selects that composition and uses an automatic filename. A filename with an extension still selects an explicit output path. Rendrix does not prompt for a composition: use an ID when the entry has more than one.
 
 ```bash

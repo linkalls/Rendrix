@@ -13,6 +13,7 @@ use std::{
 
 const LIMIT_REQUEST: usize = 32 * 1024;
 const LIMIT_FONT: usize = 32 * 1024 * 1024;
+const LIMIT_FONT_STACK: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -57,6 +58,7 @@ impl NumericSpacing {
 struct Request {
     text: String,
     font: Option<PathBuf>,
+    font_stack: Option<Vec<Option<PathBuf>>>,
     font_size: f64,
     letter_spacing: f64,
     line_height: Option<f64>,
@@ -140,6 +142,13 @@ fn validate(request: &Request, min: f64, max: f64) -> Result<()> {
                 .is_none_or(|h| valid_number(h, 0.0, 2048.0)),
         "Text metrics received an unsupported CSS pixel value"
     );
+    ensure!(
+        request
+            .font_stack
+            .as_ref()
+            .is_none_or(|stack| request.font.is_none() && (2..=4).contains(&stack.len())),
+        "Expected two to four fallback fonts instead of the single font field"
+    );
     Ok(())
 }
 
@@ -151,32 +160,58 @@ fn measure(request: Request) -> Result<Measurement> {
             height: 0.0,
         });
     }
-    let fonts = prepare_font(request.font.clone())?;
+    let fonts = prepare_fonts(&request)?;
     measure_span(&request.text, request.font_size, &request, &fonts)
 }
 
-fn prepare_font(font: Option<PathBuf>) -> Result<FontContext> {
-    let face = match font {
-        Some(path) => read_font(path)?,
-        None => include_bytes!("../../../assets/Roboto.ttf").to_vec(),
-    };
+struct PreparedFonts {
+    context: FontContext,
+    family_css: String,
+}
+
+fn prepare_fonts(request: &Request) -> Result<PreparedFonts> {
+    let fallback = [request.font.clone()];
+    let stack = request.font_stack.as_deref().unwrap_or(&fallback);
     let mut fonts = FontContext::new();
-    let registered = fonts.collection.register_fonts(
-        face.into(),
-        Some(FontInfoOverride {
-            family_name: Some("RendrixMeasurementFont"),
-            ..Default::default()
-        }),
-    );
-    ensure!(!registered.is_empty(), "No usable measurement font");
-    Ok(fonts)
+    let mut names = Vec::with_capacity(stack.len());
+    let mut total_bytes = 0;
+    for (index, path) in stack.iter().enumerate() {
+        let face = match path {
+            Some(path) => read_font(path.clone())?,
+            None => include_bytes!("../../../assets/Roboto.ttf").to_vec(),
+        };
+        total_bytes += face.len();
+        ensure!(
+            total_bytes <= LIMIT_FONT_STACK,
+            "Local font stack exceeds 64 MiB"
+        );
+        // Generate aliases rather than inserting filenames or family names into CSS.
+        let name = if index == 0 {
+            "RendrixMeasurementFont".to_string()
+        } else {
+            format!("RendrixMeasurementFont{index}")
+        };
+        let registered = fonts.collection.register_fonts(
+            face.into(),
+            Some(FontInfoOverride {
+                family_name: Some(&name),
+                ..Default::default()
+            }),
+        );
+        ensure!(!registered.is_empty(), "No usable measurement font");
+        names.push(name);
+    }
+    Ok(PreparedFonts {
+        context: fonts,
+        family_css: names.join(","),
+    })
 }
 
 fn measure_span(
     text: &str,
     font_size: f64,
     request: &Request,
-    fonts: &FontContext,
+    fonts: &PreparedFonts,
 ) -> Result<Measurement> {
     if text.is_empty() {
         return Ok(Measurement {
@@ -186,7 +221,7 @@ fn measure_span(
     }
     let mut doc = BaseDocument::new(DocumentConfig {
         viewport: Some(Viewport::new(4096, 4096, 1.0, ColorScheme::Light)),
-        font_ctx: Some(fonts.clone()),
+        font_ctx: Some(fonts.context.clone()),
         ..Default::default()
     });
     let line_height = request
@@ -195,7 +230,8 @@ fn measure_span(
     // Only validated numbers and a fixed keyword become CSS. Text cannot
     // add nodes, styles or resource requests to this measurement document.
     let html = format!(
-        "<!doctype html><body><span id='measure' style='position:absolute;display:inline-block;white-space:pre;font-family:RendrixMeasurementFont;font-size:{}px;letter-spacing:{}px;line-height:{};text-transform:{};font-variant-numeric:{}'>{}</span>",
+        "<!doctype html><body><span id='measure' style='position:absolute;display:inline-block;white-space:pre;font-family:{};font-size:{}px;letter-spacing:{}px;line-height:{};text-transform:{};font-variant-numeric:{}'>{}</span>",
+        fonts.family_css,
         font_size,
         request.letter_spacing,
         line_height,
@@ -255,6 +291,7 @@ pub(crate) fn run() -> Result<()> {
 struct Fit {
     text: String,
     font: Option<PathBuf>,
+    font_stack: Option<Vec<Option<PathBuf>>>,
     max_font_size: f64,
     max_box_width: f64,
     max_lines: usize,
@@ -297,7 +334,7 @@ fn font_units(size: f64) -> u32 {
 fn measure_fit_spans<'a>(
     paragraphs: &'a [Vec<String>],
     style: &Request,
-    font: &FontContext,
+    font: &PreparedFonts,
     size: f64,
 ) -> Result<std::collections::HashMap<&'a str, f64>> {
     use std::fmt::Write as _;
@@ -316,7 +353,8 @@ fn measure_fit_spans<'a>(
         return Ok(widths);
     }
     let mut html = format!(
-        "<!doctype html><head><style>span{{position:absolute;display:inline-block;white-space:pre;font-family:RendrixMeasurementFont;font-size:{size}px;letter-spacing:{}px;line-height:{};text-transform:{};font-variant-numeric:{}}}</style></head><body>",
+        "<!doctype html><head><style>span{{position:absolute;display:inline-block;white-space:pre;font-family:{};font-size:{size}px;letter-spacing:{}px;line-height:{};text-transform:{};font-variant-numeric:{}}}</style></head><body>",
+        font.family_css,
         style.letter_spacing,
         style
             .line_height
@@ -329,7 +367,7 @@ fn measure_fit_spans<'a>(
     }
     let mut doc = BaseDocument::new(DocumentConfig {
         viewport: Some(Viewport::new(4096, 4096, 1.0, ColorScheme::Light)),
-        font_ctx: Some(font.clone()),
+        font_ctx: Some(font.context.clone()),
         ..Default::default()
     });
     DocumentHtmlParser::parse_into_mutator(&mut doc.mutate(), &html);
@@ -348,7 +386,7 @@ fn measure_fit_spans<'a>(
 fn layout_lines(
     paragraphs: &[Vec<String>],
     style: &Request,
-    font: &FontContext,
+    font: &PreparedFonts,
     size: f64,
     max_width: f64,
     max_lines: usize,
@@ -406,6 +444,7 @@ fn fit(req: Fit) -> Result<FitResult> {
     let style = Request {
         text: req.text,
         font: req.font,
+        font_stack: req.font_stack,
         font_size: req.max_font_size,
         letter_spacing: req.letter_spacing,
         line_height: req.line_height,
@@ -455,7 +494,7 @@ fn fit(req: Fit) -> Result<FitResult> {
             lines: vec![String::new()],
         });
     }
-    let font = prepare_font(style.font.clone())?;
+    let font = prepare_fonts(&style)?;
     let layout = |size| {
         layout_lines(
             &paragraphs,

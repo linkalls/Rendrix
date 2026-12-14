@@ -74,6 +74,33 @@ function pixels(label: string, value: unknown, lo: number, hi: number, method: s
   return result;
 }
 
+// Accept literal family names and quoted names, not CSS escape syntax or
+// undeclared system families. Only resolved paths reach the native worker.
+function localFontFamilyList(value: unknown, method: string): string[] {
+  if (typeof value !== "string" || !value.trim() || value.length > 528 || /[\x00-\x1f\x7f]/u.test(value)) {
+    throw new Error(`${method}: fontFamily must name up to four local fonts`);
+  }
+  const text = value.trim();
+  const parts = / *(?:"([^"]+)"|'([^']+)'|([^"',]+?)) *(,|$)/gyu;
+  const families: string[] = [];
+  let offset = 0;
+  while (offset < text.length) {
+    parts.lastIndex = offset;
+    const found = parts.exec(text);
+    const name = (found?.[1] ?? found?.[2] ?? found?.[3] ?? "").trim();
+    if (!found || !name || name.length > 128 || families.length === 4 ||
+        (found[4] === "," && parts.lastIndex === text.length)) {
+      throw new Error(`${method}: fontFamily must name up to four comma-separated local fonts`);
+    }
+    families.push(name);
+    offset = parts.lastIndex;
+  }
+  if (new Set(families.map(name => name.toLowerCase())).size !== families.length) {
+    throw new Error(`${method}: fontFamily must not repeat a font`);
+  }
+  return families;
+}
+
 export function createLocalTextMeasurer(findFont: (family: string, weight: number) => string | undefined,
   enginePath?: string,
 ) {
@@ -93,23 +120,25 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
         /[\t\0]/.test(text) || (text.match(/\r|\n/g)?.length ?? 0) > 128) {
       throw new Error(`${method}: text must contain at most 4096 characters and 128 line breaks, with no tabs or NUL`);
     }
-    if (typeof fontFamily !== "string" || !fontFamily.trim() || fontFamily.length > 130) {
-      throw new Error(`${method}: fontFamily must name a single local font`);
-    }
+    const families = localFontFamilyList(fontFamily, method);
     if (validateFontIsLoaded !== undefined && typeof validateFontIsLoaded !== "boolean") {
       throw new Error(`${method}: validateFontIsLoaded must be a boolean`);
     }
-    const family = fontFamily.trim().replace(/^(['"])(.*)\1$/, "$2");
     const weightText = fontWeight === "normal" ? "400" : fontWeight === "bold" ? "700"
       : typeof fontWeight === "string" || typeof fontWeight === "number" ? String(fontWeight) : "";
     if (!/^(?:[1-9][0-9]{0,2}|1000)$/.test(weightText)) {
       throw new Error(`${method}: fontWeight must be normal, bold or an integer from 1 to 1000`);
     }
     const weight = Number(weightText);
-    const font = findFont(family, weight);
-    if (!font && (family.toLowerCase() !== "roboto" || weight !== 400)) {
-      throw new Error(`${method}: use bundled Roboto (400) or register the matching normal-style local TTF/OTF face with loadFont`);
-    }
+    const fonts = families.map(family => {
+      const font = findFont(family, weight);
+      if (!font && (family.toLowerCase() !== "roboto" || weight !== 400)) {
+        throw new Error(`${method}: use bundled Roboto (400) or register each matching normal-style local font with loadFont`);
+      }
+      return font ?? null;
+    });
+    // Retain the original worker request for single-font callers.
+    const fontInput = fonts.length === 1 ? { font: fonts[0] ?? undefined } : { fontStack: fonts };
     if (typeof textTransform !== "string" || !transforms.has(textTransform)) {
       throw new Error(`${method}: unsupported textTransform`);
     }
@@ -142,7 +171,7 @@ export function createLocalTextMeasurer(findFont: (family: string, weight: numbe
         if (!widthOnly) lineHeight = pixels("lineHeight", size * factor, 0, 2048, method);
       }
     }
-    return { text, font, fontSize: size,
+    return { text, ...fontInput, fontSize: size,
       letterSpacing: letterSpacing === "normal" ? 0 : pixels("letterSpacing", letterSpacing, -64, 64, method),
       lineHeight, textTransform, fontVariantNumeric: numeric === "normal" ? undefined : numeric };
   }

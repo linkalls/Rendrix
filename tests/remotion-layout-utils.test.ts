@@ -494,3 +494,81 @@ registerRoot(() => <>
     } finally { await rm(dir, { recursive: true, force: true }); }
   }, 30_000,
 );
+
+test("text metrics validate fallback lists before opening a native worker", () => {
+  const { measureText } = createLocalTextMeasurer(name => name === "Local, JP" ? font : undefined, "never-open-this");
+  expect(measureText({ ...options, text: "", fontFamily: 'Roboto, "Local, JP"' })).toEqual({ width: 0, height: 0 });
+  for (const family of ["Roboto,", ",Roboto", "Roboto,,local", "Roboto, 'unterminated", "Roboto, rObOtO",
+    "Roboto, a, b, c, d", "Roboto,\nserif"]) {
+    expect(() => measureText({ ...options, fontFamily: family })).toThrow("fontFamily");
+  }
+  expect(() => measureText({ ...options, fontFamily: "Roboto, sans-serif" })).toThrow("register");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE || !process.env.RENDRIX_JAPANESE_TEST_FONT)(
+  "native mixed Japanese and Latin text follows the local font stack in measurement and drawing", async () => {
+    const jp = process.env.RENDRIX_JAPANESE_TEST_FONT!;
+    const { measureText, fitTextOnNLines } = createLocalTextMeasurer(name => name === "IPA Gothic" ? jp : undefined);
+    const fontSize = 32, latin = "WWW", japanese = "飛鳥文化", stack = 'Roboto, "IPA Gothic"';
+    const width = (text: string, fontFamily: string) => measureText({ text, fontFamily, fontSize }).width;
+    const sum = width(latin, "Roboto") + width(japanese, "IPA Gothic");
+    expect(width(latin, stack)).toBe(width(latin, "Roboto"));
+    expect(width(japanese, stack)).toBe(width(japanese, "IPA Gothic"));
+    expect(width(latin + japanese, stack)).toBeCloseTo(sum, 1);
+    expect(width(latin, stack)).toBeGreaterThan(width(latin, '"IPA Gothic", Roboto') + 10);
+    const fit = fitTextOnNLines({ text: latin + "\n" + japanese, fontFamily: stack, maxFontSize: 32,
+      maxBoxWidth: 130, maxLines: 2, wrap: "japanese-character" });
+    expect(fit).toEqual({ fontSize: 32, lines: [latin, japanese] });
+
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-mixed-font-stack-"));
+    try {
+      const input = join(dir, "entry.jsx"), raw = join(dir, "quiz.rgba");
+      await copyFile(font, join(dir, "latin.ttf"));
+      await copyFile(jp, join(dir, "japanese.ttf"));
+      await writeFile(input, `
+import { Composition, registerRoot, useCurrentFrame } from "remotion";
+import { loadFont } from "@remotion/fonts";
+import { measureText } from "@remotion/layout-utils";
+import latin from "./latin.ttf";
+import japanese from "./japanese.ttf";
+await loadFont({family: "Quiz Latin", url: latin});
+await loadFont({family: "Quiz Japanese", url: japanese});
+function Card() {
+  const fontFamily = useCurrentFrame() === 0 ? '"Quiz Latin", "Quiz Japanese"' : '"Quiz Japanese", "Quiz Latin"';
+  const text = "WWW飛鳥文化", fontSize = 32;
+  const measured = measureText({text, fontFamily, fontSize}).width;
+  return <div style={{width:320,height:72,background:"white",color:"black"}}>
+    <div style={{display:"flex",alignItems:"flex-start",fontFamily,fontSize,whiteSpace:"pre"}}>
+      <span>{text}</span><div style={{width:4,height:5,background:"red"}}/>
+    </div>
+    <div style={{position:"absolute",left:Math.round(measured),top:64,width:4,height:4,background:"blue"}}/>
+  </div>;
+}
+registerRoot(() => <Composition id="Mixed" component={Card} width={320} height={72} fps={30} durationInFrames={2}/>);
+`);
+      const result = Bun.spawnSync([process.execPath, cli, "render", input, "Mixed", join(dir, "quiz.mp4"),
+        "--remotion-entry", "--renderer", "cpu", "--muted", "--raw-frames", raw]);
+      if (!result.success) throw new Error(result.stderr.toString());
+      const pixels = await readFile(raw), stride = 320 * 72 * 4;
+      expect(pixels.length).toBe(stride * 2);
+      const marker = (frame: number, row: number, color: number[]) => {
+        for (let x = 0; x < 320; x++) {
+          const base = frame * stride + (row * 320 + x) * 4;
+          if (color.every((level, i) => pixels[base + i] === level)) return x;
+        }
+        return -1;
+      };
+      const red = [0, 1].map(frame => {
+        const painted = marker(frame, 2, [255, 0, 0, 255]);
+        const measured = marker(frame, 65, [0, 0, 255, 255]);
+        expect(painted).toBeGreaterThan(100);
+        expect(Math.abs(painted - measured)).toBeLessThanOrEqual(1);
+        return painted;
+      });
+      expect(red[0]! - red[1]!).toBeGreaterThan(10);
+      console.log("Mixed subtitle advances match the real native CPU frames in both fallback orders");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000,
+);
