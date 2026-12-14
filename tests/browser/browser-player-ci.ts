@@ -44,7 +44,7 @@ try {
   const finished = Promise.withResolvers<void>();
   const fullscreenReady = Promise.withResolvers<void>();
   // Hold the actual HTTP response until the browser has observed a pending play.
-  const gates = new Map(["ready", "paused", "replaced", "failed"].map(
+  const gates = new Map(["ready", "paused", "replaced", "failed", "quickbuffer", "slowbuffer", "cancelbuffer"].map(
     name => [name, Promise.withResolvers<void>()],
   ));
   let lastPhase = "initializing";
@@ -143,7 +143,7 @@ try {
     for (const latch of gates.values()) latch.resolve();
     await server.stop(true);
   }
-  console.log("PASS: Chromium timeline, real H.264 pixels, fullscreen, controlled HTTP buffering, failed MP4 recovery, trimmed snapshot jumps, speed, pitch, audio and stored volume, bounded MP4 playback, paused/ended posters, throttled progress events, and rewind");
+  console.log("PASS: Chromium timeline, real H.264 pixels, fullscreen, controlled HTTP buffering and delayed posters, failed MP4 recovery, trimmed snapshot jumps, speed, pitch, audio and stored volume, bounded MP4 playback, paused/ended posters, throttled progress events, and rewind");
 } finally {
   await rm(out, { recursive: true, force: true });
 }

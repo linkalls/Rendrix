@@ -84,6 +84,8 @@ export type PlayerProps = {
   showPosterWhenPaused?: boolean;
   showPosterWhenEnded?: boolean;
   showPosterWhenBuffering?: boolean;
+  /** Delay only the buffering poster (0 by default), not playback events or ref state. */
+  bufferStateDelayInMilliseconds?: number;
   style?: CSSProperties;
   ref?: Ref<PlayerRef>;
 };
@@ -106,12 +108,15 @@ export function Player({
   controls = true, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderPoster, showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
-  showPosterWhenBuffering = false, style, ref,
+  showPosterWhenBuffering = false, bufferStateDelayInMilliseconds = 0, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
     throw new Error("Preview Player requires a positive FPS and frame count");
   if (!Number.isFinite(playbackRate) || playbackRate < 0.25 || playbackRate > 2)
     throw new RangeError("Preview Player playbackRate must be between 0.25 and 2");
+  if (!Number.isFinite(bufferStateDelayInMilliseconds) || bufferStateDelayInMilliseconds < 0 ||
+    bufferStateDelayInMilliseconds > 2_147_483_647)
+    throw new RangeError("Preview Player bufferStateDelayInMilliseconds must be between 0 and 2147483647");
 
   const first = inFrame ?? 0;
   const last = outFrame ?? durationInFrames - 1;
@@ -137,7 +142,19 @@ export function Player({
   const [posterLayout] = useState(() => typeof renderPoster === "function");
   const [posterSize, setPosterSize] = useState<{ width: number; height: number } | null>(null);
   const [playedSource, setPlayedSource] = useState<string | null>(null);
-  const [posterBuffering, setPosterBuffering] = useState(false);
+  const [posterWait, setPosterWait] = useState<{ src: string; since: number } | null>(null);
+  const [revealedWait, setRevealedWait] = useState<typeof posterWait>(null);
+  useLayoutEffect(() => {
+    if (!posterWait || posterWait.src !== src || !showPosterWhenBuffering ||
+      bufferStateDelayInMilliseconds === 0 || revealedWait === posterWait) return;
+    const remaining = bufferStateDelayInMilliseconds - (performance.now() - posterWait.since);
+    if (remaining <= 0) {
+      setRevealedWait(posterWait);
+      return;
+    }
+    const timer = setTimeout(() => setRevealedWait(posterWait), Math.ceil(remaining));
+    return () => clearTimeout(timer);
+  }, [src, posterWait, revealedWait, showPosterWhenBuffering, bufferStateDelayInMilliseconds]);
   const [posterPlayback, setPosterPlayback] = useState({ paused: true, ended: false, seeking: false });
   // A bounded range finishes without the browser's native ended flag.
   const rangeEndFrame = useRef<number | null>(null);
@@ -226,7 +243,7 @@ export function Player({
   const setBuffering = (element: HTMLVideoElement, next: boolean, resumed = false) => {
     if (buffering.current === next) return;
     buffering.current = next;
-    if (posterLayout) setPosterBuffering(next);
+    if (posterLayout) setPosterWait(next ? { src, since: performance.now() } : null);
     const detail = { ...eventDetail(element), isBuffering: next };
     if (next || resumed) events.dispatchEvent(new CustomEvent(next ? "waiting" : "resume", { detail }));
     events.dispatchEvent(new CustomEvent("bufferingchange", { detail }));
@@ -550,7 +567,8 @@ export function Player({
     {errorFallback ? errorFallback({ error: mediaError }) : mediaError.message}
   </div>;
   if (!posterLayout) return <>{picture}{alert}</>;
-  const isBuffering = playedSource === src && posterBuffering;
+  const isBuffering = playedSource === src && posterWait?.src === src &&
+    (bufferStateDelayInMilliseconds === 0 || revealedWait === posterWait);
   const showPoster = !mediaError && (isBuffering ? showPosterWhenBuffering
     : !posterPlayback.seeking && (playedSource !== src ? showPosterWhenUnplayed
       : posterPlayback.ended && !moveToBeginningWhenEnded ? showPosterWhenEnded

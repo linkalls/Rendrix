@@ -653,16 +653,20 @@ void (async () => {
     renderPoster: ({width, height, isBuffering}) => createElement("span", {"data-test-poster": true},
       `${isBuffering ? "Buffering" : "Unplayed"} ${width}x${height}`),
   };
-  const startWaiting = async name => {
+  const startWaiting = async (name, delay = 0) => {
     await phase("real network wait: " + name);
-    renderMedia({...posterProps, src: "/delayed/" + name, muted: true}, name);
+    renderMedia({...posterProps, src: "/delayed/" + name, muted: true, bufferStateDelayInMilliseconds: delay}, name);
     const player = mediaRef.current;
     const video = mediaHost.querySelector("video");
     good(poster()?.textContent === "Unplayed 96x64" && getComputedStyle(poster()).pointerEvents === "none",
       "unplayed poster measures the display and leaves native controls reachable");
     const edges = [];
+    let waitingAt = null;
     for (const type of ["waiting", "resume", "bufferingchange"]) {
-      player.addEventListener(type, event => edges.push([type, event.detail.isBuffering]));
+      player.addEventListener(type, event => {
+        if (type === "waiting") waitingAt = performance.now();
+        edges.push([type, event.detail.isBuffering]);
+      });
     }
     good(!player.isBuffering(), "preload without a play request is not buffering");
     // Attach the handler now: pause, replacement and failure reject a pending play().
@@ -670,8 +674,9 @@ void (async () => {
     await untilMedia(() => player.isBuffering(), "never entered network wait: " + name);
     good(player.isPlaying() && video.currentTime === 0 && JSON.stringify(edges) ===
       '[["waiting",true],["bufferingchange",true]]', "one buffering entry before MP4 bytes arrive");
-    await untilMedia(() => poster()?.textContent === "Buffering 96x64", "poster did not reflect the real HTTP wait");
-    return {player, video, edges, playResult};
+    if (delay === 0)
+      await untilMedia(() => poster()?.textContent === "Buffering 96x64", "poster did not reflect the real HTTP wait");
+    return {player, video, edges, playResult, waitingAt};
   };
   const resumed = await startWaiting("ready");
   resumed.video.style.width = "120px";
@@ -710,6 +715,34 @@ void (async () => {
     "disabling the poster does not replace the media element");
   good(await replaced.playResult === "AbortError" && JSON.stringify(replaced.edges.slice(2)) ===
     '[["bufferingchange",false]]', "replacement does not emit resume for the old source");
+
+  const quick = await startWaiting("quickbuffer", 2000);
+  good(quick.player.isBuffering() && poster() === null,
+    "delaying the poster leaves the real wait and its events immediate");
+  await release("quickbuffer");
+  good(await quick.playResult === "played" && poster() === null, "recovering inside the delay skips the poster");
+  await untilMedia(() => !quick.player.isBuffering() && quick.edges.length === 4, "short wait did not complete");
+  good(JSON.stringify(quick.edges.slice(2)) === '[["resume",false],["bufferingchange",false]]',
+    "poster delay does not delay or consume the resume event");
+  quick.player.pause();
+
+  const slowDelay = 300;
+  const slow = await startWaiting("slowbuffer", slowDelay);
+  await untilMedia(() => poster()?.textContent === "Buffering 96x64", "sustained wait never revealed its poster");
+  good(performance.now() - slow.waitingAt >= slowDelay - 15, "buffering poster appeared before the threshold");
+  await release("slowbuffer");
+  good(await slow.playResult === "played", "sustained wait never recovered");
+  await untilMedia(() => poster() === null, "sustained wait poster did not clear after playback");
+  slow.player.pause();
+
+  const canceled = await startWaiting("cancelbuffer", 600);
+  canceled.player.pause();
+  good(await canceled.playResult === "AbortError", "canceling during the delay aborts the pending play");
+  await new Promise(resolve => setTimeout(resolve, 650));
+  good(!canceled.player.isBuffering() && poster() === null &&
+    JSON.stringify(canceled.edges.slice(2)) === '[["bufferingchange",false]]',
+    "a canceled timer does not show a stale poster or report resume");
+  await release("cancelbuffer");
 
   await phase("pause and end posters on real MP4");
   const statePosters = {...posterProps, showPosterWhenUnplayed: false,

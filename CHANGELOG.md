@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Delay the buffering poster on the MP4-backed React Player without delaying playback events or the buffering ref state.
+
 - Opt in to skipping non-empty existing batch outputs, with separate reports for skipped and newly rendered files.
 
 - Join matching opaque AV1 MP4 chunks by verified video packet copy, with an optional aligned WAV soundtrack.
