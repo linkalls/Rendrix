@@ -5,7 +5,7 @@ import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PlayerProps } from "./preview-player";
 import { createPreviewController } from "./preview-controller";
-import { snapshotPageBody } from "./preview-snapshot-page";
+import { existingMp4PageBody, snapshotPageBody } from "./preview-snapshot-page";
 import { previewCaptionCues, readPreviewCaptions } from "./preview-captions";
 import { writePlainWebVtt } from "./webvtt-text";
 import type { Subtitle } from "./timeline";
@@ -123,6 +123,54 @@ function serveMp4(file: Bun.BunFile, request: Request) {
   headers.set("Content-Range", `bytes ${start}-${end}/${size}`);
   headers.set("Content-Length", String(end - start + 1));
   return new Response(file.slice(start, end + 1, "video/mp4"), { status: 206, headers });
+}
+
+export type Mp4ReviewOptions = {
+  input: string;
+  /** Optional local SRT or VTT already on this exact file's media clock. */
+  captionsFile?: string;
+  signal?: AbortSignal;
+};
+
+/** Review an already-rendered MP4 without starting the native engine. */
+export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: PreviewSite) => Promise<T>): Promise<T> {
+  const { input, captionsFile, signal } = options;
+  signal?.throwIfAborted();
+  if (typeof input !== "string" || /^[a-z][a-z0-9+.-]*:\/\//i.test(input) || extname(input).toLowerCase() !== ".mp4") {
+    throw new Error("Review requires a local MP4 path");
+  }
+  const path = resolve(input);
+  const actual = await lstat(path, { bigint: true });
+  if (!actual.isFile() || actual.size === 0n || actual.size > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error("Review requires a nonempty regular MP4 file");
+  }
+  const cues = captionsFile === undefined ? undefined : await readPreviewCaptions(captionsFile, signal);
+  cues?.sort((a, b) => a.startMs - b.startMs);
+  const captions = cues === undefined ? undefined : writePlainWebVtt(cues);
+  const body = existingMp4PageBody(captions !== undefined);
+  signal?.throwIfAborted();
+  async function sameFile() {
+    const now = await lstat(path, { bigint: true }).catch(() => null);
+    return now?.isFile() && now.dev === actual.dev && now.ino === actual.ino && now.size === actual.size &&
+      now.mtimeNs === actual.mtimeNs && now.ctimeNs === actual.ctimeNs;
+  }
+  if (!await sameFile()) throw new Error("Review source changed before playback");
+  return withLoopbackSite(async (route, request) => {
+    if (signal?.aborted) return new Response(null, { status: 503 });
+    if (route === "" && request.method === "GET") return previewPage(body);
+    if (route === "preview.mp4" && (request.method === "GET" || request.method === "HEAD")) {
+      if (!await sameFile()) return new Response(null, { status: 409 });
+      return serveMp4(Bun.file(path), request);
+    }
+    if (captions !== undefined && route === "captions.vtt" && (request.method === "GET" || request.method === "HEAD")) {
+      return new Response(request.method === "HEAD" ? null : captions,
+        { headers: { "Content-Type": "text/vtt; charset=utf-8", "Cache-Control": "no-store" } });
+    }
+    if (cues !== undefined && route === "caption-cues.json" && request.method === "GET") {
+      return Response.json(cues, { headers: { "Cache-Control": "no-store" } });
+    }
+    return new Response(null, { status: 404 });
+  }, use);
 }
 
 async function previewSavePath(path: string | undefined, audio: boolean | undefined, signal?: AbortSignal) {

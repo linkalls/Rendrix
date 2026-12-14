@@ -10,7 +10,7 @@ import { addCaptionsCli, addCaptionsUsage, extractAudioCli, extractAudioUsage, e
 import { withCliArtifactDirectory } from "./cli-artifacts";
 import type { OnArtifact } from "./artifact";
 import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, getCompositions, listCompositions, planBatch, proResSettings, render, renderBatch, renderFrames, renderStill, renderStillWithDefaultOutput, renderWithDefaultOutput, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type BatchSkippedExport, type RenderBatchOptions, type RenderOptions, type RenderProgress, type StillFormat, type VideoAudioCodec, type X264Preset, type X265Preset } from "./render";
-import { withPreviewServer } from "./player";
+import { withMp4Review, withPreviewServer } from "./player";
 import type { Renderer, VideoConfig } from "./index";
 import { propsObject } from "./compositions";
 import { maxCaptionBytes, readCaptionFile } from "./preview-captions";
@@ -179,6 +179,7 @@ const usages = {
   "stitch-frames": stitchFramesUsage,
   "combine-chunks": "Usage: rendrix combine-chunks --out OUTPUT.mp4 [--codec h264|h265|av1] --fps N --frames-per-chunk N --duration N [--frames START-END|START-] [--audio-wav MIX.wav] [--chapters CHAPTERS.json] [--timeout-ms N] [--force] -- CHUNK.mp4 [CHUNK.mp4 ...]",
   "extract-audio": extractAudioUsage,
+  "review-mp4": "Usage: rendrix review-mp4 INPUT.mp4 [--captions INPUT.srt|INPUT.vtt]",
   "replace-audio": replaceAudioUsage,
   "add-captions": addCaptionsUsage,
   "set-chapters": setChaptersUsage,
@@ -202,6 +203,7 @@ const commands = {
   "stitch-frames": "Encode an ordered local image manifest to MP4",
   "combine-chunks": "Join compatible H.264, H.265 or AV1 MP4 chunks",
   "extract-audio": "Copy a local audio track without transcoding",
+  "review-mp4": "Review a saved MP4 without rerendering",
   "replace-audio": "Replace an MP4 soundtrack without re-encoding video",
   "add-captions": "Add selectable MP4 captions without re-encoding picture or audio",
   "set-chapters": "Replace or remove MP4 chapters without re-encoding",
@@ -427,6 +429,27 @@ async function cutTimelineCli(kind: "cut-captions" | "cut-chapters", args: strin
   process.stdout.write(serialized);
 }
 
+async function reviewMp4Cli(args: string[]) {
+  const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true,
+    options: { captions: { type: "string", multiple: true } } });
+  if (positionals.length !== 1 || (values.captions?.length ?? 0) > 1) throw new Error(usages["review-mp4"]);
+  const stop = new AbortController();
+  const cancel = () => stop.abort();
+  process.on("SIGINT", cancel);
+  process.on("SIGTERM", cancel);
+  try {
+    await withMp4Review({ input: positionals[0]!, captionsFile: values.captions?.[0], signal: stop.signal }, async ({ url }) => {
+      console.log(url.href);
+      if (!stop.signal.aborted) await new Promise<void>(done => stop.signal.addEventListener("abort", () => done(), { once: true }));
+    });
+  } catch (error) {
+    if (!stop.signal.aborted || error !== stop.signal.reason) throw error;
+  } finally {
+    process.off("SIGINT", cancel);
+    process.off("SIGTERM", cancel);
+  }
+}
+
 async function main(args: string[]) {
   if (printCliHelp(args)) return;
   if (args.length === 0) throw new Error(generalHelp);
@@ -434,6 +457,7 @@ async function main(args: string[]) {
   if (args[0] === "stitch-frames") return stitchFramesCli(args.slice(1));
   if (args[0] === "combine-chunks") return combineChunksCli(args.slice(1));
   if (args[0] === "extract-audio") return extractAudioCli(args.slice(1));
+  if (args[0] === "review-mp4") return reviewMp4Cli(args.slice(1));
   if (args[0] === "replace-audio") return replaceAudioCli(args.slice(1));
   if (args[0] === "add-captions") return addCaptionsCli(args.slice(1));
   if (args[0] === "set-chapters") return setChaptersCli(args.slice(1));

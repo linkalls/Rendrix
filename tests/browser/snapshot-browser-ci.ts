@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { withPreviewServer } from "rendrix/player";
+import { withMp4Review, withPreviewServer } from "rendrix/player";
 import { renderStill } from "rendrix/render";
 import { declaredSvgDimensions } from "../../packages/rendrix/src/remotion-svg-dimensions";
 
@@ -359,6 +359,39 @@ async function checkSnapshot(url: string, profile: string) {
   });
 }
 
+async function checkMp4Review(url: string, profile: string) {
+  await inChrome(profile, async (cdp, evaluate) => {
+    await cdp("Page.navigate", { url });
+    await until(async () => await evaluate("document.querySelector('video')?.readyState >= 2") ? true : null,
+      "The existing MP4 did not decode in Chrome");
+    assert.equal(await evaluate('document.querySelector("#frame-position")'), null);
+    await evaluate(`(() => {
+      document.querySelector("video track").track.mode = "disabled";
+      document.querySelector("#caption-search").open = true;
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true, value: { writeText: async value => { window.reviewCopied = value; } },
+      });
+    })()`);
+    await until(async () => await evaluate("Boolean(document.querySelector('#caption-search input:not(:disabled)'))")
+      ? true : null, "Existing MP4 captions did not load");
+    assert.deepEqual(await evaluate(`(() => {
+      const input = document.querySelector("#caption-search input");
+      input.value = "推古朝 ＜確認＞";
+      input.dispatchEvent(new Event("input"));
+      const row = document.querySelector("#caption-results button");
+      row.click();
+      return [row.textContent,row.childElementCount];
+    })()`), ["0.437s · 推古朝 <確認>",0]);
+    await until(async () => await evaluate(`(() => {
+      const video = document.querySelector("video");
+      return !video.seeking && video.paused && Math.abs(video.currentTime - .437) < .001;
+    })()`) ? true : null, "Caption did not seek on the original MP4 clock");
+    await evaluate('document.querySelector("#copy-preview-time").click()');
+    await until(async () => await evaluate('window.reviewCopied === "0.437"') ? true : null,
+      "Existing MP4 time was not copied");
+  });
+}
+
 async function checkSilentPng(url: string, profile: string, downloads: string, expected: Buffer[]) {
   await mkdir(downloads);
   const gates = new Map([9, 10].map(frame => [frame, Promise.withResolvers<void>()]));
@@ -447,6 +480,16 @@ try {
     audio: true, audioWav: tone, captionsFile, startFrame: 8, endFrame: 17, initialFrame: 10, initialLoop: true,
     chapters: [{ startFrame: 0, title: "飛鳥" }, { startFrame: 7, title: "東山 <資料> & 確認" }] }, ({ url }) => checkSnapshot(url.href, join(dir, "chrome")));
   console.log("PASS: native A/V preview seeks, loops and shows clipped UTF-8 captions on the same MP4 in Chrome");
+  const mp4 = join(dir, "既存.mp4"), reviewText = join(dir, "レビュー字幕.srt");
+  assert.equal(Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error",
+    "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=0.8", "-i", tone, "-shortest",
+    "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-movflags", "+faststart", mp4],
+    { stderr: "inherit" }).exitCode, 0);
+  await Bun.write(reviewText, ["1", "00:00:00,437 --> 00:00:00,690", "推古朝 <確認>", ""].join("\n"));
+  const original = await Bun.file(mp4).bytes();
+  await withMp4Review({ input: mp4, captionsFile: reviewText }, ({ url }) => checkMp4Review(url.href, join(dir, "chrome-review")));
+  assert.deepEqual(await Bun.file(mp4).bytes(), original);
+  console.log("PASS: Chrome reviewed the unchanged existing MP4, searched Japanese captions and copied the original clock");
   const expected = await Promise.all([9, 10].map(async frame => {
     const out = join(dir, `native-${frame}.png`);
     await renderStill({ input: "tests/preview-range-fixture.tsx", renderer: "cpu", frame, out });
