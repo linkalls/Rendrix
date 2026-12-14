@@ -60,6 +60,44 @@ test("marked spring tails match reference RGBA across later stops and the final 
   }
 });
 
+test("scoped OKLab and OKLCH colors match Remotion clipping, alpha and mixed palettes", () => {
+  const colors = [
+    "oklch(62.3% .214 259.815)", "oklch(0.74 0.17 40 / .5)",
+    "oklch(70% .4 130)", "oklab(.7 .06 .07)",
+    "oklch(100% 0 none / none)", "oklch(.6 -0.15 30)",
+    "oklch(70% 50% 180deg / 40%)", "oklch(70% 0.3 -0.5turn / 0.25)",
+    "oklch(65% 35% 1.8rad / .25)", "oklch(65% 35% 80grad / .25)",
+    "oklab(none none none / none)", "oklab(.6 -25% 12% / 100%)",
+  ];
+  expect(interpolateColors(0, [0], ["oklch(.7 .4 130)"])).toBe("rgba(49, 194, 0, 1)");
+  for (const color of colors) {
+    expect(interpolateColors(0, [0], [color])).toBe(reference(0, [0], [color]));
+    for (const frame of [-1, 0, 1.5, 4, 7, 9]) {
+      const palette = [color, "#23649845", "oklch(74% .17 40 / .5)"];
+      const easing = [remotionEasing.spring({ allowTail: true }), remotionEasing.linear];
+      const refEasing = [ReferenceEasing.spring({ allowTail: true }), ReferenceEasing.linear];
+      expect(interpolateColors(frame, [0, 4, 8], palette, {easing, posterize: .5}))
+        .toBe(reference(frame, [0, 4, 8], palette, {easing: refEasing, posterize: .5}));
+    }
+  }
+  for (const color of ["oklch(50% 0)", "oklab(60% 0 0/ junk)", "oklch(40% 0 4ms)", "oklch(50% 0 30) junk"]) {
+    expect(() => interpolateColors(0, [0], [color])).toThrow("Invalid OKLab/OKLCH");
+  }
+});
+
+test("pinned Tailwind palette and an OKLCH gamut grid match Remotion endpoints", async () => {
+  const css = await Bun.file(new URL("../node_modules/tailwindcss/theme.css", import.meta.url)).text();
+  const palette = [...css.matchAll(/--color-[\w-]+:\s*(oklch\([^)]*\))/g)].map(match => match[1]!);
+  expect(palette.length).toBeGreaterThan(200);
+  const assertEqual = (color: string) => expect(interpolateColors(0, [0], [color])).toBe(reference(0, [0], [color]));
+  for (const color of palette) assertEqual(color);
+  for (const lightness of [0, .17, .5, .74, 1])
+    for (const chroma of [0, .03, .17, .4])
+      for (const hue of [-360, -33, 0, 29, 95, 130, 180, 258, 320, 400])
+        for (const alpha of [0, .05, .5, .95, 1])
+          assertEqual(`oklch(${lightness} ${chroma} ${hue} / ${alpha})`);
+});
+
 test("cached color parsing respects palette edits and retains validation outside the active segment", () => {
   const input = [0, 10, 20];
   const colors = ["red", "blue", "white"];
@@ -119,6 +157,12 @@ console.log(JSON.stringify({complete:true, format:"png", frame:request.frame,
       "--out", springOut, "--remotion-entry", "--renderer", "cpu");
     if (tail.code !== 0) throw new Error(tail.err);
     expect(await Bun.file(springOut).text()).toContain("background-color:" + springPaletteReference(3));
+    const okOut = join(dir, "ok.png");
+    const ok = run("still", fixture, "--engine", worker, "--composition", "OkPalette", "--frame", "2",
+      "--out", okOut, "--remotion-entry", "--renderer", "cpu");
+    if (ok.code !== 0) throw new Error(ok.err);
+    expect(await Bun.file(okOut).text()).toContain("background-color:" + okPaletteReference(2));
+
 
   } finally {
     await rm(dir, {recursive: true, force: true});
@@ -130,6 +174,10 @@ function springPaletteReference(frame: number) {
     easing: [ReferenceEasing.spring({ damping: 9, stiffness: 92, mass: 1,
       durationRestThreshold: 0.08, allowTail: true }), ReferenceEasing.linear],
   });
+}
+
+function okPaletteReference(frame: number) {
+  return reference(frame, [0, 2, 4], ["oklch(.7 .4 130)", "oklab(.7 .06 .07)", "oklch(62.3% .214 259.815)"]);
 }
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("CPU export paints the scoped color ramp", async () => {
@@ -159,6 +207,17 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("CPU export paints the scoped color ram
       return [...rgba.slice(5, -1).split(",").slice(0, 3).map(Number), 255];
     });
     expect(Array.from({length: 7}, (_, i) => Array.from(spring.slice(i * 1024, i * 1024 + 4)))).toEqual(expected);
+    const rawOk = join(dir, "ok.rgba");
+    await render({ input: fixture, out: join(dir, "ok.mp4"), rawFrames: rawOk, renderer: "cpu",
+      composition: "OkPalette", remotionEntry: true });
+    const ok = new Uint8Array(await Bun.file(rawOk).arrayBuffer());
+    expect(ok.length).toBe(16 * 16 * 4 * 5);
+    const okExpected = Array.from({length: 5}, (_, i) => {
+      const rgba = okPaletteReference(i);
+      return [...rgba.slice(5, -1).split(",").slice(0, 3).map(Number), 255];
+    });
+    expect(Array.from({length: 5}, (_, i) => Array.from(ok.slice(i * 1024, i * 1024 + 4)))).toEqual(okExpected);
+
 
   } finally {
     await rm(dir, {recursive: true, force: true});

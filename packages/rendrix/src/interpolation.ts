@@ -1,3 +1,5 @@
+import { parseOkColor } from "./ok-color";
+
 export type Extrapolation = "extend" | "clamp" | "identity" | "wrap";
 type InterpolationOutput = "linear" | "perceptual-scale";
 type InterpolationOptions = {
@@ -152,13 +154,22 @@ function cssColor(value: string): RGBA {
   // new arrays each frame, and may also mutate and reuse one array.
   const cached = colorCache.get(value);
   if (cached !== undefined) return cached;
-  const color = Bun.color(value, "{rgba}");
-  if (!color || typeof color !== "object") {
-    throw new Error(`Unsupported interpolation color: ${value}. Use hex, CSS names, rgb(a), or hsl(a).`);
+  let parsed: RGBA;
+  if (/^\s*okl(?:ab|ch)\(/i.test(value)) {
+    // Bun can gamut-map saturated OK colors or reject their numeric lightness.
+    // The scoped API needs endpoint clipping and the reference 8-bit alpha.
+    const color = parseOkColor(value);
+    if (!color) throw new Error(`Unsupported interpolation color: ${value}. Invalid OKLab/OKLCH coordinates.`);
+    parsed = color;
+  } else {
+    const color = Bun.color(value, "{rgba}");
+    if (!color || typeof color !== "object") {
+      throw new Error(`Unsupported interpolation color: ${value}. Use hex, CSS names, rgb(a), hsl(a), oklab, or oklch.`);
+    }
+    // Bun returns alpha as a float from an 8-bit channel. Recover the exact
+    // byte before interpolating so float32 quantization cannot skew midpoints.
+    parsed = { r: color.r, g: color.g, b: color.b, a: Math.round(color.a * 255) };
   }
-  // Bun returns alpha as a float from an 8-bit channel. Recover the exact
-  // byte before interpolating so float32 quantization cannot skew midpoints.
-  const parsed = { r: color.r, g: color.g, b: color.b, a: Math.round(color.a * 255) };
   if (value.length <= colorCacheKeyLimit) {
     // Once full, don't evict on every miss: generated colors may never
     // repeat. A later miss-heavy interval lets a new scene seed the cache.
