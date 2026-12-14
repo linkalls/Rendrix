@@ -51,7 +51,8 @@ struct Config {
     gif_sampling: Option<GifSampling>,
     prores_profile: Option<ProResProfile>,
     prores_bits_per_macroblock: Option<u32>,
-    hevc_pixel_format: Option<HevcPixelFormat>,
+    hevc_pixel_format: Option<Yuv420PixelFormat>,
+    av1_pixel_format: Option<Yuv420PixelFormat>,
     avc_chroma_format: Option<AvcChromaFormat>,
     av1_preset: Option<Av1Preset>,
     color_space: Option<VideoColorSpace>,
@@ -1169,6 +1170,10 @@ fn run() -> Result<()> {
         hevc || config.hevc_pixel_format.is_none(),
         "HEVC pixel format requires libx265"
     );
+    ensure!(
+        av1 || config.av1_pixel_format.is_none(),
+        "AV1 pixel format requires libaom-av1"
+    );
     if av1 {
         ensure!(
             !config.transparent && config.audio_format.is_none(),
@@ -1195,7 +1200,12 @@ fn run() -> Result<()> {
     } else if hevc {
         config
             .hevc_pixel_format
-            .unwrap_or(HevcPixelFormat::Eight)
+            .unwrap_or(Yuv420PixelFormat::Eight)
+            .as_str()
+    } else if av1 {
+        config
+            .av1_pixel_format
+            .unwrap_or(Yuv420PixelFormat::Eight)
             .as_str()
     } else {
         prores.map_or_else(
@@ -2330,14 +2340,14 @@ impl Av1Preset {
 }
 
 #[derive(Clone, Copy, Deserialize)]
-enum HevcPixelFormat {
+enum Yuv420PixelFormat {
     #[serde(rename = "yuv420p")]
     Eight,
     #[serde(rename = "yuv420p10le")]
     Ten,
 }
 
-impl HevcPixelFormat {
+impl Yuv420PixelFormat {
     fn as_str(self) -> &'static str {
         match self {
             Self::Eight => "yuv420p",
