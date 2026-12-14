@@ -502,6 +502,60 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame
       expect(adjacentResult.replacedRanges).toEqual([{ startSeconds: 0, endSeconds: .5 }, { startSeconds: .5, endSeconds: 1 }]);
       expect(videoPackets(adjacent)).toBe(videoPackets(video));
 
+      // A short take in a fixed cue slot must remove all of the old
+      // sentence, including the tail after the new take ends.
+      const slot = join(dir, "区間差し替え.mp4");
+      const slotArgs = [process.execPath, cli, "replace-audio", video,
+        "--at", ".413", "--until", "1.403", "--audio-m4a", m4a, "--out", slot];
+      const slotInfo = JSON.parse(command(slotArgs).toString());
+      expect(slotInfo.replacedRange).toEqual({ startSeconds: .413, endSeconds: 1.403 });
+      const slotPcm = pcm(slot);
+      expect(slotPcm.length).toBe(originalPcm.length);
+      const quiet = (p: Buffer, start: number, stop: number) => {
+        let peak = 0;
+        for (let i = Math.round(start * 48000) * 4; i < Math.round(stop * 48000) * 4; i += 2) {
+          peak = Math.max(peak, Math.abs(p.readInt16LE(i)));
+        }
+        return peak;
+      };
+      expect(quiet(originalPcm, 1.05, 1.3)).toBeGreaterThan(2000);
+      expect(quiet(slotPcm, 1.05, 1.3)).toBeLessThan(15);
+      expect(energy(slotPcm, 0, 660, 30000, 2400)).toBeGreaterThan(650);
+      expect(energy(slotPcm, 0, 440, 5000, 2400)).toBeGreaterThan(2400);
+      expect(energy(slotPcm, 0, 440, 68800, 1900)).toBeGreaterThan(2400);
+      expect(energy(slotPcm, 0, 330, 78000, 2400)).toBeGreaterThan(2400);
+      expect(videoPackets(slot)).toBe(videoPackets(video));
+      expect(subtitlePackets(slot, 0)).toBe(subtitlePackets(video, 0));
+      expect(await extractMp4Chapters({ input: slot })).toEqual(await extractMp4Chapters({ input: video }));
+      expect(await Bun.file(video).bytes()).toEqual(original);
+      const savedSlot = await Bun.file(slot).bytes();
+      const validOutput = { videoSource: video, outputLocation: slot, force: true, audioWav: wav };
+      await expect(replaceAudio({ ...validOutput, endSeconds: 1 })).rejects.toThrow("requires atSeconds");
+      await expect(replaceAudio({ ...validOutput, atSeconds: 1, endSeconds: 1 })).rejects.toThrow("greater than atSeconds");
+      await expect(replaceAudio({ ...validOutput, atSeconds: 1, endSeconds: 1 + .1 / 48000 })).rejects.toThrow("source sample rate");
+      await expect(replaceAudio({ ...validOutput, atSeconds: 2.5, endSeconds: 3.1 })).rejects.toThrow("inside the audio track");
+      await expect(replaceAudio({ ...validOutput, atSeconds: 1, endSeconds: 1.49 })).rejects.toThrow("does not fit");
+      await expect(replaceAudio({ videoSource: video, outputLocation: slot, force: true, edits: [
+        { atSeconds: 0, endSeconds: 1.1, audioWav: wav }, { atSeconds: 1, audioWav: wav },
+      ] })).rejects.toThrow("overlap");
+      expect(await Bun.file(slot).bytes()).toEqual(savedSlot);
+      const boundedBatch = join(dir, "bounded-batch.mp4");
+      await Bun.write(manifest, JSON.stringify([
+        { atSeconds: 1.403, audioMp3: "二節.mp3" },
+        { atSeconds: .413, endSeconds: 1.403, audioM4a: "一節.m4a" },
+      ]));
+      const bounded = JSON.parse(command([process.execPath, cli, "replace-audio", video,
+        "--edits", manifest, "--out", boundedBatch]).toString());
+      expect(bounded.replacedRanges[0]).toEqual({ startSeconds: .413, endSeconds: 1.403 });
+      expect(bounded.replacedRanges[1].startSeconds).toBe(1.403);
+      const boundedPcm = pcm(boundedBatch);
+      expect(boundedPcm.length).toBe(originalPcm.length);
+      expect(quiet(boundedPcm, 1.05, 1.3)).toBeLessThan(15);
+      expect(energy(boundedPcm, 0, 790, 76000, 2400)).toBeGreaterThan(650);
+      expect(videoPackets(boundedBatch)).toBe(videoPackets(video));
+      expect(subtitlePackets(boundedBatch, 0)).toBe(subtitlePackets(video, 0));
+      console.log("Bounded phrase replacement: padded 0.500 s recording through 1.403 s, with identical picture/subtitle packets and unchanged neighboring clocks");
+
       const savedBatch = await Bun.file(batchOut).bytes();
       const runBatch = (edits: NonNullable<Parameters<typeof replaceAudio>[0]["edits"]>, signal?: AbortSignal) =>
         replaceAudio({ videoSource: video, outputLocation: batchOut, force: true, edits, signal });
@@ -509,7 +563,9 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame
       await expect(runBatch([{ atSeconds: 0, audioWav: wav }, { atSeconds: 2.6, audioMp3: second }])).rejects.toThrow("does not fit");
       await expect(runBatch([{ atSeconds: 0, audioWav: wav }], AbortSignal.abort(new Error("batch cancelled")))).rejects.toThrow("batch cancelled");
       expect(await Bun.file(batchOut).bytes()).toEqual(savedBatch);
-      expect(Bun.spawnSync([...batchArgs, "--at", "1"]).stderr.toString()).toContain("--edits cannot be combined");
+      for (const flag of ["--at", "--until"]) {
+        expect(Bun.spawnSync([...batchArgs, flag, "1"]).stderr.toString()).toContain("--edits cannot be combined");
+      }
       await Bun.write(manifest, JSON.stringify([{ atSeconds: 0, audioWav: "https://invalid.example/not-local.wav" }]));
       expect(Bun.spawnSync([...batchArgs, "--force"]).stderr.toString()).toContain("local file paths");
       await Bun.write(manifest, JSON.stringify(Array.from({ length: 17 }, () => ({ atSeconds: 0, audioWav: "一節.wav" }))));

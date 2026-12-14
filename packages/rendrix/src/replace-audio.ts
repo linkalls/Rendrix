@@ -7,7 +7,11 @@ type AudioFile =
   | { audioWav: string; audioMp3?: never; audioM4a?: never }
   | { audioMp3: string; audioWav?: never; audioM4a?: never }
   | { audioM4a: string; audioWav?: never; audioMp3?: never };
-export type AudioReplacementEdit = AudioFile & { atSeconds: number };
+export type AudioReplacementEdit = AudioFile & {
+  atSeconds: number;
+  /** Replace through this exclusive media time, padding a shorter take with silence. */
+  endSeconds?: number;
+};
 
 export type ReplaceAudioOptions = {
   videoSource: string;
@@ -17,14 +21,14 @@ export type ReplaceAudioOptions = {
   timeoutMs?: number;
   signal?: AbortSignal;
 } & (
-  | (AudioFile & { edits?: never; padShorter?: boolean; atSeconds?: number })
-  | { edits: readonly AudioReplacementEdit[]; audioWav?: never; audioMp3?: never; audioM4a?: never; atSeconds?: never; padShorter?: never }
+  | (AudioFile & { edits?: never; padShorter?: boolean; atSeconds?: number; endSeconds?: number })
+  | { edits: readonly AudioReplacementEdit[]; audioWav?: never; audioMp3?: never; audioM4a?: never; atSeconds?: never; endSeconds?: never; padShorter?: never }
 );
 
 const audioKeys = ["audioWav", "audioMp3", "audioM4a"] as const;
 const requiredAudio = "exactly one of audioWav or audioMp3 or audioM4a";
-const allowed = new Set(["videoSource", ...audioKeys, "edits", "outputLocation", "padShorter", "atSeconds", "force", "timeoutMs", "signal"]);
-const editKeys = new Set(["atSeconds", ...audioKeys]);
+const allowed = new Set(["videoSource", ...audioKeys, "edits", "outputLocation", "padShorter", "atSeconds", "endSeconds", "force", "timeoutMs", "signal"]);
+const editKeys = new Set(["atSeconds", "endSeconds", ...audioKeys]);
 const maxEdits = 16;
 const mp3Rates = [16000, 22050, 24000, 32000, 44100, 48000];
 const invalidWav = `Replacement audio must be mono/stereo PCM16 WAV at ${narrationWavRates}`;
@@ -33,6 +37,14 @@ const invalidM4a = `Replacement M4A must contain only one zero-start mono/stereo
 function validateStart(at: unknown): asserts at is number {
   if (typeof at !== "number" || !Number.isFinite(at) || at < 0 || at > 43_200) {
     throw new RangeError("replaceAudio atSeconds must be from 0 to 43200");
+  }
+}
+
+function validateEnd(end: unknown, at: number | undefined) {
+  if (end === undefined) return;
+  if (at === undefined) throw new Error("replaceAudio endSeconds (--until) requires atSeconds (--at)");
+  if (typeof end !== "number" || !Number.isFinite(end) || end <= at || end > 43_200) {
+    throw new RangeError("replaceAudio endSeconds must be greater than atSeconds and at most 43200");
   }
 }
 
@@ -48,17 +60,18 @@ export function validateAudioEdits(value: unknown): asserts value is readonly Au
       throw new Error(`Audio edit ${i + 1} requires atSeconds and ${requiredAudio}`);
     }
     validateStart(edit.atSeconds);
+    validateEnd(edit.endSeconds, edit.atSeconds);
   }
 }
 
-function audioInput(entry: Partial<Record<typeof audioKeys[number], string>> & { atSeconds?: number }) {
+function audioInput(entry: Partial<Record<typeof audioKeys[number], string>> & { atSeconds?: number; endSeconds?: number }) {
   const keys = audioKeys.filter(k => entry[k] !== undefined);
   if (keys.length !== 1) throw new Error("replaceAudio requires " + requiredAudio);
   const key = keys[0]!;
   const format = key === "audioWav" ? "wav" : key === "audioMp3" ? "mp3" : "m4a";
   const path = localAudioPath(entry[key], key, "replaceAudio");
   if (extname(path).toLowerCase() !== "." + format) throw new Error("Replacement audio extension must match its format");
-  return { path, format, demuxer: format === "m4a" ? "mov" : format, atSeconds: entry.atSeconds } as const;
+  return { path, format, demuxer: format === "m4a" ? "mov" : format, atSeconds: entry.atSeconds, endSeconds: entry.endSeconds } as const;
 }
 
 const codecs = new Set(["h264", "hevc", "av1"]);
@@ -171,15 +184,16 @@ function comparableChapters(chapters: readonly ProbedMp4Chapter[] = []) {
 export async function replaceAudio(options: ReplaceAudioOptions): Promise<ReplaceAudioResult> {
   for (const key of Object.keys(options)) if (!allowed.has(key)) throw new Error("Unsupported replaceAudio option: " + key);
   const video = localAudioPath(options.videoSource, "videoSource", "replaceAudio");
-  const { force = false, padShorter = false, atSeconds, edits, timeoutMs = 120_000, signal } = options;
+  const { force = false, padShorter = false, atSeconds, endSeconds, edits, timeoutMs = 120_000, signal } = options;
   if (edits !== undefined) {
-    if (audioKeys.some(k => options[k] !== undefined) || atSeconds !== undefined || options.padShorter !== undefined) {
-      throw new Error("--edits cannot be combined with a single replacement, --at or --pad-shorter");
+    if (audioKeys.some(k => options[k] !== undefined) || atSeconds !== undefined || endSeconds !== undefined || options.padShorter !== undefined) {
+      throw new Error("--edits cannot be combined with a single replacement, --at, --until or --pad-shorter");
     }
     validateAudioEdits(edits);
   }
   const replacements = (edits ?? [options]).map(audioInput);
   if (atSeconds !== undefined) validateStart(atSeconds);
+  validateEnd(endSeconds, atSeconds);
   if (atSeconds !== undefined && padShorter) throw new Error("--at cannot be combined with --pad-shorter");
   const partial = edits !== undefined || atSeconds !== undefined;
   const out = localAudioPath(options.outputLocation, "outputLocation", "replaceAudio");
@@ -270,9 +284,13 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
       !Number.isSafeInteger(samples) || samples <= 0 || Math.abs(samples - expectedSamples) > tolerance)) {
     throw new Error("Partial replacement requires one zero-start mono/stereo AAC-LC track spanning the MP4");
   }
-  const ordered = replacements.map(entry => ({ ...entry, start: Math.round((entry.atSeconds ?? 0) * outputRate) }))
+  const ordered = replacements.map(entry => ({ ...entry, start: Math.round((entry.atSeconds ?? 0) * outputRate),
+    end: entry.endSeconds === undefined ? undefined : Math.round(entry.endSeconds * outputRate) }))
     .sort((a, b) => a.start - b.start);
   if (partial && ordered.some(e => e.start >= samples)) throw new Error("An edit must start before the end of the audio track");
+  if (ordered.some(e => e.end !== undefined && (e.end <= e.start || e.end > samples))) {
+    throw new Error("An edit end must be inside the audio track and after its start at the source sample rate");
+  }
   const verifyAacClock = (path: string, length: number, label: string) => run(ffprobe, [
     "-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-select_streams", "a:0",
     "-show_frames", "-show_entries", "frame=pts,nb_samples:frame_side_data=", "-of", "compact", path,
@@ -283,7 +301,7 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
   for (const entry of ordered) {
     if (entry.start < (ranges.at(-1)?.end ?? 0)) throw new Error("Audio edits overlap after conversion to the source sample rate");
     const { track, sourceSamples } = whole ?? await inspectReplacement(entry);
-    const audioLabel = entry.format.toUpperCase(), available = samples - entry.start;
+    const audioLabel = entry.format.toUpperCase(), available = (entry.end ?? samples) - entry.start;
     const wrongDuration = (observed: number, lowerBound = false) => {
       if (partial) return new Error(`Replacement ${audioLabel} does not fit at ${(entry.start / outputRate).toFixed(3)} s (${(available / outputRate).toFixed(3)} s available)`);
       const detail = entry.format === "mp3" ? `; decoded ${lowerBound ? "at least " : ""}${(observed / outputRate).toFixed(3)} s` : "";
@@ -318,7 +336,11 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
         ? invalidWav : "Replacement MP3 contains no decoded audio");
     }
     if (originalSamples > maxSamples || (!padShorter && !partial && originalSamples < samples - tolerance)) throw wrongDuration(originalSamples);
-    ranges.push({ start: entry.start, end: entry.start + originalSamples, inputFilter });
+    const end = entry.end ?? entry.start + originalSamples;
+    // A shorter take must replace the old tail, not reveal it or move
+    // subsequent phrases. Pad only this explicitly bounded interval.
+    const pad = entry.end !== undefined && originalSamples < available ? `apad=whole_len=${available},` : "";
+    ranges.push({ start: entry.start, end, inputFilter: inputFilter + pad });
   }
   const selectors = captions.map((_, i) => `s:${i}`);
   const tracksDigest = (path: string) => Promise.all(["v:0", ...selectors].map(async selector => (await run(ffprobe, [
