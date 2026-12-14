@@ -30,7 +30,7 @@ const keys = new Set(["videoFiles", "outputLocation", "codec", "fps", "framesPer
 const codecFields = ["codec_name", "codec_tag_string", "profile", "level", "width", "height", "pix_fmt", "sample_aspect_ratio",
   "field_order", "color_range", "color_space", "color_transfer", "color_primaries", "chroma_location", "extradata_hash"] as const;
 const videoFormats = {
-  h264: { name: "h264", tag: "avc1", pixels: ["yuv420p"], label: "H.264 AVC1 yuv420p" },
+  h264: { name: "h264", tag: "avc1", pixels: ["yuv420p", "yuv422p", "yuv444p"], label: "H.264 AVC1 yuv420p, yuv422p or yuv444p" },
   h265: { name: "hevc", tag: "hvc1", pixels: ["yuv420p", "yuv420p10le"], label: "H.265 HVC1 yuv420p or yuv420p10le" },
   av1: { name: "av1", tag: "av01", pixels: ["yuv420p"], label: "AV1 AV01 yuv420p" },
 } as const;
@@ -68,7 +68,9 @@ function validateMetadata(streams: Record<string, unknown>[], video: VideoFormat
   const stream = streams[0];
   if (streams.length !== (audioSamples === undefined ? 1 : 2) || stream.codec_type !== "video" || stream.codec_name !== video.name ||
       stream.codec_tag_string !== video.tag || !video.pixels.some(pixel => pixel === stream.pix_fmt) ||
-      !integer(stream.width, 2, 8192) || stream.width % 2 || !integer(stream.height, 2, 8192) || stream.height % 2 ||
+      !integer(stream.width, 2, 8192) || !integer(stream.height, 2, 8192) ||
+      (stream.pix_fmt !== "yuv444p" && stream.width % 2 !== 0) ||
+      (stream.pix_fmt !== "yuv444p" && stream.pix_fmt !== "yuv422p" && stream.height % 2 !== 0) ||
       typeof stream.extradata_hash !== "string" || !/^SHA256:[\da-f]{64}$/iu.test(stream.extradata_hash)) {
     throw new Error(audioSamples === undefined
       ? videoOnlyError(video)

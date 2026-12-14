@@ -214,6 +214,60 @@ test("combines chaptered 29-fps chunks without changing encoded pictures or audi
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
+test("joins high-chroma H.264 with odd dimensions and preserves encoded packets and decoded pixels", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-chroma-"));
+  try {
+    const fps = 29, tick = 512, total = 9;
+    const wav = join(dir, "音声.wav");
+    makeWav(wav, 0.4, 24000);
+    const chapters = [{ startFrame: 0, title: "はじめ" }, { startFrame: 6, title: "続き" }];
+    const chapterFile = join(dir, "章.json");
+    await writeFile(chapterFile, JSON.stringify(chapters));
+    const clip = (file: string, pixel: string, size: string, count: number, offset: number) => run(ffmpeg, [
+      "-f", "lavfi", "-i", `testsrc=size=${size}:rate=${fps},trim=start_frame=${offset},setpts=PTS-STARTPTS`,
+      "-frames:v", String(count), "-c:v", "libx264", "-threads", "1", "-bf", "2", "-pix_fmt", pixel,
+      "-video_track_timescale", String(tick * fps), "-an", file,
+    ]);
+    for (const [pixel, width, height] of [["yuv422p", 64, 35], ["yuv444p", 65, 35]] as const) {
+      const first = join(dir, `一-${pixel}.mp4`), second = join(dir, `二-${pixel}.mp4`), output = join(dir, `joined-${pixel}.mp4`);
+      clip(first, pixel, `${width}x${height}`, 6, 0);
+      clip(second, pixel, `${width}x${height}`, 3, 6);
+      const options = { videoFiles: [first, second], outputLocation: output, codec: "h264",
+        fps, framesPerChunk: 6, compositionDurationInFrames: total, audioWav: wav, chapters } as const;
+      const cli = Bun.spawnSync([process.execPath, fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url)),
+        "combine-chunks", "--out", output, "--fps", String(fps), "--frames-per-chunk", "6", "--duration", String(total),
+        "--audio-wav", wav, "--chapters", chapterFile, "--", first, second]);
+      if (cli.exitCode !== 0) throw new Error(cli.stderr.toString());
+      expect(JSON.parse(cli.stdout.toString())).toEqual({ out: output, chunks: 2, frames: total, fps });
+      const streams = JSON.parse(run(ffprobe, ["-select_streams", "v:0", "-show_entries",
+        "stream=width,height,pix_fmt,start_pts,duration_ts,time_base", "-of", "json", output]).toString()).streams;
+      expect(streams).toEqual([{ width, height, pix_fmt: pixel, time_base: `1/${tick * fps}`,
+        start_pts: 0, duration_ts: total * tick }]);
+      expect(hashes(output)).toEqual([...hashes(first), ...hashes(second)]);
+      const actual = frames(output);
+      expect(actual.length).toBe(width * height * 3 * total);
+      expect(actual.equals(Buffer.concat([frames(first), frames(second)]))).toBe(true);
+      verifyChapters(output, fps, total, chapters);
+      verifySoundtrack(output, Math.round(total * 48000 / fps));
+      if (pixel === "yuv444p") {
+        const silent = join(dir, "silent.mp4");
+        await combineChunks({ ...options, outputLocation: silent, audioWav: undefined, chapters: undefined });
+        expect(hashes(silent)).toEqual(hashes(output));
+        expect(frames(silent).equals(actual)).toBe(true);
+      }
+      // Equal frame counts do not make different chroma or geometry compatible.
+      const other = join(dir, `other-${pixel}.mp4`);
+      if (pixel === "yuv422p") clip(other, "yuv444p", `${width}x${height}`, 3, 6);
+      else clip(other, pixel, `${width + 2}x${height}`, 3, 6);
+      const before = await readFile(output);
+      await expect(combineChunks({ ...options, videoFiles: [first, other], force: true }))
+        .rejects.toThrow("mismatched encoding parameters");
+      expect((await readFile(output)).equals(before)).toBe(true);
+      console.log(`High-chroma join: ${pixel} ${width}x${height}, ${total} packets and decoded pictures identical, AAC and chapters verified`);
+    }
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, 30_000);
+
 test("combine-chunks CLI joins local files in argument order without clobbering", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-cli-"));
   try {

@@ -358,6 +358,7 @@ jobs:
           bun test tests/remotion-layout-utils.test.ts --test-name-pattern 'numeric spacing|digit measurements'
           bun test tests/stitch-frames.test.ts --test-name-pattern 'validates chapter|chaptered 29fps|sparse holds|sparse hold timing'
           bun test tests/render-chapters.test.ts
+          bun test tests/combine-chunks.test.ts --test-name-pattern 'high-chroma H.264'
   browser-player:
     runs-on: ubuntu-latest
     timeout-minutes: 4
