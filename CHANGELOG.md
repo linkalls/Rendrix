@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Import 16, 22.05, 32 and 96 kHz PCM16 narration directly in render soundtracks and scheduled audio cues, including canonical extensible WAV.
+
 - Read compatible PCM WAV durations from their headers when sizing scoped compositions, avoiding an FFprobe subprocess per narration clip.
 
 - Delay the buffering poster on the MP4-backed React Player without delaying playback events or the buffering ref state.

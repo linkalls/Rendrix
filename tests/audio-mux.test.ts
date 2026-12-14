@@ -127,12 +127,16 @@ test.skipIf(!engine)("44.1 kHz WAV imports and mixes on the existing 48 kHz edit
     expect(a.subarray(first * 4, (first + 300) * 4).some(byte => byte !== 0)).toBe(true);
 
     // A one-sample source must not get dropped while priming the resampler.
-    const tiny = join(dir, "short.wav"), output = join(dir, "short-output.wav");
-    const sample = toneInChannel(0, 970, 1, 44100);
-    sample.writeInt16LE(12000, 44);
-    await Bun.write(tiny, sample);
-    await render({ ...options, out: output, endFrame: 1, audioWav: tiny });
-    expect(Math.abs(decode(output).readInt16LE(0))).toBeGreaterThan(1000);
+    for (const rate of [44_100, 96_000] as const) {
+      const tiny = join(dir, `short-${rate}.wav`), output = join(dir, `short-output-${rate}.wav`);
+      const sample = toneInChannel(0, 970, 1, rate);
+      sample.writeInt16LE(12000, 44);
+      await Bun.write(tiny, sample);
+      await render({ ...options, out: output, endFrame: 1, audioWav: tiny });
+      const decoded = decode(output);
+      expect(Math.abs(decoded.readInt16LE(0))).toBeGreaterThan(1000);
+      expect(decoded.subarray(Math.ceil(48000 / rate) * 4).every(byte => byte === 0)).toBe(true);
+    }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 60000);
 
@@ -149,7 +153,7 @@ test.skipIf(!engine)("native render places mono PCM WAV narration on the 48 kHz 
     const decode = (file: string) => run([ffmpeg, "-v", "error", "-i", file, "-f", "s16le", "pipe:1"]);
     const begin = Math.floor(2 * 48000 / 29);
     const trim = 1200;
-    for (const rate of [24000, 44100, 48000] as const) {
+    for (const rate of [16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 96_000] as const) {
       const source = join(dir, `声 ${rate}.wav`);
       const reference = join(dir, `ref-${rate}.wav`);
       const mixed = join(dir, `mix-${rate}.wav`);
@@ -170,8 +174,8 @@ test.skipIf(!engine)("native render places mono PCM WAV narration on the 48 kHz 
       expect(error).toBeLessThanOrEqual(2);
       expect(pcm.subarray(begin * 4 + expected.length).every(byte => byte === 0)).toBe(true);
 
-      if (rate === 24000) {
-        const video = join(dir, "voice.mp4"), separate = join(dir, "voice.wav");
+      if (rate === 22_050 || rate === 24_000) {
+        const video = join(dir, `voice-${rate}.mp4`), separate = join(dir, `voice-${rate}.wav`);
         run([process.execPath, "packages/rendrix/src/cli.ts", "render", input, "--out", video,
           "--renderer", "cpu", "--audio-wav", source, "--separate-audio-to", separate, "--frames", "0-3"]);
         const cliPcm = decode(separate), clip = decode(reference);

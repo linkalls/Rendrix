@@ -1,4 +1,4 @@
-//! Private decoder for 24/44.1/48 kHz mono or stereo PCM16 RIFF/WAVE input.
+//! Private decoder for 16/22.05/24/32/44.1/48/96 kHz mono or stereo PCM16 RIFF/WAVE input.
 //! The mix clock remains 48 kHz; matching PCM does not invoke a subprocess.
 use crate::audio_pcm::{SAMPLE_RATE, StereoPcm};
 use crate::tool_probe::{capture, executable};
@@ -17,6 +17,10 @@ const MAX_CHUNKS: usize = 256;
 const VOICE_RATE: u32 = 24_000;
 const CD_RATE: u32 = 44_100;
 const MAX_NORMALIZED_BYTES: usize = 64 * 1024 * 1024;
+// KSDATAFORMAT_SUBTYPE_PCM in RIFF byte order, not IEEE_FLOAT.
+const PCM_SUBFORMAT: [u8; 16] = [
+    1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71,
+];
 
 #[derive(Debug)]
 struct WavData {
@@ -174,14 +178,28 @@ fn inspect_wav(input: &mut (impl Read + Seek), length: u64, streaming: bool) -> 
                 let rate = u32_at(4);
                 let channels = u16_at(2);
                 let frame_bytes = u32::from(channels) * 2;
+                let format_tag = u16_at(0);
+                let mut is_pcm = format_tag == 1;
+                if format_tag == 0xfffe && size == 40 && matches!(channels, 1 | 2) {
+                    let mut extension = [0; 24];
+                    input.read_exact(&mut extension)?;
+                    let channel_mask = u32::from_le_bytes(extension[4..8].try_into()?);
+                    let default_mask = if channels == 1 { 0x4 } else { 0x3 };
+                    is_pcm = extension[..4] == [22, 0, 16, 0]
+                        && (channel_mask == 0 || channel_mask == default_mask)
+                        && extension[8..] == PCM_SUBFORMAT;
+                }
                 ensure!(
-                    u16_at(0) == 1
+                    is_pcm
                         && matches!(channels, 1 | 2)
-                        && matches!(rate, VOICE_RATE | CD_RATE | SAMPLE_RATE)
+                        && matches!(
+                            rate,
+                            16_000 | 22_050 | VOICE_RATE | 32_000 | CD_RATE | SAMPLE_RATE | 96_000
+                        )
                         && u32_at(8) == rate * frame_bytes
                         && u32::from(u16_at(12)) == frame_bytes
                         && u16_at(14) == 16,
-                    "Only 24, 44.1 or 48 kHz mono/stereo 16-bit PCM WAV is supported"
+                    "Only 16, 22.05, 24, 32, 44.1, 48 or 96 kHz mono/stereo PCM16 WAV is supported"
                 );
                 format = Some((rate, channels));
             }
@@ -343,6 +361,42 @@ mod tests {
         pcm_format_rate(channels, SAMPLE_RATE)
     }
 
+    fn extensible_format(channels: u16, rate: u32, mask: u32, subtype: u8) -> Vec<u8> {
+        let classic = pcm_format_rate(channels, rate);
+        let mut fmt = classic[8..].to_vec();
+        fmt[..2].copy_from_slice(&0xfffe_u16.to_le_bytes());
+        fmt.extend([22, 0, 16, 0]);
+        fmt.extend(mask.to_le_bytes());
+        let mut guid = PCM_SUBFORMAT;
+        guid[0] = subtype;
+        fmt.extend(guid);
+        chunk(b"fmt ", &fmt)
+    }
+
+    #[test]
+    fn wav_narration_rates_and_extensible_pcm_on_the_native_clock() {
+        for rate in [16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 96_000] {
+            for (channels, mask) in [(1, 4), (2, 3)] {
+                let samples = vec![0; usize::try_from(rate / 100).unwrap() * channels as usize * 2];
+                for format in [
+                    pcm_format_rate(channels, rate),
+                    extensible_format(channels, rate, mask, 1),
+                ] {
+                    let bytes = riff(&[format, chunk(b"data", &samples)]);
+                    let parsed =
+                        inspect_wav(&mut io::Cursor::new(&bytes), bytes.len() as u64, false)
+                            .unwrap();
+                    assert_eq!(parsed.sample_rate, rate);
+                    assert_eq!(parsed.channels, channels);
+                    // A 10 ms cut at 22.05 kHz has an integral source count of 220;
+                    // keep the exact ceiling when converting to the 48 kHz grid.
+                    let expected = if rate == 22_050 { 479 } else { 480 };
+                    assert_eq!(parsed.normalized_frame_count().unwrap(), expected);
+                }
+            }
+        }
+    }
+
     #[test]
     fn wav_stereo_samples_survive_container_padding_and_mix() {
         let bytes = riff(&[
@@ -424,7 +478,9 @@ mod tests {
             riff(&[pcm_format(u16::MAX / 2), datum.clone()]),
             riff(&[pcm_format(2), chunk(b"data", &[0; 2])]),
             riff(&[pcm_format(1), chunk(b"data", &[0; 3])]),
-            riff(&[pcm_format_rate(2, 96_000), datum.clone()]),
+            riff(&[pcm_format_rate(2, 88_200), datum.clone()]),
+            riff(&[extensible_format(2, 96_000, 3, 3), datum.clone()]),
+            riff(&[extensible_format(2, 96_000, 4, 1), datum.clone()]),
             riff(&[pcm_format(2), datum.clone(), datum]),
             riff(&[pcm_format(2), chunk(b"data", &[0; 3])]),
             riff(&[pcm_format(2)]),
