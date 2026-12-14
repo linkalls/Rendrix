@@ -177,7 +177,7 @@ const usages = {
   "still": "Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "render": "Usage: rendrix render INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--reuse-static-frames] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--artifacts-dir NEW_DIR] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--chapters CHAPTERS.json] [--captions FILE --embed-captions jpn | --caption-manifest TRACKS.json] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--x265-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH | --audio-tracks PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "stitch-frames": stitchFramesUsage,
-  "combine-chunks": "Usage: rendrix combine-chunks --out OUTPUT.mp4 [--codec h264|h265|av1] --fps N --frames-per-chunk N --duration N [--frames START-END|START-] [--audio-wav MIX.wav] [--chapters CHAPTERS.json] [--timeout-ms N] [--force] -- CHUNK.mp4 [CHUNK.mp4 ...]",
+  "combine-chunks": "Usage: rendrix combine-chunks --out OUTPUT.mp4 [--codec h264|h265|av1] --fps N --frames-per-chunk N --duration N [--frames START-END|START-] [--audio-wav MIX.wav] [--chapters CHAPTERS.json] [--caption-manifest TRACKS.json] [--timeout-ms N] [--force] -- CHUNK.mp4 [CHUNK.mp4 ...]",
   "extract-audio": extractAudioUsage,
   "review-mp4": "Usage: rendrix review-mp4 INPUT.mp4 [--captions INPUT.srt|INPUT.vtt | [--embedded-captions] [--caption-track N]] [--embedded-chapters]",
   "replace-audio": replaceAudioUsage,
@@ -267,7 +267,7 @@ async function combineChunksCli(args: string[]) {
   const { positionals, values, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
     options: { out: { type: "string" }, output: { type: "string" }, fps: { type: "string" }, codec: { type: "string" },
       "frames-per-chunk": { type: "string" }, duration: { type: "string" }, frames: { type: "string" },
-      "audio-wav": { type: "string" }, chapters: { type: "string" }, force: { type: "boolean" }, "timeout-ms": { type: "string" } } });
+      "audio-wav": { type: "string" }, chapters: { type: "string" }, "caption-manifest": { type: "string" }, force: { type: "boolean" }, "timeout-ms": { type: "string" } } });
   const seen = new Set<string>();
   for (const token of tokens) {
     if (token.kind !== "option") continue;
@@ -309,9 +309,11 @@ async function combineChunksCli(args: string[]) {
   process.on("SIGTERM", cancel);
   try {
     const chapters = values.chapters === undefined ? undefined : await readChapters(local(values.chapters));
+    const captionTracks = values["caption-manifest"] === undefined ? undefined
+      : await readCaptionManifest(values["caption-manifest"], outputLocation, controller.signal);
     await combineChunks({ videoFiles: positionals.map(local), outputLocation, codec, fps,
       compositionDurationInFrames: total, framesPerChunk: positive(values["frames-per-chunk"], "--frames-per-chunk"),
-      frameRange, chapters,
+      frameRange, chapters, captionTracks,
       audioWav: values["audio-wav"] === undefined ? undefined : local(values["audio-wav"]),
       force: values.force, timeoutMs: values["timeout-ms"] === undefined ? undefined : positive(values["timeout-ms"], "--timeout-ms"),
       signal: controller.signal });

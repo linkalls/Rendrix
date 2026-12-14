@@ -614,6 +614,14 @@ including when the source range begins later. Chapters can start inside a chunk 
 at a cut. Use up to 64 entries. The output is verified for chapter names and times (within 1 ms)
 before publication, without re-encoding its video.
 
+To include selectable subtitles while joining, use `--caption-manifest tracks.json`
+(the same [manifest format](#add-several-tracks-in-one-remux) as `add-captions`),
+or pass `captionTracks: [{ captionsFile, language }]` with absolute local paths.
+Subtitle times are relative to the **joined output**, even when the source starts
+later. For source-clock subtitles, first run `cut-captions`. The file is published
+only after cue text and times, picture and audio packets, and any chapters verify.
+There is no second picture or audio encode.
+
 From TypeScript:
 
 ```ts
