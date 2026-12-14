@@ -256,3 +256,86 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame
     } finally { await rm(dir, { recursive: true, force: true }); }
   }, 40_000,
 );
+
+test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame") || !hasEncoder("mov_text"))(
+  "replace-audio --at splices WAV or MP3 without moving adjacent audio, video, subtitles or chapters", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-partial-voice-"));
+    try {
+      const video = join(dir, "音読.mp4"), wav = join(dir, "一節.wav"), mp3 = join(dir, "一節.mp3");
+      const srt = join(dir, "日本語.srt"), meta = join(dir, "chapters.txt");
+      await Bun.write(srt, "1\n00:00:00,813 --> 00:00:01,313\n推古朝\n");
+      await Bun.write(meta, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=813\ntitle=問題\n" +
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=813\nEND=3000\ntitle=直し\n");
+      command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x64:r=20:d=3",
+        "-f", "lavfi", "-i", "aevalsrc=0.2*sin(2*PI*440*t)*lt(t\\,1.5)+0.2*sin(2*PI*330*t)*gte(t\\,1.5)|0.2*sin(2*PI*510*t)*lt(t\\,1.5)+0.2*sin(2*PI*380*t)*gte(t\\,1.5):s=48000:d=3",
+        "-i", srt, "-f", "ffmetadata", "-i", meta, "-map", "0:v", "-map", "1:a", "-map", "2:s", "-map_chapters", "3",
+        "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-c:s", "mov_text", "-metadata:s:s:0", "language=jpn", video]);
+      command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=660:r=24000:d=0.5", "-c:a", "pcm_s16le", wav]);
+      command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=660:r=44100:d=0.5", "-c:a", "libmp3lame", "-q:a", "3", mp3]);
+      const pcm = (path: string) => command([ffmpeg, "-v", "error", "-i", path, "-map", "0:a", "-f", "s16le", "pipe:1"]);
+      const original = await Bun.file(video).bytes();
+      const originalPcm = pcm(video);
+      const energy = (p: Buffer, channel: number, hz: number, start: number, length: number) => {
+        let real = 0, imaginary = 0;
+        for (let i = start; i < start + length; i++) {
+          const x = p.readInt16LE(4 * i + 2 * channel), phase = 2 * Math.PI * hz * i / 48000;
+          real += x * Math.cos(phase);
+          imaginary += x * Math.sin(phase);
+        }
+        return Math.hypot(real, imaginary) / length;
+      };
+      for (const [path, flag] of [[wav, "--audio-wav"], [mp3, "--audio-mp3"]] as const) {
+        const out = join(dir, flag + ".mp4");
+        const info = JSON.parse(command([process.execPath, cli, "replace-audio", video, flag, path,
+          "--at", ".813", "--out", out]).toString());
+        expect(info).toMatchObject({ durationSeconds: 3, audioChannels: 2, audioSampleRate: 48000, chapterCount: 2 });
+        expect(info.replacedRange.startSeconds).toBe(.813);
+        expect(info.replacedRange.endSeconds).toBeWithin(1.3129, 1.314);
+        const decoded = pcm(out);
+        expect(decoded.length).toBe(originalPcm.length);
+        for (const [i, before, after] of [[0,440,330], [1,510,380]] as const) {
+          expect(energy(decoded, i, 660, 48000, 4800)).toBeGreaterThan(650);
+          expect(energy(decoded, i, before, 48000, 4800)).toBeLessThan(70);
+          expect(energy(decoded, i, before, 24000, 4800)).toBeGreaterThan(2400);
+          expect(energy(decoded, i, before, 68300, 2200)).toBeGreaterThan(2400);
+          expect(energy(decoded, i, after, 75200, 2400)).toBeGreaterThan(2400);
+          // A splice that removes/inserts time would shift the 1.5-second tone transition.
+          expect(energy(decoded, i, after, 65000, 5000)).toBeLessThan(100);
+        }
+        expect(videoPackets(out)).toBe(videoPackets(video));
+        expect(subtitlePackets(out, 0)).toBe(subtitlePackets(video, 0));
+        expect(await extractMp4Chapters({input: out})).toEqual(await extractMp4Chapters({input: video}));
+        const saved = await Bun.file(out).bytes();
+        await expect(replaceAudio({videoSource:video,audioWav:wav,atSeconds:2.6,outputLocation:out,force:true}))
+          .rejects.toThrow("does not fit");
+        expect(await Bun.file(out).bytes()).toEqual(saved);
+      }
+      for (const [at, end] of [[0,.5],[2.5,3]] as const) {
+        const out = join(dir, "edge-" + at + ".mp4");
+        const info = await replaceAudio({videoSource:video,audioWav:wav,atSeconds:at,outputLocation:out});
+        expect(info.replacedRange).toEqual({startSeconds:at,endSeconds:end});
+        expect(videoPackets(out)).toBe(videoPackets(video));
+      }
+      const notOutput = join(dir, "none.mp4");
+      await expect(replaceAudio({videoSource:video,audioWav:wav,atSeconds:1,outputLocation:notOutput,padShorter:true}))
+        .rejects.toThrow("cannot be combined");
+      await expect(replaceAudio({videoSource:video,audioWav:wav,atSeconds:3,outputLocation:notOutput}))
+        .rejects.toThrow("before the end");
+      const gap = join(dir, "gap.mp4");
+      // Disturb a packet after encoding so filter/encoder timestamp
+      // normalization can't silently create a continuous negative fixture.
+      command([ffmpeg, "-v", "error", "-i", video, "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
+        "-bsf:a", "setts=ts=TS+480*eq(N\\,35)", gap]);
+      const framePts = command([ffprobe, "-v", "error", "-select_streams", "a:0", "-show_frames",
+        "-show_entries", "frame=pts", "-of", "compact", gap]).toString();
+      const pts = [...framePts.matchAll(/(?:^|\|)pts=(\d+)/gmu)].map(m => Number(m[1]));
+      expect(pts.some((start, i) => i > 0 && start - pts[i - 1]! > 1024)).toBe(true);
+      await expect(replaceAudio({videoSource:gap,audioWav:wav,atSeconds:1,outputLocation:notOutput}))
+        .rejects.toThrow("continuous decoded AAC-LC clock");
+      expect(await Bun.file(notOutput).exists()).toBe(false);
+      expect(await Bun.file(video).bytes()).toEqual(original);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000,
+);

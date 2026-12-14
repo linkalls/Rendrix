@@ -678,6 +678,24 @@ This supports zero-start H.264, HEVC, or AV1 MP4s with at most one existing
 audio track. Other extra media streams are not supported.
 It never writes over either input. The Bun API is `replaceAudio()` from `rendrix/render`; pass exactly one of `audioWav` or `audioMp3`.
 
+To fix one phrase without shifting the rest of a video, supply a start time
+on the MP4's playback clock:
+
+```bash
+bun run rendrix replace-audio source.mp4 --at 12.350 --audio-wav phrase.wav --out corrected.mp4
+```
+
+This replaces exactly the decoded phrase length, not the rest of the file.
+It requires an existing continuous, zero-start mono or stereo AAC-LC track
+spanning the MP4, with standard 1024-sample packets. The phrase is resampled
+to the source track's rate and
+channels. The full audio track is re-encoded; the video and existing subtitles
+and chapters are still verified unchanged. Start and end are reported as
+`replacedRange`. Use a quiet boundary for cuts; no crossfade or leveling is
+applied. A phrase that would overrun the track is rejected. Do not combine
+`--at` with `--pad-shorter`. In the Bun API use `atSeconds: 12.350`.
+
+
 ### MP4 navigation chapters
 
 ```sh
