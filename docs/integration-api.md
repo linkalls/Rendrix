@@ -195,8 +195,8 @@ sidecar and clips and shifts cues to the actual snapshot range, rounding to
 milliseconds. Captions are literal text and appear by default through the
 browser video element's native track controls. The file is read once before
 rendering; changing it requires reopening the preview. This does not burn
-captions into video, alter the snapshot MP4, or add a track to the React Player
-adapter. Use a rendered composition caption component for styled exports.
+captions into video or alter the snapshot MP4. Use a rendered composition
+caption component for styled exports.
 
 The browser React package entry `rendrix/preview-player` exports `Player` and `PlayerRef`. Pass the native MP4 URL, `fps` and `durationInFrames`. The ref supports play, pause, seek, mute, volume and media events. While playing, `pauseAndReturnToPlayStart()` pauses and returns to the frame where the current playback began, even if the playhead moved since then. It has no effect if paused or ended. It uses the browser's media clock. Where available, `frameupdate` follows presented video frames via `requestVideoFrameCallback`; otherwise it uses `timeupdate`. Completed seeks also notify, and duplicate frame numbers are suppressed. The browser may skip frames, so this is not a per-frame export callback. The React Player accepts `playbackRate` (0.25–2, default 1) and emits `ratechange` with `detail.playbackRate`. A prop update keeps the current frame and changes playback of both streams through the browser’s video element; it does not change the MP4 or native export timing. Reverse playback is not supported. Pass a zero-based integer `initialFrame` to open the MP4 at a specific frame; it defaults to 0. The mounted player does not seek when this prop changes. Use `seekTo(frame)` to move it or remount to choose a new starting frame. Replacing the MP4 source restarts at the mounted starting frame (clamped to the new duration).
 
@@ -211,6 +211,21 @@ For a visual overlay, pass `renderPoster={({width, height, isBuffering}) => …}
 Use `getScale()` for the current fitted size and subscribe to `scalechange` for `event.detail.scale` when positioning browser UI. For example, a 960 CSS-pixel-wide box fitting a 1920-pixel composition has scale `0.5` if height does not limit it. The ratio uses the video content box and the authored dimensions (or the MP4 dimensions if omitted). It ignores padding, borders and CSS transforms, and does not represent custom `object-fit: cover` or stretched content. Read the initial value after layout; the fallback before a measurement is `1`. Resizing does not rerender the snapshot or seek.
 
 On a Bun host, call `withComponentPreview` from `rendrix/player` with a React component, its `inputProps`, `compositionWidth`, `compositionHeight`, `durationInFrames`, `fps`, and an `input` path to anchor relative assets. The callback receives a loopback URL and serializable `playerProps` to pass to the browser adapter. Keep the callback open for the browser session. Changing component props requires a new snapshot. Import the browser adapter from `rendrix/preview-player`.
+
+For selectable captions in the embedded React Player, give the Bun host
+`captionsFile: "./narration-ja.srt"` (or a UTF-8 `.vtt`). Use the untrimmed
+composition clock in that file. The host clips and shifts the cues to the
+snapshot and adds a serializable `captionTrack` to `playerProps`. Pass it
+through to `<Player {...playerProps} />`, or add a label and a BCP 47 language
+code such as `label: "日本語", language: "ja"` to the track object. You can also
+pass an existing `captionTrack={{src: "/captions/quiz.vtt"}}` directly to Player
+if its cue times already match the MP4. The WebVTT URL must have the same origin
+as the browser page: serve the UI and media together or forward the sidecar
+through the application's own origin. The local server does not open a CORS
+policy for arbitrary sites. The browser chooses how to display the track;
+`default: false` omits default selection. This is one native caption track,
+not burned-in text, a change to the snapshot MP4, or browser-side React
+composition rendering.
 
 ## Transition series
 

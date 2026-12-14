@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "rendrix";
 import { withComponentPreview } from "rendrix/player";
 
@@ -53,4 +56,50 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player can scale the MP4 but
     expect(bytes[0]).toBeLessThan(20);
     expect(bytes[2]).toBeGreaterThan(235);
   });
+}, 30_000);
+
+test("component Player rejects non-local captions before starting a render", async () => {
+  await expect(withComponentPreview({
+    input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu",
+    compositionWidth: 32, compositionHeight: 32, fps: 30, durationInFrames: 3,
+    captionsFile: "https://example.invalid/captions.srt",
+  }, async () => { throw new Error("unexpected preview"); })).rejects.toThrow("require a local file path");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("component Player serves trimmed Japanese captions on the native MP4 clock", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "rendrix-component-captions-"));
+  const captionsFile = join(scratch, "ja.srt");
+  let sidecar = "";
+  try {
+    await Bun.write(captionsFile, [
+      "1", "00:00:00,000 --> 00:00:00,020", "範囲外", "",
+      "2", "00:00:00,025 --> 00:00:00,050", "平安時代 <字>", "",
+      "3", "00:00:00,079 --> 00:00:00,250", "次の解答", "",
+    ].join("\n"));
+    await withComponentPreview({
+      input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu",
+      compositionWidth: 32, compositionHeight: 32, fps: 30, durationInFrames: 5,
+      startFrame: 1, endFrame: 4, captionsFile,
+    }, async ({ url, playerProps }) => {
+      sidecar = playerProps.captionTrack!.src;
+      expect(sidecar).toBe(new URL("captions.vtt", url).href);
+      expect(playerProps.durationInFrames).toBe(3);
+      const response = await fetch(sidecar);
+      expect(response.headers.get("Content-Type")).toBe("text/vtt; charset=utf-8");
+      const vtt = await response.text();
+      expect(vtt).not.toContain("範囲外");
+      expect(vtt).toContain("00:00:00.000 --> 00:00:00.017\n平安時代 &lt;字&gt;");
+      expect(vtt).toContain("00:00:00.046 --> 00:00:00.100\n次の解答");
+      const head = await fetch(sidecar, { method: "HEAD" });
+      expect(head.headers.get("Content-Type")).toBe("text/vtt; charset=utf-8");
+      expect(await head.text()).toBe("");
+      expect(await fetch(sidecar, { method: "POST" }).then(r => r.status)).toBe(404);
+      const mp4 = await fetch(playerProps.src);
+      expect(mp4.headers.get("Content-Type")).toBe("video/mp4");
+      expect((await mp4.arrayBuffer()).byteLength).toBeGreaterThan(500);
+    });
+    await expect(fetch(sidecar)).rejects.toThrow();
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
 }, 30_000);

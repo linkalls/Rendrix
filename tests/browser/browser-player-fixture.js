@@ -540,6 +540,27 @@ void (async () => {
   await waitFor(() => mediaRef.current.getScale() === 15.5 / 32, "without composition dimensions, scale uses intrinsic decoded width");
   console.log("PASS: fitted React MP4 scale, parent resize, borders, resize deduplication and unchanged decoded frame");
 
+  await phase("React MP4 Japanese WebVTT");
+  const trackProps = {src: "/player-ja.vtt", label: "日本語", language: "ja"};
+  renderMedia({initialFrame: 1, captionTrack: trackProps}, "sidecar");
+  await checkDecoded(1, 1, "caption fixture displays the green frame");
+  const captionVideo = mediaHost.querySelector("video");
+  const track = captionVideo.querySelector("track");
+  good(track.kind === "captions" && track.label === "日本語" && track.srclang === "ja" && track.default,
+    "React Player provides a labeled default native caption track");
+  await waitFor(() => track.readyState === 2 && track.track.activeCues?.length === 1,
+    "Chrome loads and activates the Japanese cue on frame 1");
+  const cue = track.track.activeCues[0];
+  good(track.track.mode === "showing" && cue.startTime === 0.025 && cue.endTime === 0.065 &&
+    cue.getCueAsHTML().textContent === "弘仁・貞観文化 <復習>", "browser decodes and shows literal Japanese cue text");
+  mediaRef.current.seekTo(2);
+  await checkDecoded(2, 2, "caption fixture advances to the blue frame");
+  await waitFor(() => track.track.activeCues?.length === 0, "cue is no longer active after seeking");
+  renderMedia({initialFrame: 1}, "sidecar");
+  good(mediaHost.querySelector("video") === captionVideo && captionVideo.textTracks.length === 0,
+    "removing the optional sidecar does not remount the video");
+  await checkDecoded(2, 2, "removing the track preserves the decoded frame");
+
   await phase("React MP4 progress: paused seek");
   renderMedia({inFrame: 1, outFrame: 80, initiallyMuted: true}, "media-events");
   await checkDecoded(1, 1, "event test decodes the start of the MP4 range");

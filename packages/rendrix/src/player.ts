@@ -326,20 +326,27 @@ async function withPreviewSnapshot<T>(
 }
 
 type ComponentPlayerProps = Required<Pick<PlayerProps,
-  "src" | "fps" | "durationInFrames" | "compositionWidth" | "compositionHeight">>;
+  "src" | "fps" | "durationInFrames" | "compositionWidth" | "compositionHeight">> &
+  Pick<PlayerProps, "captionTrack">;
 
 export type ComponentPreviewOptions<Props extends object> =
   Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "signal" | "timeoutMs" | "startFrame" | "endFrame" | "scale"> &
-  Omit<ComponentPlayerProps, "src"> & { component: ComponentType<Props>; inputProps: Props };
+  Omit<ComponentPlayerProps, "src" | "captionTrack"> & {
+    component: ComponentType<Props>;
+    inputProps: Props;
+    /** Local UTF-8 SRT/WebVTT on the untrimmed composition clock. */
+    captionsFile?: string;
+  };
 
 /** Render a component on the Bun host and serve a synchronized video snapshot. */
-export function withComponentPreview<Props extends object, Result>(
+export async function withComponentPreview<Props extends object, Result>(
   options: ComponentPreviewOptions<Props>,
   use: (preview: PreviewSite & {
     playerProps: ComponentPlayerProps;
   }) => Promise<Result>,
 ): Promise<Result> {
-  const { component, inputProps, fps, durationInFrames, compositionWidth, compositionHeight, ...renderOptions } = options;
+  const { component, inputProps, fps, durationInFrames, compositionWidth, compositionHeight, captionsFile, ...renderOptions } = options;
+  const cues = captionsFile === undefined ? undefined : await readPreviewCaptions(captionsFile, renderOptions.signal);
   const Scene = () => createElement(component, inputProps);
   const config = { fps, durationInFrames, width: compositionWidth, height: compositionHeight };
   // Expose the trimmed MP4 clock, but retain the authored layout size even with a scaled snapshot.
@@ -347,9 +354,12 @@ export function withComponentPreview<Props extends object, Result>(
   return withPreviewSnapshot(
     out => renderLoadedComponent({ ...renderOptions, out }, Scene, config),
     ({ url }) => use({ url, playerProps: { src: new URL("preview.mp4", url).href, fps, durationInFrames: clipFrames,
-      compositionWidth, compositionHeight } }),
+      compositionWidth, compositionHeight,
+      ...(cues === undefined ? {} : { captionTrack: { src: new URL("captions.vtt", url).href } }),
+    } }),
     renderOptions.startFrame ?? 0,
     renderOptions.signal,
+    { cues },
   );
 }
 

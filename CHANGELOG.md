@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Show a selectable WebVTT sidecar in the MP4-backed React Player. The Bun component preview can clip and shift a local SRT/WebVTT file onto the snapshot clock.
+
 - Expose fitted composition scale and resize events on the MP4-backed React Player without seeking or rebuilding the snapshot.
 
 - Accept 16, 22.05, 32 and 96 kHz PCM16 narration for full-track and phrase replacement in MP4. Preserve the recording rate for whole replacements and the existing AAC rate for phrase edits.

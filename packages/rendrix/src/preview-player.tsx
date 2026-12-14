@@ -51,6 +51,15 @@ export interface PlayerRef {
   removeEventListener<K extends PlayerEvent>(name: K, listener: PlayerListener<K>): void;
 }
 
+/** One optional WebVTT sidecar on the MP4's local playback clock. */
+export type PreviewCaptionTrack = Readonly<{
+  src: string;
+  label?: string;
+  language?: string;
+  /** Ask the browser to show this track by default. Defaults to true. */
+  default?: boolean;
+}>;
+
 export type PlayerProps = {
   src: string;
   fps: number;
@@ -58,6 +67,8 @@ export type PlayerProps = {
   compositionWidth?: number;
   compositionHeight?: number;
   controls?: boolean;
+  /** Same-origin WebVTT sidecar; this does not modify the MP4. */
+  captionTrack?: PreviewCaptionTrack;
   /** Enable the browser's fullscreen affordance and ref method. On by default. */
   allowFullscreen?: boolean;
   autoPlay?: boolean;
@@ -107,7 +118,7 @@ function isVideoFullscreen(element: HTMLVideoElement | null) {
 
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
-  src, fps, durationInFrames, compositionWidth, compositionHeight,
+  src, fps, durationInFrames, compositionWidth, compositionHeight, captionTrack,
   controls = true, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderPoster, showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
@@ -605,7 +616,10 @@ export function Player({
         }
       }
       notify("volumechange", element);
-    }} />;
+    }}>
+      {captionTrack && <track key={captionTrack.src} kind="captions" src={captionTrack.src}
+        srcLang={captionTrack.language} label={captionTrack.label ?? "Captions"} default={captionTrack.default ?? true} />}
+    </video>;
   const alert = mediaError && <div role="alert" style={{ width: compositionWidth, ...style }}>
     {errorFallback ? errorFallback({ error: mediaError }) : mediaError.message}
   </div>;

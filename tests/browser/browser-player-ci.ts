@@ -87,6 +87,10 @@ try {
         case "/": return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
         case "/snapshot": return new Response(snapshotPage, { headers: { "Content-Type": "text/html; charset=utf-8" } });
         case "/cut-snapshot": return new Response(cutSnapshot, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        case "/player-ja.vtt": return new Response(
+          "WEBVTT\n\n00:00:00.025 --> 00:00:00.065\n弘仁・貞観文化 &lt;復習&gt;\n",
+          { headers: { "Content-Type": "text/vtt; charset=utf-8" } },
+        );
         case "/fixture.js": return new Response(js, { headers: { "Content-Type": "text/javascript; charset=utf-8" } });
         // Keep load (and --dump-dom) pending until asynchronous video assertions settle.
         case "/wait-for-tests": await finished.promise; return new Response(null, { status: 204 });
@@ -143,7 +147,7 @@ try {
     for (const latch of gates.values()) latch.resolve();
     await server.stop(true);
   }
-  console.log("PASS: Chromium timeline, real H.264 pixels, fullscreen, controlled HTTP buffering and delayed posters, failed MP4 recovery, trimmed snapshot jumps, speed, pitch, audio and stored volume, bounded MP4 playback, paused/ended posters, fitted layout scale, throttled progress events, and rewind");
+  console.log("PASS: Chromium timeline, real H.264 pixels, fullscreen, controlled HTTP buffering and delayed posters, failed MP4 recovery, trimmed snapshot jumps, speed, pitch, audio and stored volume, bounded MP4 playback, paused/ended posters, fitted layout scale, Japanese WebVTT on decoded frame clock, throttled progress events, and rewind");
 } finally {
   await rm(out, { recursive: true, force: true });
 }
