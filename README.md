@@ -743,6 +743,12 @@ order. Use `edits` with absolute audio paths in the Bun API.
 Do not combine `--edits` with `--at`, `--until`, a separate audio file or `--pad-shorter`. The full padded interval counts for overlap validation.
 
 
+For `replace-audio`, `set-chapters` and `add-captions`, an output
+created after editing starts is not replaced, even with `--force`.
+If you explicitly replace an existing output but it changes during the
+edit, Rendrix refuses to publish over it. A changed input also stops
+publication; close other editors and rerun against the latest file.
+
 ### MP4 navigation chapters
 
 ```sh

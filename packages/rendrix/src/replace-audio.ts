@@ -1,6 +1,7 @@
-import { link, lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { isNarrationWavRate, localAudioPath, narrationWavRates, runAudioCommand as run, textOutput } from "./audio-command";
+import { mp4FileStatus, publishStagedMp4, sameFileRevision } from "./publish-mp4";
 import { chapterProbeEntries, isMp4ChapterTrack, type ProbedMp4Chapter } from "./mp4-chapters";
 
 type AudioFile =
@@ -208,17 +209,12 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
   if (paths.includes(out)) throw new Error("Output must differ from both source and replacement inputs");
   const inputs = await Promise.all(paths.map(path => lstat(path, { bigint: true })));
   if (inputs.some(x => !x.isFile())) throw new Error("Inputs must be regular local files");
-  const existing = await lstat(out, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
+  const existing = await mp4FileStatus(out);
   if (existing) {
     if (!existing.isFile()) throw new Error("Output must be a regular file");
     if (inputs.some(i => i.dev === existing.dev && i.ino === existing.ino)) throw new Error("Output must differ from both source and replacement inputs");
     if (!force) throw new Error("Output already exists");
   }
-  const fileIdentity = (st: typeof inputs[number]) => [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(":");
-  const inputIdentities = inputs.map(fileIdentity);
   const deadline = performance.now() + timeoutMs;
   const remaining = () => {
     if (!partial) return timeoutMs;
@@ -421,14 +417,12 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
     if (original.some((d, i) => d.count !== actual[i]?.count || d.hash !== actual[i]?.hash)) {
       throw new Error("Replacement MP4 changed video or subtitle packets or timing");
     }
-    const after = await Promise.all(paths.map(path => lstat(path, { bigint: true })));
-    if (after.some((st, i) => !st.isFile() || fileIdentity(st) !== inputIdentities[i])) {
+    const after = await Promise.all(paths.map(mp4FileStatus));
+    if (after.some((st, i) => !sameFileRevision(inputs[i]!, st))) {
       throw new Error("A source or replacement input changed between inspection and muxing");
     }
     if (partial) remaining();
-    signal?.throwIfAborted();
-    if (force) await rename(staged, out);
-    else await link(staged, out);
+    await publishStagedMp4(staged, out, existing, signal);
     const replacedRanges = ranges.map(({ start, end }) => ({ startSeconds: start / outputRate, endSeconds: end / outputRate }));
     return { outputLocation: out, videoPackets: actual[0]!.count, durationSeconds: duration,
       audioSampleRate: outputRate, audioChannels: outputChannels, chapterCount: result.chapters?.length ?? 0,

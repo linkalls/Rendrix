@@ -1,10 +1,11 @@
-import { link, lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { localAudioPath, runAudioCommand as run, textOutput } from "./audio-command";
 import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, mp4ChapterDurationMs, resolveTimedMp4Chapters, verifyMp4Chapters,
   type ProbedMp4Chapter, type TimedMp4Chapter } from "./mp4-chapters";
 
 import { readCaptionFile } from "./preview-captions";
+import { mp4FileStatus, publishStagedMp4, sameFileRevision } from "./publish-mp4";
 import { parseSrt, type Subtitle } from "./timeline";
 
 export type { TimedMp4Chapter } from "./mp4-chapters";
@@ -95,8 +96,6 @@ function sameTrack(a: Track, b: Track) {
     JSON.stringify(a.side_data_list ?? []) === JSON.stringify(b.side_data_list ?? []);
 }
 
-function isMissing(error: unknown) { return (error as NodeJS.ErrnoException)?.code === "ENOENT"; }
-
 /** Remux replacement chapters, verifying existing media and mov_text tracks before publishing. */
 export async function setMp4Chapters(options: SetMp4ChaptersOptions) {
   for (const key of Object.keys(options)) if (!optionKeys.has(key)) throw new Error("Unsupported setMp4Chapters option: " + key);
@@ -164,12 +163,9 @@ async function editMp4(options: Mp4EditOptions, edit: Edit) {
   }
   signal?.throwIfAborted();
   if (input === outputLocation) throw new Error(operation + " output must differ from the input");
-  const sourceStatus = await lstat(input);
-  if (!sourceStatus.isFile()) throw new Error("MP4 source must be a regular file");
-  const existing = await lstat(outputLocation).catch(error => {
-    if (isMissing(error)) return null;
-    throw error;
-  });
+  const sourceStatus = await mp4FileStatus(input);
+  if (!sourceStatus?.isFile()) throw new Error("MP4 source must be a regular file");
+  const existing = await mp4FileStatus(outputLocation);
   if (existing) {
     if (!existing.isFile()) throw new Error("Output must be a regular file");
     if (existing.dev === sourceStatus.dev && existing.ino === sourceStatus.ino) {
@@ -178,6 +174,10 @@ async function editMp4(options: Mp4EditOptions, edit: Edit) {
     if (!force) throw new Error("Output already exists");
   }
   if (edit.kind === "captions" && outputLocation === edit.captionsFile) {
+    throw new Error("Output must differ from the captions file");
+  }
+  const captionsStatus = edit.kind === "captions" ? await stat(edit.captionsFile, { bigint: true }) : undefined;
+  if (captionsStatus && existing?.dev === captionsStatus.dev && existing.ino === captionsStatus.ino) {
     throw new Error("Output must differ from the captions file");
   }
   const prober = process.env.RENDRIX_FFPROBE || "ffprobe";
@@ -282,8 +282,14 @@ async function editMp4(options: Mp4EditOptions, edit: Edit) {
       throw new Error("MP4 remux changed media packets, timing, or padding");
     }
     signal?.throwIfAborted();
-    if (force) await rename(staged, outputLocation);
-    else await link(staged, outputLocation);
+    if (!sameFileRevision(sourceStatus, await mp4FileStatus(input))) {
+      throw new Error("Source MP4 changed during editing");
+    }
+    if (edit.kind === "captions" && captionsStatus) {
+      const current = await stat(edit.captionsFile, { bigint: true }).catch(() => null);
+      if (!sameFileRevision(captionsStatus, current)) throw new Error("Caption file changed during editing");
+    }
+    await publishStagedMp4(staged, outputLocation, existing, signal);
     return { outputLocation, chapterCount: result.chapters?.length ?? 0, captionCount: cues.length, durationSeconds,
       videoPackets: before[0]!.count, audioPackets: before[1]?.count ?? 0 };
   } finally {

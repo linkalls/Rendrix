@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { link, mkdtemp, readdir, rm } from "node:fs/promises";
+import { chmod, link, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractMp4Captions, extractMp4Chapters, setMp4Chapters } from "rendrix/render";
+import { mp4FileStatus, publishStagedMp4 } from "../packages/rendrix/src/publish-mp4";
 import { chapterManifestFromProbe } from "../packages/rendrix/src/extract-mp4-chapters";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
@@ -183,3 +184,68 @@ test("chapter extraction preserves text, handles millisecond rounding, and rejec
   expect(() => chapterManifestFromProbe({ format: meta, chapters: [marker("0.000000", "0.000000", "empty time")] }))
     .toThrow("invalid time range");
 });
+
+test("MP4 file publication preserves a late or changed destination", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-mp4-publish-"));
+  try {
+    const staged = join(dir, "staged.mp4"), output = join(dir, "out.mp4");
+    await Bun.write(staged, "verified MP4");
+    const missing = await mp4FileStatus(output);
+    expect(missing).toBeNull();
+    await Bun.write(output, "new file made while editing");
+    await expect(publishStagedMp4(staged, output, missing)).rejects.toThrow("Output appeared");
+    expect(await Bun.file(output).text()).toBe("new file made while editing");
+    const original = (await mp4FileStatus(output))!;
+    await Bun.write(output, "changed data");
+    await expect(publishStagedMp4(staged, output, original)).rejects.toThrow("Output changed");
+    expect(await Bun.file(output).text()).toBe("changed data");
+    const current = (await mp4FileStatus(output))!;
+    await expect(publishStagedMp4(staged, output, current, AbortSignal.abort(new Error("stopped")))).rejects.toThrow("stopped");
+    expect(await Bun.file(staged).text()).toBe("verified MP4");
+    expect(await Bun.file(output).text()).toBe("changed data");
+    await publishStagedMp4(staged, output, current);
+    expect(await Bun.file(output).text()).toBe("verified MP4");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test.skipIf(process.platform === "win32" || !has("libx264"))(
+  "MP4 editing rejects an input modified after the mux and preserves the earlier destination", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-mp4-edit-snapshot-"));
+    try {
+      const input = join(dir, "source.mp4"), output = join(dir, "existing.mp4"),
+        captions = join(dir, "captions.srt"), chapterFile = join(dir, "chapters.json"), wrapper = join(dir, "ffprobe-shim");
+      // In an isolated CLI test, change one actual file as verification
+      // begins on the staged MP4, then run the ordinary FFprobe.
+      await Bun.write(wrapper, [
+        "#!/bin/sh", "for arg; do", '  case "$arg" in',
+        '    */.rendrix-set-chapters-*/output.mp4|*/.rendrix-add-captions-*/output.mp4)',
+        '      printf "%s" changed >> "$TEST_EDIT_CHANGED_FILE"; break;;',
+        "  esac", "done", 'exec "$TEST_ORIGINAL_FFPROBE" "$@"', "",
+      ].join("\n"));
+      await chmod(wrapper, 0o700);
+      run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=s=96x64:r=10:d=1",
+        "-c:v", "libx264", "-threads:v", "1", input]);
+      await Bun.write(captions, "1\n00:00:00,000 --> 00:00:00,700\n飛鳥文化\n");
+      await Bun.write(chapterFile, JSON.stringify([{ startMs: 0, title: "問題" }]));
+      await Bun.write(output, "previous output");
+      const execute = (command: string, option: string, path: string, changed: string) =>
+        Bun.spawnSync([process.execPath, cli, command, input, option, path, "--out", output, "--force"], {
+          stderr: "pipe", stdout: "pipe", timeout: 15_000, env: { ...process.env,
+            RENDRIX_FFPROBE: wrapper, TEST_ORIGINAL_FFPROBE: ffprobe, TEST_EDIT_CHANGED_FILE: changed },
+        });
+      const captionFailure = execute("add-captions", "--captions", captions, captions);
+      expect(captionFailure.exitCode).toBe(1);
+      expect(captionFailure.stderr.toString()).toContain("Caption file changed during editing");
+      expect(await Bun.file(output).text()).toBe("previous output");
+      const sourceFailure = execute("set-chapters", "--chapters", chapterFile, input);
+      expect(sourceFailure.exitCode).toBe(1);
+      expect(sourceFailure.stderr.toString()).toContain("Source MP4 changed during editing");
+      expect(await Bun.file(output).text()).toBe("previous output");
+      const outputFailure = execute("set-chapters", "--chapters", chapterFile, output);
+      expect(outputFailure.exitCode).toBe(1);
+      expect(outputFailure.stderr.toString()).toContain("Output changed during MP4 editing");
+      expect(await Bun.file(output).text()).toMatch(/^previous output(?:changed)+$/u);
+      expect((await readdir(dir)).filter(n => n.startsWith(".rendrix-"))).toEqual([]);
+      console.log("MP4 edits rejected a changed source, caption sidecar, and destination without publishing a staged file");
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 30_000);
