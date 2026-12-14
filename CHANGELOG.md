@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Read compatible PCM WAV durations from their headers when sizing scoped compositions, avoiding an FFprobe subprocess per narration clip.
+
 - Delay the buffering poster on the MP4-backed React Player without delaying playback events or the buffering ref state.
 
 - Opt in to skipping non-empty existing batch outputs, with separate reports for skipped and newly rendered files.

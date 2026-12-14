@@ -5,11 +5,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkCompatibility } from "../packages/rendrix/src/check-compatibility";
 import { probeLocalAudioDuration } from "../packages/rendrix/src/remotion-audio-metadata";
+import { readWavPcmClock } from "../packages/rendrix/src/remotion-wav-clock";
 
 const ffprobe = process.env.RENDRIX_FFPROBE || Bun.which("ffprobe");
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 
-function wav(samples: number) {
+function wav(samples: number, rate = 8000) {
   const b = Buffer.alloc(44 + samples * 2);
   b.write("RIFF");
   b.writeUInt32LE(b.length - 8, 4);
@@ -17,13 +18,23 @@ function wav(samples: number) {
   b.writeUInt32LE(16, 16);
   b.writeUInt16LE(1, 20);
   b.writeUInt16LE(1, 22);
-  b.writeUInt32LE(8000, 24);
-  b.writeUInt32LE(16000, 28);
+  b.writeUInt32LE(rate, 24);
+  b.writeUInt32LE(rate * 2, 28);
   b.writeUInt16LE(2, 32);
   b.writeUInt16LE(16, 34);
   b.write("data", 36);
   b.writeUInt32LE(samples * 2, 40);
   return b;
+}
+
+function appendBeforeData(input: Buffer, name: string, payload: Buffer): Buffer {
+  const chunk = Buffer.alloc(8 + payload.length + payload.length % 2);
+  chunk.write(name);
+  chunk.writeUInt32LE(payload.length, 4);
+  payload.copy(chunk, 8);
+  const result = Buffer.concat([input.subarray(0, 36), chunk, input.subarray(36)]);
+  result.writeUInt32LE(result.length - 8, 4);
+  return result;
 }
 
 const entry = `
@@ -40,6 +51,36 @@ test("audio duration probe rejects URLs before requesting a media file", async (
   for (const source of ["https://localhost/audio.wav", "pipe:0", "//host/share.wav", "file:///tmp/foo?x=1"]) {
     await expect(probeLocalAudioDuration(source, tmpdir())).rejects.toThrow("local");
   }
+});
+
+test("canonical PCM WAV duration does not start FFprobe in the scoped CLI", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-direct-wave-duration-"));
+  try {
+    const input = join(dir, "input.jsx");
+    await mkdir(join(dir, "public"));
+    await writeFile(join(dir, "public", "音 声.wav"), appendBeforeData(wav(8800, 32_000), "JUNK", Buffer.from([1])));
+    await writeFile(input, entry);
+    const p = Bun.spawn([process.execPath, cli, "compositions", input, "--remotion-entry"],
+      { stdout: "pipe", stderr: "pipe", env: { ...process.env, RENDRIX_FFPROBE: join(dir, "does-not-exist") } });
+    const [out, err, exit] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    if (exit) throw new Error(err);
+    expect(JSON.parse(out)[0]?.durationInFrames).toBe(6);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test("the WAV metadata fast path defers alternate layouts, unknown chunks and truncation", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-wave-metadata-bounds-"));
+  try {
+    const file = join(dir, "shape.wav");
+    const valid = wav(88, 32_000);
+    await writeFile(file, appendBeforeData(valid, "LIST", Buffer.from("INFO")));
+    expect(readWavPcmClock(file, "duration")).toEqual({ samples: 88, rate: 32_000 });
+    for (const invalid of [appendBeforeData(valid, "LIST", Buffer.from("wavl")),
+      appendBeforeData(valid, "fact", Buffer.alloc(4)), valid.subarray(0, -1)]) {
+      await writeFile(file, invalid);
+      expect(readWavPcmClock(file, "duration")).toBeUndefined();
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 if (ffprobe) test("scoped audio duration drives the CLI catalog and native encoded length", async () => {
@@ -80,6 +121,27 @@ function fixtureCommand(binary: string, ...args: string[]) {
   if (r.exitCode !== 0) throw new Error(r.stderr.toString());
   return r.stdout.toString();
 }
+
+if (ffprobe && ffmpeg) test("WAV header duration equals FFprobe including half-microsecond rounding", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-wav-ffprobe-parity-"));
+  try {
+    for (const [samples, rate] of [...[8000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 96_000]
+      .map(rate => [2, rate] as const), [36_802, 32_000] as const]) {
+      const file = join(dir, `${rate}-${samples}.wav`);
+      await writeFile(file, wav(samples, rate));
+      expect(readWavPcmClock(file, "duration")).toEqual({ samples, rate });
+      const reference = fixtureCommand(ffprobe, "-select_streams", "a:0", "-show_entries",
+        "stream=duration", "-of", "csv=p=0", file);
+      expect(await probeLocalAudioDuration(file, dir)).toBe(Number(reference));
+    }
+    const ext = join(dir, "recording-pcm24.wav");
+    fixtureCommand(ffmpeg, "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.333",
+      "-ac", "2", "-c:a", "pcm_s24le", ext);
+    expect(readWavPcmClock(ext, "duration")?.rate).toBe(44_100);
+    expect(await probeLocalAudioDuration(ext, dir)).toBe(Number(fixtureCommand(ffprobe, "-select_streams", "a:0",
+      "-show_entries", "stream=duration", "-of", "csv=p=0", ext)));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
 
 if (ffprobe && ffmpeg) test("first MPEG-TS audio stream sets scoped native composition length", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-audio-ts-"));

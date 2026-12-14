@@ -1,4 +1,5 @@
 import { localProbePath } from "./remotion-local-asset";
+import { readWavPcmClock } from "./remotion-wav-clock";
 
 function positiveSeconds(value: unknown): number | undefined {
   if (typeof value !== "string" && typeof value !== "number") return;
@@ -9,6 +10,16 @@ function positiveSeconds(value: unknown): number | undefined {
 /** Read an audio stream's duration without decoding PCM or opening a browser. */
 export async function probeLocalAudioDuration(source: string, directory: string): Promise<number> {
   const local = await localProbePath(source, directory, "getAudioDurationInSeconds", "audio");
+  const pcm = readWavPcmClock(local, "duration");
+  if (pcm) {
+    // Keep FFprobe JSON's six-decimal precision. Leave exact half-microsecond
+    // cases to FFprobe: the old duration can round either way after its
+    // conversion to floating point (depending on the tick and rate).
+    const rate = BigInt(pcm.rate);
+    const doubledMicros = BigInt(pcm.samples) * 2_000_000n;
+    if (doubledMicros % (2n * rate) !== rate)
+      return Number((doubledMicros + rate) / (2n * rate)) / 1_000_000;
+  }
   const binary = process.env.RENDRIX_FFPROBE || "ffprobe";
   const args = [binary, "-v", "error", "-protocol_whitelist", "file",
     "-format_whitelist", "wav,mp3,flac,ogg,mov,matroska,webm,aac,aiff,mpegts",

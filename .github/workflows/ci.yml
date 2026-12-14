@@ -22,6 +22,27 @@ jobs:
           ffmpeg -version
           ffprobe -version
       - run: bun install --frozen-lockfile
+      - name: Compare local WAV metadata reads with the parent
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/wav-metadata-')
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          base="$(git rev-parse --verify HEAD^)"
+          reference="packages/rendrix/src/.wav-metadata-parent.ts"
+          trap 'rm -f "$reference"' EXIT
+          git show "$base:packages/rendrix/src/remotion-audio-metadata.ts" > "$reference"
+          lscpu | grep -E '^Model name:'
+          ffprobe -version | sed -n '1p'
+          printf 'Baseline: %s, candidate: %s\n' "$base" "$GITHUB_SHA"
+          mkdir -p artifacts
+          bun benchmarks/wav-metadata-pair.ts "$reference" | tee artifacts/wav-metadata-paired.json
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/wav-metadata-')
+        with:
+          name: wav-metadata-paired
+          path: artifacts/wav-metadata-paired.json
       - name: Compare two-stop color interpolation with its parent and Remotion
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/color-pair-')
         timeout-minutes: 4
