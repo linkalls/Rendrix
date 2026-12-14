@@ -1,5 +1,5 @@
 import { createElement, type ComponentType } from "react";
-import { copyFile, link, lstat, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { copyFile, link, lstat, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +13,8 @@ import { writePlainWebVtt } from "./webvtt-text";
 import type { Subtitle } from "./timeline";
 import { resolveMp4Chapters } from "./mp4-chapters";
 import { normalizeFrameRanges } from "./frame-range";
-import { retimeCaptions } from "./retime-captions";
+import { retimeCaptions, writeCutSrt } from "./retime-captions";
+import { addMp4Captions } from "./set-mp4-chapters";
 import { render, renderLoadedComponent, renderStill, withHostPreviewSession, type PreviewSessionOptions, type RenderOptions } from "./render";
 
 export { createPreviewController, type PreviewOutcome, type PreviewSnapshot } from "./preview-controller";
@@ -66,6 +67,8 @@ export type PreviewServerOptions = PreviewSessionOptions &
     captionsFile?: string;
     /** Keep the verified H.264 snapshot at a new local MP4 path. */
     saveMp4?: string;
+    /** Store one selectable subtitle track in the saved and served MP4. */
+    embedCaptionsLanguage?: string;
     /** Zero-based authored frame; changes the starting position, not the range. */
     initialFrame?: number;
     /** Start with the preview loop enabled, without auto-playing. */
@@ -308,7 +311,7 @@ async function withPreviewSnapshot<T>(
   use: (preview: PreviewSite) => Promise<T>,
   firstFrame: number,
   signal?: AbortSignal,
-  playback: Pick<PreviewServerOptions, "initialFrame" | "initialLoop" | "chapters" | "saveMp4"> & {
+  playback: Pick<PreviewServerOptions, "initialFrame" | "initialLoop" | "chapters" | "saveMp4" | "embedCaptionsLanguage" | "timeoutMs"> & {
     cues?: Subtitle[];
     ranges?: readonly { startFrame: number; endFrame: number }[];
     renderSourceFrame?: (frame: number, out: string, signal: AbortSignal) => Promise<unknown>;
@@ -333,8 +336,19 @@ async function withPreviewSnapshot<T>(
     const captions = captionCues === undefined ? undefined : writePlainWebVtt(captionCues);
     const body = snapshotPageBody(fps, firstFrame, result.frames, playback.initialFrame, playback.initialLoop,
       playback.chapters, captions !== undefined, ranges, playback.renderSourceFrame !== undefined);
-    if (playback.saveMp4 !== undefined) await savePreviewMp4(out, playback.saveMp4, signal);
-    const file = Bun.file(out);
+    let playable = out;
+    if (playback.embedCaptionsLanguage !== undefined) {
+      if (!captionCues?.length) throw new Error("No captions are inside the retained preview frames");
+      const sidecar = join(scratch, "preview-retimed.srt");
+      playable = join(scratch, "preview-captioned.mp4");
+      await writeFile(sidecar, writeCutSrt(captionCues), { encoding: "utf8", signal });
+      // Copy the already rendered A/V and verify the same packed clock
+      // before serving or publishing the captioned snapshot.
+      await addMp4Captions({ input: out, outputLocation: playable, captionsFile: sidecar,
+        language: playback.embedCaptionsLanguage, timeoutMs: playback.timeoutMs, signal });
+    }
+    if (playback.saveMp4 !== undefined) await savePreviewMp4(playable, playback.saveMp4, signal);
+    const file = Bun.file(playable);
     return await withLoopbackSite(async (route, request) => {
       if (!route && request.method === "GET") {
         return previewPage(body);
@@ -434,7 +448,16 @@ export async function withPreviewServer<T>(
   options: PreviewServerOptions,
   use: (preview: PreviewSite) => Promise<T>,
 ): Promise<T> {
-  const { initialFrame, initialLoop, chapters: chapterInput, captionsFile, saveMp4: savePath, ...renderOptions } = options;
+  const { initialFrame, initialLoop, chapters: chapterInput, captionsFile, saveMp4: savePath, embedCaptionsLanguage,
+    ...renderOptions } = options;
+  if (embedCaptionsLanguage !== undefined) {
+    if (!options.audio || savePath === undefined || captionsFile === undefined) {
+      throw new Error("Embedded preview captions require audio preview, saveMp4 and captionsFile");
+    }
+    if (typeof embedCaptionsLanguage !== "string" || !/^[a-z]{3}$/u.test(embedCaptionsLanguage)) {
+      throw new Error("Embedded preview caption language must use three lowercase ISO 639-2 letters (such as jpn)");
+    }
+  }
   const saveMp4 = await previewSavePath(savePath, options.audio, options.signal);
   const start = options.startFrame ?? 0;
   const stop = options.endFrame;
@@ -471,7 +494,7 @@ export async function withPreviewServer<T>(
       ...renderOptions, ...(ranges ? { frameRanges: ranges } : {}),
       out, encoder: "libx264", transparent: false, imageFormat: "png", chapters,
     }), use, ranges?.[0]!.startFrame ?? start, options.signal, {
-      initialFrame, initialLoop, chapters, cues, ranges, saveMp4,
+      initialFrame, initialLoop, chapters, cues, ranges, saveMp4, embedCaptionsLanguage, timeoutMs: options.timeoutMs,
       // Render only the selected source frame on demand. It is not decoded
       // from H.264 or painted into the video element's CSS-sized canvas.
       renderSourceFrame: (frame, out, signal) => renderStill({

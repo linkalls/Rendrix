@@ -766,6 +766,24 @@ after shutdown. The parent directory must already exist and support hard links;
 existing destinations are never overwritten. The preview's browser-compatible
 H.264 settings are unchanged.
 
+To put a selectable subtitle track in the saved preview instead of relying
+on a separate VTT, opt in with `--embed-captions` and a three-letter language.
+The video served by the preview and the saved file are identical. Caption
+cues are clipped onto the kept frames' packed clock; chapters remain intact.
+The existing picture and audio packets are copied, not rendered or encoded
+again. Use nonoverlapping plain-text cues. If no cue remains after the cut
+or embedding fails, no MP4 is published.
+
+```sh
+bun run rendrix preview lesson.tsx --audio --frames 1-24,45-68 \
+  --captions lesson.srt --save-mp4 review.mp4 --embed-captions jpn
+```
+
+In `withPreviewServer`, set `embedCaptionsLanguage: "jpn"` with
+`audio: true`, `captionsFile` and `saveMp4`. The browser still uses the
+same retimed WebVTT for playback and search.
+
+
 Use **Save source frame PNG** to render the selected zero-based source frame
 directly to a PNG at the preview scale, even across cut ranges. This renders
 one native still using the current local scene and does not decode the H.264,
