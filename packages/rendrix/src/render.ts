@@ -45,6 +45,7 @@ export const isMp4Output = (out: string) => extname(out).toLowerCase() === ".mp4
 export const isMkvOutput = (out: string) => extname(out).toLowerCase() === ".mkv";
 export const isTsOutput = (out: string) => extname(out).toLowerCase() === ".ts";
 export type HevcPixelFormat = "yuv420p" | "yuv420p10le";
+export type Av1PixelFormat = "yuv420p" | "yuv420p10le";
 type AudioFormat = "wav" | "mp3" | "aac" | "m4a";
 export function audioFormatForOutput(out: string): AudioFormat | undefined {
   const extension = extname(out).slice(1).toLowerCase();
@@ -90,7 +91,7 @@ export type X265Preset = X264Preset;
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; captionTrack?: RenderCaptionTrack; captionTracks?: readonly RenderCaptionTrack[]; reuseStaticFrames?: boolean; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; chapters?: readonly Mp4Chapter[]; x264Preset?: X264Preset; x265Preset?: X265Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
+export type RenderOptions = { input: string; out: string; captionTrack?: RenderCaptionTrack; captionTracks?: readonly RenderCaptionTrack[]; reuseStaticFrames?: boolean; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; av1PixelFormat?: Av1PixelFormat; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; chapters?: readonly Mp4Chapter[]; x264Preset?: X264Preset; x265Preset?: X265Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
 export { resolveEngine };
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
@@ -384,6 +385,12 @@ function validateEncoderOptions(options: RenderOptions) {
     if (!isMp4Output(options.out) && !isMkvOutput(options.out) && !isWebmOutput(options.out)) throw new Error("AV1 requires a .mp4, .mkv or .webm output filename");
     if (options.transparent) throw new Error("AV1 export does not support transparency");
     if (options.x264Preset !== undefined) throw new Error("AV1 does not accept an x264 preset");
+  }
+  if (options.av1PixelFormat !== undefined) {
+    if (options.encoder !== "libaom-av1") throw new Error("AV1 pixel format requires the libaom-av1 encoder");
+    if (options.av1PixelFormat !== "yuv420p" && options.av1PixelFormat !== "yuv420p10le") {
+      throw new Error("AV1 pixel format must be yuv420p or yuv420p10le");
+    }
   }
   if (options.hevcPixelFormat !== undefined) {
     if (options.encoder !== "libx265") throw new Error("HEVC pixel format requires the libx265 encoder");
@@ -909,7 +916,7 @@ type BaseRenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOptio
   | ({ codec: "h265"; x264Preset?: never; x265Preset?: X265Preset; pixelFormat?: HevcPixelFormat } & VideoRenderMediaOptions & VideoRateOptions
       & (RenderMediaAudio<Mp4AudioOptions<"aac">>
         | (Extract<MkvAudioOptions, { audioCodec: "opus" }> & { outputLocation: string; separateAudioTo?: never })))
-  | ({ codec: "av1"; av1Preset?: Av1Preset; x264Preset?: never; pixelFormat?: "yuv420p" } & VideoRenderMediaOptions & VideoRateOptions
+  | ({ codec: "av1"; av1Preset?: Av1Preset; x264Preset?: never; pixelFormat?: Av1PixelFormat } & VideoRenderMediaOptions & VideoRateOptions
       & (RenderMediaAudio<{ audioCodec?: "aac"; audioBitrate?: string; sampleRate?: AudioOutputRate }>
         | (MkvAudioOptions & { outputLocation: string; separateAudioTo?: never })))
   | ({ codec: "vp8" | "vp9"; x264Preset?: never; pixelFormat?: "yuv420p" | "yuva420p" } & VideoRenderMediaOptions & VideoRateOptions
@@ -1084,11 +1091,13 @@ export async function renderMedia(options: RenderMediaOptions) {
   if (pixelFormat !== undefined) {
     if (mov && !isProResPixelFormat(pixelFormat)) throw new Error("Native renderMedia ProRes supports only pixelFormat yuv422p10le, yuv444p10le or yuva444p10le");
     if (transport && pixelFormat !== "yuv420p") throw new Error("Native renderMedia MPEG-TS supports only pixelFormat yuv420p");
-    if (av1 && pixelFormat !== "yuv420p") throw new Error("Native renderMedia AV1 supports only opaque pixelFormat yuv420p");
+    if (av1 && pixelFormat !== "yuv420p" && pixelFormat !== "yuv420p10le") {
+      throw new Error("Native renderMedia AV1 supports opaque pixelFormat yuv420p or yuv420p10le");
+    }
     if ((codec === "h264" || codec === "h264-mkv") && pixelFormat !== "yuv420p" && pixelFormat !== "yuv422p" && pixelFormat !== "yuv444p") {
       throw new Error("Native renderMedia H.264 supports opaque pixelFormat yuv420p, yuv422p or yuv444p");
     }
-    if (webm && pixelFormat !== "yuv420p" && pixelFormat !== "yuva420p") {
+    if (webm && !av1 && pixelFormat !== "yuv420p" && pixelFormat !== "yuva420p") {
       throw new Error("Native renderMedia WebM pixelFormat accepts yuv420p or yuva420p");
     }
     if (gif) throw new Error("Native renderMedia GIF does not accept pixelFormat; use transparent for binary alpha");
@@ -1153,7 +1162,7 @@ export async function renderMedia(options: RenderMediaOptions) {
     args = { ...common, encoder: "libx265",
       hevcPixelFormat: pixelFormat === "yuv420p10le" || pixelFormat === "yuv420p" ? pixelFormat : undefined };
   } else if (av1) {
-    args = { ...common, encoder: "libaom-av1", av1Preset, transparent: pixelFormat === undefined ? undefined : false };
+    args = { ...common, encoder: "libaom-av1", av1Preset, av1PixelFormat: pixelFormat as Av1PixelFormat | undefined };
   } else if (codec === "h264" || mkv || transport) {
     args = { ...common, encoder: "libx264",
       avcChromaFormat: pixelFormat === "yuv422p" || pixelFormat === "yuv444p" ? pixelFormat : undefined,
@@ -1906,9 +1915,11 @@ function checkedProResSettings(profile: ProResProfile | undefined, options: Rend
 /** Apply a composition default only when the export has no explicit pixel choice. */
 function withCompositionPixelFormat(options: RenderOptions, format: NativePixelFormat | undefined): RenderOptions {
   if (format === undefined || options.transparent !== undefined || options.avcChromaFormat !== undefined ||
-      options.hevcPixelFormat !== undefined || options.proResPixelFormat !== undefined ||
+      options.hevcPixelFormat !== undefined || options.av1PixelFormat !== undefined || options.proResPixelFormat !== undefined ||
       isGifOutput(options.out) || audioFormatForOutput(options.out) !== undefined) return options;
   const { out, encoder } = options;
+  if (encoder === "libaom-av1" && format === "yuv420p10le" &&
+      (isMp4Output(out) || isMkvOutput(out) || isWebmOutput(out))) return { ...options, av1PixelFormat: format };
   if (isMovOutput(out)) {
     if (isProResPixelFormat(format)) return { ...options, proResPixelFormat: format, transparent: format === "yuva444p10le" };
   } else if (isWebmOutput(out)) {
@@ -2128,6 +2139,7 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
         ...(options.proResBitsPerMacroblock === undefined ? {} : { prores_bits_per_macroblock: options.proResBitsPerMacroblock }),
         ...(options.hevcPixelFormat ? { hevc_pixel_format: options.hevcPixelFormat } : {}),
         ...(options.av1Preset === undefined ? {} : { av1_preset: options.av1Preset }),
+        ...(options.av1PixelFormat === undefined ? {} : { av1_pixel_format: options.av1PixelFormat }),
         ...(options.avcChromaFormat ? { avc_chroma_format: options.avcChromaFormat } : {}),
         ...(options.colorSpace === "bt709" ? { color_space: "bt709" } : {}),
         ...(options.numberOfGifLoops === undefined ? {} : { gif_loops: options.numberOfGifLoops }),

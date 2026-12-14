@@ -230,3 +230,53 @@ test.skipIf(!engine)("AV1 WebM CLI and API preserve selected frames and a decoda
     expect((await readdir(dir)).sort()).toEqual(["review-api.WEBM", "review.webm", "tones.wav"]);
   } finally { await rm(dir, {recursive: true, force: true}); }
 }, 45000);
+
+test("AV1 10-bit options reject alpha and incompatible encoders before rendering", async () => {
+  const base = { input, out: "unused.mp4", av1PixelFormat: "yuv420p10le" } as const;
+  await expect(render({ ...base, encoder: "libx264" })).rejects.toThrow("requires the libaom-av1 encoder");
+  await expect(render({ ...base, encoder: "libaom-av1", transparent: true })).rejects.toThrow("does not support transparency");
+  await expect(renderMedia({ input, composition: { id: "HevcMkv" }, codec: "av1",
+    pixelFormat: "yuva420p" } as never)).rejects.toThrow("AV1 supports opaque pixelFormat");
+});
+
+test.skipIf(!engine)("AV1 10-bit CLI MP4 and API WebM decode on the requested clock", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-av1-ten-"));
+  try {
+    // The fixture resolves its asset before the export can mute the track.
+    await checked([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=970:sample_rate=48000",
+      "-af", "atrim=end_sample=12800", "-ac", "2", "-c:a", "pcm_s16le", join(dir, "tones.wav")]);
+    const mp4 = join(dir, "ten.mp4");
+    const webm = join(dir, "ten.webm");
+    const mkv = join(dir, "ten.mkv");
+    await checked([process.execPath, cli, "render", input, mp4,
+      "--remotion-entry", "--composition", "HevcMkv", "--renderer", "cpu", "--public-dir", dir,
+      "--codec", "av1", "--frames", "1-2,5-6", "--pixel-format", "yuv420p10le",
+      "--av1-preset", "draft", "--muted", "--color-space", "bt709"]);
+    const base = { input, composition: { id: "HevcMkv" }, publicDir: dir, codec: "av1",
+      renderer: "cpu", pixelFormat: "yuv420p10le", av1Preset: "draft", muted: true,
+      colorSpace: "bt709", frameRange: [[1, 2], [5, 6]] } as const;
+    const buffer = await renderMedia(base);
+    expect(buffer.contentType).toBe("video/mp4");
+    const fromBuffer = join(dir, "buffer.mp4");
+    await writeFile(fromBuffer, buffer.buffer);
+    expect((await renderMedia({ ...base, outputLocation: webm })).contentType).toBe("video/webm");
+    expect((await renderMedia({ ...base, outputLocation: mkv })).contentType).toBe("video/x-matroska");
+    for (const out of [mp4, fromBuffer, webm, mkv]) {
+      const data = JSON.parse((await checked([ffprobe, "-v", "error", "-count_frames", "-show_streams",
+        "-of", "json", out])).toString());
+      expect(data.streams).toHaveLength(1);
+      expect(data.streams[0]).toMatchObject({ codec_name: "av1", profile: "Main",
+        pix_fmt: "yuv420p10le", width: 64, height: 64, nb_read_frames: "4", r_frame_rate: "30/1",
+        color_space: "bt709", color_transfer: "bt709", color_primaries: "bt709" });
+      if (out.endsWith(".mp4")) expect(data.streams[0].codec_tag_string).toBe("av01");
+      const pixels = await checked([ffmpeg, "-v", "error", "-i", out, "-threads", "1",
+        "-pix_fmt", "yuv420p10le", "-f", "rawvideo", "pipe:1"]);
+      const stride = 64 * 64 * 3;
+      expect(pixels).toHaveLength(4 * stride);
+      expect([0, 1, 2, 3].map(i => pixels.readUInt16LE(i * stride) > 512))
+        .toEqual([true, true, false, false]);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 45000);

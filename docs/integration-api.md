@@ -288,11 +288,16 @@ the callback, then removes the private staging directory when the call ends.
 The report's `out` is `null`. A callback error, abort, or configured timeout
 stops delivery; abort does not cancel the consumer's own work.
 
-The `renderMedia` adapter accepts `codec: "av1"` for an opaque MP4 with
-software `libaom-av1` and AAC if audio is present. Omit `outputLocation` to
-receive finalized MP4 bytes; a supplied path must end in `.mp4`. Only
-`yuv420p` is supported, with even dimensions. Use CRF 0–63 (default 30) or
-`videoBitrate`, with optional paired rate caps when a bitrate is supplied.
+Use `render --codec av1` or `renderMedia({codec: "av1", …})` for opaque
+software `libaom-av1` output. Supply a local `.mp4` (AAC), `.mkv`
+(Opus or PCM16) or `.webm` (Opus) destination, or omit `outputLocation`
+on `renderMedia` for finalized MP4 bytes. Audio is optional. Frames require
+even dimensions. The default is 8-bit `yuv420p`; opt into 10-bit SDR encoding
+with `--pixel-format yuv420p10le` or `pixelFormat: "yuv420p10le"`.
+The renderer still produces 8-bit RGBA source pixels: this is not an HDR or
+10-bit source pipeline. AV1 MP4 chunk joining currently requires 8-bit 4:2:0.
+Use CRF 0–63 (default 30) or `videoBitrate`, with optional paired rate caps
+when a bitrate is supplied.
 Set `av1Preset` to `balanced` (default), `quality`, or `draft` to trade
 encoder effort for speed. Draft uses libaom's realtime mode. This is a
 Rendrix option only for AV1.
