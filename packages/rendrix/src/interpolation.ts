@@ -88,7 +88,8 @@ function interpolateRange(frame: number, input: readonly number[], output: reado
     if (left === "identity") return frame;
     if (left === "clamp") frame = input[0];
   }
-  if (frame > input[last]) {
+  const outsideRight = frame > input[last];
+  if (!easeEndpoints && outsideRight) {
     if (right === "identity") return frame;
     if (right === "clamp") frame = input[last];
   }
@@ -98,11 +99,31 @@ function interpolateRange(frame: number, input: readonly number[], output: reado
   }
   let index = 0;
   while (index < last - 1 && frame > input[index + 1]) index++;
-  if (easeEndpoints && output[index] === output[index + 1]) return output[index];
-  const t = (frame - input[index]) / (input[index + 1] - input[index]);
   const curve = typeof easing === "function" ? easing : easing?.[index];
-  const progress = curve?.(t) ?? t;
+  const local = outsideRight && right === "clamp" && curve?.remotionShouldExtendRight !== true
+    ? input[last] : frame;
+  let result = easeEndpoints && outsideRight && right === "identity"
+    ? frame : sampleSegment(local, input, output, index, curve, outputMode, easeEndpoints);
+  if (easeEndpoints && easing !== undefined && index > 0 &&
+      (typeof easing !== "function" || easing.remotionShouldExtendRight === true)) {
+    // A spring from an earlier segment can still be oscillating after its endpoint.
+    // Its residual is measured against that segment's destination, not the current one.
+    for (let i = 0; i < index; i++) {
+      const previous = typeof easing === "function" ? easing : easing[i];
+      if (previous?.remotionShouldExtendRight === true && frame > input[i + 1]) {
+        result += sampleSegment(frame, input, output, i, previous, outputMode, true) - output[i + 1];
+      }
+    }
+  }
+  return result;
+}
+
+function sampleSegment(frame: number, input: readonly number[], output: readonly number[],
+  index: number, curve: EasingFunction | undefined, outputMode: InterpolationOutput, easeEndpoints: boolean) {
   const start = output[index], end = output[index + 1];
+  if (easeEndpoints && start === end) return start;
+  const t = (frame - input[index]) / (input[index + 1] - input[index]);
+  const progress = curve?.(t) ?? t;
   if (outputMode === "perceptual-scale") {
     // Interpolate the signed visible area, then convert back to CSS scale.
     const startArea = start * Math.abs(start), endArea = end * Math.abs(end);
@@ -112,7 +133,7 @@ function interpolateRange(frame: number, input: readonly number[], output: reado
   return start + (end - start) * progress;
 }
 
-type EasingFunction = (progress: number) => number;
+type EasingFunction = ((progress: number) => number) & { readonly remotionShouldExtendRight?: boolean };
 type ColorInterpolationOptions = {
   easing?: EasingFunction | readonly EasingFunction[];
   posterize?: number;

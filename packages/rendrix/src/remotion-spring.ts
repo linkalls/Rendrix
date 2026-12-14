@@ -1,4 +1,4 @@
-import { spring as nativeSpring } from "./index";
+import { Easing as coreEasing, spring as nativeSpring } from "./index";
 
 type NativeOptions = Parameters<typeof nativeSpring>[0];
 type SpringConfig = NativeOptions["config"];
@@ -101,3 +101,31 @@ export function spring({
   const value = nativeSpring({ frame: input, fps, config: scopedConfig(config) });
   return from + (to - from) * value;
 }
+
+
+type ScopedSpringEasingOptions = NonNullable<SpringConfig> & {
+  allowTail?: boolean;
+  durationRestThreshold?: number;
+};
+
+function springEasing({ allowTail = false, durationRestThreshold: threshold,
+  ...config }: ScopedSpringEasingOptions = {}) {
+  // The public easing clock is one normalized interval, independent of the scene FPS.
+  const fps = 30;
+  let restFrame: number | undefined;
+  const curve = (fraction: number) => {
+    if (fraction <= 0) return 0;
+    if (fraction >= 1 && !allowTail) return 1;
+    restFrame ??= measureSpring({ fps, config, threshold });
+    return nativeSpring({ frame: restFrame * fraction, fps, config: scopedConfig(config) });
+  };
+  return Object.assign(curve, { remotionShouldExtendRight: allowTail });
+}
+
+/** Compatibility curves belong to the scoped import, leaving native callers unchanged. */
+export const remotionEasing = {
+  ...coreEasing,
+  circle: (fraction: number) => coreEasing.circle(Math.max(0, Math.min(1, fraction))),
+  exp: (fraction: number) => fraction === 0 ? 1 / 1024 : coreEasing.exp(fraction),
+  spring: springEasing,
+};

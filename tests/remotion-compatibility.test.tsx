@@ -9,7 +9,7 @@ import { selectRoot } from "../packages/rendrix/src/compositions";
 import { Easing, frameData, interpolate } from "../packages/rendrix/src/index";
 import { withRemotionRoot } from "../packages/rendrix/src/remotion-entry";
 import { render, renderStill } from "../packages/rendrix/src/render";
-import { measureSpring, spring } from "../packages/rendrix/src/remotion-spring";
+import { measureSpring, remotionEasing, spring } from "../packages/rendrix/src/remotion-spring";
 import { createTikTokStyleCaptions, parseSrt, parseVtt, serializeSrt } from "../packages/rendrix/src/remotion-captions";
 
 test("animation adapters support endpoint modes and cubic Bezier easing", () => {
@@ -147,6 +147,58 @@ test("bounce and elastic easing match Remotion across segment boundaries", () =>
     for (const bounciness of [0, 0.5, 2, 3]) {
       expect(Easing.elastic(bounciness)(progress)).toBeCloseTo(referenceEasing.elastic(bounciness)(progress), 12);
     }
+  }
+});
+
+test("scoped circle and exponential curves preserve Remotion endpoints without changing native Easing", () => {
+  for (const fraction of [-0.25, 0, 0.2, 1, 1.25]) {
+    expect(remotionEasing.circle(fraction)).toBeCloseTo(referenceEasing.circle(fraction), 12);
+    expect(remotionEasing.exp(fraction)).toBeCloseTo(referenceEasing.exp(fraction), 12);
+  }
+  expect(Easing.exp(0)).toBe(0);
+  expect(Number.isNaN(Easing.circle(1.25))).toBe(true);
+});
+
+test("scoped Easing.spring follows reference endpoints and continues only enabled tails", async () => {
+  const config = { damping: 9, stiffness: 92, mass: 1, durationRestThreshold: 0.08 };
+  for (const allowTail of [false, true]) {
+    const options = { ...config, allowTail };
+    const easing = remotionEasing.spring(options);
+    const reference = referenceEasing.spring(options);
+    const [input, output] = [[0, 20, 40], [10, 30, 36]] as const;
+    expect(easing.remotionShouldExtendRight).toBe(allowTail);
+    for (const fraction of [-0.05, 0, 0.3, 0.8, 1, 1.1, 1.5]) {
+      expect(easing(fraction)).toBeCloseTo(reference(fraction), 9);
+    }
+    for (const extrapolateRight of ["clamp", "extend", "identity", "wrap"] as const) {
+      for (const sample of [-3, 0, 9, 20, 21, 27, 40, 41, 48]) {
+        expect(remotionInterpolate(sample, input, output, { easing: [easing, easing], extrapolateRight }))
+          .toBeCloseTo(referenceInterpolate(sample, input, output, { easing: [reference, reference], extrapolateRight }), 9);
+      }
+    }
+  }
+
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-spring-easing-"));
+  try {
+    const entry = join(dir, "entry.jsx");
+    await Bun.write(entry, `import {Composition, registerRoot, Easing, interpolate, useCurrentFrame} from "remotion";
+      const Scene = () => <span data-value={interpolate(useCurrentFrame(), [0,20,40], [10,30,36], {
+        easing:[Easing.spring(${JSON.stringify({ ...config, allowTail: true })}), Easing.linear],
+        extrapolateRight: "clamp"})}/>;
+      registerRoot(() => <Composition id="SpringEasing" component={Scene} width={32} height={32} fps={30} durationInFrames={56}/>);`);
+    await withRemotionRoot(entry, async root => {
+      const scene = await selectRoot(root, "SpringEasing", {});
+      for (const frame of [0, 9, 20, 21, 27, 44]) {
+        const expected = referenceInterpolate(frame, [0, 20, 40], [10, 30, 36], {
+          easing: [referenceEasing.spring({ ...config, allowTail: true }), referenceEasing.linear],
+          extrapolateRight: "clamp",
+        });
+        const match = /data-value="([0-9e.+-]+)"/.exec(frameData(scene.component, scene.info, frame, scene.props).html);
+        expect(Number(match?.[1])).toBeCloseTo(expected, 9);
+      }
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
