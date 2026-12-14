@@ -676,7 +676,7 @@ Rendrix writes AAC and verifies that the original video, selectable `mov_text`
 subtitle tracks, and chapter markers survive unchanged before publishing.
 This supports zero-start H.264, HEVC, or AV1 MP4s with at most one existing
 audio track. Other extra media streams are not supported.
-It never writes over either input. The Bun API is `replaceAudio()` from `rendrix/render`; pass exactly one of `audioWav` or `audioMp3`.
+It never writes over either input. The Bun API is `replaceAudio()` from `rendrix/render`; for a single replacement, pass exactly one of `audioWav` or `audioMp3`.
 
 To fix one phrase without shifting the rest of a video, supply a start time
 on the MP4's playback clock:
@@ -694,6 +694,29 @@ and chapters are still verified unchanged. Start and end are reported as
 `replacedRange`. Use a quiet boundary for cuts; no crossfade or leveling is
 applied. A phrase that would overrun the track is rejected. Do not combine
 `--at` with `--pad-shorter`. In the Bun API use `atSeconds: 12.350`.
+
+
+For several corrections, put them in one manifest so the AAC is encoded
+only once:
+
+```json
+[
+  { "atSeconds": 12.350, "audioWav": "takes/first.wav" },
+  { "atSeconds": 54.120, "audioMp3": "takes/second.mp3" }
+]
+```
+
+```bash
+bun run rendrix replace-audio source.mp4 --edits edits.json --out corrected.mp4
+```
+
+Use 1–16 edits. Relative audio paths are relative to the JSON file.
+The same AAC requirements apply. Edits run in time order, must not overlap
+after resampling, and must end within the source track. Adjacent edits are
+allowed. No overwrite or new result is published if validation fails.
+The command reports the actual times in `replacedRanges` in playback
+order. Use `edits` with absolute audio paths in the Bun API.
+Do not combine `--edits` with `--at`, a separate audio file or `--pad-shorter`.
 
 
 ### MP4 navigation chapters

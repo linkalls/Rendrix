@@ -258,7 +258,7 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame
 );
 
 test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame") || !hasEncoder("mov_text"))(
-  "replace-audio --at splices WAV or MP3 without moving adjacent audio, video, subtitles or chapters", async () => {
+  "replace-audio --at and --edits splice WAV or MP3 without moving adjacent audio, video, subtitles or chapters", async () => {
     const dir = await mkdtemp(join(tmpdir(), "rendrix-partial-voice-"));
     try {
       const video = join(dir, "音読.mp4"), wav = join(dir, "一節.wav"), mp3 = join(dir, "一節.mp3");
@@ -321,6 +321,49 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame
         .rejects.toThrow("cannot be combined");
       await expect(replaceAudio({videoSource:video,audioWav:wav,atSeconds:3,outputLocation:notOutput}))
         .rejects.toThrow("before the end");
+      const batchOut = join(dir, "batch.mp4"), manifest = join(dir, "edits.json"), second = join(dir, "二節.mp3");
+      command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=790:r=44100:d=0.5", "-c:a", "libmp3lame", "-q:a", "3", second]);
+      // Deliberately reverse the times and use paths relative to the manifest, not the process cwd.
+      await Bun.write(manifest, JSON.stringify([{ atSeconds: 1.913, audioMp3: "二節.mp3" }, { atSeconds: .513, audioWav: "一節.wav" }]));
+      const batchArgs = [process.execPath, cli, "replace-audio", video, "--edits", manifest, "--out", batchOut];
+      const info = JSON.parse(command(batchArgs).toString());
+      expect(info.replacedRanges[0]).toEqual({ startSeconds: .513, endSeconds: 1.013 });
+      expect(info.replacedRanges[1].startSeconds).toBe(1.913);
+      expect(info.replacedRanges[1].endSeconds).toBeWithin(2.4129, 2.414);
+      const batchPcm = pcm(batchOut);
+      expect(batchPcm.length).toBe(originalPcm.length);
+      for (const [i, low, high] of [[0,440,330], [1,510,380]] as const) {
+        for (const [tone, start] of [[low, 12000], [660, 33000], [low, 60000],
+          [high, 79000], [790, 96000], [high, 125000]] as const) {
+          expect(energy(batchPcm, i, tone, start, 2400)).toBeGreaterThan(650);
+        }
+        expect(energy(batchPcm, i, high, 96000, 2400)).toBeLessThan(75);
+      }
+      expect(videoPackets(batchOut)).toBe(videoPackets(video));
+      expect(subtitlePackets(batchOut, 0)).toBe(subtitlePackets(video, 0));
+      expect(await extractMp4Chapters({ input: batchOut })).toEqual(await extractMp4Chapters({ input: video }));
+
+      const adjacent = join(dir, "adjacent.mp4");
+      const adjacentResult = await replaceAudio({ videoSource: video, outputLocation: adjacent,
+        edits: [{ atSeconds: .5, audioWav: wav }, { atSeconds: 0, audioWav: wav }] });
+      expect(adjacentResult.replacedRanges).toEqual([{ startSeconds: 0, endSeconds: .5 }, { startSeconds: .5, endSeconds: 1 }]);
+      expect(videoPackets(adjacent)).toBe(videoPackets(video));
+
+      const savedBatch = await Bun.file(batchOut).bytes();
+      const runBatch = (edits: NonNullable<Parameters<typeof replaceAudio>[0]["edits"]>, signal?: AbortSignal) =>
+        replaceAudio({ videoSource: video, outputLocation: batchOut, force: true, edits, signal });
+      await expect(runBatch([{ atSeconds: 0, audioWav: wav }, { atSeconds: .5 - 1 / 48000, audioMp3: second }])).rejects.toThrow("overlap");
+      await expect(runBatch([{ atSeconds: 0, audioWav: wav }, { atSeconds: 2.6, audioMp3: second }])).rejects.toThrow("does not fit");
+      await expect(runBatch([{ atSeconds: 0, audioWav: wav }], AbortSignal.abort(new Error("batch cancelled")))).rejects.toThrow("batch cancelled");
+      expect(await Bun.file(batchOut).bytes()).toEqual(savedBatch);
+      expect(Bun.spawnSync([...batchArgs, "--at", "1"]).stderr.toString()).toContain("--edits cannot be combined");
+      await Bun.write(manifest, JSON.stringify([{ atSeconds: 0, audioWav: "https://invalid.example/not-local.wav" }]));
+      expect(Bun.spawnSync([...batchArgs, "--force"]).stderr.toString()).toContain("local file paths");
+      await Bun.write(manifest, JSON.stringify(Array.from({ length: 17 }, () => ({ atSeconds: 0, audioWav: "一節.wav" }))));
+      expect(Bun.spawnSync([...batchArgs, "--force"]).stderr.toString()).toContain("1 to 16");
+      expect(await Bun.file(batchOut).bytes()).toEqual(savedBatch);
+      expect((await readdir(dir)).every(name => !name.startsWith(".rendrix-replace-audio-"))).toBe(true);
+      console.log("Batch audio edits: two different decoded tones in order, source clock and MP4 packets preserved");
       const gap = join(dir, "gap.mp4");
       // Disturb a packet after encoding so filter/encoder timestamp
       // normalization can't silently create a continuous negative fixture.
@@ -337,5 +380,5 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-  }, 30_000,
+  }, 60_000,
 );

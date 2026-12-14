@@ -1,6 +1,7 @@
-import { resolve } from "node:path";
+import { lstat } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { replaceAudio } from "./replace-audio";
+import { replaceAudio, validateAudioEdits } from "./replace-audio";
 import { extractAudio } from "./extract-audio";
 import { getSilentParts } from "./silent-parts";
 import { addMp4Captions, setMp4Chapters, type TimedMp4Chapter } from "./set-mp4-chapters";
@@ -8,7 +9,7 @@ import { readChapterArray } from "./cli-chapters";
 import { extractMp4Captions, listMp4CaptionTracks } from "./extract-mp4-captions";
 import { extractMp4Chapters } from "./extract-mp4-chapters";
 
-export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 (--audio-wav REPLACEMENT.wav | --audio-mp3 REPLACEMENT.mp3) --out OUTPUT.mp4 [--pad-shorter | --at SECONDS] [--timeout-ms N] [--force]";
+export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 (--audio-wav REPLACEMENT.wav | --audio-mp3 REPLACEMENT.mp3) --out OUTPUT.mp4 [--pad-shorter | --at SECONDS] [--timeout-ms N] [--force]\n       rendrix replace-audio INPUT.mp4 --edits EDITS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--audio-stream-index N] [--timeout-ms N] [--force]";
 export const extractChaptersUsage = "Usage: rendrix extract-chapters INPUT.mp4 [--timeout-ms N]";
 export const extractCaptionsUsage = "Usage: rendrix extract-captions INPUT.mp4 [--list | [--track N] [--format srt|json]] [--timeout-ms N]";
@@ -19,11 +20,11 @@ export const silentPartsUsage = "Usage: rendrix silent-parts INPUT [--threshold-
 const sharedOptions = { "audio-stream-index": { type: "string" }, "timeout-ms": { type: "string" } } as const;
 const decimal = /^-?(?:\d+(?:\.\d*)?|\.\d+)$/u;
 
-function local(value: string, label = "Audio commands") {
+function local(value: string, label = "Audio commands", base = process.cwd()) {
   if (!value || value.includes("://") || value.includes("\0") || value.startsWith("//") || value.startsWith("\\\\")) {
     throw new Error(label + " require local file paths");
   }
-  return resolve(value);
+  return resolve(base, value);
 }
 
 function numberFlag(value: string | undefined, flag: string, integer = false) {
@@ -76,17 +77,40 @@ export async function extractAudioCli(args: string[]) {
 export async function replaceAudioCli(args: string[]) {
   const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
     options: { "audio-wav": { type: "string" }, "audio-mp3": { type: "string" }, out: { type: "string" }, "pad-shorter": { type: "boolean" },
-      at: { type: "string" }, "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
+      at: { type: "string" }, edits: { type: "string" }, "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
   const videoSource = checkInput(positionals, tokens, replaceAudioUsage);
-  const wav = values["audio-wav"], mp3 = values["audio-mp3"];
-  if (values.out === undefined || (wav === undefined) === (mp3 === undefined)) throw new Error(replaceAudioUsage);
-  const outputLocation = local(values.out), replacement = wav === undefined ? { audioMp3: local(mp3!) } : { audioWav: local(wav) };
+  const wav = values["audio-wav"], mp3 = values["audio-mp3"], manifest = values.edits;
+  if (values.out === undefined) throw new Error(replaceAudioUsage);
+  if (manifest !== undefined && (wav !== undefined || mp3 !== undefined || values.at !== undefined || values["pad-shorter"] !== undefined)) {
+    throw new Error("--edits cannot be combined with --audio-wav, --audio-mp3, --at or --pad-shorter");
+  }
+  if (manifest === undefined && (wav === undefined) === (mp3 === undefined)) throw new Error(replaceAudioUsage);
+  const outputLocation = local(values.out);
   const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
   const atSeconds = numberFlag(values.at, "--at");
   await withCancellation("replace-audio", async signal => {
-    console.log(JSON.stringify(await replaceAudio({
-      videoSource, ...replacement, outputLocation, timeoutMs, padShorter: values["pad-shorter"], atSeconds, force: values.force, signal,
-    })));
+    const common = { videoSource, outputLocation, timeoutMs, force: values.force, signal };
+    if (manifest !== undefined) {
+      const path = local(manifest), base = dirname(path), limit = 65_536;
+      const stat = await lstat(path, { bigint: true });
+      if (!stat.isFile() || stat.size > limit) throw new Error("--edits requires a regular JSON file up to 64 KiB");
+      const out = await lstat(outputLocation, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (out?.dev === stat.dev && out.ino === stat.ino) throw new Error("Output must not replace the edits manifest");
+      const bytes = await Bun.file(path).slice(0, limit + 1).bytes();
+      if (bytes.length > limit) throw new Error("--edits JSON exceeds 64 KiB");
+      const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      validateAudioEdits(data);
+      const edits = data.map(({ atSeconds, audioWav, audioMp3 }) => audioWav !== undefined
+        ? { atSeconds, audioWav: local(audioWav, "Audio edits", base) }
+        : { atSeconds, audioMp3: local(audioMp3!, "Audio edits", base) });
+      console.log(JSON.stringify(await replaceAudio({ ...common, edits })));
+      return;
+    }
+    const replacement = wav === undefined ? { audioMp3: local(mp3!) } : { audioWav: local(wav) };
+    console.log(JSON.stringify(await replaceAudio({ ...common, ...replacement, padShorter: values["pad-shorter"], atSeconds })));
   });
 }
 
