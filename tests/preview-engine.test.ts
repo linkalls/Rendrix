@@ -94,10 +94,11 @@ test.skipIf(!engine)("CPU buffered preview reuses only identical static markup a
   const a = '<html><body style="margin:0;background:lime"></body></html>';
   const b = '<html><body style="margin:0;background:red"></body></html>';
   const asset = '<html><body><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII="></body></html>';
+  const external = '<html><body><img src="examples/mark.png"></body></html>';
   const stateful = '<html><head><style>body { animation:none }</style></head><body></body></html>';
   const seeks = [[4, a], [0, a], [-1, a], [2, a], [1, b], [4, a], [3, asset], [0, asset],
-    [5, stateful], [1, stateful], [3, a], [0, a]] as const;
-  const expectedHits = [false, true, false, true, false, false, false, false, false, false, false, true];
+    [5, stateful], [1, stateful], [3, a], [0, a], [1, external], [0, external]] as const;
+  const expectedHits = [false, true, false, true, false, false, false, true, false, false, false, true, false, false];
   const results: Array<Array<Buffer | null>> = [];
   for (const enabled of [false, true]) {
     const child = Bun.spawn([engine!, "preview"], { stdin:"pipe", stdout:"pipe", stderr:"inherit",

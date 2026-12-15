@@ -8,6 +8,8 @@ const font = process.env.RENDRIX_QUIZ_FONT;
 if (!font || !(await Bun.file(font).exists())) throw new Error("Set RENDRIX_QUIZ_FONT to IPA Gothic ipag.ttf");
 const illustrated = process.env.RENDRIX_QUIZ_DIAGRAM === "1" ||
   process.env.GITHUB_REF_NAME?.startsWith("bench/japanese-quiz-static-svg-") === true;
+const inlinePhoto = process.env.RENDRIX_QUIZ_INLINE_PHOTO === "1" ||
+  process.env.GITHUB_REF_NAME?.startsWith("bench/japanese-quiz-static-photo-") === true;
 const { config, cueSeconds } = quizRunSpec(3);
 const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
 const cli = resolve("packages/rendrix/src/cli.ts");
@@ -24,10 +26,17 @@ const work = await mkdtemp(resolve("artifacts/quiz-static-cache-"));
 try {
   const entry = join(work, "entry.tsx");
   const audio = join(work, "cues.wav");
+  let photo: string | undefined;
+  if (inlinePhoto) {
+    const jpeg = join(work, "diagram.jpg");
+    await run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=256x224:r=1",
+      "-frames:v", "1", "-c:v", "mjpeg", "-threads:v", "1", "-q:v", "3", jpeg]);
+    photo = "data:image/jpeg;base64," + Buffer.from(await Bun.file(jpeg).arrayBuffer()).toString("base64");
+  }
   await Bun.write(entry, `import { QuizVisual } from ${JSON.stringify(resolve("benchmarks/quiz-workload.tsx"))};
 import { useCurrentFrame } from "rendrix";
 export const config = ${JSON.stringify(config)};
-export default function Scene(){return <QuizVisual frame={useCurrentFrame()} illustrated={${illustrated}}/>;}
+export default function Scene(){return <QuizVisual frame={useCurrentFrame()} illustrated={${illustrated}}${photo ? " photo={" + JSON.stringify(photo) + "}" : ""}/>;}
 `);
   const envelope = cueSeconds.map(at => `between(t,${at},${at + 0.18})`).join("+");
   await run([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
@@ -61,7 +70,7 @@ export default function Scene(){return <QuizVisual frame={useCurrentFrame()} ill
   }
   const median = (on: boolean) => samples.filter(x => x.cached === on).map(x => x.elapsedMs).sort((a,b) => a-b)[1]!;
   const data = { commit: (await run(["git", "rev-parse", "HEAD"])).trim(), cpu: cpus()[0]?.model, bun: Bun.version,
-    config, illustrated, beforeMs: median(false), afterMs: median(true), speedup: median(false)/median(true),
+    config, illustrated, inlinePhoto, beforeMs: median(false), afterMs: median(true), speedup: median(false)/median(true),
     decodedHashes: reference, samples,
     condition: "Same native release and FFmpeg configuration, CPU only, 3 repetitions of the 21 s quiz. One warmup per mode, 3 alternating pairs. Decoding and test-asset generation not timed." };
   const json = JSON.stringify(data, null, 2);

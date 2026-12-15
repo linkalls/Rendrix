@@ -16,7 +16,7 @@ const cards = [
   ["音を聞くために使う器官は？", "耳"],
 ] as const;
 
-export function QuizVisual({ frame, illustrated = false }: { frame: number; illustrated?: boolean }) {
+export function QuizVisual({ frame, illustrated = false, photo }: { frame: number; illustrated?: boolean; photo?: string }) {
   const sourceFrame = frame % quizConfig.durationInFrames;
   const card = Math.floor(sourceFrame / 210);
   const local = sourceFrame % 210;
@@ -34,7 +34,8 @@ export function QuizVisual({ frame, illustrated = false }: { frame: number; illu
     <div style={{ ...at(570, 322, 140, 140), borderRadius: 70, backgroundColor: reveal ? "#68d9b8" : "#eedfa4",
       outline: counting ? `5px solid rgba(238,223,164,${(glow * 0.8).toFixed(3)})` : undefined }} />
     <div style={{ ...at(560, 322, 160, 140), lineHeight: "140px", color: "#183041", textAlign: "center", fontSize: counting ? 78 : 49 }}>{label}</div>
-    {illustrated ? <svg viewBox="0 0 180 160" style={at(892, 310, 180, 160)}>
+    {photo ? <img loading="lazy" src={photo} alt="" style={{ ...at(892, 310, 180, 160), objectFit: "contain" }} /> : null}
+    {illustrated && !photo ? <svg viewBox="0 0 180 160" style={at(892, 310, 180, 160)}>
       <rect x={2} y={2} width={176} height={156} rx={20} fill="#203d50" />
       <g fill="none" stroke="#9fdacb" strokeWidth={4}>
         <circle cx={90} cy={80} r={55} />
