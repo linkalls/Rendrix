@@ -161,6 +161,17 @@ Use `--caption-manifest captions.json` (API: `compositionCaptions`) to add selec
 
 File paths on the CLI are relative to the manifest; SDK paths are relative to the working directory. Use local UTF-8 SRT or WebVTT (max 16 tracks per composition) with the original composition clock. Each retained cue is clamped and shifted to the packed output, including with `--cuts`. The batch fails before writing if a selected subtitle track is malformed, assigned to a non-MP4, or has no retained cues. `--dry-run` shows language and cue count, not paths or text. The first track is the default. Subtitle remux preserves the video, audio and chapters. With `--verify-existing`, an existing captioned MP4 must also match planned languages, defaults, and cue text and millisecond timing. This still does not prove the source picture or audio matches. Plain `--skip-existing` leaves files alone without these checks.
 
+Use `--props-manifest props.json` (SDK: `compositionProps`) to give selected compositions different input data without changing TSX:
+
+```json
+[
+  {"id":"Asuka","props":{"heading":"飛鳥文化","questions":[1,2]}},
+  {"id":"Hakuho","props":{"heading":"白鳳文化","questions":[3,4]}}
+]
+```
+
+The override order is composition defaults, shared `--props` or `inputProps`, then the manifest entry for the chosen ID. Top-level values replace each other; nested objects are not merged. Resolved composition props go to its `calculateMetadata` and component, so they can affect duration and output naming. The shared entry and Remotion's `getInputProps()` still see only the shared input, not per-composition overrides. Unlisted compositions use their normal shared inputs. Unknown or duplicate IDs fail before export.
+
 Use `--narration-manifest narration.json` (API: `compositionNarration`) to supply a different WAV soundtrack for each composition:
 
 ```json

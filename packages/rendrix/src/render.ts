@@ -35,7 +35,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { withRemotionRoot } from "./remotion-entry";
 import { resolveEngine } from "./engine-path";
-import { discoverRoot, listRoot, listResolvedRoot, resolveEntry, selectRoot, validateMetadataTimeout, isProResProfile, type InputProps, type NativeDefaultCodec, type NativePixelFormat, type ProResProfile } from "./compositions";
+import { discoverRoot, propsObject, listRoot, listResolvedRoot, resolveEntry, selectRoot, validateMetadataTimeout, isProResProfile, type InputProps, type NativeDefaultCodec, type NativePixelFormat, type ProResProfile } from "./compositions";
 import { frameData, frameHtml, validateConfig, type Renderer, type VideoConfig } from "./index";
 
 export type Encoder = "auto" | "libx264" | "h264_amf" | "h264_nvenc" | "h264_qsv" | "libvpx" | "libvpx-vp9" | "prores_ks" | "libx265" | "libaom-av1";
@@ -604,6 +604,9 @@ export type BatchPlannedExport = BatchExport & Readonly<{
 /** Source ranges for an individual batch composition, with exclusive optional ends. */
 export type BatchCompositionRanges = Readonly<{ id: string; ranges: readonly FrameRange[] }>;
 
+/** Shallow input-prop overrides for one composition in a batch. */
+export type BatchCompositionProps = Readonly<{ id: string; props: InputProps }>;
+
 /** Source-clock chapters for one composition in a batch. */
 export type BatchCompositionChapters = Readonly<{ id: string; chapters: readonly Mp4Chapter[] }>;
 
@@ -621,11 +624,13 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   frameRanges?: readonly FrameRange[];
   /** Per-composition cuts. Unlisted compositions retain their full timeline. */
   compositionRanges?: readonly BatchCompositionRanges[];
+  /** Per-composition props layered over shared inputProps. */
+  compositionProps?: readonly BatchCompositionProps[];
   /** Per-composition chapter markers on the original composition clock. */
   compositionSourceChapters?: readonly BatchCompositionChapters[];
   /** Selectable source-clock subtitle files per composition. */
   compositionCaptions?: readonly BatchCompositionCaptions[];
-  /** One supplemental source-clock WAV from frame zero per composition. */
+  /** One supplemental WAV per composition, on the original source clock. */
   compositionNarration?: readonly BatchCompositionNarration[];
   /** Override each composition's declared codec. Otherwise use its own codec, or H.264. */
   codec?: NativeDefaultCodec;
@@ -644,6 +649,23 @@ const maxBatchCompositions = 64;
 function batchManifestRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value) &&
     (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null));
+}
+
+function resolveBatchCompositionProps(input: unknown): ReadonlyMap<string, InputProps> {
+  const result = new Map<string, InputProps>();
+  if (input === undefined) return result;
+  if (!Array.isArray(input) || !input.length || input.length > maxBatchCompositions) {
+    throw new Error("compositionProps requires a list of 1–64 composition prop sets");
+  }
+  for (const entry of input) {
+    if (!batchManifestRecord(entry) || Object.keys(entry).some(key => key !== "id" && key !== "props") ||
+      typeof entry.id !== "string" || !/^[A-Za-z0-9-]+$/u.test(entry.id) || !batchManifestRecord(entry.props)) {
+      throw new Error("Each batch prop set requires an id and a plain props object");
+    }
+    if (result.has(entry.id)) throw new Error("Duplicate batch prop set: " + entry.id);
+    result.set(entry.id, { ...entry.props });
+  }
+  return result;
 }
 
 function resolveBatchSourceChapters(input: unknown): ReadonlyMap<string, readonly Mp4Chapter[]> {
@@ -841,6 +863,7 @@ async function prepareBatch<T>(
   const hasRange = Object.values(rangeOptions).some(value => value !== undefined);
   if (hasRange && options.compositionRanges !== undefined) throw new Error("Choose either shared frame options or compositionRanges");
   const compositionRanges = resolveBatchCompositionRanges(options.compositionRanges);
+  const compositionProps = resolveBatchCompositionProps(options.compositionProps);
   const compositionChapters = resolveBatchSourceChapters(options.compositionSourceChapters);
   const compositionCaptions = new Map(readBatchCompositionCaptions(options.compositionCaptions).map(({id, tracks}) => [id, tracks]));
   const compositionNarration = new Map(readBatchNarrationManifest(options.compositionNarration).map(entry => [entry.id, entry]));
@@ -858,6 +881,9 @@ async function prepareBatch<T>(
     const ids = selection ?? [...catalog.keys()];
     if (ids.length > maxBatchCompositions) throw new Error("Select no more than 64 compositions in one batch");
     for (const id of ids) if (!catalog.has(id)) throw new Error("Unknown composition: " + id);
+    for (const id of compositionProps.keys()) {
+      if (!catalog.has(id)) throw new Error("Unknown composition in batch props: " + id);
+    }
     for (const id of compositionRanges.keys()) {
       if (!catalog.has(id)) throw new Error("Unknown composition in batch cuts: " + id);
     }
@@ -875,7 +901,9 @@ async function prepareBatch<T>(
     const outputs = new Set<string>();
     // All IDs, names and existing destination collisions are checked before any worker starts.
     for (const id of ids) {
-      const scene = sceneFromRootEntry(await resolveEntry(catalog.get(id)!, true, inputProps, signal, metadataTimeoutMs));
+      const overrides = compositionProps.get(id);
+      const wrapperProps = overrides === undefined ? inputProps : { ...propsObject(inputProps, "inputProps"), ...overrides };
+      const scene = sceneFromRootEntry(await resolveEntry(catalog.get(id)!, true, wrapperProps, signal, metadataTimeoutMs));
       const selectedCodec = codec ?? scene.defaultCodec ?? "h264";
       const out = await defaultDestination(outDir, scene, exportSuffix[selectedCodec]);
       const nameKey = out.normalize("NFC").toLowerCase();

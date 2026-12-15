@@ -1198,3 +1198,59 @@ test.skipIf(!nativeAvailable)("delayed batch narration stays sample-aligned acro
   expect(audio.stdout.readInt16LE(2_000 * 4)).toBe(0);
   expect(audio.stdout.readInt16LE(6_000 * 4)).toBe(16_000);
 }), 30_000);
+
+const propsFixture = `
+  import { Composition } from "rendrix";
+  const Card = ({ tone }) => <div style={{ background: tone, width: 64, height: 64 }}/>;
+  const metadata = ({props}) => ({durationInFrames: props.frames, defaultOutName: props.title});
+  const defaults = { title: "既定", frames: 2, tone: "#ff0000" };
+  export const root = () => <>
+    <Composition id="First" component={Card} width={64} height={64} fps={12}
+      durationInFrames={2} defaultProps={defaults} calculateMetadata={metadata}/>
+    <Composition id="Last" component={Card} width={64} height={64} fps={12}
+      durationInFrames={2} defaultProps={defaults} calculateMetadata={metadata}/>
+  </>;
+`;
+
+test("batch props override shared values in dry-run and reject bad manifests before export", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), manifest = join(dir, "props.json"), outDir = join(dir, "out");
+  await Bun.write(entry, propsFixture);
+  const first = { id:"First", props:{title:"飛鳥", frames:3} };
+  await Bun.write(manifest, JSON.stringify([first]));
+  const args = [entry, "--out-dir", outDir, "--props", '{"title":"共通","frames":4}', "--props-manifest", manifest];
+  const result = await run(...args, "--dry-run");
+  if (result.code !== 0) throw new Error(result.err);
+  const plan = JSON.parse(result.out).plan as BatchPlannedExport[];
+  expect(plan.map(({out, frames}) => [out, frames])).toEqual([[join(outDir,"飛鳥.mp4"),3], [join(outDir,"共通.mp4"),4]]);
+  for (const [data, expected] of [
+    [[first, first], "Duplicate batch prop set: First"],
+    [[first, {id:"Missing",props:{}}], "Unknown composition in batch props: Missing"],
+    [[first, {id:"Last",props:[]}], "requires an id and a plain props object"],
+    [[first, {id:"Last",props:null}], "requires an id and a plain props object"],
+  ] as const) {
+    await Bun.write(manifest, JSON.stringify(data));
+    const bad = await run(...args);
+    expect(bad.code).not.toBe(0);
+    expect(bad.err).toContain(expected);
+    expect(await stat(outDir).catch(() => null)).toBeNull();
+  }
+}), 30_000);
+
+test.skipIf(!nativeAvailable)("batch CLI supplies composition props to native pixels and metadata", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), manifest = join(dir, "props.json"), outDir = join(dir, "out");
+  await Bun.write(entry, propsFixture);
+  await Bun.write(manifest, JSON.stringify([{id:"First",props:{title:"飛鳥",tone:"#0000ff",frames:3}}]));
+  const result = await run(entry, "--out-dir", outDir, "--renderer", "cpu", "--engine", engine!,
+    "--props", '{"title":"白鳳","tone":"#00ff00","frames":4}', "--props-manifest", manifest);
+  if (result.code !== 0) throw new Error(result.err);
+  const paths = [join(outDir,"飛鳥.mp4"), join(outDir,"白鳳.mp4")];
+  for (const [i, path] of paths.entries()) {
+    expect(Number(probe(path).streams[0].nb_frames)).toBe(3 + i);
+    const raw = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", path,
+      "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]);
+    if (!raw.success) throw new Error(raw.stderr.toString());
+    const at = (32 * 64 + 32) * 3;
+    expect(raw.stdout[at + (i === 0 ? 2 : 1)]!).toBeGreaterThan(220);
+    expect(raw.stdout[at + (i === 0 ? 1 : 2)]!).toBeLessThan(30);
+  }
+}), 30_000);
