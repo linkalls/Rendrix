@@ -32,9 +32,10 @@ async function scanMp4(stdout: ReadableStream<Uint8Array>, frames: number) {
   const decoder = new TextDecoder();
   const streams: Record<string, string>[] = [];
   const pending = new Set<number>();
-  let tail = "", count = 0, next = 0, tick: bigint | undefined, badClock = false;
+  let tail = "", count = 0, next = 0, tick: bigint | undefined, badClock = false, hasChapters = false;
   function record(line: string) {
     const parts = line.trimEnd().split("|");
+    if (parts[0] === "chapter") { hasChapters = true; return; }
     if (parts[0] !== "stream" && (parts[0] !== "packet" || !parts.includes("codec_type=video"))) return;
     const fields = Object.fromEntries(parts.slice(1).map(field => {
       const at = field.indexOf("=");
@@ -63,7 +64,7 @@ async function scanMp4(stdout: ReadableStream<Uint8Array>, frames: number) {
     if (tail.length > 4096) throw new Error("Unexpected existing MP4 probe metadata");
   }
   record(tail + decoder.decode());
-  return { streams, count, tick, badClock: badClock || next !== frames };
+  return { streams, count, tick, hasChapters, badClock: badClock || next !== frames };
 }
 
 async function readChapterProbe(stdout: ReadableStream<Uint8Array>): Promise<ProbedMp4Chapter[]> {
@@ -91,11 +92,11 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
   const localMp4 = ["-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-max_streams", "16"];
   const { stdout } = await runAudioCommand(probe, [
     ...localMp4,
-    "-show_packets", "-show_streams", "-show_entries",
-    "packet=codec_type,pts,duration:packet_side_data=:stream=codec_type,codec_name,pix_fmt,width,height,avg_frame_rate,time_base,start_pts,duration_ts:stream_disposition=:stream_tags=",
+    "-show_packets", "-show_streams", "-show_chapters", "-show_entries",
+    "packet=codec_type,pts,duration:packet_side_data=:stream=codec_type,codec_name,pix_fmt,width,height,avg_frame_rate,time_base,start_pts,duration_ts:stream_disposition=:stream_tags=:chapter=id:chapter_tags=",
     "-of", "compact=p=1:nk=0", expected.out,
   ], "Existing MP4 packet check", timeoutMs, signal, output => scanMp4(output, expected.frames));
-  const { streams, count, tick, badClock } = stdout;
+  const { streams, count, tick, badClock, hasChapters } = stdout;
   const videos = streams.filter(stream => stream.codec_type === "video");
   const video = videos[0];
   if (videos.length !== 1 || video?.codec_name !== codec) {
@@ -128,6 +129,9 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
   if (expected.requireAudio && !streams.some(s => s.codec_type === "audio")) {
     throw new Error("Expected an audio stream for the batch narration");
   }
+  if (expected.chapters === undefined && hasChapters) {
+    throw new Error("Unexpected chapters in existing MP4; no chapters are requested");
+  }
   if (expected.chapters !== undefined) {
     const remaining = Math.floor(timeoutMs - (performance.now() - started));
     if (remaining < 1) throw new Error("Existing MP4 chapter check exhausted the verification timeout");
@@ -135,6 +139,9 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
       ...localMp4, "-show_chapters", "-show_entries", chapterProbeEntries, "-of", "json", expected.out,
     ], "Existing MP4 chapter check", remaining, signal, readChapterProbe);
     verifyMp4Chapters(expected.chapters, chapters, expected.fps, expected.frames, 0.0011, "Existing MP4 chapters");
+  }
+  if (expected.captionTracks === undefined && streams.some(s => s.codec_type === "subtitle")) {
+    throw new Error("Unexpected subtitle tracks in existing MP4; no subtitles are requested");
   }
   if (expected.captionTracks !== undefined) {
     const remaining = () => {
