@@ -6,6 +6,8 @@ import { quizRunSpec } from "./quiz-workload";
 
 const font = process.env.RENDRIX_QUIZ_FONT;
 if (!font || !(await Bun.file(font).exists())) throw new Error("Set RENDRIX_QUIZ_FONT to IPA Gothic ipag.ttf");
+const illustrated = process.env.RENDRIX_QUIZ_DIAGRAM === "1" ||
+  process.env.GITHUB_REF_NAME?.startsWith("bench/japanese-quiz-static-svg-") === true;
 const { config, cueSeconds } = quizRunSpec(3);
 const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
 const cli = resolve("packages/rendrix/src/cli.ts");
@@ -25,7 +27,7 @@ try {
   await Bun.write(entry, `import { QuizVisual } from ${JSON.stringify(resolve("benchmarks/quiz-workload.tsx"))};
 import { useCurrentFrame } from "rendrix";
 export const config = ${JSON.stringify(config)};
-export default function Scene(){return <QuizVisual frame={useCurrentFrame()}/>;}
+export default function Scene(){return <QuizVisual frame={useCurrentFrame()} illustrated={${illustrated}}/>;}
 `);
   const envelope = cueSeconds.map(at => `between(t,${at},${at + 0.18})`).join("+");
   await run([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
@@ -59,7 +61,7 @@ export default function Scene(){return <QuizVisual frame={useCurrentFrame()}/>;}
   }
   const median = (on: boolean) => samples.filter(x => x.cached === on).map(x => x.elapsedMs).sort((a,b) => a-b)[1]!;
   const data = { commit: (await run(["git", "rev-parse", "HEAD"])).trim(), cpu: cpus()[0]?.model, bun: Bun.version,
-    config, beforeMs: median(false), afterMs: median(true), speedup: median(false)/median(true),
+    config, illustrated, beforeMs: median(false), afterMs: median(true), speedup: median(false)/median(true),
     decodedHashes: reference, samples,
     condition: "Same native release and FFmpeg configuration, CPU only, 3 repetitions of the 21 s quiz. One warmup per mode, 3 alternating pairs. Decoding and test-asset generation not timed." };
   const json = JSON.stringify(data, null, 2);

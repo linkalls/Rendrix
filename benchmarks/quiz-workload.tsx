@@ -16,7 +16,7 @@ const cards = [
   ["音を聞くために使う器官は？", "耳"],
 ] as const;
 
-export function QuizVisual({ frame }: { frame: number }) {
+export function QuizVisual({ frame, illustrated = false }: { frame: number; illustrated?: boolean }) {
   const sourceFrame = frame % quizConfig.durationInFrames;
   const card = Math.floor(sourceFrame / 210);
   const local = sourceFrame % 210;
@@ -34,6 +34,15 @@ export function QuizVisual({ frame }: { frame: number }) {
     <div style={{ ...at(570, 322, 140, 140), borderRadius: 70, backgroundColor: reveal ? "#68d9b8" : "#eedfa4",
       outline: counting ? `5px solid rgba(238,223,164,${(glow * 0.8).toFixed(3)})` : undefined }} />
     <div style={{ ...at(560, 322, 160, 140), lineHeight: "140px", color: "#183041", textAlign: "center", fontSize: counting ? 78 : 49 }}>{label}</div>
+    {illustrated ? <svg viewBox="0 0 180 160" style={at(892, 310, 180, 160)}>
+      <rect x={2} y={2} width={176} height={156} rx={20} fill="#203d50" />
+      <g fill="none" stroke="#9fdacb" strokeWidth={4}>
+        <circle cx={90} cy={80} r={55} />
+        <path d="M35 80H145 M90 25V135" />
+      </g>
+      <path fill={["#ecd284", "#c3d9fa", "#69dac3"][card]}
+        d={["M90 36L123 99L58 100Z", "M40 80L124 48L110 80L125 112Z", "M90 35Q133 39 126 82Q120 100 98 104L102 127Q61 130 53 89Q54 53 90 35Z"][card]} />
+    </svg> : null}
     <div style={{ ...at(128, 539, 1024, 54), lineHeight: "54px", color: "#ecf5f3", fontSize: 25, textAlign: "center" }}>
       {reveal ? "答えを確認" : counting ? "目を閉じて考える" : "これから問題を出します"}
     </div>

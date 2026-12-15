@@ -846,7 +846,6 @@ fn static_html_eligible(html: &str) -> bool {
         "<picture",
         "<source",
         "<link",
-        "<svg",
         "<math",
         "<object",
         "<embed",
@@ -869,6 +868,66 @@ fn static_html_eligible(html: &str) -> bool {
     ]
     .iter()
     .any(|needle| lower.contains(needle))
+        && (!lower.contains("<svg") || plain_svg_markup(&lower))
+}
+
+// Only the SVG case needs this extra guard. In particular, foreign HTML,
+// resource elements, animation elements and noncanonical markup never qualify.
+fn plain_svg_markup(lower: &str) -> bool {
+    lower.match_indices('<').all(|(at, _)| {
+        let tail = &lower[at + 1..];
+        if tail.starts_with("!doctype html>") {
+            return at == 0;
+        }
+        let tag = tail.strip_prefix('/').unwrap_or(tail);
+        let end = tag
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .unwrap_or(tag.len());
+        matches!(
+            tag.as_bytes().get(end),
+            Some(b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r')
+        ) && matches!(
+            &tag[..end],
+            "html"
+                | "head"
+                | "meta"
+                | "style"
+                | "body"
+                | "div"
+                | "span"
+                | "p"
+                | "br"
+                | "b"
+                | "strong"
+                | "i"
+                | "em"
+                | "small"
+                | "section"
+                | "main"
+                | "article"
+                | "h1"
+                | "h2"
+                | "h3"
+                | "ul"
+                | "ol"
+                | "li"
+                | "figure"
+                | "figcaption"
+                | "svg"
+                | "g"
+                | "path"
+                | "rect"
+                | "circle"
+                | "ellipse"
+                | "line"
+                | "polygon"
+                | "polyline"
+                | "title"
+                | "desc"
+                | "text"
+                | "tspan"
+        )
+    })
 }
 
 fn run() -> Result<()> {
@@ -2724,9 +2783,19 @@ mod static_cache_tests {
     #[test]
     fn static_cache_excludes_resources_and_time_dependent_css() {
         assert!(static_html_eligible("<div style='color:red'>日本語</div>"));
+        assert!(static_html_eligible(
+            "<!doctype html><div><svg viewBox='0 0 24 24'><g><path d='M0 0L6 6'/></g></svg></div>"
+        ));
         for html in [
             "<IMG src=x>",
-            "<svg></svg>",
+            "<svg><animate attributeName='x' dur='1s'/></svg>",
+            "<svg><set attributeName='x' to='3'/></svg>",
+            "<svg><foreignObject><div>HTML</div></foreignObject></svg>",
+            "<svg><image width='24'/></svg>",
+            "<svg><use href='#shape'/></svg>",
+            "<svg><path fill='url(#gradient)'/></svg>",
+            "<svg><x-unknown/></svg>",
+            "<svg><path:other/></svg>",
             "<style>@keyframes move {}</style>",
             "<style>div { animation: move 1s }</style>",
             r"<div style='background:u\72l(x)'>",

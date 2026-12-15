@@ -153,7 +153,7 @@ Use `--renderer cpu --concurrency 2` (Bun: `renderer: "cpu", concurrency: 2`) to
 
 ## Reuse static CPU frames
 
-Use `render --reuse-static-frames` or `render-batch --reuse-static-frames` for MP4s with long holds, such as a narrated quiz. For API calls to `render`, `renderMedia` or `renderBatch`, set `reuseStaticFrames: true`. This works when the actual renderer is CPU, including CPU fallback from auto. For these exports an explicit API `false` disables reuse even if the caller set the environment. The existing `RENDRIX_STATIC_CACHE=1` environment option is still supported where it previously worked. The engine can reuse the preceding pixels when the HTML matches byte for byte. It retains at most 256 KiB of eligible markup and uses the existing pixel buffer. Markup with potential media, asset or time dependencies bypasses reuse. The MP4 still receives every video frame, and audio continues on the composition clock. The render result reports reuse counts in `static_cache`.
+Use `render --reuse-static-frames` or `render-batch --reuse-static-frames` for MP4s with long holds, such as a narrated quiz. For API calls to `render`, `renderMedia` or `renderBatch`, set `reuseStaticFrames: true`. This works when the actual renderer is CPU, including CPU fallback from auto. For these exports an explicit API `false` disables reuse even if the caller set the environment. The existing `RENDRIX_STATIC_CACHE=1` environment option is still supported where it previously worked. The engine can reuse the preceding pixels when the HTML matches byte for byte. It retains at most 256 KiB of eligible markup and uses the existing pixel buffer. Simple static inline SVG geometry and text can reuse frames. SVGs with external references, animation, filters, embedded HTML, or unsupported elements bypass reuse, as does other markup with potential media, asset or time dependencies. The MP4 still receives every video frame, and audio continues on the composition clock. The render result reports reuse counts in `static_cache`.
 
 The opt-in covers CPU MP4 exports, including jobs where auto selects CPU. GPU, hybrid, still and persistent preview paths render each requested frame.
 
@@ -660,7 +660,7 @@ With `RENDRIX_STATIC_CACHE=1`, a native CPU preview worker in binary image mode
 can return the previous image when the renderer receives identical static
 HTML. It reuses the existing encoded buffer, skips another layout, raster and
 image encode, and keeps the requested frame index. The same safety filter used
-for static export skips images, media, URL-bearing markup and CSS animation.
+for static export skips external images, media, URL-bearing markup and animations. A small allowlist covers static inline SVG paths, shapes and text.
 Workers keep only the latest eligible image. File output and GPU preview
 are unaffected.
 
