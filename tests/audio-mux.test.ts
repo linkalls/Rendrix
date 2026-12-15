@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, open, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createElement } from "react";
@@ -487,6 +487,77 @@ test.skipIf(!engine)("audio-only WAV CLI keeps exact cropped stereo samples with
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+function pcm24Header(frames: number, channels: 1 | 2, rate: number) {
+  const header = waveform().subarray(0, 44);
+  const align = channels * 3, dataBytes = frames * align;
+  header.writeUInt32LE(36 + dataBytes + (dataBytes & 1), 4);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate * align, 28);
+  header.writeUInt16LE(align, 32);
+  header.writeUInt16LE(24, 34);
+  header.writeUInt32LE(dataBytes, 40);
+  return header;
+}
+
+test.skipIf(!engine)("native CLI reads the requested excerpt of a 24-bit WAV beyond the buffered input limit without FFmpeg", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-native-24bit-window-"));
+  try {
+    const wav = join(dir, "高音質の音声.wav"), out = join(dir, "excerpt.wav");
+    const frame = 7200;
+    const start = Math.floor(frame * 48_000 / 29);
+    const end = Math.floor((frame + 1) * 48_000 / 29);
+    const samples = end - start;
+    // Use one frame of data at the end of a long WAV, beyond 32 MiB.
+    const payload = Buffer.alloc(samples * 3), expected = Buffer.alloc(samples * 4);
+    for (let i = 0; i < samples; i++) {
+      const value = i % 2 === 0 ? 16_384 : -16_384;
+      payload.writeIntLE(value * 256, i * 3, 3);
+      expected.writeInt16LE(value, i * 4);
+      expected.writeInt16LE(value, i * 4 + 2);
+    }
+    expect(start * 3).toBeGreaterThan(32 * 1024 * 1024);
+    const file = await open(wav, "w");
+    try {
+      await file.write(pcm24Header(end, 1, 48_000), 0, 44, 0);
+      await file.write(payload, 0, payload.length, 44 + start * 3);
+      await file.truncate(44 + end * 3 + (end & 1));
+    } finally { await file.close(); }
+    const result = Bun.spawnSync([process.execPath, "packages/rendrix/src/cli.ts", "render",
+      "tests/audio-timeline-fixture.tsx", out, "--engine", engine!, "--codec", "wav",
+      "--duration", String(frame + 1), "--frames", `${frame}-${frame}`, "--audio-wav", wav],
+    { env: { ...process.env, RENDRIX_FFMPEG: join(dir, "no-ffmpeg"), RENDRIX_FFPROBE: join(dir, "no-ffprobe") } });
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    expect(JSON.parse(result.stdout.toString())).toMatchObject({ frames: 1, samples, backend: "audio" });
+    const actual = Buffer.from(await Bun.file(out).arrayBuffer());
+    expect(actual.readUInt16LE(34)).toBe(16);
+    expect(actual.subarray(44)).toEqual(expected);
+    console.log("Verified long PCM24 WAV range is sample exact without FFmpeg");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test.skipIf(!engine)("native audio mix resamples a 24-bit stereo WAV from 96 kHz without changing channel placement", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-native-24bit-resample-"));
+  try {
+    const wav = join(dir, "stereo.wav"), out = join(dir, "mix.wav");
+    const frames = 480, pcm = Buffer.alloc(frames * 6);
+    for (let i = 0; i < frames; i++) {
+      pcm.writeIntLE(0x480000, i * 6, 3);
+      pcm.writeIntLE(-0x200000, i * 6 + 3, 3);
+    }
+    await Bun.write(wav, Buffer.concat([pcm24Header(frames, 2, 96_000), pcm]));
+    await render({ input: "tests/audio-timeline-fixture.tsx", out, engine, frames: 1,
+      audioTracks: [{ path: wav, startFrame: 0 }] });
+    const mix = Buffer.from(await Bun.file(out).arrayBuffer()).subarray(44);
+    for (let i = 40; i < 200; i++) {
+      expect(Math.abs(mix.readInt16LE(i * 4) - 18432)).toBeLessThanOrEqual(4);
+      expect(Math.abs(mix.readInt16LE(i * 4 + 2) + 8192)).toBeLessThanOrEqual(4);
+    }
+    expect(mix.subarray(240 * 4).every(byte => byte === 0)).toBe(true);
+    console.log("Verified 96 kHz PCM24 stereo resampling on the native mix clock");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
 
 test.skipIf(!engine)("audio-only WAV mixes scheduled tracks and can export silence without opening sources", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-wav-mix-"));

@@ -19,7 +19,7 @@ await render({
 
 `startFrame` is inclusive and defaults to zero. `endFrame` is exclusive and defaults to the composition duration. Alternatively, set `frames` to a positive count from `startFrame`. The CLI equivalents are `--start`, `--end` and `--frames N` (count). `--frames START-END` is an alternative with an **inclusive** last frame; `--frames START-` runs to the end. Do not combine these range forms with `--start` or `--end`.
 
-Composition hooks, CSS time and soundtrack positions use the authored frame number. The output video begins at zero, including raw frame and still indexing. Audio samples use the existing 48 kHz composition clock before the MP4 is rebased. A WAV passed as `audioWav` is anchored at composition frame zero. `audioTracks` accepts up to 2,048 scheduled cues (up to 64 simultaneous tracks including scene audio) from 16/22.05/24/32/44.1/48/96 kHz mono or stereo PCM16 RIFF/WAV inputs and keeps their trims, gains, fades and timing independent. Canonical paths share one decoded source per export and decoding mode. Use `normalize: true` on an audio track to have FFmpeg decode its first audio stream and resample it to 48 kHz stereo. Normalized PCM is bounded to 64 MiB per source with a 30-second decode deadline. Trim offsets use the resampled 48 kHz clock.
+Composition hooks, CSS time and soundtrack positions use the authored frame number. The output video begins at zero, including raw frame and still indexing. Audio samples use the existing 48 kHz composition clock before the MP4 is rebased. A WAV passed as `audioWav` is anchored at composition frame zero. `audioTracks` accepts up to 2,048 scheduled cues (up to 64 simultaneous tracks including scene audio) from 16/22.05/24/32/44.1/48/96 kHz mono or stereo PCM16 or PCM24 RIFF/WAV inputs and keeps their trims, gains, fades and timing independent. Canonical paths share one decoded source per export and decoding mode. Use `normalize: true` on an audio track to have FFmpeg decode its first audio stream and resample it to 48 kHz stereo. Normalized PCM is bounded to 64 MiB per source with a 30-second decode deadline. Trim offsets use the resampled 48 kHz clock.
 
 The AbortSignal can interrupt a pending native acknowledgement, write or engine wait before finalization. The CLI passes SIGINT and SIGTERM through the same path. Synchronous authoring and plugin hooks can delay cancellation. Once finalization starts, the worker verifies and publishes the staged MP4, without listening for cancellation.
 
@@ -103,7 +103,7 @@ or image sequences. Use a local JSON array with 1 to 2,048 objects (up to 512 Ki
 ```
 
 The manifest paths are relative to the JSON file unless absolute. Multiple cues may share a source
-with independent trims. Non-normalized 48 kHz PCM16 RIFF/WAVs are read in
+with independent trims. Non-normalized 48 kHz PCM16 and PCM24 RIFF/WAVs are read in
 frame-sized windows, with at most 16 WAV readers open at any time. All other
 inputs still share the limits of 16 decoded source variants and 128 MiB of
 decoded PCM with audio from the scene. At most 64 authored cues may overlap,
@@ -112,7 +112,7 @@ use the composition clock, not the exported clip’s clock. `trimSamples`, if
 present, uses the mixer’s 48 kHz clock after any input resampling. Omit
 `durationFrames` to run until composition end, with silence after the source
 ends. Give successive cues their own durations to avoid overlapping silent
-tails. Native input is mono or stereo PCM16 RIFF/WAV at 16, 22.05, 24, 32, 44.1, 48 or 96 kHz, including canonical extensible PCM. When needed, the renderer resamples to the 48 kHz mix clock under the buffered decode limits. `normalize: true` asks local FFmpeg to
+tails. Native input is mono/stereo PCM16 or PCM24 RIFF/WAV at 16, 22.05, 24, 32, 44.1, 48 or 96 kHz, including canonical extensible PCM. When needed, the renderer resamples to the 48 kHz mix clock under the buffered decode limits. `normalize: true` asks local FFmpeg to
 decode and resample an alternate format under the usual size and duration
 limits. The `renderMedia` API accepts `audioTracks` (paths relative to the
 calling process), or `audioWav` for a single bed.

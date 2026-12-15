@@ -2,7 +2,7 @@ use anyhow::{Context, Result, ensure};
 use rendrix_engine::audio_pcm::{
     CompositionClock, MAX_TRACKS, SAMPLE_RATE, StereoPcm, Track, TrackSource,
 };
-use rendrix_engine::audio_wav::{StreamingWav, decode_stereo_pcm16_wav, open_streaming_wav};
+use rendrix_engine::audio_wav::{StreamingWav, decode_stereo_pcm_wav, open_streaming_wav};
 use rendrix_engine::tool_probe::{capture, executable};
 use std::{
     collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
@@ -221,7 +221,7 @@ impl DecodedSources {
         if normalize {
             self.load_normalized(canonical_path, 0, None)
         } else {
-            self.load_with(canonical_path, Decode::Wav, decode_stereo_pcm16_wav)
+            self.load_with(canonical_path, Decode::Wav, decode_stereo_pcm_wav)
         }
     }
 
