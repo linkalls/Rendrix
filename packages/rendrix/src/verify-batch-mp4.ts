@@ -7,6 +7,7 @@ type ExpectedBatchMp4 = Readonly<{
   fps: number;
   dimensions: Readonly<{ width: number; height: number }> | null;
   muted?: true;
+  pixelFormat?: string;
 }>;
 
 function positiveRatio(input: unknown): [bigint, bigint] | undefined {
@@ -69,7 +70,7 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
   const { stdout } = await runAudioCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
     "-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-max_streams", "16",
     "-show_packets", "-show_streams", "-show_entries",
-    "packet=codec_type,pts,duration:packet_side_data=:stream=codec_type,codec_name,width,height,avg_frame_rate,time_base,start_pts,duration_ts:stream_disposition=:stream_tags=",
+    "packet=codec_type,pts,duration:packet_side_data=:stream=codec_type,codec_name,pix_fmt,width,height,avg_frame_rate,time_base,start_pts,duration_ts:stream_disposition=:stream_tags=",
     "-of", "compact=p=1:nk=0", expected.out,
   ], "Existing MP4 packet check", timeoutMs, signal, output => scanMp4(output, expected.frames));
   const { streams, count, tick, badClock } = stdout;
@@ -77,6 +78,9 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
   const video = videos[0];
   if (videos.length !== 1 || video?.codec_name !== codec) {
     throw new Error(`Expected exactly one ${codec} video stream`);
+  }
+  if (expected.pixelFormat !== undefined && video.pix_fmt !== expected.pixelFormat) {
+    throw new Error(`Expected MP4 pixel format ${expected.pixelFormat}, found ${video.pix_fmt ?? "unknown"}`);
   }
   const { width, height } = expected.dimensions;
   if (Number(video.width) !== width || Number(video.height) !== height) {
