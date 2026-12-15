@@ -139,6 +139,17 @@ To export different excerpts from one batch, use `--cuts cuts.json` instead of `
 
 Manifest frame numbers are zero-based, with an **exclusive** `endFrame`; leave the end out to go through the last frame. This differs from the inclusive CLI shorthand `--frames START-END`. Unlisted compositions export in full. You can use the same manifest when selecting a subset with `--composition`, but every manifest ID must exist in the entry. Selected cuts are sorted and validated against their resolved duration before any output. Use `--dry-run` to check the resulting intervals and durations. Keep a separate output directory when changing cuts: resume verification cannot distinguish two cuts with the same duration.
 
+Use `--chapter-manifest chapters.json` (API: `compositionSourceChapters`) to add a different MP4 chapter list to each composition:
+
+```json
+[
+  {"id":"Asuka","chapters":[{"startFrame":0,"title":"導入"},{"startFrame":120,"title":"復習"}]},
+  {"id":"Hakuho","chapters":[{"startFrame":0,"title":"白鳳文化"}]}
+]
+```
+
+Each list begins at source frame zero, with increasing starts within the resolved composition. The manifest can be combined with either shared `--frames` or per-composition `--cuts`. The chapter active when an excerpt begins starts at the packed cut point, and omitted intervals do not introduce extra markers. The plan shows the mapped `chapters` in **output** frames. Unlisted outputs are unchanged. Listed, selected outputs must be MP4; a bad chapter in a later composition stops the batch before the first file is written. With `--verify-existing`, a chaptered MP4 must also match the planned titles and times within FFprobe's millisecond precision. Plain `--skip-existing` does not check this.
+
 Batch-wide `--crf`, `--pixel-format` and `--av1-preset` (API: `crf`, `pixelFormat`, `av1Preset`) let you change video encoding without editing lesson source. A format explicitly overrides each composition's `defaultPixelFormat`, even when you select standard `yuv420p`. The other supported choices are `yuv422p`/`yuv444p` for H.264 MP4/MKV and `yuv420p10le` for H.265 or AV1. These batch format options do not select alpha, GIF palettes, or ProRes profiles. All selected outputs must accept the same options, so select video IDs or explicitly override the codec for mixed projects. Resume verification checks the resulting pixel format, not CRF or preset; use another output directory when you want existing files re-encoded with different quality settings.
 
 Use `--muted` for visual review clips: it leaves the source frame range, FPS and pixels unchanged but omits the soundtrack. If any selected composition would produce an audio-only file, the whole batch fails before export. Select video compositions, or pass an explicit video codec. Muting does not skip trusted project code, metadata, or assets used by the visuals.

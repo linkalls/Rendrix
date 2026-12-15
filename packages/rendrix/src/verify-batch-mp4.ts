@@ -1,4 +1,5 @@
 import { runAudioCommand } from "./audio-command";
+import { chapterProbeEntries, verifyMp4Chapters, type Mp4Chapter, type ProbedMp4Chapter } from "./mp4-chapters";
 
 type ExpectedBatchMp4 = Readonly<{
   out: string;
@@ -8,6 +9,7 @@ type ExpectedBatchMp4 = Readonly<{
   dimensions: Readonly<{ width: number; height: number }> | null;
   muted?: true;
   pixelFormat?: string;
+  chapters?: readonly Mp4Chapter[];
 }>;
 
 function positiveRatio(input: unknown): [bigint, bigint] | undefined {
@@ -60,6 +62,19 @@ async function scanMp4(stdout: ReadableStream<Uint8Array>, frames: number) {
   return { streams, count, tick, badClock: badClock || next !== frames };
 }
 
+async function readChapterProbe(stdout: ReadableStream<Uint8Array>): Promise<ProbedMp4Chapter[]> {
+  const decoder = new TextDecoder();
+  let size = 0, json = "";
+  for await (const chunk of stdout) {
+    size += chunk.length;
+    if (size > 128 * 1024) throw new Error("Existing MP4 chapter metadata exceeds 128 KiB");
+    json += decoder.decode(chunk, { stream: true });
+  }
+  const chapters: unknown = JSON.parse(json + decoder.decode()).chapters;
+  if (!Array.isArray(chapters)) throw new Error("Existing MP4 chapter metadata is missing");
+  return chapters as ProbedMp4Chapter[];
+}
+
 /** Count actual packets, not the frame count claimed by the container header. */
 export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: number, signal?: AbortSignal) {
   const codec = expected.codec === "h265" ? "hevc"
@@ -67,8 +82,11 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
   if (!codec || !expected.dimensions) {
     throw new Error("Verified resume only supports existing H.264, H.265 and AV1 MP4 outputs");
   }
-  const { stdout } = await runAudioCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
-    "-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-max_streams", "16",
+  const started = performance.now();
+  const probe = process.env.RENDRIX_FFPROBE || "ffprobe";
+  const localMp4 = ["-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-max_streams", "16"];
+  const { stdout } = await runAudioCommand(probe, [
+    ...localMp4,
     "-show_packets", "-show_streams", "-show_entries",
     "packet=codec_type,pts,duration:packet_side_data=:stream=codec_type,codec_name,pix_fmt,width,height,avg_frame_rate,time_base,start_pts,duration_ts:stream_disposition=:stream_tags=",
     "-of", "compact=p=1:nk=0", expected.out,
@@ -102,5 +120,13 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
   }
   if (expected.muted && streams.some(s => s.codec_type === "audio")) {
     throw new Error("Expected a muted video, found an audio stream");
+  }
+  if (expected.chapters !== undefined) {
+    const remaining = Math.floor(timeoutMs - (performance.now() - started));
+    if (remaining < 1) throw new Error("Existing MP4 chapter check exhausted the verification timeout");
+    const { stdout: chapters } = await runAudioCommand(probe, [
+      ...localMp4, "-show_chapters", "-show_entries", chapterProbeEntries, "-of", "json", expected.out,
+    ], "Existing MP4 chapter check", remaining, signal, readChapterProbe);
+    verifyMp4Chapters(expected.chapters, chapters, expected.fps, expected.frames, 0.0011, "Existing MP4 chapters");
   }
 }

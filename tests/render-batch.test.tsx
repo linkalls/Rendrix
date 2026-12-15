@@ -935,3 +935,70 @@ test.skipIf(!nativeAvailable)("batch cuts render the same selected frames as sta
     expect(picture(out)).toEqual(picture(single));
   }
 }), 30_000);
+
+
+test("batch chapter manifest maps source markers through each cut at preflight", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "chaptered"), manifest = join(dir, "章.json"), cuts = join(dir, "cuts.json");
+  await Bun.write(entry, fixture());
+  await Bun.write(cuts, JSON.stringify([{ id: "First", ranges: [{ startFrame: 0, endFrame: 1 }, { startFrame: 2 }] }]));
+  const chapterSets = [
+    { id: "First", chapters: [{startFrame: 0, title: "冒頭"}, {startFrame: 2, title: "後半"}] },
+    { id: "Last", chapters: [{startFrame: 0, title: "最後"}] },
+  ];
+  await Bun.write(manifest, JSON.stringify(chapterSets));
+  const args = [entry, "--out-dir", outDir, "--chapter-manifest", manifest, "--cuts", cuts,
+    "--composition", "First", "--composition", "Last"];
+  const good = await run(...args, "--dry-run");
+  if (good.code) throw new Error(good.err);
+  expect(JSON.parse(good.out).plan.map((item: BatchPlannedExport) => item.chapters)).toEqual([
+    [{ startFrame: 0, title: "冒頭" }, { startFrame: 1, title: "後半" }],
+    [{ startFrame: 0, title: "最後" }],
+  ]);
+  const incompatible = await run(entry, "--out-dir", outDir, "--chapter-manifest", manifest, "--composition", "First", "--codec", "gif");
+  expect(incompatible.err).toContain("Source chapters require MP4 video output");
+  await Bun.write(manifest, JSON.stringify([chapterSets[0], { id: "Last",
+    chapters: [{startFrame: 0, title: "冒頭"}, {startFrame: 3, title: "場外"}] }]));
+  const invalid = await run(...args);
+  expect(invalid.code).toBe(1);
+  expect(invalid.err).toContain("Batch output for Last: Invalid source chapter 2");
+  expect(await stat(outDir).catch(() => null)).toBeNull();
+  await Bun.write(manifest, JSON.stringify([chapterSets[0], chapterSets[0]]));
+  expect((await run(...args, "--dry-run")).err).toContain("Duplicate batch chapter set: First");
+  await Bun.write(manifest, JSON.stringify([{ id: "Missing", chapters: chapterSets[0]!.chapters }]));
+  expect((await run(...args, "--dry-run")).err).toContain("Unknown composition in batch chapters: Missing");
+}), 30_000);
+
+test.skipIf(!nativeAvailable)("chaptered batch export retains packed picture and verifies existing chapter titles and timing", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch");
+  await Bun.write(entry, fixture());
+  const cut = { id: "First", ranges: [{ startFrame: 0, endFrame: 1 }, { startFrame: 2, endFrame: 3 }] };
+  const chapters = [{ startFrame: 0, title: "総論" }, { startFrame: 2, title: "復習＝問題 #1" }];
+  const opts = { input: entry, outDir, renderer: "cpu" as const, engine, muted: true,
+    compositionIds: ["First"], compositionRanges: [cut], compositionSourceChapters: [{ id: "First", chapters }] };
+  const out = (await renderBatch(opts))[0]!.out;
+  const packetTest = (path: string) => {
+    const result = Bun.spawnSync([ffprobe, "-v", "error", "-select_streams", "v:0",
+      "-show_packets", "-show_chapters", "-show_data_hash", "sha256",
+      "-show_entries", "packet=pts,duration,data_hash:chapter=start_time,end_time:chapter_tags=title", "-of", "json", path]);
+    if (!result.success) throw new Error(result.stderr.toString());
+    return JSON.parse(result.stdout.toString());
+  };
+  const plainEntry = join(dir, "plain.tsx"), plain = join(dir, "plain.mp4");
+  await Bun.write(plainEntry, fixture());
+  await render({ input: plainEntry, out: plain, engine, renderer: "cpu", muted: true, frameRanges: cut.ranges, composition: "First" });
+  const info = packetTest(out);
+  expect(info.packets).toHaveLength(2);
+  expect(info.packets).toEqual(packetTest(plain).packets);
+  expect(info.chapters.map((row: { tags: { title: string }, start_time: string }) => row.tags.title))
+    .toEqual(chapters.map(({ title }) => title));
+  expect(Number(info.chapters[1].start_time)).toBeCloseTo(1/12, 3);
+  const resumeEntry = join(dir, "resume.tsx"), mismatchedEntry = join(dir, "mismatched.tsx");
+  await Bun.write(resumeEntry, fixture());
+  await Bun.write(mismatchedEntry, fixture());
+  const resume = { ...opts, input: resumeEntry, skipExisting: true, verifyExisting: true };
+  expect((await planBatch(resume))[0]!.verification).toBe("mp4-packets");
+  const before = Bun.hash(await Bun.file(out).arrayBuffer());
+  await expect(planBatch({ ...resume, input: mismatchedEntry, compositionSourceChapters: [{ id: "First", chapters:
+    [{ startFrame: 0, title: "違う目次" }, chapters[1]!] }] })).rejects.toThrow("chapter 1 title or timing");
+  expect(Bun.hash(await Bun.file(out).arrayBuffer())).toBe(before);
+}), 30_000);

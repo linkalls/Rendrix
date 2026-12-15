@@ -592,9 +592,14 @@ export type BatchPlannedExport = BatchExport & Readonly<{
   sourceRange?: BatchSourceRange;
   /** Present for a requested list of intervals, ordered by source frame. */
   sourceRanges?: readonly BatchSourceRange[];
+  /** Chapter markers mapped onto the output frame clock, not source time. */
+  chapters?: readonly Mp4Chapter[];
 }>;
 /** Source ranges for an individual batch composition, with exclusive optional ends. */
 export type BatchCompositionRanges = Readonly<{ id: string; ranges: readonly FrameRange[] }>;
+
+/** Source-clock chapters for one composition in a batch. */
+export type BatchCompositionChapters = Readonly<{ id: string; chapters: readonly Mp4Chapter[] }>;
 
 export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted" | "reuseStaticFrames" | "crf" | "av1Preset"> & RangeOptions & {
@@ -610,6 +615,8 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   frameRanges?: readonly FrameRange[];
   /** Per-composition cuts. Unlisted compositions retain their full timeline. */
   compositionRanges?: readonly BatchCompositionRanges[];
+  /** Per-composition chapter markers on the original composition clock. */
+  compositionSourceChapters?: readonly BatchCompositionChapters[];
   /** Override each composition's declared codec. Otherwise use its own codec, or H.264. */
   codec?: NativeDefaultCodec;
   /** Explicit opaque pixel format, overriding composition metadata for each export. */
@@ -624,24 +631,45 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
 };
 const maxBatchCompositions = 64;
 
+function batchManifestRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value) &&
+    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null));
+}
+
+function resolveBatchSourceChapters(input: unknown): ReadonlyMap<string, readonly Mp4Chapter[]> {
+  const result = new Map<string, readonly Mp4Chapter[]>();
+  if (input === undefined) return result;
+  if (!Array.isArray(input) || !input.length || input.length > maxBatchCompositions) {
+    throw new Error("compositionSourceChapters requires a list of 1–64 composition chapter sets");
+  }
+  for (const entry of input) {
+    if (!batchManifestRecord(entry) || Object.keys(entry).some(key => key !== "id" && key !== "chapters") ||
+      typeof entry.id !== "string" || !/^[A-Za-z0-9-]+$/u.test(entry.id) ||
+      !Array.isArray(entry.chapters) || !entry.chapters.length) {
+      throw new Error("Each batch chapter set requires an id and nonempty chapters");
+    }
+    if (result.has(entry.id)) throw new Error("Duplicate batch chapter set: " + entry.id);
+    // Copy and validate before awaiting project metadata. Duration checks follow discovery.
+    result.set(entry.id, resolveMp4Chapters(entry.chapters, 0xffffffff, "source for " + entry.id));
+  }
+  return result;
+}
+
 function resolveBatchCompositionRanges(input: unknown): ReadonlyMap<string, readonly FrameRange[]> {
   const result = new Map<string, readonly FrameRange[]>();
   if (input === undefined) return result;
   if (!Array.isArray(input) || input.length < 1 || input.length > maxBatchCompositions) {
     throw new Error("compositionRanges requires a list of 1–64 composition cuts");
   }
-  const record = (value: unknown): value is Record<string, unknown> =>
-    Boolean(value && typeof value === "object" && !Array.isArray(value) &&
-      (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null));
   for (const cut of input) {
-    if (!record(cut) || Object.keys(cut).some(key => key !== "id" && key !== "ranges") ||
+    if (!batchManifestRecord(cut) || Object.keys(cut).some(key => key !== "id" && key !== "ranges") ||
       typeof cut.id !== "string" || !/^[A-Za-z0-9-]+$/u.test(cut.id) ||
       !Array.isArray(cut.ranges) || !cut.ranges.length || cut.ranges.length > 256) {
       throw new Error("Each composition cut requires an id and 1–256 ranges");
     }
     if (result.has(cut.id)) throw new Error("Duplicate batch composition cut: " + cut.id);
     result.set(cut.id, Array.from(cut.ranges, (range: unknown): FrameRange => {
-      if (!record(range) || Object.keys(range).some(key => key !== "startFrame" && key !== "endFrame") ||
+      if (!batchManifestRecord(range) || Object.keys(range).some(key => key !== "startFrame" && key !== "endFrame") ||
         typeof range.startFrame !== "number" || !Number.isSafeInteger(range.startFrame) ||
         range.startFrame < 0 || range.startFrame >= 0xffffffff ||
         (range.endFrame !== undefined && (typeof range.endFrame !== "number" ||
@@ -801,6 +829,7 @@ async function prepareBatch<T>(
   const hasRange = Object.values(rangeOptions).some(value => value !== undefined);
   if (hasRange && options.compositionRanges !== undefined) throw new Error("Choose either shared frame options or compositionRanges");
   const compositionRanges = resolveBatchCompositionRanges(options.compositionRanges);
+  const compositionChapters = resolveBatchSourceChapters(options.compositionSourceChapters);
   const renderer = previewRenderer(options.renderer);
   if (options.concurrency !== undefined && options.concurrency !== 1 && options.concurrency !== 2) {
     throw new RangeError("Batch concurrency must be 1 or 2");
@@ -817,6 +846,9 @@ async function prepareBatch<T>(
     for (const id of ids) if (!catalog.has(id)) throw new Error("Unknown composition: " + id);
     for (const id of compositionRanges.keys()) {
       if (!catalog.has(id)) throw new Error("Unknown composition in batch cuts: " + id);
+    }
+    for (const id of compositionChapters.keys()) {
+      if (!catalog.has(id)) throw new Error("Unknown composition in batch chapters: " + id);
     }
     const jobs: BatchJob[] = [];
     const outputs = new Set<string>();
@@ -850,10 +882,17 @@ async function prepareBatch<T>(
       const audioOnly = audioFormatForOutput(out) !== undefined;
       if (audioOnly && muted) throw new Error("Batch --muted cannot export audio-only composition " + id + "; select video compositions or use a video codec");
       let dimensions, mp4PixelFormat: string | undefined;
+      let chapters: readonly Mp4Chapter[] | undefined;
       try {
         // Plan the same resolved output as a single render, without loading
         // the engine. A problem in the last scene must not start the first.
         if (options.pixelFormat !== undefined) request = withBatchPixelFormat(request, options.pixelFormat);
+        const authoredChapters = compositionChapters.get(id);
+        if (authoredChapters !== undefined) {
+          if (!isMp4Output(out)) throw new Error("Source chapters require MP4 video output");
+          chapters = packSourceMp4Chapters(authoredChapters, config.durationInFrames, windows);
+          request.chapters = chapters;
+        }
         const output = resolveSceneRenderOptions(request, scene);
         resolveRenderEncoding(output);
         ({ dimensions } = validateResolvedRenderOutput(output, scene, config));
@@ -869,6 +908,7 @@ async function prepareBatch<T>(
       const result = { id, out, codec: selectedCodec, frames } as const;
       jobs.push({ result, request, scene, mp4PixelFormat, planned: { ...result, fps: config.fps,
         durationSeconds: frames / config.fps, dimensions, status: existing ? "exists" : "ready",
+        ...(chapters === undefined ? {} : { chapters }),
         ...(muted ? { muted: true as const } : {}),
         ...(request.frameRanges !== undefined ? { sourceRanges } : hasRange || assignedRanges !== undefined ? { sourceRange: sourceRanges[0]! } : {}) } });
     }

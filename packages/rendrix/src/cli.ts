@@ -9,7 +9,7 @@ import { readAudioTracks } from "./cli-audio-tracks";
 import { addCaptionsCli, addCaptionsUsage, extractAudioCli, extractAudioUsage, extractCaptionsCli, extractCaptionsUsage, extractChaptersCli, extractChaptersUsage, readCaptionManifest, replaceAudioCli, replaceAudioUsage, setChaptersCli, setChaptersUsage, silentPartsCli, silentPartsUsage } from "./cli-audio-tools";
 import { withCliArtifactDirectory } from "./cli-artifacts";
 import type { OnArtifact } from "./artifact";
-import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, getCompositions, listCompositions, planBatch, proResSettings, render, renderBatch, renderFrames, renderStill, renderStillWithDefaultOutput, renderWithDefaultOutput, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type BatchCompositionRanges, type BatchSkippedExport, type RenderBatchOptions, type RenderOptions, type RenderProgress, type StillFormat, type VideoAudioCodec, type X264Preset, type X265Preset } from "./render";
+import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, getCompositions, listCompositions, planBatch, proResSettings, render, renderBatch, renderFrames, renderStill, renderStillWithDefaultOutput, renderWithDefaultOutput, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type BatchCompositionRanges, type BatchCompositionChapters, type BatchSkippedExport, type RenderBatchOptions, type RenderOptions, type RenderProgress, type StillFormat, type VideoAudioCodec, type X264Preset, type X265Preset } from "./render";
 import { withMp4Review, withPreviewServer } from "./player";
 import type { Renderer, VideoConfig } from "./index";
 import { propsObject } from "./compositions";
@@ -172,7 +172,7 @@ const usages = {
   "compositions": "Usage: rendrix compositions INPUT [--resolved [--composition ID] [--width N] [--height N] [--fps N] [--duration N]] [--props JSON|PATH] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "preview": "Usage: rendrix preview INPUT [COMPOSITION] [--frame N] [--frames START-END|START-|0-29,120-149] [--scale N] [--width N] [--height N] [--fps N] [--duration N] [--audio] [--save-mp4 PATH.mp4] [--embed-captions jpn] [--loop] [--captions FILE.srt|FILE.vtt] [--chapters CHAPTERS.json | --source-chapters CHAPTERS.json] [--audio-wav PATH | --audio-tracks PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "sequence": "Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--no-overwrite] [--frames 0,30-59,90-] [--every-nth-frame N] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]. Video-only flags are not supported in image sequence mode.",
-  "render-batch": "Usage: rendrix render-batch INPUT --out-dir DIR [--dry-run] [--concurrency 1|2] [--skip-existing [--verify-existing]] [--composition ID ...] [--frames N|START-END|START-|0-29,120-149 | --cuts PATH] [--muted] [--renderer auto|cpu|gpu|hybrid] [--reuse-static-frames] [--codec h264|h264-mkv|h264-ts|h265|av1|vp8|vp9|prores|gif|wav|mp3|aac] [--pixel-format yuv420p|yuv422p|yuv444p|yuv420p10le] [--crf N] [--av1-preset quality|balanced|draft] [--props JSON|PATH] [--width N] [--height N] [--fps N] [--duration N] [--scale N] [--font PATH ...] [--engine PATH] [--total-timeout-ms N] [--timeout-ms N] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH] [--progress]",
+  "render-batch": "Usage: rendrix render-batch INPUT --out-dir DIR [--dry-run] [--concurrency 1|2] [--skip-existing [--verify-existing]] [--composition ID ...] [--frames N|START-END|START-|0-29,120-149 | --cuts PATH] [--chapter-manifest PATH] [--muted] [--renderer auto|cpu|gpu|hybrid] [--reuse-static-frames] [--codec h264|h264-mkv|h264-ts|h265|av1|vp8|vp9|prores|gif|wav|mp3|aac] [--pixel-format yuv420p|yuv422p|yuv444p|yuv420p10le] [--crf N] [--av1-preset quality|balanced|draft] [--props JSON|PATH] [--width N] [--height N] [--fps N] [--duration N] [--scale N] [--font PATH ...] [--engine PATH] [--total-timeout-ms N] [--timeout-ms N] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH] [--progress]",
   "render-frames": "Usage: rendrix render-frames INPUT [DIR | --out DIR] [--no-overwrite] [--timeout-ms N] [--metadata-timeout-ms N] [--frames N|START-END|START-|0,30-59,90-] [--image-sequence-pattern NAME] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "still": "Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "render": "Usage: rendrix render INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--reuse-static-frames] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--artifacts-dir NEW_DIR] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--chapters CHAPTERS.json | --source-chapters CHAPTERS.json] [--captions FILE --embed-captions jpn | --caption-manifest TRACKS.json] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--x265-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH | --audio-tracks PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
@@ -330,21 +330,21 @@ async function combineChunksCli(args: string[]) {
   }
 }
 
-async function readBatchCuts(path: string): Promise<readonly BatchCompositionRanges[]> {
+async function readBatchManifest(path: string, flag: "--cuts" | "--chapter-manifest"): Promise<readonly unknown[]> {
   const limit = 64 * 1024;
   if (!path || path.includes("://") || path.includes("\0") || path.startsWith("//") || path.startsWith("\\\\")) {
-    throw new Error("--cuts requires a local JSON file");
+    throw new Error(flag + " requires a local JSON file");
   }
   const file = resolve(path);
   const info = await stat(file);
-  if (!info.isFile() || info.size > limit) throw new Error("--cuts requires a local regular JSON file up to 64 KiB");
+  if (!info.isFile() || info.size > limit) throw new Error(flag + " requires a local regular JSON file up to 64 KiB");
   const bytes = await Bun.file(file).slice(0, limit + 1).arrayBuffer();
-  if (bytes.byteLength > limit) throw new Error("--cuts JSON exceeds 64 KiB");
+  if (bytes.byteLength > limit) throw new Error(flag + " JSON exceeds 64 KiB");
   let parsed: unknown;
   try { parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
-  catch { throw new Error("--cuts requires valid UTF-8 JSON"); }
-  if (!Array.isArray(parsed)) throw new Error("--cuts requires an array of { id, ranges }");
-  return parsed as readonly BatchCompositionRanges[];
+  catch { throw new Error(flag + " requires valid UTF-8 JSON"); }
+  if (!Array.isArray(parsed)) throw new Error(flag + " requires a JSON array");
+  return parsed;
 }
 
 async function renderBatchCli(args: string[]) {
@@ -359,7 +359,7 @@ async function renderBatchCli(args: string[]) {
       "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, "asset-map": { type: "string" },
       progress: { type: "boolean" }, "dry-run": { type: "boolean" }, "skip-existing": { type: "boolean" },
       "verify-existing": { type: "boolean" },
-      frames: { type: "string" }, cuts: { type: "string" }, muted: { type: "boolean" }, "reuse-static-frames": { type: "boolean" } },
+      frames: { type: "string" }, cuts: { type: "string" }, "chapter-manifest": { type: "string" }, muted: { type: "boolean" }, "reuse-static-frames": { type: "boolean" } },
   });
   if (positionals.length !== 1 || !values["out-dir"]) throw new Error(usages["render-batch"]);
   const seen = new Set<string>();
@@ -391,7 +391,10 @@ async function renderBatchCli(args: string[]) {
       input: positionals[0]!, outDir: values["out-dir"], compositionIds: values.composition, skipExisting: values["skip-existing"],
       verifyExisting: values["verify-existing"], reuseStaticFrames: values["reuse-static-frames"],
       ...videoRangeSelection({ frames: values.frames }),
-      compositionRanges: values.cuts === undefined ? undefined : await readBatchCuts(values.cuts),
+      compositionRanges: values.cuts === undefined ? undefined :
+        await readBatchManifest(values.cuts, "--cuts") as readonly BatchCompositionRanges[],
+      compositionSourceChapters: values["chapter-manifest"] === undefined ? undefined :
+        await readBatchManifest(values["chapter-manifest"], "--chapter-manifest") as readonly BatchCompositionChapters[],
       renderer: values.renderer as Renderer | undefined, concurrency: concurrency === undefined ? undefined : concurrency === "2" ? 2 : 1,
       codec: values.codec as RenderBatchOptions["codec"], muted: values.muted,
       crf: crf === undefined ? undefined : Number(crf), av1Preset: values["av1-preset"] as Av1Preset | undefined,
