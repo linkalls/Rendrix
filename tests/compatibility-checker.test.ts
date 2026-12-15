@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkCompatibility } from "../packages/rendrix/src/check-compatibility";
@@ -472,6 +472,46 @@ test("preflight shares the render's explicit asset map and public directory with
     ];
     await Bun.write(scene, compatible.join("\n"));
     expect((await checkCompatibility(scene, { publicDir: assets })).issues).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI can follow a split Remotion entry without scanning unrelated or type-only files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-graph-"));
+  try {
+    const project = join(root, "project"), entry = join(project, "entry.tsx");
+    await mkdir(join(project, "scenes"), { recursive: true });
+    await Bun.write(entry, 'import { registerRoot } from "remotion";\nimport { Root } from "./scenes";\nimport type { Unused } from "./types";\nregisterRoot(Root);');
+    await Bun.write(join(project, "scenes", "index.tsx"), 'export { Root } from "./root.tsx";');
+    const scene = join(project, "scenes", "root.tsx");
+    await Bun.write(scene, 'import "../entry";\nimport { delayRender } from "remotion";\nthrow new Error("do not execute");\nexport const Root = () => null;');
+    await Bun.write(join(project, "types.ts"), 'import "@remotion/unused-types"; export type Unused = string;');
+    await Bun.write(join(project, "unrelated.tsx"), 'import "@remotion/unrelated";');
+    await Bun.write(join(root, "outside.ts"), 'import "@remotion/outside";');
+    expect(await checkCompatibility(entry)).toEqual({ scannedFiles: 1, issues: [] });
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", entry, "--follow-local"],
+      { stdout: "pipe", stderr: "inherit" });
+    const report = await new Response(cli.stdout).json() as Awaited<ReturnType<typeof checkCompatibility>>;
+    expect(await cli.exited).toBe(1);
+    expect(report.scannedFiles).toBe(3);
+    expect(report.issues.map(({file, line, api}) => [file, line, api])).toEqual([
+      [join("scenes", "root.tsx"), 2, "remotion:delayRender"],
+    ]);
+    await Bun.write(scene, 'import "../entry";\nimport "../../outside.ts";\nimport "./missing";\nexport const Root = () => null;');
+    const outside = await checkCompatibility(entry, { followLocal: true });
+    expect(outside.scannedFiles).toBe(3);
+    expect(outside.issues.map(({line, api}) => [line, api])).toEqual([[2, "local-import:unresolved"], [3, "local-import:unresolved"]]);
+    if (process.platform !== "win32") {
+      await symlink(join(root, "outside.ts"), join(project, "linked.ts"));
+      await Bun.write(scene, 'import "../linked"; export const Root = () => null;');
+      const linked = await checkCompatibility(entry, { followLocal: true });
+      expect(linked.scannedFiles).toBe(3);
+      expect(linked.issues.map(({api}) => api)).toEqual(["local-import:unresolved"]);
+    }
+    await Bun.write(scene, 'import "../entry";\nexport const Root = () => null;');
+    expect(await checkCompatibility(entry, { followLocal: true })).toEqual({ scannedFiles: 3, issues: [] });
+    await expect(checkCompatibility(project, { followLocal: true })).rejects.toThrow("requires a single JS/TS entry file");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

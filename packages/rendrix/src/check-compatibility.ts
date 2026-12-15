@@ -1,5 +1,5 @@
-import { readdir, stat } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { readdir, realpath, stat } from "node:fs/promises";
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 import { createRemotionStaticFile, readRemotionAssetMap, remotionPublicDirectory } from "./remotion-assets";
 import { seriesItemSpan } from "./sequence-clock";
@@ -472,9 +472,55 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
   visit(file);
 }
 
+const localModuleExtensions = [".tsx", ".ts", ".jsx", ".js", ".mts", ".cts", ".mjs", ".cjs"];
+const relativeModule = /^\.\.?\//u;
+const maxFollowFiles = 1_000;
+const maxFollowImports = 10_000;
+
+function insideSourceRoot(root: string, path: string) {
+  const location = relative(root, path);
+  return !isAbsolute(location) && !location.split(sep).some(part => part.startsWith(".") || excluded.has(part));
+}
+
+async function reachableSource(root: string, from: string, specifier: string) {
+  const base = resolve(dirname(from), specifier);
+  if (!insideSourceRoot(root, base)) return;
+  const candidates = extname(base) ? [base] : [
+    ...localModuleExtensions.map(extension => base + extension),
+    ...localModuleExtensions.map(extension => join(base, "index" + extension)),
+  ];
+  for (const candidate of candidates) {
+    if (!insideSourceRoot(root, candidate)) continue;
+    const canonical = await realpath(candidate).catch(() => undefined);
+    if (!canonical || !insideSourceRoot(root, canonical) || !sourceFile.test(canonical)) continue;
+    if ((await stat(canonical)).isFile()) return canonical;
+  }
+}
+
+function staticLocalImports(file: ts.SourceFile) {
+  const imports: ts.StringLiteralLike[] = [];
+  for (const node of file.statements) {
+    if ((!ts.isImportDeclaration(node) && !ts.isExportDeclaration(node)) || !node.moduleSpecifier ||
+        !ts.isStringLiteralLike(node.moduleSpecifier)) continue;
+    if (ts.isImportDeclaration(node)) {
+      const clause = node.importClause;
+      if (clause?.isTypeOnly) continue;
+      if (!clause?.name && clause?.namedBindings && ts.isNamedImports(clause.namedBindings) &&
+          clause.namedBindings.elements.length && clause.namedBindings.elements.every(item => item.isTypeOnly)) continue;
+    } else {
+      if (node.isTypeOnly) continue;
+      if (node.exportClause && ts.isNamedExports(node.exportClause) && node.exportClause.elements.length &&
+          node.exportClause.elements.every(item => item.isTypeOnly)) continue;
+    }
+    const specifier = node.moduleSpecifier.text;
+    if (relativeModule.test(specifier) && (!extname(specifier) || sourceFile.test(specifier))) imports.push(node.moduleSpecifier);
+  }
+  return imports;
+}
+
 /** Scan source text without importing or executing the project. */
 export async function checkCompatibility(input: string,
-  { assetMapPath, publicDir }: { assetMapPath?: string; publicDir?: string } = {}) {
+  { assetMapPath, publicDir, followLocal }: { assetMapPath?: string; publicDir?: string; followLocal?: boolean } = {}) {
   const mappedSources = assetMapPath ? readRemotionAssetMap(assetMapPath) : {};
   const target = resolve(input);
   // A source tree can contain multiple apps with different public roots.
@@ -491,7 +537,35 @@ export async function checkCompatibility(input: string,
   };
   const directory = (await stat(target)).isDirectory();
   if (!directory && !sourceFile.test(target)) throw new Error("Compatibility check requires a JS/TS source file or directory");
+  if (followLocal && directory) throw new Error("--follow-local requires a single JS/TS entry file");
   const issues: CompatibilityIssue[] = [];
+  if (followLocal) {
+    const root = await realpath(dirname(target)), entry = await realpath(target);
+    if (!insideSourceRoot(root, entry) || !sourceFile.test(entry)) throw new Error("--follow-local entry must be inside its source directory");
+    const files = new Set([entry]);
+    let checkedImports = 0, sourceBytes = 0;
+    // Insertion order makes this breadth-first, and canonical paths deduplicate cycles and aliases.
+    for (const path of files) {
+      const name = relative(root, path), input = await stat(path);
+      if (!input.isFile() || input.size > 4 * 1024 * 1024) throw new Error("Unsupported source file in --follow-local: " + name);
+      if ((sourceBytes += input.size) > 64 * 1024 * 1024) throw new Error("--follow-local source exceeds 64 MiB");
+      const file = ts.createSourceFile(path, await Bun.file(path).text(), ts.ScriptTarget.Latest, true);
+      checkSource(file, name, issues, mappedSources, hasPublicFile);
+      for (const specifier of staticLocalImports(file)) {
+        if (++checkedImports > maxFollowImports) throw new Error("--follow-local exceeds 10000 relative imports");
+        const next = await reachableSource(root, path, specifier.text);
+        if (next === undefined) {
+          const at = file.getLineAndCharacterOfPosition(specifier.getStart(file));
+          issues.push({ file: name, line: at.line + 1, column: at.character + 1, api: "local-import:unresolved",
+            migration: "Could not scan " + JSON.stringify(specifier.text) + " within the entry directory. Check the path or scan the project directory." });
+        } else if (!files.has(next)) {
+          if (files.size >= maxFollowFiles) throw new Error("--follow-local exceeds 1000 local source files");
+          files.add(next);
+        }
+      }
+    }
+    return { scannedFiles: files.size, issues };
+  }
   let scannedFiles = 0;
   for await (const path of directory ? sourceFiles(target) : [target]) {
     const file = ts.createSourceFile(path, await Bun.file(path).text(), ts.ScriptTarget.Latest, true);
