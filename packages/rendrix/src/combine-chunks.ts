@@ -1,7 +1,7 @@
 import { lstat, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join, sep } from "node:path";
 import { isNarrationWavCodec, isNarrationWavRate, localAudioPath, narrationWavRates, runAudioCommand as runMediaCommand, textOutput } from "./audio-command";
-import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, resolveMp4Chapters, verifyMp4Chapters, type Mp4Chapter, type ProbedMp4Chapter } from "./mp4-chapters";
+import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, packSourceMp4Chapters, resolveMp4Chapters, verifyMp4Chapters, type Mp4Chapter, type ProbedMp4Chapter } from "./mp4-chapters";
 
 import { addMp4CaptionTracksOnMovieClock, validateMp4CaptionTracks, type Mp4CaptionInput } from "./set-mp4-chapters";
 import { mp4FileStatus, publishStagedMp4, sameFileRevision } from "./publish-mp4";
@@ -18,6 +18,8 @@ export type CombineChunksOptions = {
   audioWav?: string;
   /** Optional MP4 navigation chapters, relative to the joined output (not the source composition). */
   chapters?: readonly Mp4Chapter[];
+  /** Optional chapter manifest on the original composition, clipped to frameRange. */
+  sourceChapters?: readonly Mp4Chapter[];
   /** Selectable local SRT/WebVTT tracks on the joined output clock. */
   captionTracks?: readonly Mp4CaptionInput[];
   audioFiles?: readonly [];
@@ -31,7 +33,7 @@ export type CombineChunksOptions = {
 };
 
 const keys = new Set(["videoFiles", "outputLocation", "codec", "fps", "framesPerChunk", "compositionDurationInFrames",
-  "frameRange", "audioWav", "chapters", "captionTracks", "audioFiles", "audioCodec", "preferLossless", "everyNthFrame", "force", "timeoutMs", "signal", "cancelSignal"]);
+  "frameRange", "audioWav", "chapters", "sourceChapters", "captionTracks", "audioFiles", "audioCodec", "preferLossless", "everyNthFrame", "force", "timeoutMs", "signal", "cancelSignal"]);
 const codecFields = ["codec_name", "codec_tag_string", "profile", "level", "width", "height", "pix_fmt", "sample_aspect_ratio",
   "field_order", "color_range", "color_space", "color_transfer", "color_primaries", "chroma_location", "extradata_hash"] as const;
 const videoFormats = {
@@ -59,14 +61,14 @@ function absoluteMp4(path: unknown, label: string) {
   return file;
 }
 
-function selectedFrameCount(total: number, range: CombineChunksOptions["frameRange"]) {
-  if (range == null) return total;
-  if (typeof range === "number" && integer(range, 0, total - 1)) return 1;
+function selectedFrames(total: number, range: CombineChunksOptions["frameRange"]) {
+  if (range == null) return { startFrame: 0, endFrame: total };
+  if (typeof range === "number" && integer(range, 0, total - 1)) return { startFrame: range, endFrame: range + 1 };
   if (!Array.isArray(range) || range.length !== 2) throw new Error("Invalid combineChunks frameRange");
   const [start, end] = range;
   const last = end === null ? total - 1 : end;
   if (!integer(start, 0, total - 1) || !integer(last, start, total - 1)) throw new Error("Invalid combineChunks frameRange");
-  return last - start + 1;
+  return { startFrame: start, endFrame: last + 1 };
 }
 
 function validateMetadata(streams: Record<string, unknown>[], video: VideoFormat, fps: number, outputFrames?: number, audioSamples?: number) {
@@ -222,8 +224,14 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
   if (!integer(fps, 1, 240) || !integer(total, 1, 1_000_000) || !integer(framesPerChunk, 1, 1_000_000)) {
     throw new RangeError("Invalid combineChunks FPS or frame count");
   }
-  const frames = selectedFrameCount(total, frameRange);
-  const chapters = resolveMp4Chapters(options.chapters, frames, "combineChunks");
+  const range = selectedFrames(total, frameRange);
+  const frames = range.endFrame - range.startFrame;
+  if (options.chapters !== undefined && options.sourceChapters !== undefined) {
+    throw new Error("Choose either chapters (output frames) or sourceChapters (composition frames)");
+  }
+  const chapters = options.sourceChapters === undefined
+    ? resolveMp4Chapters(options.chapters, frames, "combineChunks")
+    : packSourceMp4Chapters(options.sourceChapters, total, [range]);
   const video = videoFormats[codec];
   if (!Array.isArray(videoFiles) || videoFiles.length !== Math.ceil(frames / framesPerChunk) || videoFiles.length > 256) {
     throw new Error("Expected 1 to 256 video chunks matching the frame range and framesPerChunk");

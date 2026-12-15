@@ -194,6 +194,9 @@ test("combines chaptered 29-fps chunks without changing encoded pictures or audi
       { startFrame: 6, title: "次のチャンク" }];
     const common = { videoFiles: [first, second], codec: "h264", fps: 29, framesPerChunk: 6,
       compositionDurationInFrames: 20, frameRange: [4, 13] } as const;
+    const sourceChapters = [{ startFrame: 0, title: "cut prefix" }, { startFrame: 2, title: chapters[0]!.title },
+      { startFrame: 7, title: chapters[1]!.title }, { startFrame: 10, title: chapters[2]!.title },
+      { startFrame: 14, title: "cut ending" }];
     const packets = (file: string, specifier: string) => run(ffprobe, ["-select_streams", specifier,
       "-show_packets", "-show_data_hash", "sha256", "-show_entries", "packet=pts,dts,duration,data_hash:packet_side_data=",
       "-of", "compact", file]);
@@ -212,7 +215,22 @@ test("combines chaptered 29-fps chunks without changing encoded pictures or audi
         expect(packets(outputLocation, "a:0").equals(packets(plain, "a:0"))).toBe(true);
         verifySoundtrack(outputLocation, Math.round(10 * 48000 / 29));
       }
+      const packed = join(dir, label + "-source-chapters.mp4");
+      await combineChunks({ ...common, outputLocation: packed, audioWav, sourceChapters,
+        captionTracks: [{ captionsFile, language: "jpn" }] });
+      verifyChapters(packed, 29, 10, chapters);
+      expect((await extractMp4Captions({ input: packed })).cues)
+        .toEqual([{ startMs: 42, endMs: 275, text: "二十九" }]);
+      expect(packets(packed, "v:0").equals(packets(plain, "v:0"))).toBe(true);
+      if (audioWav !== undefined) {
+        expect(packets(packed, "a:0").equals(packets(plain, "a:0"))).toBe(true);
+      }
       const before = await readFile(outputLocation);
+      await expect(combineChunks({ ...common, outputLocation, force: true, chapters, sourceChapters }))
+        .rejects.toThrow("Choose either chapters");
+      await expect(combineChunks({ ...common, outputLocation, force: true,
+        sourceChapters: [sourceChapters[0]!, { startFrame: 20, title: "invalid even outside the cut" }] }))
+        .rejects.toThrow("Invalid source chapter");
       for (const startFrame of [0, 10, 14]) {
         await expect(combineChunks({ ...common, outputLocation, audioWav, force: true,
           chapters: [chapters[0]!, { startFrame, title: "outside" }] })).rejects.toThrow("within the output frames");
@@ -285,6 +303,8 @@ test("combine-chunks CLI joins local files in argument order without clobbering"
     makeWav(join(dir, "mix.wav"), 0.3, 24000);
     const chapters = [{ startFrame: 0, title: "はじめ" }, { startFrame: 4, title: "続き" }];
     await writeFile(join(dir, "章.json"), JSON.stringify(chapters));
+    await writeFile(join(dir, "元.json"), JSON.stringify([{ startFrame: 0, title: "省略" },
+      { startFrame: 3, title: chapters[0]!.title }, { startFrame: 9, title: chapters[1]!.title }]));
     await writeFile(join(dir, "bad.json"), "{");
     const cli = (args: string[]) => Bun.spawnSync([
       process.execPath, fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url)), "combine-chunks", ...args,
@@ -300,6 +320,12 @@ test("combine-chunks CLI joins local files in argument order without clobbering"
     expect(hashes(output)).toEqual([...hashes(first), ...hashes(second)]);
     verifySoundtrack(output, 9600);
     verifyChapters(output, 30, 6, chapters);
+    const sourceFlags = flags.slice(0, -2).map(flag => flag === "out.mp4" ? "packed.mp4" : flag);
+    const packed = cli([...sourceFlags, "--source-chapters", "元.json", ...inputs]);
+    if (packed.exitCode) throw new Error(packed.stderr.toString());
+    verifyChapters(join(dir, "packed.mp4"), 30, 6, chapters);
+    expect(hashes(join(dir, "packed.mp4"))).toEqual(hashes(output));
+    console.log("Joined chunk source chapters use the packed frame clock, with picture/audio packets unchanged");
     const before = await readFile(output);
     const protectedOutput = cli([...flags, ...inputs]);
     expect(protectedOutput.exitCode).not.toBe(0);
@@ -310,6 +336,7 @@ test("combine-chunks CLI joins local files in argument order without clobbering"
     expect(hashes(output)).toEqual([...hashes(first), ...hashes(second)]);
     for (const [args, error] of [
       [[...flags, "--fps", "10", ...inputs], "Pass --fps only once"],
+      [[...flags, "--source-chapters", "元.json", "--force", ...inputs], "Choose either --chapters or --source-chapters"],
       [[...flags.slice(0, -1), "bad.json", "--force", ...inputs], "UTF-8 JSON"],
       [[...flags, "--renderer", "cpu", ...inputs], "--renderer"],
       [[...flags, "--", "https://example.invalid/one.mp4"], "requires local file paths"],

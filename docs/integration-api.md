@@ -622,6 +622,14 @@ including when the source range begins later. Chapters can start inside a chunk 
 at a cut. Use up to 64 entries. The output is verified for chapter names and times (within 1 ms)
 before publication, without re-encoding its video.
 
+Use `--source-chapters CHAPTERS.json` (SDK: `sourceChapters`) instead to
+reuse the original composition's chapter manifest without editing its frame
+numbers. For example, at `--frames 30-119`, the chapter active at source
+frame 30 starts at output frame 0, and a chapter at source frame 90 moves
+to output frame 60. Chapters after the cut do not appear. This matches
+`render --source-chapters`, but chunk joining still accepts only a contiguous
+selection. Do not combine the two chapter options.
+
 To include selectable subtitles while joining, use `--caption-manifest tracks.json`
 (the same [manifest format](#add-several-tracks-in-one-remux) as `add-captions`),
 or pass `captionTracks: [{ captionsFile, language }]` with absolute local paths.
