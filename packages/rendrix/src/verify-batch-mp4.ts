@@ -1,3 +1,5 @@
+import { extractMp4Captions, listMp4CaptionTracks } from "./extract-mp4-captions";
+import { parseSrt } from "./timeline";
 import { runAudioCommand } from "./audio-command";
 import { chapterProbeEntries, verifyMp4Chapters, type Mp4Chapter, type ProbedMp4Chapter } from "./mp4-chapters";
 
@@ -10,6 +12,7 @@ type ExpectedBatchMp4 = Readonly<{
   muted?: true;
   pixelFormat?: string;
   chapters?: readonly Mp4Chapter[];
+  captionTracks?: readonly { language: string; srt: string }[];
 }>;
 
 function positiveRatio(input: unknown): [bigint, bigint] | undefined {
@@ -128,5 +131,28 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
       ...localMp4, "-show_chapters", "-show_entries", chapterProbeEntries, "-of", "json", expected.out,
     ], "Existing MP4 chapter check", remaining, signal, readChapterProbe);
     verifyMp4Chapters(expected.chapters, chapters, expected.fps, expected.frames, 0.0011, "Existing MP4 chapters");
+  }
+  if (expected.captionTracks !== undefined) {
+    const remaining = () => {
+      const time = Math.floor(timeoutMs - (performance.now() - started));
+      if (time < 1) throw new Error("Existing MP4 subtitle check exhausted the verification timeout");
+      return time;
+    };
+    const tracks = await listMp4CaptionTracks({ input: expected.out, timeoutMs: remaining(), signal });
+    if (tracks.length !== expected.captionTracks.length) {
+      throw new Error("Existing MP4 subtitle track count does not match");
+    }
+    for (const [index, track] of expected.captionTracks.entries()) {
+      const actual = tracks[index]!;
+      if (actual.codec !== "mov_text" || actual.language !== track.language || actual.isDefault !== (index === 0)) {
+        throw new Error("Existing MP4 subtitle language, codec or default flag does not match track " + (index + 1));
+      }
+      // The same format is extracted as used during native render remux verification.
+      const extracted = await extractMp4Captions({ input: expected.out, track: index, timeoutMs: remaining(),
+        signal: AbortSignal.any([AbortSignal.timeout(remaining()), ...(signal ? [signal] : [])]) });
+      if (JSON.stringify(extracted.cues) !== JSON.stringify(parseSrt(track.srt))) {
+        throw new Error("Existing MP4 subtitle text or timing does not match track " + (index + 1));
+      }
+    }
   }
 }

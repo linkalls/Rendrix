@@ -14,8 +14,8 @@ export { combineChunks, type CombineChunksOptions } from "./combine-chunks";
 import { ArtifactThumbnail, type ArtifactProps, type EmittedArtifact, type OnArtifact } from "./artifact";
 import { withCliArtifactDirectory } from "./cli-artifacts";
 import { verifyBatchMp4 } from "./verify-batch-mp4";
-import { prepareMp4CaptionRender, validateRenderCaptionTrack, type RenderCaptionTrack, type RenderedCaptionTrack } from "./render-mp4-captions";
-export type { RenderCaptionTrack, RenderedCaptionTrack } from "./render-mp4-captions";
+import { loadRenderCaptions, prepareMp4CaptionRender, readBatchCompositionCaptions, validateRenderCaptionTrack, type BatchCompositionCaptions, type PreparedRenderCaptionTrack, type RenderCaptionTrack, type RenderedCaptionTrack } from "./render-mp4-captions";
+export type { BatchCompositionCaptions, RenderCaptionTrack, RenderedCaptionTrack } from "./render-mp4-captions";
 import { packSourceMp4Chapters, resolveMp4Chapters, type Mp4Chapter } from "./mp4-chapters";
 export type { Mp4Chapter } from "./mp4-chapters";
 import { maxExternalAudioTracks } from "./audio-track-limits";
@@ -594,6 +594,8 @@ export type BatchPlannedExport = BatchExport & Readonly<{
   sourceRanges?: readonly BatchSourceRange[];
   /** Chapter markers mapped onto the output frame clock, not source time. */
   chapters?: readonly Mp4Chapter[];
+  /** Embedded tracks after applying the selected cut; paths are not included. */
+  captions?: readonly RenderedCaptionTrack[];
 }>;
 /** Source ranges for an individual batch composition, with exclusive optional ends. */
 export type BatchCompositionRanges = Readonly<{ id: string; ranges: readonly FrameRange[] }>;
@@ -617,6 +619,8 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   compositionRanges?: readonly BatchCompositionRanges[];
   /** Per-composition chapter markers on the original composition clock. */
   compositionSourceChapters?: readonly BatchCompositionChapters[];
+  /** Selectable source-clock subtitle files per composition. */
+  compositionCaptions?: readonly BatchCompositionCaptions[];
   /** Override each composition's declared codec. Otherwise use its own codec, or H.264. */
   codec?: NativeDefaultCodec;
   /** Explicit opaque pixel format, overriding composition metadata for each export. */
@@ -682,7 +686,7 @@ function resolveBatchCompositionRanges(input: unknown): ReadonlyMap<string, read
   return result;
 }
 
-type BatchJob = { result: BatchExport; planned: BatchPlannedExport; request: RenderOptions; scene: ResolvedScene; mp4PixelFormat?: string; verifiedFile?: string };
+type BatchJob = { result: BatchExport; planned: BatchPlannedExport; request: RenderOptions; scene: ResolvedScene; mp4PixelFormat?: string; preparedCaptions?: readonly PreparedRenderCaptionTrack[]; verifiedFile?: string };
 
 /** Report resolved filenames and timings without starting the renderer or writing output. */
 export function planBatch(options: Omit<RenderBatchOptions, "onCompositionProgress" | "onCompositionComplete" | "onCompositionSkipped">): Promise<BatchPlannedExport[]> {
@@ -724,7 +728,7 @@ export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]>
             }
           }
           await renderInput(signal === request.signal ? request : { ...request, signal }, input, module,
-            performance.now(), undefined, undefined, scene, stopFinalizing);
+            performance.now(), undefined, undefined, scene, stopFinalizing, job.preparedCaptions);
           completed[index] = result;
           options.onCompositionComplete?.(result);
         } catch (cause) {
@@ -830,6 +834,7 @@ async function prepareBatch<T>(
   if (hasRange && options.compositionRanges !== undefined) throw new Error("Choose either shared frame options or compositionRanges");
   const compositionRanges = resolveBatchCompositionRanges(options.compositionRanges);
   const compositionChapters = resolveBatchSourceChapters(options.compositionSourceChapters);
+  const compositionCaptions = new Map(readBatchCompositionCaptions(options.compositionCaptions).map(({id, tracks}) => [id, tracks]));
   const renderer = previewRenderer(options.renderer);
   if (options.concurrency !== undefined && options.concurrency !== 1 && options.concurrency !== 2) {
     throw new RangeError("Batch concurrency must be 1 or 2");
@@ -850,6 +855,10 @@ async function prepareBatch<T>(
     for (const id of compositionChapters.keys()) {
       if (!catalog.has(id)) throw new Error("Unknown composition in batch chapters: " + id);
     }
+    for (const id of compositionCaptions.keys()) {
+      if (!catalog.has(id)) throw new Error("Unknown composition in batch captions: " + id);
+    }
+    let captionBytes = 0;
     const jobs: BatchJob[] = [];
     const outputs = new Set<string>();
     // All IDs, names and existing destination collisions are checked before any worker starts.
@@ -883,6 +892,7 @@ async function prepareBatch<T>(
       if (audioOnly && muted) throw new Error("Batch --muted cannot export audio-only composition " + id + "; select video compositions or use a video codec");
       let dimensions, mp4PixelFormat: string | undefined;
       let chapters: readonly Mp4Chapter[] | undefined;
+      let preparedCaptions: PreparedRenderCaptionTrack[] | undefined;
       try {
         // Plan the same resolved output as a single render, without loading
         // the engine. A problem in the last scene must not start the first.
@@ -892,6 +902,15 @@ async function prepareBatch<T>(
           if (!isMp4Output(out)) throw new Error("Source chapters require MP4 video output");
           chapters = packSourceMp4Chapters(authoredChapters, config.durationInFrames, windows);
           request.chapters = chapters;
+        }
+        const tracks = compositionCaptions.get(id);
+        if (tracks !== undefined) {
+          request.captionTracks = tracks;
+          preparedCaptions = await loadRenderCaptions(request, {
+            fps: config.fps, durationInFrames: config.durationInFrames, frameRanges: windows,
+          });
+          for (const track of preparedCaptions) captionBytes += Buffer.byteLength(track.srt);
+          if (captionBytes > 32 * 1024 * 1024) throw new Error("Retimed batch captions exceed 32 MiB");
         }
         const output = resolveSceneRenderOptions(request, scene);
         resolveRenderEncoding(output);
@@ -906,9 +925,10 @@ async function prepareBatch<T>(
       const frames = windows.reduce((total, range) => total + range.endFrame - range.startFrame, 0);
       const sourceRanges = windows.map(({ startFrame, endFrame }) => ({ startFrame, endFrameExclusive: endFrame }));
       const result = { id, out, codec: selectedCodec, frames } as const;
-      jobs.push({ result, request, scene, mp4PixelFormat, planned: { ...result, fps: config.fps,
+      jobs.push({ result, request, scene, mp4PixelFormat, preparedCaptions, planned: { ...result, fps: config.fps,
         durationSeconds: frames / config.fps, dimensions, status: existing ? "exists" : "ready",
         ...(chapters === undefined ? {} : { chapters }),
+        ...(preparedCaptions === undefined ? {} : { captions: preparedCaptions.map(({ language, cueCount }) => ({ language, cueCount })) }),
         ...(muted ? { muted: true as const } : {}),
         ...(request.frameRanges !== undefined ? { sourceRanges } : hasRange || assignedRanges !== undefined ? { sourceRange: sourceRanges[0]! } : {}) } });
     }
@@ -925,7 +945,7 @@ async function prepareBatch<T>(
           const before = await findBatchOutput(out, true, true);
           if (!before) throw new Error("Existing output disappeared");
           const identity = batchFileIdentity(before);
-          await verifyBatchMp4({ ...job.planned, pixelFormat: job.mp4PixelFormat }, timeout, signal);
+          await verifyBatchMp4({ ...job.planned, pixelFormat: job.mp4PixelFormat, captionTracks: job.preparedCaptions }, timeout, signal);
           const after = await findBatchOutput(out, true, true);
           if (!after || batchFileIdentity(after) !== identity) throw new Error("Output changed during verification");
           job.verifiedFile = identity;
@@ -2090,7 +2110,8 @@ function validateResolvedRenderOutput(options: RenderOptions, scene: ResolvedSce
 }
 
 async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding,
-  proResFallback?: ProResProfile, resolvedScene?: ResolvedScene, batchDeadline?: AbortSignal) {
+  proResFallback?: ProResProfile, resolvedScene?: ResolvedScene, batchDeadline?: AbortSignal,
+  preparedCaptions?: readonly PreparedRenderCaptionTrack[]) {
   const scene = resolvedScene ?? await selectRenderScene(requested, module);
   const { Component, config: authored, props } = scene;
   const options = resolveSceneRenderOptions(requested, scene);
@@ -2121,7 +2142,7 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
     ? undefined : await prepareMp4CaptionRender(options, {
       fps: config.fps, durationInFrames: config.durationInFrames,
       ...(multiRanges ? { frameRanges: multiRanges } : { startFrame, endFrame }),
-    });
+    }, preparedCaptions);
   if (gif && 100 * Math.min(sourceFrames, step) > 65535 * config.fps) {
     throw new Error("GIF frame delay exceeds 655.35 seconds; lower --every-nth-frame or shorten the range");
   }

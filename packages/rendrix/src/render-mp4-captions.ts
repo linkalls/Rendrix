@@ -62,25 +62,46 @@ export function validateRenderCaptionTrack(options: Request) {
   }
 }
 
-export async function prepareMp4CaptionRender(options: Request, timeline: RetimeCaptionsOptions) {
-  validateRenderCaptionTrack(options);
-  const { captionTrack, captionTracks, signal, timeoutMs } = options;
-  const tracks = captionTracks ?? (captionTrack === undefined ? [] : [captionTrack]);
-  if (!tracks.length) return;
-  signal?.throwIfAborted();
-  const out = resolve(options.out);
-  const prior = await mp4FileStatus(out);
-  if (prior && (!prior.isFile() || options.overwrite === false)) {
-    throw new Error("Captioned render output already exists or is not a regular file: " + out);
+export type PreparedRenderCaptionTrack = RenderedCaptionTrack & { file: string; sourceStatus: BigIntStats; srt: string };
+export type BatchCompositionCaptions = Readonly<{ id: string; tracks: readonly RenderCaptionTrack[] }>;
+
+export function readBatchCompositionCaptions(value: unknown, baseDir?: string): BatchCompositionCaptions[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || !value.length || value.length > 64) {
+    throw new Error("compositionCaptions requires a list of 1–64 composition caption sets");
   }
-  const prepared: Array<RenderedCaptionTrack & { file: string; sourceStatus: BigIntStats; srt: string }> = [];
+  const ids = new Set<string>();
+  return Array.from(value, (entry: BatchCompositionCaptions) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
+        Object.keys(entry).some(key => key !== "id" && key !== "tracks") ||
+        typeof entry.id !== "string" || !/^[A-Za-z0-9-]+$/u.test(entry.id)) {
+      throw new Error("Each batch caption set requires an id and tracks");
+    }
+    if (ids.has(entry.id)) throw new Error("Duplicate batch caption set: " + entry.id);
+    ids.add(entry.id);
+    if (!Array.isArray(entry.tracks)) throw new Error("Batch caption tracks must be an array");
+    validateRenderCaptionTrack({ out: "validation.mp4", captionTracks: entry.tracks });
+    const tracks = entry.tracks.map(({ file, language }: RenderCaptionTrack) => {
+      if (/^[\\/]{2}/u.test(file) || (/^[a-z][a-z0-9+.-]*:/iu.test(file) && !/^[a-z]:[\\/]/iu.test(file)) ||
+          ![".srt", ".vtt"].includes(extname(file).toLowerCase())) {
+        throw new Error("Batch caption tracks require a local .srt or .vtt file");
+      }
+      return { file: resolve(baseDir ?? process.cwd(), file), language };
+    });
+    return { id: entry.id, tracks };
+  });
+}
+
+export async function loadRenderCaptions(options: Request, timeline: RetimeCaptionsOptions): Promise<PreparedRenderCaptionTrack[]> {
+  validateRenderCaptionTrack(options);
+  const { captionTrack, captionTracks, signal } = options;
+  const tracks = captionTracks ?? (captionTrack === undefined ? [] : [captionTrack]);
+  signal?.throwIfAborted();
+  const prepared: PreparedRenderCaptionTrack[] = [];
   for (const [index, track] of tracks.entries()) {
     const file = resolve(track.file);
     const language = track.language;
     const sourceStatus = await stat(file, { bigint: true });
-    if (prior?.dev === sourceStatus.dev && prior.ino === sourceStatus.ino) {
-      throw new Error("Captioned render output must differ from the captions file");
-    }
     const cut = retimeCaptions(await readCaptionFile(file, signal, "Render captions"), timeline);
     if (!cut.cues.length) {
       throw new Error("No captions are inside the retained render frames" +
@@ -89,7 +110,35 @@ export async function prepareMp4CaptionRender(options: Request, timeline: Retime
     const cues = normalizedCaptions(cut.cues, Math.round(cut.frames * 1000 / cut.fps));
     const srt = writeCutSrt(cues);
     if (Buffer.byteLength(srt) > maxCaptionBytes) throw new Error("Retimed render captions exceed 1 MiB");
+    if (!sameFileRevision(sourceStatus, await stat(file, { bigint: true }).catch(() => null))) {
+      throw new Error("Caption file changed during preparation");
+    }
     prepared.push({ file, sourceStatus, srt, language, cueCount: cues.length });
+  }
+  return prepared;
+}
+
+export async function prepareMp4CaptionRender(options: Request, timeline: RetimeCaptionsOptions,
+  preflight?: readonly PreparedRenderCaptionTrack[]) {
+  validateRenderCaptionTrack(options);
+  const { captionTrack, captionTracks, signal, timeoutMs } = options;
+  if (!captionTrack && !captionTracks) return;
+  signal?.throwIfAborted();
+  const out = resolve(options.out);
+  const prior = await mp4FileStatus(out);
+  if (prior && (!prior.isFile() || options.overwrite === false)) {
+    throw new Error("Captioned render output already exists or is not a regular file: " + out);
+  }
+  const prepared = preflight ?? await loadRenderCaptions(options, timeline);
+  for (const { sourceStatus } of prepared) {
+    if (prior?.dev === sourceStatus.dev && prior.ino === sourceStatus.ino) {
+      throw new Error("Captioned render output must differ from the captions file");
+    }
+  }
+  if (preflight) for (const { file, sourceStatus } of preflight) {
+    if (!sameFileRevision(sourceStatus, await stat(file, { bigint: true }).catch(() => null))) {
+      throw new Error("Caption file changed after batch preflight");
+    }
   }
   const summaries: readonly RenderedCaptionTrack[] = prepared.map(({ language, cueCount }) => ({ language, cueCount }));
   return async function renderAndEmbed<T>(renderNative: (out: string) => Promise<T>) {

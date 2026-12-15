@@ -1002,3 +1002,71 @@ test.skipIf(!nativeAvailable)("chaptered batch export retains packed picture and
     [{ startFrame: 0, title: "違う目次" }, chapters[1]!] }] })).rejects.toThrow("chapter 1 title or timing");
   expect(Bun.hash(await Bun.file(out).arrayBuffer())).toBe(before);
 }), 30_000);
+
+
+test("batch caption manifest preflights remapped cue counts and local files before writing", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "captioned"), manifest = join(dir, "字幕.json");
+  await Bun.write(entry, fixture());
+  await Bun.write(join(dir, "本文.srt"), "1\n00:00:00,010 --> 00:00:00,050\n冒頭\n\n2\n00:00:00,175 --> 00:00:00,230\n復習\n");
+  await Bun.write(join(dir, "場外.srt"), "1\n00:00:00,500 --> 00:00:00,550\n範囲外\n");
+  const first = { id:"First", tracks: [{ file: "本文.srt", language: "jpn" }] };
+  await Bun.write(manifest, JSON.stringify([first]));
+  const args = [entry, "--out-dir", outDir, "--caption-manifest", manifest,
+    "--composition", "First", "--composition", "Last", "--frames", "0-0,2-2"];
+  const plan = await run(...args, "--dry-run");
+  if (plan.code) throw new Error(plan.err);
+  expect(JSON.parse(plan.out).plan.map((job: BatchPlannedExport) => job.captions)).toEqual([[{ language: "jpn", cueCount: 2 }], undefined]);
+  expect(plan.out).not.toContain("本文.srt");
+  for (const [tracks, expected] of [
+    [[{ file: "場外.srt", language: "jpn" }], "No captions are inside the retained render frames"],
+    [[{ file: "http://example.invalid/demo.srt", language: "jpn" }], "requires one local SRT/WebVTT file"],
+    [[{ file: "本文.srt", language: "jp" }], "ISO 639-2"],
+  ] as const) {
+    await Bun.write(manifest, JSON.stringify([first, { id: "Last", tracks }]));
+    const bad = await run(...args);
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain(expected);
+    expect(await stat(outDir).catch(() => null)).toBeNull();
+  }
+  await Bun.write(manifest, JSON.stringify([{ ...first, id: "Missing" }]));
+  expect((await run(...args, "--dry-run")).err).toContain("Unknown composition in batch captions: Missing");
+}), 30_000);
+
+test.skipIf(!nativeAvailable)("batch captions preserve picture packets and verify existing text, timing and language", () => workspace(async dir => {
+  const entry = join(dir, "batch.tsx"), outDir = join(dir, "video");
+  const file = join(dir, "原稿.srt"), english = join(dir, "english.vtt");
+  const ja = "1\n00:00:00,007 --> 00:00:00,070\n冒頭\n\n2\n00:00:00,190 --> 00:00:00,235\n復習\n";
+  await Bun.write(entry, fixture());
+  await Bun.write(file, ja);
+  await Bun.write(english, "WEBVTT\n\n00:00:00.190 --> 00:00:00.235\nReview\n");
+  const frameRanges = [{ startFrame: 0,endFrame: 1 }, { startFrame: 2,endFrame: 3 }];
+  const request = { input: entry, outDir, renderer: "cpu" as const, engine, muted:true,
+    compositionIds: ["First"], frameRanges, compositionCaptions: [{ id:"First",
+      tracks: [{ file, language:"jpn" }, { file: english, language:"eng" }] }] };
+  const out = (await renderBatch(request))[0]!.out;
+  const { extractMp4Captions } = await import("rendrix/render");
+  const subtitle = await extractMp4Captions({ input: out, track: 1 });
+  expect(subtitle.track).toMatchObject({ language: "eng", isDefault: false });
+  expect(subtitle.srt).toContain("00:00:00,107 --> 00:00:00,152");
+  expect(subtitle.srt).toContain("Review");
+  const plainEntry = join(dir, "plain.tsx"), plain = join(dir, "plain.mp4");
+  await Bun.write(plainEntry, fixture());
+  await render({ input: plainEntry, out: plain, engine, muted:true, renderer:"cpu", composition:"First", frameRanges });
+  const packets = (path: string) => {
+    const r = Bun.spawnSync([ffprobe, "-v", "error", "-select_streams", "v:0",
+      "-show_packets", "-show_data_hash", "sha256", "-show_entries", "packet=pts,duration,data_hash", "-of", "json", path]);
+    if (!r.success) throw new Error(r.stderr.toString());
+    return JSON.parse(r.stdout.toString()).packets;
+  };
+  expect(packets(out)).toHaveLength(2);
+  expect(packets(out)).toEqual(packets(plain));
+  const resume = { ...request, skipExisting:true, verifyExisting:true };
+  const sameEntry = join(dir, "same.tsx"), updatedEntry = join(dir, "updated.tsx");
+  await Bun.write(sameEntry, fixture());
+  await Bun.write(updatedEntry, fixture());
+  expect((await planBatch({ ...resume, input: sameEntry }))[0]!.verification).toBe("mp4-packets");
+  const before = Bun.hash(await Bun.file(out).arrayBuffer());
+  await Bun.write(file, ja.replace("冒頭", "差し替え"));
+  await expect(planBatch({ ...resume, input: updatedEntry })).rejects.toThrow("Existing MP4 subtitle text or timing does not match track 1");
+  expect(Bun.hash(await Bun.file(out).arrayBuffer())).toBe(before);
+}), 30_000);
