@@ -611,7 +611,7 @@ export type BatchCompositionProps = Readonly<{ id: string; props: InputProps }>;
 export type BatchCompositionChapters = Readonly<{ id: string; chapters: readonly Mp4Chapter[] }>;
 
 export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
-  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted" | "reuseStaticFrames" | "crf" | "av1Preset"> & RangeOptions & {
+  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted" | "reuseStaticFrames" | "crf" | "av1Preset" | "sampleRate"> & RangeOptions & {
   input: string;
   outDir: string;
   /** Shared time limit for batch preparation and all exports, before cleanup. */
@@ -916,7 +916,7 @@ async function prepareBatch<T>(
       let request: RenderOptions = { input, out, composition: id, renderer, engine: options.engine,
         encoder: compositionEncoder(selectedCodec, out), fonts: options.fonts, overwrite: false, signal,
         scale: options.scale, configOverrides, timeoutMs: options.timeoutMs, muted, reuseStaticFrames: options.reuseStaticFrames,
-        crf: options.crf, av1Preset: options.av1Preset, ...selection,
+        crf: options.crf, av1Preset: options.av1Preset, sampleRate: options.sampleRate, ...selection,
         onProgress: onCompositionProgress && (progress => onCompositionProgress(id, progress)) };
       const config = exportConfig(scene.config, request.configOverrides);
       let windows;

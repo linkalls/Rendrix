@@ -1254,3 +1254,35 @@ test.skipIf(!nativeAvailable)("batch CLI supplies composition props to native pi
     expect(raw.stdout[at + (i === 0 ? 1 : 2)]!).toBeLessThan(30);
   }
 }), 30_000);
+
+test("batch sample rate rejects unsupported output combinations before rendering", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "samples");
+  await Bun.write(entry, fixture());
+  const args = [entry, "--out-dir", outDir, "--composition", "First"];
+  expect((await run(...args, "--sample-rate", "22050")).err).toContain("requires 44100 or 48000");
+  expect((await run(...args, "--sample-rate", "44100", "--codec", "vp9")).err).toContain("embedded PCM and Opus stay at 48000");
+  expect((await run(...args, "--sample-rate", "48000", "--muted")).err).toContain("cannot be used with --muted");
+  expect(await stat(outDir).catch(() => null)).toBeNull();
+}));
+
+test.skipIf(!nativeAvailable)("CLI batch sample rate overrides composition metadata and governs MP4 resume", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "audio"), manifest = join(dir, "narration.json");
+  await Bun.write(entry, fixture().replace("default: return {", "default: return { defaultSampleRate: 48000,"));
+  await Bun.write(join(dir, "voice.wav"), narrationWav([7_000, -5_000, 8_000]));
+  await Bun.write(manifest, JSON.stringify([{ id: "First", wav: "voice.wav" }]));
+  const args = [entry, "--out-dir", outDir, "--composition", "First", "--renderer", "cpu", "--narration-manifest", manifest];
+  const result = await run(...args, "--sample-rate", "44100");
+  if (result.code) throw new Error(result.err);
+  const [{ out }] = JSON.parse(result.out).outputs;
+  const audio = Bun.spawnSync([ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,sample_rate", "-of", "json", out]);
+  if (!audio.success) throw new Error(audio.stderr.toString());
+  expect(JSON.parse(audio.stdout.toString()).streams).toEqual([{ codec_name: "aac", sample_rate: "44100" }]);
+  const before = Bun.hash(await Bun.file(out).arrayBuffer());
+  const resume = await run(...args, "--sample-rate", "44100", "--skip-existing", "--verify-existing", "--dry-run");
+  if (resume.code) throw new Error(resume.err);
+  expect(JSON.parse(resume.out).plan[0].verification).toBe("mp4-packets");
+  const mismatch = await run(...args, "--skip-existing", "--verify-existing", "--dry-run");
+  expect(mismatch.code).not.toBe(0);
+  expect(mismatch.err).toContain("Expected AAC audio at 48000 Hz");
+  expect(Bun.hash(await Bun.file(out).arrayBuffer())).toBe(before);
+}), 30_000);
