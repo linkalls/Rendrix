@@ -13,6 +13,7 @@ type ExpectedBatchMp4 = Readonly<{
   requireAudio?: boolean;
   audioSampleRate: number;
   pixelFormat?: string;
+  revisionTag?: string;
   chapters?: readonly Mp4Chapter[];
   captionTracks?: readonly { language: string; srt: string }[];
 }>;
@@ -34,8 +35,13 @@ async function scanMp4(stdout: ReadableStream<Uint8Array>, frames: number) {
   const streams: Record<string, string>[] = [];
   const pending = new Set<number>();
   let tail = "", count = 0, next = 0, tick: bigint | undefined, badClock = false, hasChapters = false;
+  let revisionTag: string | undefined;
   function record(line: string) {
     const parts = line.trimEnd().split("|");
+    if (parts[0] === "format") {
+      revisionTag = parts.find(field => field.startsWith("tag:comment="))?.slice("tag:comment=".length);
+      return;
+    }
     if (parts[0] === "chapter") { hasChapters = true; return; }
     if (parts[0] !== "stream" && (parts[0] !== "packet" || !parts.includes("codec_type=video"))) return;
     const fields = Object.fromEntries(parts.slice(1).map(field => {
@@ -65,7 +71,7 @@ async function scanMp4(stdout: ReadableStream<Uint8Array>, frames: number) {
     if (tail.length > 4096) throw new Error("Unexpected existing MP4 probe metadata");
   }
   record(tail + decoder.decode());
-  return { streams, count, tick, hasChapters, badClock: badClock || next !== frames };
+  return { streams, count, tick, hasChapters, revisionTag, badClock: badClock || next !== frames };
 }
 
 async function readChapterProbe(stdout: ReadableStream<Uint8Array>): Promise<ProbedMp4Chapter[]> {
@@ -91,13 +97,18 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
   const started = performance.now();
   const probe = process.env.RENDRIX_FFPROBE || "ffprobe";
   const localMp4 = ["-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-max_streams", "16"];
+  const revisionEntries = expected.revisionTag === undefined ? "" : ":format_tags=comment";
   const { stdout } = await runAudioCommand(probe, [
     ...localMp4,
-    "-show_packets", "-show_streams", "-show_chapters", "-show_entries",
-    "packet=codec_type,pts,duration:packet_side_data=:stream=codec_type,codec_name,pix_fmt,width,height,sample_rate,avg_frame_rate,time_base,start_pts,duration_ts:stream_disposition=:stream_tags=:chapter=id:chapter_tags=",
+    "-show_packets", "-show_streams", "-show_chapters",
+    ...(revisionEntries ? ["-show_format"] : []), "-show_entries",
+    "packet=codec_type,pts,duration:packet_side_data=:stream=codec_type,codec_name,pix_fmt,width,height,sample_rate,avg_frame_rate,time_base,start_pts,duration_ts:stream_disposition=:stream_tags=:chapter=id:chapter_tags=" + revisionEntries,
     "-of", "compact=p=1:nk=0", expected.out,
   ], "Existing MP4 packet check", timeoutMs, signal, output => scanMp4(output, expected.frames));
-  const { streams, count, tick, badClock, hasChapters } = stdout;
+  const { streams, count, tick, badClock, hasChapters, revisionTag } = stdout;
+  if (expected.revisionTag !== undefined && revisionTag !== expected.revisionTag) {
+    throw new Error("Existing MP4 batch revision is missing or does not match the requested revision, composition and source ranges");
+  }
   const videos = streams.filter(stream => stream.codec_type === "video");
   const video = videos[0];
   if (videos.length !== 1 || video?.codec_name !== codec) {

@@ -640,6 +640,8 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   skipExisting?: boolean;
   /** With skipExisting, inspect existing MP4 outputs before starting any render. */
   verifyExisting?: boolean;
+  /** Caller-defined immutable revision label, recorded as a digest in MP4 batches. */
+  revision?: string;
   onCompositionProgress?: (id: string, progress: RenderProgress) => void;
   onCompositionComplete?: (result: BatchExport) => void;
   onCompositionSkipped?: (result: BatchSkippedExport) => void;
@@ -714,7 +716,7 @@ function resolveBatchCompositionRanges(input: unknown): ReadonlyMap<string, read
   return result;
 }
 
-type BatchJob = { result: BatchExport; planned: BatchPlannedExport; request: RenderOptions; scene: ResolvedScene; mp4PixelFormat?: string; audioSampleRate: number; preparedCaptions?: readonly PreparedRenderCaptionTrack[]; narration?: PreparedBatchNarration; verifiedFile?: string };
+type BatchJob = { result: BatchExport; planned: BatchPlannedExport; request: RenderOptions; scene: ResolvedScene; mp4PixelFormat?: string; audioSampleRate: number; preparedCaptions?: readonly PreparedRenderCaptionTrack[]; narration?: PreparedBatchNarration; revisionTag?: string; verifiedFile?: string };
 
 /** Report resolved filenames and timings without starting the renderer or writing output. */
 export function planBatch(options: Omit<RenderBatchOptions, "onCompositionProgress" | "onCompositionComplete" | "onCompositionSkipped">): Promise<BatchPlannedExport[]> {
@@ -758,7 +760,7 @@ export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]>
           await job.narration?.ensureUnchanged();
           signal?.throwIfAborted();
           await renderInput(signal === request.signal ? request : { ...request, signal }, input, module,
-            performance.now(), undefined, undefined, scene, stopFinalizing, job.preparedCaptions);
+            performance.now(), undefined, undefined, scene, stopFinalizing, job.preparedCaptions, job.revisionTag);
           completed[index] = result;
           options.onCompositionComplete?.(result);
         } catch (cause) {
@@ -830,7 +832,7 @@ async function prepareBatch<T>(
   use: (jobs: BatchJob[], input: string, module: InputModule, deadline?: AbortSignal) => Promise<T>,
   deadline?: AbortSignal,
 ): Promise<T> {
-  const { input: entry, signal, metadataTimeoutMs, inputProps, codec, compositionIds, muted, skipExisting, verifyExisting,
+  const { input: entry, signal, metadataTimeoutMs, inputProps, codec, compositionIds, muted, skipExisting, verifyExisting, revision,
     onCompositionProgress, onCompositionComplete, onCompositionSkipped } = options;
   signal?.throwIfAborted();
   validateMetadataTimeout(metadataTimeoutMs);
@@ -844,6 +846,12 @@ async function prepareBatch<T>(
   if (skipExisting !== undefined && typeof skipExisting !== "boolean") throw new TypeError("Batch skipExisting must be a boolean");
   if (verifyExisting !== undefined && typeof verifyExisting !== "boolean") throw new TypeError("Batch verifyExisting must be a boolean");
   if (verifyExisting && !skipExisting) throw new Error("Batch --verify-existing requires --skip-existing");
+  if (revision !== undefined) {
+    if (typeof revision !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(revision)) {
+      throw new Error("Batch revision must be a 1–128 character label (letters, digits, dot, underscore or hyphen)");
+    }
+    if (skipExisting && !verifyExisting) throw new Error("Batch revision with --skip-existing requires --verify-existing");
+  }
 
   if (compositionIds !== undefined && (!Array.isArray(compositionIds) || !compositionIds.length ||
       compositionIds.length > maxBatchCompositions || compositionIds.some(id => typeof id !== "string" || !/^[A-Za-z0-9-]+$/u.test(id)) ||
@@ -906,6 +914,7 @@ async function prepareBatch<T>(
       const scene = sceneFromRootEntry(await resolveEntry(catalog.get(id)!, true, wrapperProps, signal, metadataTimeoutMs));
       const selectedCodec = codec ?? scene.defaultCodec ?? "h264";
       const out = await defaultDestination(outDir, scene, exportSuffix[selectedCodec]);
+      if (revision !== undefined && !isMp4Output(out)) throw new Error("Batch revision requires MP4 output: " + id);
       const nameKey = out.normalize("NFC").toLowerCase();
       if (outputs.has(nameKey)) throw new Error("Duplicate batch output filename: " + out);
       outputs.add(nameKey);
@@ -974,7 +983,10 @@ async function prepareBatch<T>(
       const frames = windows.reduce((total, range) => total + range.endFrame - range.startFrame, 0);
       const sourceRanges = windows.map(({ startFrame, endFrame }) => ({ startFrame, endFrameExclusive: endFrame }));
       const result = { id, out, codec: selectedCodec, frames } as const;
-      jobs.push({ result, request, scene, mp4PixelFormat, audioSampleRate: resolvedSampleRate ?? 48_000, preparedCaptions, narration, planned: { ...result, fps: config.fps,
+      // No project text, paths, or unresolved input props are written to the file.
+      const revisionTag = revision === undefined ? undefined : "rendrix-batch-v1:" +
+        new Bun.CryptoHasher("sha256").update(JSON.stringify([revision, id, sourceRanges])).digest("hex");
+      jobs.push({ result, request, scene, revisionTag, mp4PixelFormat, audioSampleRate: resolvedSampleRate ?? 48_000, preparedCaptions, narration, planned: { ...result, fps: config.fps,
         durationSeconds: frames / config.fps, dimensions, status: existing ? "exists" : "ready",
         ...(chapters === undefined ? {} : { chapters }),
         ...(narration === undefined ? {} : { narration: narration.plan }),
@@ -1000,7 +1012,7 @@ async function prepareBatch<T>(
           const before = await findBatchOutput(out, true, true);
           if (!before) throw new Error("Existing output disappeared");
           const identity = batchFileIdentity(before);
-          await verifyBatchMp4({ ...job.planned, pixelFormat: job.mp4PixelFormat, captionTracks: job.preparedCaptions, requireAudio: job.narration !== undefined, audioSampleRate: job.audioSampleRate }, timeout, signal);
+          await verifyBatchMp4({ ...job.planned, pixelFormat: job.mp4PixelFormat, captionTracks: job.preparedCaptions, revisionTag: job.revisionTag, requireAudio: job.narration !== undefined, audioSampleRate: job.audioSampleRate }, timeout, signal);
           const after = await findBatchOutput(out, true, true);
           if (!after || batchFileIdentity(after) !== identity) throw new Error("Output changed during verification");
           job.verifiedFile = identity;
@@ -2166,7 +2178,7 @@ function validateResolvedRenderOutput(options: RenderOptions, scene: ResolvedSce
 
 async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding,
   proResFallback?: ProResProfile, resolvedScene?: ResolvedScene, batchDeadline?: AbortSignal,
-  preparedCaptions?: readonly PreparedRenderCaptionTrack[]) {
+  preparedCaptions?: readonly PreparedRenderCaptionTrack[], batchRevisionTag?: string) {
   const scene = resolvedScene ?? await selectRenderScene(requested, module);
   const { Component, config: authored, props } = scene;
   const options = resolveSceneRenderOptions(requested, scene);
@@ -2344,7 +2356,9 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
         ...(videoBitrate === undefined ? {} : { video_bitrate: videoBitrate }),
         ...(maxRate === undefined ? {} : { encoding_max_rate: maxRate, encoding_buffer_size: bufferSize }),
         ...(options.gopSize === undefined ? {} : { gop_size: options.gopSize }),
-        ...(options.metadata === undefined ? {} : { metadata: options.metadata }),
+        // Use MP4's standard comment field so the verified caption/audio remux paths keep it.
+        ...(batchRevisionTag !== undefined ? { metadata: { comment: batchRevisionTag } }
+          : options.metadata === undefined ? {} : { metadata: options.metadata }),
         ...(chapters.length ? { chapters } : {}),
         ...(options.x264Preset === undefined ? {} : { x264_preset: options.x264Preset }),
         ...(options.x265Preset === undefined ? {} : { x265_preset: options.x265Preset }),

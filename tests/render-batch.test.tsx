@@ -974,7 +974,7 @@ test.skipIf(!nativeAvailable)("chaptered batch export retains packed picture and
   const cut = { id: "First", ranges: [{ startFrame: 0, endFrame: 1 }, { startFrame: 2, endFrame: 3 }] };
   const chapters = [{ startFrame: 0, title: "総論" }, { startFrame: 2, title: "復習＝問題 #1" }];
   const opts = { input: entry, outDir, renderer: "cpu" as const, engine, muted: true,
-    compositionIds: ["First"], compositionRanges: [cut], compositionSourceChapters: [{ id: "First", chapters }] };
+    compositionIds: ["First"], compositionRanges: [cut], compositionSourceChapters: [{ id: "First", chapters }], revision: "chapter-v1" };
   const out = (await renderBatch(opts))[0]!.out;
   const packetTest = (path: string) => {
     const result = Bun.spawnSync([ffprobe, "-v", "error", "-select_streams", "v:0",
@@ -1285,4 +1285,49 @@ test.skipIf(!nativeAvailable)("CLI batch sample rate overrides composition metad
   expect(mismatch.code).not.toBe(0);
   expect(mismatch.err).toContain("Expected AAC audio at 48000 Hz");
   expect(Bun.hash(await Bun.file(out).arrayBuffer())).toBe(before);
+}), 30_000);
+
+test.skipIf(!nativeAvailable)("revision-stamped resume distinguishes same-length exports and leaves older files untouched", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), output = join(dir, "exports");
+  const captionManifest = join(dir, "captions.json"), voiceManifest = join(dir, "voice.json");
+  await Bun.write(entry, fixture());
+  await Bun.write(join(dir, "captions.srt"), "1\n00:00:00,000 --> 00:00:00,150\n復習\n");
+  await Bun.write(captionManifest, JSON.stringify([{ id: "First", tracks: [{ file: "captions.srt", language: "jpn" }] }]));
+  await Bun.write(join(dir, "voice.wav"), narrationWav([2_000, 4_000, 6_000]));
+  await Bun.write(voiceManifest, JSON.stringify([{ id: "First", wav: "voice.wav" }]));
+  const args = [entry, "--out-dir", output, "--renderer", "cpu", "--composition", "First",
+    "--caption-manifest", captionManifest, "--narration-manifest", voiceManifest];
+  const verify = ["--skip-existing", "--verify-existing", "--engine", join(dir, "missing-engine")];
+  expect((await run(...args, "--dry-run", "--revision", "invalid label")).err).toContain("Batch revision must be");
+  const noMedia = [entry, "--out-dir", output, "--dry-run", "--revision", "lesson-v1", "--composition", "Second"];
+  expect((await run(...noMedia)).err).toContain("Batch revision requires MP4 output");
+  const built = await run(...args, "--revision", "lesson-v1", "--frames", "0-1");
+  if (built.code !== 0) throw new Error(built.err);
+  const [{out}] = JSON.parse(built.out).outputs as [{out: string}];
+  const bytes = await Bun.file(out).bytes();
+  expect(probe(out).streams.map((stream: { codec_name: string }) => stream.codec_name)).toEqual(["h264", "aac", "mov_text"]);
+  const tag = Bun.spawnSync([ffprobe, "-v", "error", "-show_entries", "format_tags=comment", "-of", "json", out]);
+  if (!tag.success) throw new Error(tag.stderr.toString());
+  expect(JSON.parse(tag.stdout.toString()).format.tags.comment).toMatch(/^rendrix-batch-v1:[a-f0-9]{64}$/u);
+  const same = await run(...args, "--revision", "lesson-v1", "--frames", "0-1", ...verify);
+  if (same.code !== 0) throw new Error(same.err);
+  expect(JSON.parse(same.out).skipped[0].verification).toBe("mp4-packets");
+  const unsafe = await run(...args, "--revision", "lesson-v1", "--frames", "0-1", "--skip-existing");
+  expect(unsafe.err).toContain("requires --verify-existing");
+  for (const request of [
+    ["--revision", "lesson-v2", "--frames", "0-1", "--props", '{"color":"blue"}'],
+    ["--revision", "lesson-v1", "--frames", "1-2"],
+  ]) {
+    const refused = await run(...args, ...request, ...verify);
+    expect(refused.code).not.toBe(0);
+    expect(refused.err).toContain("Existing MP4 batch revision is missing or does not match");
+    expect(await Bun.file(out).bytes()).toEqual(bytes);
+  }
+  const legacyDir = join(dir, "unstamped");
+  const legacyArgs = [entry, "--out-dir", legacyDir, "--renderer", "cpu", "--composition", "First"];
+  const legacy = await run(...legacyArgs);
+  if (legacy.code !== 0) throw new Error(legacy.err);
+  expect((await run(...legacyArgs, ...verify)).code).toBe(0);
+  expect((await run(...legacyArgs, "--revision", "lesson-v1", ...verify)).err)
+    .toContain("Existing MP4 batch revision is missing");
 }), 30_000);
