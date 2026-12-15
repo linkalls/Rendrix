@@ -14,13 +14,9 @@ jobs:
         with:
           bun-version: 1.4.3
       - name: Install Linux FFmpeg with bounded network waits
-        timeout-minutes: 6
+        timeout-minutes: 10
         shell: bash
-        run: |
-          sudo timeout --kill-after=10s 120s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo timeout --kill-after=10s 165s apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends ffmpeg fonts-ipafont-gothic
-          ffmpeg -version
-          ffprobe -version
+        run: bash scripts/ci-install-linux-media.sh
       - run: bun install --frozen-lockfile
       - name: Compare local WAV metadata reads with the parent
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/wav-metadata-')
