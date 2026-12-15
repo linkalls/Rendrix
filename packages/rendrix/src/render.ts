@@ -593,6 +593,9 @@ export type BatchPlannedExport = BatchExport & Readonly<{
   /** Present for a requested list of intervals, ordered by source frame. */
   sourceRanges?: readonly BatchSourceRange[];
 }>;
+/** Source ranges for an individual batch composition, with exclusive optional ends. */
+export type BatchCompositionRanges = Readonly<{ id: string; ranges: readonly FrameRange[] }>;
+
 export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted" | "reuseStaticFrames" | "crf" | "av1Preset"> & RangeOptions & {
   input: string;
@@ -605,6 +608,8 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   compositionIds?: readonly string[];
   /** Shared source intervals, as in render(): zero-based with an exclusive end. */
   frameRanges?: readonly FrameRange[];
+  /** Per-composition cuts. Unlisted compositions retain their full timeline. */
+  compositionRanges?: readonly BatchCompositionRanges[];
   /** Override each composition's declared codec. Otherwise use its own codec, or H.264. */
   codec?: NativeDefaultCodec;
   /** Explicit opaque pixel format, overriding composition metadata for each export. */
@@ -618,6 +623,36 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   onCompositionSkipped?: (result: BatchSkippedExport) => void;
 };
 const maxBatchCompositions = 64;
+
+function resolveBatchCompositionRanges(input: unknown): ReadonlyMap<string, readonly FrameRange[]> {
+  const result = new Map<string, readonly FrameRange[]>();
+  if (input === undefined) return result;
+  if (!Array.isArray(input) || input.length < 1 || input.length > maxBatchCompositions) {
+    throw new Error("compositionRanges requires a list of 1–64 composition cuts");
+  }
+  const record = (value: unknown): value is Record<string, unknown> =>
+    Boolean(value && typeof value === "object" && !Array.isArray(value) &&
+      (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null));
+  for (const cut of input) {
+    if (!record(cut) || Object.keys(cut).some(key => key !== "id" && key !== "ranges") ||
+      typeof cut.id !== "string" || !/^[A-Za-z0-9-]+$/u.test(cut.id) ||
+      !Array.isArray(cut.ranges) || !cut.ranges.length || cut.ranges.length > 256) {
+      throw new Error("Each composition cut requires an id and 1–256 ranges");
+    }
+    if (result.has(cut.id)) throw new Error("Duplicate batch composition cut: " + cut.id);
+    result.set(cut.id, Array.from(cut.ranges, (range: unknown): FrameRange => {
+      if (!record(range) || Object.keys(range).some(key => key !== "startFrame" && key !== "endFrame") ||
+        typeof range.startFrame !== "number" || !Number.isSafeInteger(range.startFrame) ||
+        range.startFrame < 0 || range.startFrame >= 0xffffffff ||
+        (range.endFrame !== undefined && (typeof range.endFrame !== "number" ||
+          !Number.isSafeInteger(range.endFrame) || range.endFrame <= range.startFrame || range.endFrame > 0xffffffff))) {
+        throw new Error("Invalid source frame range for " + cut.id + "; use startFrame and optional exclusive endFrame");
+      }
+      return { startFrame: range.startFrame, endFrame: range.endFrame };
+    }));
+  }
+  return result;
+}
 
 type BatchJob = { result: BatchExport; planned: BatchPlannedExport; request: RenderOptions; scene: ResolvedScene; mp4PixelFormat?: string; verifiedFile?: string };
 
@@ -764,6 +799,8 @@ async function prepareBatch<T>(
   const rangeOptions = { startFrame: options.startFrame, endFrame: options.endFrame, frames: options.frames,
     frameRanges: Array.isArray(options.frameRanges) ? options.frameRanges.map(range => range && { ...range }) : options.frameRanges };
   const hasRange = Object.values(rangeOptions).some(value => value !== undefined);
+  if (hasRange && options.compositionRanges !== undefined) throw new Error("Choose either shared frame options or compositionRanges");
+  const compositionRanges = resolveBatchCompositionRanges(options.compositionRanges);
   const renderer = previewRenderer(options.renderer);
   if (options.concurrency !== undefined && options.concurrency !== 1 && options.concurrency !== 2) {
     throw new RangeError("Batch concurrency must be 1 or 2");
@@ -778,6 +815,9 @@ async function prepareBatch<T>(
     const ids = selection ?? [...catalog.keys()];
     if (ids.length > maxBatchCompositions) throw new Error("Select no more than 64 compositions in one batch");
     for (const id of ids) if (!catalog.has(id)) throw new Error("Unknown composition: " + id);
+    for (const id of compositionRanges.keys()) {
+      if (!catalog.has(id)) throw new Error("Unknown composition in batch cuts: " + id);
+    }
     const jobs: BatchJob[] = [];
     const outputs = new Set<string>();
     // All IDs, names and existing destination collisions are checked before any worker starts.
@@ -789,16 +829,19 @@ async function prepareBatch<T>(
       if (outputs.has(nameKey)) throw new Error("Duplicate batch output filename: " + out);
       outputs.add(nameKey);
       const existing = await findBatchOutput(out, dryRun || skipExisting === true, skipExisting === true);
+      const assignedRanges = compositionRanges.get(id);
+      const selection = assignedRanges === undefined ? rangeOptions : assignedRanges.length === 1
+        ? { ...assignedRanges[0]! } : { frameRanges: assignedRanges };
       let request: RenderOptions = { input, out, composition: id, renderer, engine: options.engine,
         encoder: compositionEncoder(selectedCodec, out), fonts: options.fonts, overwrite: false, signal,
         scale: options.scale, configOverrides, timeoutMs: options.timeoutMs, muted, reuseStaticFrames: options.reuseStaticFrames,
-        crf: options.crf, av1Preset: options.av1Preset, ...rangeOptions,
+        crf: options.crf, av1Preset: options.av1Preset, ...selection,
         onProgress: onCompositionProgress && (progress => onCompositionProgress(id, progress)) };
       const config = exportConfig(scene.config, request.configOverrides);
       let windows;
       try {
         validateMultipleRangeOutput(request);
-        windows = normalizeFrameRanges(rangeOptions, config.durationInFrames);
+        windows = normalizeFrameRanges(selection, config.durationInFrames);
         if (request.frameRanges !== undefined) request.frameRanges = windows;
       } catch (cause) {
         throw new Error("Batch frame range for " + id + " (" + config.durationInFrames + " frames): " +
@@ -827,7 +870,7 @@ async function prepareBatch<T>(
       jobs.push({ result, request, scene, mp4PixelFormat, planned: { ...result, fps: config.fps,
         durationSeconds: frames / config.fps, dimensions, status: existing ? "exists" : "ready",
         ...(muted ? { muted: true as const } : {}),
-        ...(request.frameRanges !== undefined ? { sourceRanges } : hasRange ? { sourceRange: sourceRanges[0]! } : {}) } });
+        ...(request.frameRanges !== undefined ? { sourceRanges } : hasRange || assignedRanges !== undefined ? { sourceRange: sourceRanges[0]! } : {}) } });
     }
     if (verifyExisting) {
       const requestedTimeout = options.timeoutMs ?? 30_000;

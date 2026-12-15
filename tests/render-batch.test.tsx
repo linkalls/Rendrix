@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readdir, rm, stat, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { writeFileSync } from "node:fs";
-import { planBatch, renderBatch } from "rendrix/render";
+import { planBatch, render, renderBatch, type BatchPlannedExport } from "rendrix/render";
 
 const cli = resolve("packages/rendrix/src/cli.ts");
 const engine = process.env.RENDRIX_ENGINE;
@@ -869,3 +869,69 @@ esac
     expect(() => process.kill(pid, 0)).toThrow();
   }), 20_000,
 );
+
+test("batch cuts resolve different intervals per composition before any output", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch"), cuts = join(dir, "切り出し.json");
+  await Bun.write(entry, fixture());
+  await Bun.write(cuts, JSON.stringify([
+    { id: "First", ranges: [{ startFrame: 2 }, { startFrame: 0, endFrame: 1 }] },
+    { id: "Second", ranges: [{ startFrame: 3, endFrame: 4 }] },
+  ]));
+  const args = [entry, "--out-dir", outDir, "--codec", "h264", "--cuts", cuts,
+    "--composition", "First", "--composition", "Second", "--composition", "Last"];
+  const result = await run(...args, "--dry-run");
+  if (result.code) throw new Error(result.err);
+  expect((JSON.parse(result.out).plan as BatchPlannedExport[]).map(({ id, frames, sourceRange, sourceRanges }) =>
+    ({ id, frames, ...(sourceRange ? { sourceRange } : {}), ...(sourceRanges ? { sourceRanges } : {}) }))).toEqual([
+      { id: "First", frames: 2, sourceRanges: [{ startFrame: 0, endFrameExclusive: 1 }, { startFrame: 2, endFrameExclusive: 3 }] },
+      { id: "Second", frames: 1, sourceRange: { startFrame: 3, endFrameExclusive: 4 } },
+      { id: "Last", frames: 3 },
+    ]);
+  const only = await run(entry, "--out-dir", outDir, "--dry-run", "--cuts", cuts, "--composition", "Second");
+  expect(only.code).toBe(0);
+  expect(JSON.parse(only.out).plan.map((item: { id: string }) => item.id)).toEqual(["Second"]);
+  expect((await run(...args, "--frames", "1")).err).toContain("Choose either --frames or --cuts");
+  for (const [value, message] of [
+    [[{ id: "Unknown", ranges: [{ startFrame: 0 }] }], "Unknown composition in batch cuts: Unknown"],
+    [[{ id: "First", ranges: [{ startFrame: 0 }] }, { id: "First", ranges: [{ startFrame: 1 }] }], "Duplicate batch composition cut: First"],
+    [[{ id: "Second", ranges: [{ startFrame: 1, endFrame: null }] }], "Invalid source frame range for Second"],
+    [[{ id: "Second", ranges: [{ startFrame: 0, endFrame: 4 }, { startFrame: 3 }] }], "Frame ranges must not overlap"],
+    [[{ id: "Second", ranges: [{ startFrame: 0, endFrame: 7 }] }], "Batch frame range for Second"],
+  ] as const) {
+    await Bun.write(cuts, JSON.stringify(value));
+    const invalid = await run(...args);
+    expect(invalid.code).toBe(1);
+    expect(invalid.out).toBe("");
+    expect(invalid.err).toContain(message);
+  }
+  expect(await stat(outDir).catch(() => null)).toBeNull();
+}), 30_000);
+
+test.skipIf(!nativeAvailable)("batch cuts render the same selected frames as standalone exports", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch");
+  await Bun.write(entry, fixture());
+  const firstRanges = [{ startFrame: 0, endFrame: 1 }, { startFrame: 2, endFrame: 3 }];
+  const lastRanges = [{ startFrame: 1, endFrame: 3 }];
+  const outputs = await renderBatch({ input: entry, outDir, renderer: "cpu", engine, muted: true,
+    compositionIds: ["First", "Last"], compositionRanges: [
+      { id: "First", ranges: firstRanges }, { id: "Last", ranges: lastRanges },
+    ] });
+  expect(outputs.map(({ id, frames }) => [id, frames])).toEqual([["First", 2], ["Last", 2]]);
+  for (const [index, ranges] of [firstRanges, lastRanges].entries()) {
+    const { out, id } = outputs[index]!;
+    const single = join(dir, id + ".mp4");
+    const standaloneEntry = join(dir, id + ".tsx");
+    await Bun.write(standaloneEntry, fixture());
+    await render({ input: standaloneEntry, out: single, composition: id, engine, renderer: "cpu", muted: true,
+      ...(ranges.length === 1 ? ranges[0]! : { frameRanges: ranges }) });
+    expect(probe(out).streams[0]).toMatchObject({ codec_name: "h264", nb_frames: "2" });
+    const picture = (path: string) => {
+      const result = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error",
+        "-i", path, "-an", "-f", "framemd5", "-"]);
+      if (!result.success) throw new Error(result.stderr.toString());
+      return result.stdout.toString().split("\n").filter(line => /^0,/.test(line));
+    };
+    expect(picture(out)).toHaveLength(2);
+    expect(picture(out)).toEqual(picture(single));
+  }
+}), 30_000);

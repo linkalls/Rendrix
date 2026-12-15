@@ -128,6 +128,17 @@ bun run rendrix render-batch src/lesson.tsx --out-dir out/av1 --codec av1 --pixe
 
 Export all registered compositions in registration order, or repeat `--composition ID` to select them in your own order. The command evaluates the root once, resolves each selected composition's metadata once in export mode, and renders one composition at a time by default. It uses each composition's `defaultOutName` (or ID) and `defaultCodec` (or H.264 MP4); `--codec` overrides the codec for every selected composition. Shared `--props`, config overrides and local fonts also apply to the selected exports. Use `--frames N` for the first N source frames, `--frames START-END` for a zero-based inclusive interval, or `--frames START-` through each composition’s last frame. List intervals such as `--frames 0-29,120-149` to splice only those scenes into one clip per composition. Intervals are ordered chronologically, cannot overlap and must fit every selected timeline before any output starts. The output timeline has no gaps; audio follows the same cuts. A list of intervals supports the usual video and audio outputs except GIF (which still accepts one contiguous range). Clips keep their composition-derived names, so use a separate output directory to avoid collisions with full exports. Use a named Rendrix root or a trusted project with a Remotion registration entry.
 
+To export different excerpts from one batch, use `--cuts cuts.json` instead of `--frames` (API: `compositionRanges`). For example:
+
+```json
+[
+  {"id":"Asuka","ranges":[{"startFrame":30,"endFrame":90},{"startFrame":120}]},
+  {"id":"Hakuho","ranges":[{"startFrame":0,"endFrame":60}]}
+]
+```
+
+Manifest frame numbers are zero-based, with an **exclusive** `endFrame`; leave the end out to go through the last frame. This differs from the inclusive CLI shorthand `--frames START-END`. Unlisted compositions export in full. You can use the same manifest when selecting a subset with `--composition`, but every manifest ID must exist in the entry. Selected cuts are sorted and validated against their resolved duration before any output. Use `--dry-run` to check the resulting intervals and durations. Keep a separate output directory when changing cuts: resume verification cannot distinguish two cuts with the same duration.
+
 Batch-wide `--crf`, `--pixel-format` and `--av1-preset` (API: `crf`, `pixelFormat`, `av1Preset`) let you change video encoding without editing lesson source. A format explicitly overrides each composition's `defaultPixelFormat`, even when you select standard `yuv420p`. The other supported choices are `yuv422p`/`yuv444p` for H.264 MP4/MKV and `yuv420p10le` for H.265 or AV1. These batch format options do not select alpha, GIF palettes, or ProRes profiles. All selected outputs must accept the same options, so select video IDs or explicitly override the codec for mixed projects. Resume verification checks the resulting pixel format, not CRF or preset; use another output directory when you want existing files re-encoded with different quality settings.
 
 Use `--muted` for visual review clips: it leaves the source frame range, FPS and pixels unchanged but omits the soundtrack. If any selected composition would produce an audio-only file, the whole batch fails before export. Select video compositions, or pass an explicit video codec. Muting does not skip trusted project code, metadata, or assets used by the visuals.
