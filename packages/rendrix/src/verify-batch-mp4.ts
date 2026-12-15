@@ -10,6 +10,7 @@ type ExpectedBatchMp4 = Readonly<{
   fps: number;
   dimensions: Readonly<{ width: number; height: number }> | null;
   muted?: true;
+  requireAudio?: boolean;
   pixelFormat?: string;
   chapters?: readonly Mp4Chapter[];
   captionTracks?: readonly { language: string; srt: string }[];
@@ -123,6 +124,9 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
   }
   if (expected.muted && streams.some(s => s.codec_type === "audio")) {
     throw new Error("Expected a muted video, found an audio stream");
+  }
+  if (expected.requireAudio && !streams.some(s => s.codec_type === "audio")) {
+    throw new Error("Expected an audio stream for the batch narration");
   }
   if (expected.chapters !== undefined) {
     const remaining = Math.floor(timeoutMs - (performance.now() - started));

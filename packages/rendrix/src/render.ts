@@ -13,6 +13,8 @@ export { getSilentParts, type GetSilentPartsOptions, type SilentPart, type Silen
 export { combineChunks, type CombineChunksOptions } from "./combine-chunks";
 import { ArtifactThumbnail, type ArtifactProps, type EmittedArtifact, type OnArtifact } from "./artifact";
 import { withCliArtifactDirectory } from "./cli-artifacts";
+import { inspectBatchNarration, readBatchNarrationManifest, type BatchCompositionNarration, type BatchNarrationPlan, type PreparedBatchNarration } from "./batch-narration";
+export type { BatchCompositionNarration, BatchNarrationPlan } from "./batch-narration";
 import { verifyBatchMp4 } from "./verify-batch-mp4";
 import { loadRenderCaptions, prepareMp4CaptionRender, readBatchCompositionCaptions, validateRenderCaptionTrack, type BatchCompositionCaptions, type PreparedRenderCaptionTrack, type RenderCaptionTrack, type RenderedCaptionTrack } from "./render-mp4-captions";
 export type { BatchCompositionCaptions, RenderCaptionTrack, RenderedCaptionTrack } from "./render-mp4-captions";
@@ -596,6 +598,8 @@ export type BatchPlannedExport = BatchExport & Readonly<{
   chapters?: readonly Mp4Chapter[];
   /** Embedded tracks after applying the selected cut; paths are not included. */
   captions?: readonly RenderedCaptionTrack[];
+  /** WAV layout and coverage on the selected source clock, without a local path. */
+  narration?: BatchNarrationPlan;
 }>;
 /** Source ranges for an individual batch composition, with exclusive optional ends. */
 export type BatchCompositionRanges = Readonly<{ id: string; ranges: readonly FrameRange[] }>;
@@ -621,6 +625,8 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   compositionSourceChapters?: readonly BatchCompositionChapters[];
   /** Selectable source-clock subtitle files per composition. */
   compositionCaptions?: readonly BatchCompositionCaptions[];
+  /** One supplemental source-clock WAV from frame zero per composition. */
+  compositionNarration?: readonly BatchCompositionNarration[];
   /** Override each composition's declared codec. Otherwise use its own codec, or H.264. */
   codec?: NativeDefaultCodec;
   /** Explicit opaque pixel format, overriding composition metadata for each export. */
@@ -686,7 +692,7 @@ function resolveBatchCompositionRanges(input: unknown): ReadonlyMap<string, read
   return result;
 }
 
-type BatchJob = { result: BatchExport; planned: BatchPlannedExport; request: RenderOptions; scene: ResolvedScene; mp4PixelFormat?: string; preparedCaptions?: readonly PreparedRenderCaptionTrack[]; verifiedFile?: string };
+type BatchJob = { result: BatchExport; planned: BatchPlannedExport; request: RenderOptions; scene: ResolvedScene; mp4PixelFormat?: string; preparedCaptions?: readonly PreparedRenderCaptionTrack[]; narration?: PreparedBatchNarration; verifiedFile?: string };
 
 /** Report resolved filenames and timings without starting the renderer or writing output. */
 export function planBatch(options: Omit<RenderBatchOptions, "onCompositionProgress" | "onCompositionComplete" | "onCompositionSkipped">): Promise<BatchPlannedExport[]> {
@@ -727,6 +733,8 @@ export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]>
               continue;
             }
           }
+          await job.narration?.ensureUnchanged();
+          signal?.throwIfAborted();
           await renderInput(signal === request.signal ? request : { ...request, signal }, input, module,
             performance.now(), undefined, undefined, scene, stopFinalizing, job.preparedCaptions);
           completed[index] = result;
@@ -835,6 +843,7 @@ async function prepareBatch<T>(
   const compositionRanges = resolveBatchCompositionRanges(options.compositionRanges);
   const compositionChapters = resolveBatchSourceChapters(options.compositionSourceChapters);
   const compositionCaptions = new Map(readBatchCompositionCaptions(options.compositionCaptions).map(({id, tracks}) => [id, tracks]));
+  const compositionNarration = new Map(readBatchNarrationManifest(options.compositionNarration).map(({id, wav}) => [id, wav]));
   const renderer = previewRenderer(options.renderer);
   if (options.concurrency !== undefined && options.concurrency !== 1 && options.concurrency !== 2) {
     throw new RangeError("Batch concurrency must be 1 or 2");
@@ -857,6 +866,9 @@ async function prepareBatch<T>(
     }
     for (const id of compositionCaptions.keys()) {
       if (!catalog.has(id)) throw new Error("Unknown composition in batch captions: " + id);
+    }
+    for (const id of compositionNarration.keys()) {
+      if (!catalog.has(id)) throw new Error("Unknown composition in batch narration: " + id);
     }
     let captionBytes = 0;
     const jobs: BatchJob[] = [];
@@ -893,6 +905,7 @@ async function prepareBatch<T>(
       let dimensions, mp4PixelFormat: string | undefined;
       let chapters: readonly Mp4Chapter[] | undefined;
       let preparedCaptions: PreparedRenderCaptionTrack[] | undefined;
+      let narration: PreparedBatchNarration | undefined;
       try {
         // Plan the same resolved output as a single render, without loading
         // the engine. A problem in the last scene must not start the first.
@@ -912,6 +925,12 @@ async function prepareBatch<T>(
           for (const track of preparedCaptions) captionBytes += Buffer.byteLength(track.srt);
           if (captionBytes > 32 * 1024 * 1024) throw new Error("Retimed batch captions exceed 32 MiB");
         }
+        const wav = compositionNarration.get(id);
+        if (wav !== undefined) {
+          if (muted || isGifOutput(out)) throw new Error("Batch narration requires an audio-capable output without --muted");
+          narration = await inspectBatchNarration(wav, config.fps, windows, signal);
+          request.audioWav = narration.wav;
+        }
         const output = resolveSceneRenderOptions(request, scene);
         resolveRenderEncoding(output);
         ({ dimensions } = validateResolvedRenderOutput(output, scene, config));
@@ -925,12 +944,18 @@ async function prepareBatch<T>(
       const frames = windows.reduce((total, range) => total + range.endFrame - range.startFrame, 0);
       const sourceRanges = windows.map(({ startFrame, endFrame }) => ({ startFrame, endFrameExclusive: endFrame }));
       const result = { id, out, codec: selectedCodec, frames } as const;
-      jobs.push({ result, request, scene, mp4PixelFormat, preparedCaptions, planned: { ...result, fps: config.fps,
+      jobs.push({ result, request, scene, mp4PixelFormat, preparedCaptions, narration, planned: { ...result, fps: config.fps,
         durationSeconds: frames / config.fps, dimensions, status: existing ? "exists" : "ready",
         ...(chapters === undefined ? {} : { chapters }),
+        ...(narration === undefined ? {} : { narration: narration.plan }),
         ...(preparedCaptions === undefined ? {} : { captions: preparedCaptions.map(({ language, cueCount }) => ({ language, cueCount })) }),
         ...(muted ? { muted: true as const } : {}),
         ...(request.frameRanges !== undefined ? { sourceRanges } : hasRange || assignedRanges !== undefined ? { sourceRange: sourceRanges[0]! } : {}) } });
+    }
+    for (const job of jobs) {
+      if (job.narration && outputs.has(job.narration.wav.normalize("NFC").toLowerCase())) {
+        throw new Error("A batch narration source cannot also be a batch destination: " + job.result.id);
+      }
     }
     if (verifyExisting) {
       const requestedTimeout = options.timeoutMs ?? 30_000;
@@ -945,7 +970,7 @@ async function prepareBatch<T>(
           const before = await findBatchOutput(out, true, true);
           if (!before) throw new Error("Existing output disappeared");
           const identity = batchFileIdentity(before);
-          await verifyBatchMp4({ ...job.planned, pixelFormat: job.mp4PixelFormat, captionTracks: job.preparedCaptions }, timeout, signal);
+          await verifyBatchMp4({ ...job.planned, pixelFormat: job.mp4PixelFormat, captionTracks: job.preparedCaptions, requireAudio: job.narration !== undefined }, timeout, signal);
           const after = await findBatchOutput(out, true, true);
           if (!after || batchFileIdentity(after) !== identity) throw new Error("Output changed during verification");
           job.verifiedFile = identity;

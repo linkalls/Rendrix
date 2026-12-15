@@ -161,6 +161,17 @@ Use `--caption-manifest captions.json` (API: `compositionCaptions`) to add selec
 
 File paths on the CLI are relative to the manifest; SDK paths are relative to the working directory. Use local UTF-8 SRT or WebVTT (max 16 tracks per composition) with the original composition clock. Each retained cue is clamped and shifted to the packed output, including with `--cuts`. The batch fails before writing if a selected subtitle track is malformed, assigned to a non-MP4, or has no retained cues. `--dry-run` shows language and cue count, not paths or text. The first track is the default. Subtitle remux preserves the video, audio and chapters. With `--verify-existing`, an existing captioned MP4 must also match planned languages, defaults, and cue text and millisecond timing. This still does not prove the source picture or audio matches. Plain `--skip-existing` leaves files alone without these checks.
 
+Use `--narration-manifest narration.json` (API: `compositionNarration`) to supply a different WAV soundtrack for each composition:
+
+```json
+[
+  {"id":"Asuka","wav":"voice/asuka.wav"},
+  {"id":"Hakuho","wav":"voice/hakuho.wav"}
+]
+```
+
+Attach a local classic RIFF PCM16/PCM24 WAV (mono or stereo, 16, 22.05, 24, 32, 44.1, 48 or 96 kHz), relative to the manifest on the CLI or the working directory in the SDK. Canonical uncompressed WAVs are checked before outputs start. Use 48 kHz for long narration; other rates use the native mixer's bounded resampling path. The WAV starts at original source frame 0, and `--cuts` or `--frames` retain only the matching audio. A WAV that stops before every selected range is rejected. If it ends during the selection, it contributes no sound for the rest. This is a supplemental soundtrack, not a replacement for audio authored in the scene. Use an audio-capable codec and don't specify `--muted` for selected outputs with WAVs. `--dry-run` lists the input layout, duration and retained overlap without exposing paths. `--verify-existing` also requires an audio stream for a narrated MP4: it does **not** certify matching WAV content in the final mix.
+
 Batch-wide `--crf`, `--pixel-format` and `--av1-preset` (API: `crf`, `pixelFormat`, `av1Preset`) let you change video encoding without editing lesson source. A format explicitly overrides each composition's `defaultPixelFormat`, even when you select standard `yuv420p`. The other supported choices are `yuv422p`/`yuv444p` for H.264 MP4/MKV and `yuv420p10le` for H.265 or AV1. These batch format options do not select alpha, GIF palettes, or ProRes profiles. All selected outputs must accept the same options, so select video IDs or explicitly override the codec for mixed projects. Resume verification checks the resulting pixel format, not CRF or preset; use another output directory when you want existing files re-encoded with different quality settings.
 
 Use `--muted` for visual review clips: it leaves the source frame range, FPS and pixels unchanged but omits the soundtrack. If any selected composition would produce an audio-only file, the whole batch fails before export. Select video compositions, or pass an explicit video codec. Muting does not skip trusted project code, metadata, or assets used by the visuals.

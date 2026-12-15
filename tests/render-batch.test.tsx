@@ -1070,3 +1070,95 @@ test.skipIf(!nativeAvailable)("batch captions preserve picture packets and verif
   await expect(planBatch({ ...resume, input: updatedEntry })).rejects.toThrow("Existing MP4 subtitle text or timing does not match track 1");
   expect(Bun.hash(await Bun.file(out).arrayBuffer())).toBe(before);
 }), 30_000);
+
+
+function narrationWav(values: readonly number[]) {
+  const sampleCount = values.length * 4_000;
+  const wav = Buffer.alloc(44 + sampleCount * 4);
+  wav.write("RIFF"); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(2, 22);
+  wav.writeUInt32LE(48_000, 24); wav.writeUInt32LE(192_000, 28);
+  wav.writeUInt16LE(4, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36);
+  wav.writeUInt32LE(sampleCount * 4, 40);
+  for (let i = 0; i < sampleCount; i++) {
+    const n = values[Math.floor(i / 4_000)]!;
+    wav.writeInt16LE(n, 44 + i * 4); wav.writeInt16LE(n, 46 + i * 4);
+  }
+  return wav;
+}
+
+test("batch narration preflights WAV format and retained source coverage for all selected jobs", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "result"), manifest = join(dir, "朗読.json");
+  await Bun.write(entry, fixture());
+  await Bun.write(join(dir, "第一章.wav"), narrationWav([5_000, 0, -5_000]));
+  await Bun.write(join(dir, "短い.wav"), narrationWav([1_000]));
+  await Bun.write(join(dir, "壊れ.wav"), "not a WAVE file");
+  const chosen = { id: "First", wav: "第一章.wav" };
+  await Bun.write(manifest, JSON.stringify([chosen]));
+  const args = [entry, "--out-dir", outDir, "--narration-manifest", manifest, "--frames", "2-2",
+    "--composition", "First", "--composition", "Last"];
+  const result = await run(...args, "--dry-run");
+  if (result.code) throw new Error(result.err);
+  const plan = JSON.parse(result.out).plan as BatchPlannedExport[];
+  expect(plan[0]!.narration).toMatchObject({ sampleRate: 48_000, channels: 2, bitDepth: 16, sourceDurationSeconds: 0.25 });
+  expect(plan[0]!.narration?.retainedSourceSeconds).toBeCloseTo(1 / 12, 10);
+  expect(plan[1]!.narration).toBeUndefined();
+  expect(result.out).not.toContain("第一章.wav");
+  expect((await run(...args, "--muted")).err).toContain("without --muted");
+  for (const [wav, message] of [
+    ["短い.wav", "Narration WAV ends before any retained source frames"],
+    ["壊れ.wav", "Narration requires a complete PCM16/PCM24 RIFF WAV"],
+    ["https://example.invalid/bad.wav", "requires an id and a local .wav path"],
+  ]) {
+    await Bun.write(manifest, JSON.stringify([chosen, { id:"Last", wav }]));
+    expect((await run(...args)).err).toContain(message!);
+    expect(await stat(outDir).catch(() => null)).toBeNull();
+  }
+  await Bun.write(manifest, JSON.stringify([{ ...chosen, id: "Missing" }]));
+  expect((await run(...args, "--dry-run")).err).toContain("Unknown composition in batch narration: Missing");
+}), 30_000);
+
+test.skipIf(!nativeAvailable)("batch narration uses each WAV on the uncut source clock and verifies an MP4 audio stream", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), wavOut = join(dir, "waves");
+  const first = join(dir, "source-a.wav"), last = join(dir, "source-b.wav");
+  await Bun.write(entry, fixture());
+  await Bun.write(first, narrationWav([9_000, 18_000, -9_000]));
+  await Bun.write(last, narrationWav([4_000, 16_000, -4_000]));
+  const compositionNarration = [{ id: "First", wav: first }, { id: "Last", wav: last }];
+  const batch = await renderBatch({ input: entry, outDir: wavOut, engine, renderer: "cpu", codec: "wav",
+    compositionNarration, compositionIds: ["First", "Last"], frameRanges: [
+      { startFrame: 0, endFrame: 1 }, { startFrame: 2, endFrame: 3 },
+    ] });
+  expect(batch.map(({frames}) => frames)).toEqual([2, 2]);
+  for (const [index, { out }] of batch.entries()) {
+    const audio = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", out, "-f", "s16le", "-"]);
+    if (!audio.success) throw new Error(audio.stderr.toString());
+    expect(audio.stdout.byteLength).toBe(8_000 * 4);
+    const amplitude = index === 0 ? 9_000 : 4_000;
+    expect(audio.stdout.readInt16LE(2_000 * 4)).toBe(amplitude);
+    expect(audio.stdout.readInt16LE(6_000 * 4)).toBe(-amplitude);
+  }
+  const silentEntry = join(dir, "silent.tsx"), resumeEntry = join(dir, "resume.tsx"), mp4Out = join(dir, "video");
+  await Bun.write(silentEntry, fixture());
+  await Bun.write(resumeEntry, fixture());
+  const { out: silent } = (await renderBatch({ input: silentEntry, outDir: mp4Out, engine, renderer: "cpu",
+    compositionIds: ["First"], muted:true }))[0]!;
+  const before = Bun.hash(await Bun.file(silent).arrayBuffer());
+  await expect(planBatch({ input: resumeEntry, outDir: mp4Out, renderer: "cpu", compositionIds: ["First"],
+    compositionNarration, skipExisting:true, verifyExisting:true })).rejects.toThrow("Expected an audio stream for the batch narration");
+  expect(Bun.hash(await Bun.file(silent).arrayBuffer())).toBe(before);
+  const videoEntry = join(dir, "narrated.tsx"), resumeVideo = join(dir, "resume-narrated.tsx");
+  await Bun.write(videoEntry, fixture());
+  await Bun.write(resumeVideo, fixture());
+  const narrated = { input: videoEntry, outDir: join(dir, "narrated"), renderer: "cpu" as const, engine,
+    compositionIds: ["First"], compositionNarration };
+  const { out } = (await renderBatch(narrated))[0]!;
+  expect(probe(out).streams.map((stream: { codec_name: string }) => stream.codec_name)).toEqual(["h264", "aac"]);
+  const data = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", out,
+    "-map", "0:a:0", "-f", "s16le", "-"]);
+  if (!data.success) throw new Error(data.stderr.toString());
+  expect(data.stdout.readInt16LE(2_000 * 4)).toBeGreaterThan(6_000);
+  expect(data.stdout.readInt16LE(10_000 * 4)).toBeLessThan(-6_000);
+  expect((await planBatch({ ...narrated, input: resumeVideo, skipExisting:true, verifyExisting:true }))[0]!.verification)
+    .toBe("mp4-packets");
+}), 30_000);
