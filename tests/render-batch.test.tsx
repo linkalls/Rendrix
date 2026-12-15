@@ -331,6 +331,45 @@ test("verified resume rejects a single shifted PTS even when aggregate MP4 metad
   console.log("Verified batch resume rejects an off-grid MP4 PTS with identical aggregate metadata");
 }), 30_000);
 
+
+test("verified resume checks 10-bit AV1 and H.265 against resolved composition metadata", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "resume"), output = join(outDir, "First.mp4");
+  await Bun.write(entry, `
+    import { Composition } from "rendrix";
+    export const root = () => <Composition id="First" component={() => null}
+      width={64} height={64} fps={25} durationInFrames={3}
+      calculateMetadata={({props}) => ({defaultCodec: props.codec, defaultPixelFormat: props.pixelFormat})}
+      defaultProps={{codec:"av1",pixelFormat:"yuv420p10le"}}/>;
+  `);
+  await mkdir(outDir);
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  for (const [codec, encoder, tag] of [["av1", "libaom-av1", "av01"], ["h265", "libx265", "hvc1"]] as const) {
+    let sameClock: unknown;
+    for (const pixelFormat of ["yuv420p", "yuv420p10le"]) {
+      const make = Bun.spawnSync([ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=25",
+        "-frames:v", "3", "-an", "-c:v", encoder, "-pix_fmt", pixelFormat, "-tag:v", tag, "-threads", "1",
+        ...(codec === "av1" ? ["-cpu-used", "8", "-lag-in-frames", "0"] : ["-preset", "ultrafast", "-x265-params", "pools=none:frame-threads=1"]),
+        "-video_track_timescale", "10000", "-movie_timescale", "10000", output]);
+      if (!make.success) throw new Error(make.stderr.toString());
+      const aggregate = probe(output);
+      if (sameClock === undefined) sameClock = aggregate;
+      else expect(aggregate).toEqual(sameClock);
+      const args = (pixelFormat: string) => [entry, "--out-dir", outDir, "--dry-run", "--verify-existing", "--skip-existing",
+        "--muted", "--engine", join(dir, "no-engine"), "--props", JSON.stringify({codec,pixelFormat})];
+      const before = Buffer.from(await Bun.file(output).arrayBuffer());
+      const accepted = await run(...args(pixelFormat));
+      if (accepted.code) throw new Error(accepted.err);
+      expect(JSON.parse(accepted.out).plan[0]).toMatchObject({ status:"exists", verification:"mp4-packets" });
+      const other = pixelFormat === "yuv420p" ? "yuv420p10le" : "yuv420p";
+      const rejected = await run(...args(other));
+      expect(rejected.code).toBe(1);
+      expect(rejected.err).toContain(`Expected MP4 pixel format ${other}, found ${pixelFormat}`);
+      expect(Buffer.from(await Bun.file(output).arrayBuffer())).toEqual(before);
+    }
+  }
+  console.log("Verified batch resume rejects stale AV1 and HEVC bit depths without touching files");
+}), 30_000);
+
 test.skipIf(!nativeAvailable)("verified resume counts real 29 fps cut MP4 packets and never repairs mismatched files", () => workspace(async dir => {
   const entry = join(dir, "entry.tsx"), outDir = join(dir, "review");
   await Bun.write(entry, fixture());
