@@ -11,7 +11,7 @@ import { extractMp4Captions, listMp4CaptionTracks } from "./extract-mp4-captions
 import { extractMp4Chapters } from "./extract-mp4-chapters";
 import { writePlainWebVtt } from "./webvtt-text";
 import type { Subtitle } from "./timeline";
-import { resolveMp4Chapters } from "./mp4-chapters";
+import { resolveMp4Chapters, type Mp4Chapter } from "./mp4-chapters";
 import { normalizeFrameRanges } from "./frame-range";
 import { retimeCaptions, writeCutSrt } from "./retime-captions";
 import { addMp4Captions } from "./set-mp4-chapters";
@@ -61,7 +61,7 @@ export async function withPreviewPlayer<T>(
 
 
 export type PreviewServerOptions = PreviewSessionOptions &
-  Pick<RenderOptions, "audioWav" | "audioTracks" | "startFrame" | "endFrame" | "frameRanges" | "chapters"> & {
+  Pick<RenderOptions, "audioWav" | "audioTracks" | "startFrame" | "endFrame" | "frameRanges" | "chapters" | "sourceChapters"> & {
     audio?: boolean;
     /** Local UTF-8 SRT/WebVTT on the untrimmed composition clock. */
     captionsFile?: string;
@@ -307,7 +307,7 @@ async function savePreviewMp4(source: string, out: string, signal?: AbortSignal)
 }
 
 async function withPreviewSnapshot<T>(
-  build: (out: string) => Promise<{ frames: number; probe: { streams: { r_frame_rate: string }[] } }>,
+  build: (out: string) => Promise<{ frames: number; chapters?: readonly Mp4Chapter[]; probe: { streams: { r_frame_rate: string }[] } }>,
   use: (preview: PreviewSite) => Promise<T>,
   firstFrame: number,
   signal?: AbortSignal,
@@ -335,7 +335,7 @@ async function withPreviewSnapshot<T>(
       : previewCaptionCues(playback.cues, fps, firstFrame, result.frames);
     const captions = captionCues === undefined ? undefined : writePlainWebVtt(captionCues);
     const body = snapshotPageBody(fps, firstFrame, result.frames, playback.initialFrame, playback.initialLoop,
-      playback.chapters, captions !== undefined, ranges, playback.renderSourceFrame !== undefined);
+      result.chapters ?? playback.chapters, captions !== undefined, ranges, playback.renderSourceFrame !== undefined);
     let playable = out;
     if (playback.embedCaptionsLanguage !== undefined) {
       if (!captionCues?.length) throw new Error("No captions are inside the retained preview frames");
@@ -448,8 +448,12 @@ export async function withPreviewServer<T>(
   options: PreviewServerOptions,
   use: (preview: PreviewSite) => Promise<T>,
 ): Promise<T> {
-  const { initialFrame, initialLoop, chapters: chapterInput, captionsFile, saveMp4: savePath, embedCaptionsLanguage,
+  const { initialFrame, initialLoop, chapters: chapterInput, sourceChapters, captionsFile, saveMp4: savePath, embedCaptionsLanguage,
     ...renderOptions } = options;
+  if (sourceChapters !== undefined) {
+    if (chapterInput !== undefined) throw new Error("Choose either chapters (output frames) or sourceChapters (composition frames)");
+    if (!options.audio) throw new Error("Source chapters require audio preview mode");
+  }
   if (embedCaptionsLanguage !== undefined) {
     if (!options.audio || savePath === undefined || captionsFile === undefined) {
       throw new Error("Embedded preview captions require audio preview, saveMp4 and captionsFile");
@@ -485,14 +489,14 @@ export async function withPreviewServer<T>(
       throw new Error("Audio preview is opaque H.264 MP4; use the silent PNG preview for transparency");
     }
     const frames = ranges?.reduce((n, range) => n + range.endFrame - range.startFrame, 0);
-    const chapters = resolveMp4Chapters(chapterInput, frames ?? (stop === undefined ? 0xffffffff : stop - start), "preview");
+    const chapters = chapterInput === undefined ? undefined : resolveMp4Chapters(chapterInput, frames ?? (stop === undefined ? 0xffffffff : stop - start), "preview");
     const cues = captionsFile === undefined ? undefined : await readPreviewCaptions(captionsFile, options.signal);
     // Preview always serves a browser-playable snapshot, not a delivery export.
     // Keep metadata layout/props and compatible sound settings, but don't inherit
     // output-only codec, alpha/chroma or frame-capture defaults into the MP4.
     return withPreviewSnapshot(out => render({
       ...renderOptions, ...(ranges ? { frameRanges: ranges } : {}),
-      out, encoder: "libx264", transparent: false, imageFormat: "png", chapters,
+      out, encoder: "libx264", transparent: false, imageFormat: "png", chapters, sourceChapters,
     }), use, ranges?.[0]!.startFrame ?? start, options.signal, {
       initialFrame, initialLoop, chapters, cues, ranges, saveMp4, embedCaptionsLanguage, timeoutMs: options.timeoutMs,
       // Render only the selected source frame on demand. It is not decoded

@@ -668,6 +668,15 @@ Run `bun benchmarks/preview-static.ts` with a CPU release engine for a warmed,
 alternating 1080p native preview comparison with the cache on and off. The
 script checks byte-for-byte PNG equality before reporting timings.
 
+## Reuse composition chapters in a cut export
+
+```sh
+bun run rendrix render lesson.tsx --frames 30-59,120-149 --source-chapters chapters.json --out review.mp4
+bun run rendrix preview lesson.tsx --audio --frames 30-59,120-149 --source-chapters chapters.json --save-mp4 review.mp4
+```
+
+`chapters.json` contains up to 64 `{ startFrame, title }` objects on the full composition's zero-based frame clock, starting at frame 0. Use the resolved composition duration after any overrides. Both commands inherit the title already active at the start of a cut, omit titles not present in any retained frame, and avoid repeating the same chapter when a gap is cut out of it. The chapter menu jumps to original source frame numbers; the saved MP4 stores the adjusted starts on its packed output clock. This works alongside caption retiming. The equivalent option in `render`, `renderMedia`, and `withPreviewServer` is `sourceChapters`. Do not combine it with `--chapters` or `chapters`, which still read frame numbers on the *finished* output. This is for MP4 rendering and A/V snapshots, not silent still previews or `render-batch`.
+
 ## Match MP4 chapters to an excerpt or a set of cuts
 
 ```sh

@@ -22,6 +22,8 @@ test("preview save validates the CLI before opening project files", async () => 
     ["preview", ["--audio", "--embed-captions", "jpn"], "requires --save-mp4 and --captions"],
     ["preview", ["--audio", "--embed-captions", "JA"], "expects an ISO 639-2 language"],
     ["preview", ["--audio", "--embed-captions", "jpn", "--embed-captions", "eng"], "Pass --embed-captions only once"],
+    ["preview", ["--source-chapters", "unused.json"], "requires audio preview mode"],
+    ["preview", ["--audio", "--chapters", "a.json", "--source-chapters", "b.json"], "Choose either --chapters or --source-chapters"],
   ] as const) {
     const p = Bun.spawnSync([process.execPath, cli, command, "not-read.tsx", ...flags]);
     expect(p.exitCode).toBe(1);
@@ -133,18 +135,24 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
         "3", "00:00:01,128 --> 00:00:01,285", "白鳳文化", "",
       ].join("\n"));
       const chapters = [{ startFrame: 0, title: "問題" }, { startFrame: 2, title: "解答" }];
-      await Bun.write(chaptersFile, JSON.stringify(chapters));
+      await Bun.write(chaptersFile, JSON.stringify([
+        { startFrame: 0, title: "問題" }, { startFrame: 3, title: "切り落とし" }, { startFrame: 11, title: "解答" },
+      ]));
       const ranges = [{ startFrame: 1, endFrame: 3 }, { startFrame: 11, endFrame: 13 }];
       await withPreviewServer({ input, renderer: "cpu", audio: true, audioWav: tone, frameRanges: ranges,
         saveMp4: plain, chapters }, async () => {});
       const p = Bun.spawn([process.execPath, cli, "preview", input, "--renderer", "cpu", "--audio",
-        "--frames", "1-2,11-12", "--chapters", chaptersFile, "--captions", captionsFile, "--audio-wav", tone,
+        "--frames", "1-2,11-12", "--source-chapters", chaptersFile, "--captions", captionsFile, "--audio-wav", tone,
         "--save-mp4", saved, "--embed-captions", "jpn"], {
         stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(25_000),
       });
       try {
         const url = await initialUrl(p.stdout);
         expect((await readFile(saved)).equals(new Uint8Array(await (await fetch(new URL("preview.mp4", url))).arrayBuffer()))).toBe(true);
+        const html = await (await fetch(url)).text();
+        expect(html).toContain('<option value="1">問題</option>');
+        expect(html).toContain('<option value="11">解答</option>');
+        expect(html).not.toContain("切り落とし");
         const expected = [{ startMs: 0, endMs: 144, text: "飛鳥文化" }, { startMs: 228, endMs: 385, text: "白鳳文化" }];
         expect(await (await fetch(new URL("caption-cues.json", url))).json()).toEqual(expected);
         expect(await (await fetch(new URL("captions.vtt", url))).text()).toContain("00:00:00.228 --> 00:00:00.385\n白鳳文化");
@@ -173,7 +181,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
       await expect(withPreviewServer({ input, renderer: "cpu", audio: true, frameRanges: ranges, captionsFile: none,
         saveMp4: missing, embedCaptionsLanguage: "jpn" }, async () => {})).rejects.toThrow("No captions are inside");
       expect(await Bun.file(missing).exists()).toBe(false);
-      console.log("Saved preview embeds clipped Japanese cues with exact H.264/AAC packets and chapters, matching preview bytes");
+      console.log("Saved preview embeds clipped Japanese cues and source-frame chapters with exact H.264/AAC packets, matching preview bytes");
     } finally { await rm(dir, { recursive: true, force: true }); }
   }, 35_000,
 );

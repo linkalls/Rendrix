@@ -16,7 +16,7 @@ import { withCliArtifactDirectory } from "./cli-artifacts";
 import { verifyBatchMp4 } from "./verify-batch-mp4";
 import { prepareMp4CaptionRender, validateRenderCaptionTrack, type RenderCaptionTrack, type RenderedCaptionTrack } from "./render-mp4-captions";
 export type { RenderCaptionTrack, RenderedCaptionTrack } from "./render-mp4-captions";
-import { resolveMp4Chapters, type Mp4Chapter } from "./mp4-chapters";
+import { packSourceMp4Chapters, resolveMp4Chapters, type Mp4Chapter } from "./mp4-chapters";
 export type { Mp4Chapter } from "./mp4-chapters";
 import { maxExternalAudioTracks } from "./audio-track-limits";
 export type { EmittedArtifact, OnArtifact } from "./artifact";
@@ -91,7 +91,7 @@ export type X265Preset = X264Preset;
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; captionTrack?: RenderCaptionTrack; captionTracks?: readonly RenderCaptionTrack[]; reuseStaticFrames?: boolean; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; av1PixelFormat?: Av1PixelFormat; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; chapters?: readonly Mp4Chapter[]; x264Preset?: X264Preset; x265Preset?: X265Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
+export type RenderOptions = { input: string; out: string; captionTrack?: RenderCaptionTrack; captionTracks?: readonly RenderCaptionTrack[]; reuseStaticFrames?: boolean; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; av1PixelFormat?: Av1PixelFormat; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; chapters?: readonly Mp4Chapter[]; sourceChapters?: readonly Mp4Chapter[]; x264Preset?: X264Preset; x265Preset?: X265Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
 export { resolveEngine };
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
@@ -897,7 +897,7 @@ type WithNullableMediaEncodingDefaults<T> = {
 
 type BaseRenderMediaOptions = WithNullableMediaEncodingDefaults<Pick<RenderOptions,
   "input" | "inputProps" | "publicDir" | "assetMapFile" | "renderer" | "engine" | "scale" | "muted" | "reuseStaticFrames" |
-  "overwrite" | "signal" | "timeoutMs" | "metadataTimeoutMs" | "onStart" | "onArtifact" | "colorSpace" | "configOverrides" | "audioTracks" | "audioWav" | "chapters"> & CancelOptions & {
+  "overwrite" | "signal" | "timeoutMs" | "metadataTimeoutMs" | "onStart" | "onArtifact" | "colorSpace" | "configOverrides" | "audioTracks" | "audioWav" | "chapters" | "sourceChapters"> & CancelOptions & {
   composition: { id: string };
   outputLocation?: string | null;
   /** Prefer embedded PCM16 when supported; an explicit audioCodec wins. */
@@ -966,7 +966,7 @@ const renderMediaKeys = new Set<string>([
   "composition", "codec", "outputLocation", "frameRange", "pixelFormat", "onStart", "onProgress", "onNativeProgress", "onArtifact",
   "numberOfGifLoops", "everyNthFrame", "transparent", "proResProfile", "proResBitsPerMacroblock", "imageFormat",
   "audioBitrate", "audioCodec", "sampleRate", "separateAudioTo", "videoBitrate", "encodingMaxRate", "encodingBufferSize", "audioTracks", "audioWav",
-  "metadata", "gopSize", "av1Preset", "colorSpace", "preferLossless", "configOverrides", "chapters", "captionTrack", "captionTracks",
+  "metadata", "gopSize", "av1Preset", "colorSpace", "preferLossless", "configOverrides", "chapters", "sourceChapters", "captionTrack", "captionTracks",
 ]);
 
 function nativeRenderMediaRange(tuple: unknown): FrameRange {
@@ -2025,13 +2025,20 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
     ? multiRanges.reduce((total, range) => total + range.endFrame - range.startFrame, 0)
     : endFrame - startFrame;
   const frames = Math.ceil(sourceFrames / step);
+  if (options.sourceChapters !== undefined && options.chapters !== undefined) {
+    throw new Error("Choose either chapters (output frames) or sourceChapters (composition frames)");
+  }
+  if (options.sourceChapters !== undefined && !isMp4Output(options.out)) {
+    throw new Error("Source chapters require MP4 video output");
+  }
+  const chapters = options.sourceChapters === undefined ? resolveMp4Chapters(options.chapters, frames, "render")
+    : packSourceMp4Chapters(options.sourceChapters, config.durationInFrames, multiRanges ?? [{ startFrame, endFrame }]);
+  if (chapters.length && !isMp4Output(options.out)) throw new Error("Chapters require MP4 video output");
   const captioned = options.captionTrack === undefined && options.captionTracks === undefined
     ? undefined : await prepareMp4CaptionRender(options, {
       fps: config.fps, durationInFrames: config.durationInFrames,
       ...(multiRanges ? { frameRanges: multiRanges } : { startFrame, endFrame }),
     });
-  const chapters = resolveMp4Chapters(options.chapters, frames, "render");
-  if (chapters.length && !isMp4Output(options.out)) throw new Error("Chapters require MP4 video output");
   if (gif && 100 * Math.min(sourceFrames, step) > 65535 * config.fps) {
     throw new Error("GIF frame delay exceeds 655.35 seconds; lower --every-nth-frame or shorten the range");
   }
@@ -2303,6 +2310,7 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
         cpu_system_us: Number(usage.cpuTime.system), cpu_total_us: Number(usage.cpuTime.total),
         peak_rss_bytes: Number(usage.maxRSS) } : null;
       return { ...result, js_ms, slowestFrames, engine_resources, end_to_end_ms: performance.now() - started, out: resolve(options.out),
+        ...(options.sourceChapters === undefined ? {} : { chapters }),
         ...(preparedFrames === 0 ? {} : { lookahead_frames: preparedFrames }),
         ...(separateAudioTo === undefined ? {} : { separateAudioTo }) };
     } catch (error) {

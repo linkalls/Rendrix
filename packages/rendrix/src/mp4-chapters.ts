@@ -38,6 +38,31 @@ export function resolveMp4Chapters(value: unknown, frameCount: number, context: 
   return chapters;
 }
 
+/** Ranges are already validated, sorted and half-open in source frames. */
+export function packSourceMp4Chapters(value: unknown, durationInFrames: number,
+  ranges: readonly { startFrame: number; endFrame: number }[]): Mp4Chapter[] {
+  const source = resolveMp4Chapters(value, durationInFrames, "source");
+  if (!source.length) return [];
+  const chapters: Mp4Chapter[] = [];
+  let active = 0, emitted = -1, offset = 0;
+  const next = () => source[active + 1]?.startFrame ?? Infinity;
+  const append = (startFrame: number) => {
+    if (active === emitted) return;
+    chapters.push({ startFrame, title: source[active]!.title });
+    emitted = active;
+  };
+  for (const range of ranges) {
+    while (next() <= range.startFrame) active++;
+    append(offset);
+    while (next() < range.endFrame) {
+      active++;
+      append(offset + source[active]!.startFrame - range.startFrame);
+    }
+    offset += range.endFrame - range.startFrame;
+  }
+  return chapters;
+}
+
 export function mp4ChapterDurationMs(durationSeconds: number) {
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0 || durationSeconds > 43_200) {
     throw new Error("MP4 duration is invalid or exceeds 12 hours");
