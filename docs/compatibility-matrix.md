@@ -115,6 +115,12 @@ downloaded or decoded, and diagnostics do not print URL contents. Computed
 sources, later prop spreads, JSX attribute entities, raw HTML/CSS, and other
 options are not checked by this static pass; render a sample to check them.
 
+Use the same `--asset-map PATH` as the render command; it takes precedence
+over the environment. Pass `--public-dir PATH` to additionally check string
+literals passed to scoped `staticFile()`: each must resolve to a regular local
+file within that root. This check is explicit because different entry points
+in one source tree may use different public directories.
+
 To isolate color interpolation from frame generation and encoding, compare the
 current implementation with the previous one and the pinned Remotion release:
 

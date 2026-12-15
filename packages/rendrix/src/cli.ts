@@ -189,7 +189,7 @@ const usages = {
   "cut-captions": "Usage: rendrix cut-captions INPUT.srt|INPUT.vtt --fps N --duration N --frames N|START-END|START-|0-29,120-149 [--format srt|vtt|json]",
   "silent-parts": silentPartsUsage,
   "doctor": "Usage: rendrix doctor [--engine PATH]",
-  "check-compatibility": "Usage: rendrix check-compatibility INPUT [--env-file PATH]",
+  "check-compatibility": "Usage: rendrix check-compatibility INPUT [--env-file PATH] [--asset-map PATH] [--public-dir PATH]",
 } as const;
 
 const commands = {
@@ -678,7 +678,10 @@ async function main(args: string[]) {
     throw new Error("--loop is only supported by rendrix preview");
   }
   const assetMapFile = values["asset-map"];
-  if (assetMapFile !== undefined &&
+  if (positionals[0] === "check-compatibility" && assetMapFile !== undefined && !assetMapFile.trim()) {
+    throw new Error("--asset-map requires a nonempty local manifest path");
+  }
+  if (assetMapFile !== undefined && positionals[0] !== "check-compatibility" &&
       (!values["remotion-entry"] || !["compositions", "preview", "render", "render-frames", "still"].includes(positionals[0] ?? ""))) {
     throw new Error("--asset-map requires a Remotion entry (compositions, preview, render, render-frames or still)");
   }
@@ -747,9 +750,15 @@ async function main(args: string[]) {
   if (positionals[0] === "doctor" && positionals.length === 1) {
     const child = Bun.spawn([await resolveEngine(values.engine), "doctor"], { stdout: "inherit", stderr: "inherit" });
     process.exitCode = await child.exited;
-  } else if (positionals[0] === "check-compatibility" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer" || key === "env-file")) {
+  } else if (positionals[0] === "check-compatibility") {
+    const allowed = ["renderer", "env-file", "asset-map", "public-dir"];
+    if (positionals.length !== 2 || Object.keys(values).some(key => !allowed.includes(key))) {
+      throw new Error(usages["check-compatibility"]);
+    }
     const { checkCompatibility } = await import("./check-compatibility");
-    const report = await checkCompatibility(positionals[1]!, { assetMapPath: process.env.RENDRIX_ASSET_MAP });
+    const report = await checkCompatibility(positionals[1]!, {
+      assetMapPath: assetMapFile ?? process.env.RENDRIX_ASSET_MAP, publicDir: values["public-dir"],
+    });
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.issues.length ? 1 : 0;
   } else if (positionals[0] === "compositions") {

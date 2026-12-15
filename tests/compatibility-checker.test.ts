@@ -420,3 +420,59 @@ test("asset preflight reports missing scoped literal sources, without fetching o
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("preflight shares the render's explicit asset map and public directory without executing code", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-public-"));
+  try {
+    const src = join(root, "src"), assets = join(root, "public assets");
+    const scene = join(src, "entry.tsx"), map = join(root, "offline assets.json"), env = join(root, "offline.env");
+    await mkdir(src);
+    await mkdir(join(assets, "図版"), { recursive: true });
+    await Bun.write(join(assets, "図版", "扇 #1.png"), "metadata check only");
+    await Bun.write(scene, [
+      'import * as R from "remotion";',
+      'import { staticFile as asset } from "remotion";',
+      'const a = asset("図版/扇 #1.png");',
+      'const b = R.staticFile("/図版/扇 #1.png");',
+      'const c = asset("図版/まだない.png");',
+      'const d = R.staticFile("../outside.png");',
+      'const e = asset("図版");',
+      'const f = asset("図版/" + dynamic);',
+      'function local(asset: any) { return asset("fake.png"); }',
+      'const g = <R.Img src="https://example.invalid/fan.png" />;',
+      'throw new Error("must never be executed");',
+    ].join("\n"));
+    await Bun.write(join(root, "outside.png"), "must be outside public root");
+    await Bun.write(map, JSON.stringify({ "https://example.invalid/fan.png": "public assets/図版/扇 #1.png" }));
+    // A missing inherited map must not be read when the explicit flag is given.
+    await Bun.write(env, "RENDRIX_ASSET_MAP=not-a-real-map.json\n");
+    const expected = [
+      [5, "remotion:staticFile.local-source"],
+      [6, "remotion:staticFile.local-source"],
+      [7, "remotion:staticFile.local-source"],
+    ];
+    expect((await checkCompatibility(src, { assetMapPath: map })).issues).toEqual([]);
+    const report = await checkCompatibility(src, { assetMapPath: map, publicDir: assets });
+    expect(report.issues.map(({ line, api }) => [line, api])).toEqual(expected);
+    const bin = join(import.meta.dir, "../packages/rendrix/src/cli.ts");
+    const cli = Bun.spawn([process.execPath, bin, "check-compatibility", "src", "--env-file",
+      "offline.env", "--asset-map", "offline assets.json", "--public-dir", "public assets"],
+    { cwd: root, stdout: "pipe", stderr: "pipe" });
+    const [body, errors, status] = await Promise.all([
+      new Response(cli.stdout).text(), new Response(cli.stderr).text(), cli.exited,
+    ]);
+    expect(errors).toBe("");
+    expect(status).toBe(1);
+    expect(JSON.parse(body)).toEqual(report);
+    const unconfigured = await checkCompatibility(scene, { publicDir: assets });
+    expect(unconfigured.issues.at(-1)?.api).toBe("remotion:Img.remote-source");
+    const compatible = [
+      'import { staticFile } from "remotion";',
+      'const file = staticFile("図版/扇 #1.png");',
+    ];
+    await Bun.write(scene, compatible.join("\n"));
+    expect((await checkCompatibility(scene, { publicDir: assets })).issues).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

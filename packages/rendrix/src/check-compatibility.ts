@@ -1,7 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import ts from "typescript";
-import { readRemotionAssetMap } from "./remotion-assets";
+import { createRemotionStaticFile, readRemotionAssetMap, remotionPublicDirectory } from "./remotion-assets";
 import { seriesItemSpan } from "./sequence-clock";
 
 const transitions = new Set(["fade", "slide", "wipe", "none", "iris", "clock-wipe"]);
@@ -71,7 +71,7 @@ export type CompatibilityIssue = {
   migration: string;
 };
 
-function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIssue[], mappedSources: Readonly<Record<string, string>>) {
+function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIssue[], mappedSources: Readonly<Record<string, string>>, hasPublicFile?: (name: string) => boolean) {
   function add(node: ts.Node, api: string, migration: string) {
     const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
     issues.push({ file: name, line: line + 1, column: character + 1, api, migration });
@@ -406,9 +406,14 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     if (ts.isCallExpression(node) && node.arguments.length) {
       let value = node.arguments[0]!;
       while (ts.isParenthesizedExpression(value)) value = value.expression;
-      if (ts.isStringLiteralLike(value) && /^https?:/i.test(value.text)) {
+      if (ts.isStringLiteralLike(value) && ((hasPublicFile !== undefined && mayUseScopedMedia) || /^https?:/i.test(value.text))) {
         const target = importedExport(node.expression);
-        if (target && sourceFunctionsByModule.get(target.module)?.has(target.name)) {
+        if (target?.module === "remotion" && target.name === "staticFile") {
+          if (hasPublicFile && !hasPublicFile(value.text)) {
+            add(value, "remotion:staticFile.local-source",
+              "Use a path to an accessible file inside the configured public directory; check spelling and filename case.");
+          }
+        } else if (target && sourceFunctionsByModule.get(target.module)?.has(target.name)) {
           checkRemoteSource(value, target.module, target.name);
         }
       }
@@ -468,16 +473,29 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
 }
 
 /** Scan source text without importing or executing the project. */
-export async function checkCompatibility(input: string, { assetMapPath }: { assetMapPath?: string } = {}) {
+export async function checkCompatibility(input: string,
+  { assetMapPath, publicDir }: { assetMapPath?: string; publicDir?: string } = {}) {
   const mappedSources = assetMapPath ? readRemotionAssetMap(assetMapPath) : {};
   const target = resolve(input);
+  // A source tree can contain multiple apps with different public roots.
+  // Only validate public files if the caller has selected the render root.
+  const staticFile = publicDir === undefined ? undefined : createRemotionStaticFile(remotionPublicDirectory(target, publicDir));
+  const availability = new Map<string, boolean>();
+  const hasPublicFile = staticFile === undefined ? undefined : (name: string) => {
+    const cached = availability.get(name);
+    if (cached !== undefined) return cached;
+    let found = false;
+    try { staticFile(name); found = true; } catch { /* Report missing, inaccessible or outside the root. */ }
+    availability.set(name, found);
+    return found;
+  };
   const directory = (await stat(target)).isDirectory();
   if (!directory && !sourceFile.test(target)) throw new Error("Compatibility check requires a JS/TS source file or directory");
   const issues: CompatibilityIssue[] = [];
   let scannedFiles = 0;
   for await (const path of directory ? sourceFiles(target) : [target]) {
     const file = ts.createSourceFile(path, await Bun.file(path).text(), ts.ScriptTarget.Latest, true);
-    checkSource(file, directory ? relative(target, path) : relative(resolve(input, ".."), path), issues, mappedSources);
+    checkSource(file, directory ? relative(target, path) : relative(resolve(input, ".."), path), issues, mappedSources, hasPublicFile);
     scannedFiles++;
   }
   return { scannedFiles, issues };
