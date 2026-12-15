@@ -37,7 +37,7 @@ const codecFields = ["codec_name", "codec_tag_string", "profile", "level", "widt
 const videoFormats = {
   h264: { name: "h264", tag: "avc1", pixels: ["yuv420p", "yuv422p", "yuv444p"], label: "H.264 AVC1 yuv420p, yuv422p or yuv444p" },
   h265: { name: "hevc", tag: "hvc1", pixels: ["yuv420p", "yuv420p10le"], label: "H.265 HVC1 yuv420p or yuv420p10le" },
-  av1: { name: "av1", tag: "av01", pixels: ["yuv420p"], label: "AV1 AV01 yuv420p" },
+  av1: { name: "av1", tag: "av01", pixels: ["yuv420p", "yuv420p10le"], label: "AV1 AV01 yuv420p or yuv420p10le" },
 } as const;
 type VideoFormat = typeof videoFormats[keyof typeof videoFormats];
 const videoOnlyError = (video: VideoFormat) => `Expected an audio-free MP4 chunk containing only one ${video.label} video track`;

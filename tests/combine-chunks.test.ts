@@ -18,7 +18,8 @@ function makeClip(output: string, frames: number, color: string, width = 64, aud
     "-frames:v", String(frames), "-c:v", "libx264", "-threads", "1", "-bf", "2", "-pix_fmt", "yuv420p", "-video_track_timescale", String(512 * fps),
     ...(audio ? ["-c:a", "aac"] : ["-an"]), output]);
 }
-const frames = (file: string) => run(ffmpeg, ["-i", file, "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
+const decodeFrames = (file: string, pixelFormat: string) => run(ffmpeg, ["-i", file, "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", pixelFormat, "pipe:1"]);
+const frames = (file: string) => decodeFrames(file, "rgb24");
 function hashes(file: string) {
   return run(ffprobe, ["-select_streams", "v:0", "-show_packets", "-show_data_hash", "sha256",
     "-show_entries", "packet=data_hash:packet_side_data=", "-of", "default=nw=1:nk=1", file]).toString().trim().split(/\r?\n/u);
@@ -440,18 +441,18 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("joins native 10-bit H.265 exports with
   } finally { await rm(dir, { force: true, recursive: true }); }
 }, 35_000);
 
-test("AV1 MP4 chunk join preserves AV01 payloads and adds an aligned soundtrack", async () => {
+test.each(["yuv420p", "yuv420p10le"] as const)("AV1 MP4 chunk join preserves %s AV01 payloads and aligned audio", async pixelFormat => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-av1-"));
   try {
     const first = join(dir, "part 0.mp4"), second = join(dir, "part 1.mp4"), another = join(dir, "different.mp4");
     const wav = join(dir, "stream.wav"), out = join(dir, "joined.mp4");
-    const clip = (file: string, count: number, color: string, pixelFormat = "yuv420p") => run(ffmpeg, [
-      "-f", "lavfi", "-i", `color=c=${color}:s=64x64:r=30,format=${pixelFormat}`,
+    const clip = (file: string, count: number, color: string, format: string) => run(ffmpeg, [
+      "-f", "lavfi", "-i", `color=c=${color}:s=64x64:r=30,format=${format}`,
       "-frames:v", String(count), "-c:v", "libaom-av1", "-cpu-used", "8", "-lag-in-frames", "0", "-threads", "1",
       "-tag:v", "av01", "-video_track_timescale", "15360", "-an", file,
     ]);
-    clip(first, 4, "red");
-    clip(second, 3, "blue");
+    clip(first, 4, "red", pixelFormat);
+    clip(second, 3, "blue", pixelFormat);
     makeWav(wav, 0.3);
     const chapters = [{ startFrame: 0, title: "AV1" }, { startFrame: 4, title: "後半" }];
     const chapterFile = join(dir, "chapters.json");
@@ -462,17 +463,50 @@ test("AV1 MP4 chunk join preserves AV01 payloads and adds an aligned soundtrack"
     if (r.exitCode) throw new Error(r.stderr.toString());
     expect(JSON.parse(r.stdout.toString())).toEqual({ out, chunks: 2, frames: 7, fps: 30 });
     expect(hashes(out)).toEqual([...hashes(first), ...hashes(second)]);
-    expect(frames(out).equals(Buffer.concat([frames(first), frames(second)]))).toBe(true);
+    expect(decodeFrames(out, pixelFormat).equals(Buffer.concat([decodeFrames(first, pixelFormat), decodeFrames(second, pixelFormat)]))).toBe(true);
     const metadata = run(ffprobe, ["-select_streams", "v:0", "-show_entries", "stream=codec_name,codec_tag_string,pix_fmt",
       "-of", "json", out]);
-    expect(JSON.parse(metadata.toString()).streams).toEqual([{ codec_name: "av1", codec_tag_string: "av01", pix_fmt: "yuv420p" }]);
+    expect(JSON.parse(metadata.toString()).streams).toEqual([{ codec_name: "av1", codec_tag_string: "av01", pix_fmt: pixelFormat }]);
     verifyChapters(out, 30, 7, chapters);
     const decoded = verifySoundtrack(out, 11200);
     expect(maxLeftChannel(decoded, 6000, 7300)).toBeGreaterThan(1000);
     const before = await readFile(out);
-    clip(another, 3, "blue", "yuv420p10le");
+    clip(another, 3, "blue", pixelFormat === "yuv420p" ? "yuv420p10le" : "yuv420p");
     await expect(combineChunks({ videoFiles: [first, another], outputLocation: out, codec: "av1", fps: 30,
-      framesPerChunk: 4, compositionDurationInFrames: 7, force: true })).rejects.toThrow("AV1 AV01 yuv420p");
+      framesPerChunk: 4, compositionDurationInFrames: 7, force: true })).rejects.toThrow("mismatched encoding parameters");
     expect((await readFile(out)).equals(before)).toBe(true);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 35_000);
+
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("joins native 10-bit AV1 exports with a one-frame final chunk at 29 fps", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-native-av1-ten-chunks-"));
+  try {
+    const input = join(dir, "scene.js");
+    await Bun.write(input, `
+      import { useCurrentFrame } from ${JSON.stringify(new URL("../packages/rendrix/src/index.tsx", import.meta.url).href)};
+      import React from ${JSON.stringify(import.meta.resolve("react"))};
+      export const config = {width:64, height:64, fps:29, durationInFrames:8};
+      export default function Scene() {
+        const f = useCurrentFrame();
+        return React.createElement("div", {style:{width:64,height:64,backgroundColor:"rgb(" + (f * 37) + ",20,100)"}});
+      }
+    `);
+    const videoFiles: string[] = [];
+    for (const [startFrame, endFrame] of [[1, 3], [3, 5], [5, 6]] as const) {
+      const out = join(dir, `chunk-${startFrame}.mp4`);
+      await render({ input, out, renderer: "cpu", encoder: "libaom-av1", av1PixelFormat: "yuv420p10le",
+        av1Preset: "draft", colorSpace: "bt709", muted: true, startFrame, endFrame });
+      videoFiles.push(out);
+    }
+    const out = join(dir, "joined.mp4");
+    await combineChunks({ videoFiles, outputLocation: out, codec: "av1", fps: 29, framesPerChunk: 2,
+      compositionDurationInFrames: 8, frameRange: [1, 5] });
+    expect(hashes(out)).toEqual(videoFiles.flatMap(hashes));
+    expect(decodeFrames(out, "yuv420p10le").equals(Buffer.concat(videoFiles.map(file => decodeFrames(file, "yuv420p10le"))))).toBe(true);
+    const metadata = run(ffprobe, ["-select_streams", "v:0", "-show_entries",
+      "stream=codec_tag_string,pix_fmt,r_frame_rate,start_pts,nb_frames,color_space,color_transfer,color_primaries", "-of", "json", out]);
+    expect(JSON.parse(metadata.toString()).streams).toEqual([{ codec_tag_string: "av01", pix_fmt: "yuv420p10le",
+      r_frame_rate: "29/1", start_pts: 0, nb_frames: "5", color_space: "bt709", color_transfer: "bt709", color_primaries: "bt709" }]);
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, 40_000);

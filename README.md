@@ -349,8 +349,10 @@ bun run rendrix render src/index.tsx --remotion-entry --composition Intro out/in
 ```
 
 AV1 is opt-in and needs an FFmpeg build with `libaom-av1`; `rendrix doctor`
-checks it. It exports opaque, even-sized 8-bit `yuv420p` video with the
-`av01` MP4 tag and AAC when audio is present. Use `--crf 0..63` (default 30)
+checks it. It exports opaque video with even dimensions, the `av01` MP4 tag
+and AAC when audio is present. The default is 8-bit `yuv420p`; set
+`--pixel-format yuv420p10le` for 10-bit SDR encoding from the 8-bit RGBA
+renderer. Use `--crf 0..63` (default 30)
 or a target `--video-bitrate`; paired max rate/buffer limits require the
 target bitrate. `--av1-preset` (API: `av1Preset`) accepts `balanced`
 (the existing default), `quality` (more encoder effort), or `draft`
@@ -360,7 +362,7 @@ For Matroska, use an `.mkv` filename with `--codec av1`. Sound is stereo 48 kHz 
 
 For WebM, use a `.webm` filename with `--codec av1`. Sound is stereo 48 kHz Opus when present. A bare `.webm` filename still selects VP9 unless the composition supplies a compatible codec or the caller selects another encoder.
 
-The Remotion-style API accepts `codec: "av1"` with a local `.mp4`, `.mkv` or `.webm` file. Omitted or null `outputLocation` still returns MP4 bytes. Native calls can set `encoder: "libaom-av1"`. Alpha, 10-bit and hardware encoding are outside this route.
+The Remotion-style API accepts `codec: "av1"` with a local `.mp4`, `.mkv` or `.webm` file. Omitted or null `outputLocation` still returns MP4 bytes. Use `pixelFormat: "yuv420p10le"` to opt into 10-bit SDR. Native calls can set `encoder: "libaom-av1"` and `av1PixelFormat: "yuv420p10le"`. Alpha, HDR and hardware encoding are outside this route. Use `combine-chunks --codec av1` to join matching 8-bit or 10-bit MP4 chunks without re-encoding their video.
 
 ## Export WebM
 

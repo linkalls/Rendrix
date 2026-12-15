@@ -295,7 +295,7 @@ on `renderMedia` for finalized MP4 bytes. Audio is optional. Frames require
 even dimensions. The default is 8-bit `yuv420p`; opt into 10-bit SDR encoding
 with `--pixel-format yuv420p10le` or `pixelFormat: "yuv420p10le"`.
 The renderer still produces 8-bit RGBA source pixels: this is not an HDR or
-10-bit source pipeline. AV1 MP4 chunk joining currently requires 8-bit 4:2:0.
+10-bit source pipeline. Matching 8-bit or 10-bit 4:2:0 AV1 MP4 chunks can be joined without re-encoding their video.
 Use CRF 0–63 (default 30) or `videoBitrate`, with optional paired rate caps
 when a bitrate is supplied.
 Set `av1Preset` to `balanced` (default), `quality`, or `draft` to trade
@@ -644,7 +644,7 @@ await combineChunks({
 });
 ```
 
-Render each part separately at the same integer FPS, with no audio and identical encoding settings. Use H.264 AVC1 with matching `yuv420p`, `yuv422p` or `yuv444p` (detected from the inputs, with no additional flag), or set `codec: "h265"` for H.265 HVC1 with consistent `yuv420p` or `yuv420p10le`, or set `codec: "av1"` for AV1 AV01 with `yuv420p`. H.264 4:2:2 requires an even width; 4:4:4 accepts odd dimensions with no padding. You cannot mix codecs, pixel formats, or mismatched codec headers. WebM and MKV are outside the MP4 join workflow. Pass absolute local paths in order. Chunks start at zero and have exactly `framesPerChunk` frames except the last. When the files cover only a selected contiguous range, also pass its inclusive `frameRange`, keeping `compositionDurationInFrames` equal to the original composition duration.
+Render each part separately at the same integer FPS, with no audio and identical encoding settings. Use H.264 AVC1 with matching `yuv420p`, `yuv422p` or `yuv444p` (detected from the inputs, with no additional flag), or set `codec: "h265"` for H.265 HVC1 with consistent `yuv420p` or `yuv420p10le`, or set `codec: "av1"` for AV1 AV01 with consistent `yuv420p` or `yuv420p10le`. H.264 4:2:2 requires an even width; 4:4:4 accepts odd dimensions with no padding. You cannot mix codecs, pixel formats, or mismatched codec headers. WebM and MKV are outside the MP4 join workflow. Pass absolute local paths in order. Chunks start at zero and have exactly `framesPerChunk` frames except the last. When the files cover only a selected contiguous range, also pass its inclusive `frameRange`, keeping `compositionDurationInFrames` equal to the original composition duration.
 
 The join preserves encoded video packet bytes and builds a consistent decode clock across cuts, including a short final chunk. It verifies the output frame timestamps, packet count, and packet fingerprints before publishing. The previous output is protected unless `force: true`; errors and cancellation leave it untouched.
 
