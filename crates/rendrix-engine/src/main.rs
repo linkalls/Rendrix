@@ -841,6 +841,38 @@ fn static_html_eligible(html: &str) -> bool {
         return false;
     }
     let lower = html.to_ascii_lowercase();
+    if !lower.contains("<img") {
+        return static_markup_without_assets(&lower)
+            && (!lower.contains("<svg") || plain_svg_markup(&lower));
+    }
+    let mut tail = 0;
+    let mut markup = String::new();
+    let mut images = 0;
+    while let Some(at) = lower[tail..].find("<img").map(|at| tail + at) {
+        images += 1;
+        if images > 8
+            || !matches!(
+                lower.as_bytes().get(at + 4),
+                Some(b' ' | b'\t' | b'\n' | b'\r')
+            )
+        {
+            return false;
+        }
+        let Some(end) = lower[at + 4..].find('>').map(|end| at + 4 + end) else {
+            return false;
+        };
+        if !immutable_image_attributes(&html[at + 4..end]) {
+            return false;
+        }
+        markup.push_str(&lower[tail..at]);
+        markup.push_str("<span></span>");
+        tail = end + 1;
+    }
+    markup.push_str(&lower[tail..]);
+    static_markup_without_assets(&markup) && (!markup.contains("<svg") || plain_svg_markup(&markup))
+}
+
+fn static_markup_without_assets(lower: &str) -> bool {
     ![
         "<img",
         "<picture",
@@ -868,7 +900,99 @@ fn static_html_eligible(html: &str) -> bool {
     ]
     .iter()
     .any(|needle| lower.contains(needle))
-        && (!lower.contains("<svg") || plain_svg_markup(&lower))
+}
+
+// This accepts canonical quoted attributes only. In particular it does not
+// accept srcset, alternate sources, duplicate src or event handler attributes.
+fn immutable_image_attributes(mut input: &str) -> bool {
+    let mut has_source = false;
+    loop {
+        let attribute = input.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        if attribute.is_empty() || attribute == "/" {
+            return has_source;
+        }
+        if input.len() == attribute.len() {
+            return false;
+        }
+        let Some(end) = attribute.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) else {
+            return false;
+        };
+        let name = attribute[..end].to_ascii_lowercase();
+        let rest = attribute[end..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let Some(value) = rest.strip_prefix('=') else {
+            return false;
+        };
+        let value = value.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let Some(quote) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+            return false;
+        };
+        let Some((value, remainder)) = value[1..].split_once(quote) else {
+            return false;
+        };
+        if value.contains('<') {
+            return false;
+        }
+        match name.as_str() {
+            "src" if !has_source && still_image_data_url(value) => has_source = true,
+            "alt" | "class" | "style" | "width" | "height" | "loading" | "decoding"
+            | "fetchpriority"
+                if static_markup_without_assets(&value.to_ascii_lowercase()) => {}
+            _ => return false,
+        }
+        input = remainder;
+    }
+}
+
+fn still_image_data_url(url: &str) -> bool {
+    let Some((head, payload)) = url.split_once(',') else {
+        return false;
+    };
+    let is_png = head == "data:image/png;base64";
+    if !(is_png || head == "data:image/jpeg;base64")
+        || payload.is_empty()
+        || !payload
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+    {
+        return false;
+    }
+    let Some((bytes, _)) = data_url::DataUrl::process(url)
+        .ok()
+        .and_then(|url| url.decode_to_vec().ok())
+    else {
+        return false;
+    };
+    if is_png {
+        still_png(&bytes)
+    } else {
+        bytes.starts_with(&[0xff, 0xd8, 0xff]) && bytes.ends_with(&[0xff, 0xd9])
+    }
+}
+
+// Refuse APNG even when its media type says PNG. Check complete chunk framing,
+// but leave actual decode and CRC verification to the normal first render.
+fn still_png(bytes: &[u8]) -> bool {
+    let Some(mut remaining) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") else {
+        return false;
+    };
+    if !remaining.starts_with(b"\0\0\0\x0dIHDR") {
+        return false;
+    }
+    while remaining.len() >= 12 {
+        let chunk_length = u32::from_be_bytes(remaining[..4].try_into().unwrap()) as usize;
+        let Some(end) = chunk_length
+            .checked_add(12)
+            .filter(|&end| end <= remaining.len())
+        else {
+            return false;
+        };
+        match &remaining[4..8] {
+            b"acTL" | b"fcTL" | b"fdAT" => return false,
+            b"IEND" => return chunk_length == 0 && end == remaining.len(),
+            _ => remaining = &remaining[end..],
+        }
+    }
+    false
 }
 
 // Only the SVG case needs this extra guard. In particular, foreign HTML,
@@ -2779,6 +2903,38 @@ mod still_destination_tests {
 #[cfg(test)]
 mod static_cache_tests {
     use super::*;
+
+    #[test]
+    fn static_cache_accepts_only_embedded_still_image_sources() {
+        let url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jvO0AAAAASUVORK5CYII=";
+        let jpeg = "data:image/jpeg;base64,/9j//9k=";
+        assert!(static_html_eligible(&format!(
+            "<div><img style='width:20px' src='{url}'/><img src=\"{jpeg}\"></div>"
+        )));
+        for html in [
+            format!("<img src='{url}' src='changed.png'/>"),
+            format!("<img src='{url}' srcset='other.png 2x'/>"),
+            format!("<img src='{url}' style='background:url(other.png)'/>"),
+            format!("<img src='{url}' onload='javascript:test()'/>"),
+            format!("<img src='{url}'/><link href='styles.css'>"),
+            format!("<img src='{url}'/><img src='other.png'>"),
+            format!("<img src={url}>"),
+            format!("<img src='{url}url#suffix'>"),
+            "<img src='data:image/png;base64,R0lGODlh'>".to_owned(),
+        ] {
+            assert!(!static_html_eligible(&html), "{html}");
+        }
+        let (mut bytes, _) = data_url::DataUrl::process(url)
+            .unwrap()
+            .decode_to_vec()
+            .unwrap();
+        assert!(still_png(&bytes));
+        bytes.splice(
+            33..33,
+            b"\0\0\0\x08acTL\0\0\0\x02\0\0\0\0\0\0\0\0".iter().copied(),
+        );
+        assert!(!still_png(&bytes));
+    }
 
     #[test]
     fn static_cache_excludes_resources_and_time_dependent_css() {
