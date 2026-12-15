@@ -189,7 +189,7 @@ const usages = {
   "cut-captions": "Usage: rendrix cut-captions INPUT.srt|INPUT.vtt --fps N --duration N --frames N|START-END|START-|0-29,120-149 [--format srt|vtt|json]",
   "silent-parts": silentPartsUsage,
   "doctor": "Usage: rendrix doctor [--engine PATH]",
-  "check-compatibility": "Usage: rendrix check-compatibility INPUT",
+  "check-compatibility": "Usage: rendrix check-compatibility INPUT [--env-file PATH]",
 } as const;
 
 const commands = {
@@ -496,8 +496,8 @@ async function main(args: string[]) {
   const envFiles = values["env-file"] ?? [];
   if (envFiles.length > 1) throw new Error("Pass --env-file only once");
   if (envFiles[0] !== undefined) {
-    if (!["render", "still", "compositions", "preview", "render-frames"].includes(positionals[0] ?? "")) {
-      throw new Error("--env-file requires render, still, compositions, preview or render-frames");
+    if (!["render", "still", "compositions", "preview", "render-frames", "check-compatibility"].includes(positionals[0] ?? "")) {
+      throw new Error("--env-file requires render, still, compositions, preview, render-frames or check-compatibility");
     }
     await loadCliEnvironment(envFiles[0]);
   }
@@ -742,9 +742,9 @@ async function main(args: string[]) {
   if (positionals[0] === "doctor" && positionals.length === 1) {
     const child = Bun.spawn([await resolveEngine(values.engine), "doctor"], { stdout: "inherit", stderr: "inherit" });
     process.exitCode = await child.exited;
-  } else if (positionals[0] === "check-compatibility" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer")) {
+  } else if (positionals[0] === "check-compatibility" && positionals.length === 2 && Object.keys(values).every(key => key === "renderer" || key === "env-file")) {
     const { checkCompatibility } = await import("./check-compatibility");
-    const report = await checkCompatibility(positionals[1]!);
+    const report = await checkCompatibility(positionals[1]!, { assetMapPath: process.env.RENDRIX_ASSET_MAP });
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.issues.length ? 1 : 0;
   } else if (positionals[0] === "compositions") {

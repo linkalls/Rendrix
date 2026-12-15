@@ -111,6 +111,11 @@ bun run rendrix compositions tests/fixtures/remotion-scope/entry.jsx --remotion-
 bun run render tests/fixtures/remotion-scope/entry.jsx --remotion-entry --composition Intro --out artifacts/migrated.mp4 --renderer cpu
 ```
 
+For an offline project that maps remote media to local files, pass the same
+`--env-file offline.env` to `check-compatibility` and `render`. The preflight
+reports missing literal media URL mappings with source locations without
+loading the project or fetching those URLs.
+
 Migrated entries can import `measureText`, `fitText`, `fillTextBox` and `fitTextOnNLines` from `@remotion/layout-utils` to measure native captions, calculate a font size from a target width, lay out successive text spans, or size and split text within a line limit, using bundled Roboto or a registered local TTF/OTF. The [compatibility matrix](docs/compatibility-matrix.md) lists the supported CSS options and browser differences. For Japanese without spaces, Rendrix also accepts `fitTextOnNLines({ ...options, wrap: "japanese" })` with a local Japanese font. It keeps explicit line breaks and avoids common punctuation at the wrong line edge. Use `wrap: "japanese-character"` in narrow captions to allow breaks inside long kanji or kana words instead of shrinking the whole caption. You can pass the measured lines to `createRoundedTextBox` from `@remotion/rounded-text-box` to draw an SVG backdrop that follows their widths. For tables and counters, set `fontVariantNumeric: "tabular-nums"` (or `"proportional-nums"`) on both the measurement and the rendered text, using a face that includes those OpenType alternates.
 
 For mixed Latin and Japanese captions, register both local faces and set

@@ -106,6 +106,15 @@ The existing scoped façade lives in `packages/rendrix/src/remotion-entry.ts`. I
 
 Run `bun run rendrix check-compatibility path/to/project` before migrating, or pass one JS/TS source file. The command reads source without executing the project. Its JSON report lists file, line, column, API and migration guidance, and exits with status 1 when issues are found. It checks statically named Remotion imports and re-exports, literal dynamic import and require paths (including directly destructured exports and literal member access on require or awaited import), Sass/Less imports, browser-only JSX tags, and literal canvas context requests. It also checks named and string-literal members, destructuring and JSX component references on static namespace imports and immutable bindings from literal require or awaited import. Local bindings that shadow the module or require are not treated as imports. For directly imported or namespaced Remotion JSX, it flags invalid literal playbackRate on Sequence, Loop, Series, Series.Sequence, TransitionSeries and TransitionSeries.Sequence, and Series.Sequence/TransitionSeries.Sequence literals whose rate and duration exceed the rational precision budget, positive premountFor/postmountFor on Sequence and Loop, and explicit wrapper styles or class names on Series.Sequence and Loop with layout="none". For scoped audio and video aliases it also identifies explicit browser/Studio-only props, out-of-range literal audio controls, duplicate literal trim aliases, and inline repeating volume curves without an explicit end. It does not infer arbitrary callback values or whether a spread supplies mute or trim settings. Later spreads that may override a prop, computed values, other props, mutable aliases and visual parity require separate review. Directory scans skip hidden and common generated directories.
 
+The same command flags unmapped HTTP(S) string literals on scoped media JSX
+(`Img`, `AnimatedImage`, `Gif`, and audio/video adapters) and as the first
+argument to the scoped media metadata/audio helpers. Set `RENDRIX_ASSET_MAP`
+directly or use `check-compatibility ENTRY --env-file offline.env` with the same
+local manifest used for rendering. Targets are checked for existence, never
+downloaded or decoded, and diagnostics do not print URL contents. Computed
+sources, later prop spreads, JSX attribute entities, raw HTML/CSS, and other
+options are not checked by this static pass; render a sample to check them.
+
 To isolate color interpolation from frame generation and encoding, compare the
 current implementation with the previous one and the pinned Remotion release:
 

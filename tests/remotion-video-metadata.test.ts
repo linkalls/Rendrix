@@ -72,7 +72,7 @@ registerRoot(() => <Composition id="VideoSized" component={() => <AbsoluteFill s
     const {width, height, durationInSeconds} = await getVideoMetadata(source);
     return {width, height, durationInFrames: Math.round(durationInSeconds * 20)};
   }} />);`);
-    expect((await checkCompatibility(input)).issues).toEqual([]);
+    expect((await checkCompatibility(input, { assetMapPath: map })).issues).toEqual([]);
     const env = { ...process.env, RENDRIX_ASSET_MAP: map };
     expect(JSON.parse(await run([process.execPath, cli, "compositions", input, "--remotion-entry"], env))).toEqual([
       { id: "VideoSized", folder: [], width: 64, height: 48, fps: 20, durationInFrames: 8 },

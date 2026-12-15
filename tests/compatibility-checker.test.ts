@@ -361,3 +361,62 @@ test("preflight checks the series loop boundary without guessing dynamic duratio
     ]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test("asset preflight reports missing scoped literal sources, without fetching or leaking URLs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-assets-"));
+  try {
+    const scene = join(root, "scene.tsx");
+    const map = join(root, "assets.json");
+    const env = join(root, "offline.env");
+    await Bun.write(scene, [
+      'import { Img as StillImage, OffthreadVideo, AnimatedImage } from "remotion";',
+      'import * as M from "@remotion/media";',
+      'import { getVideoMetadata as measure } from "@remotion/media-utils";',
+      'import { Gif } from "@remotion/gif";',
+      'const Media = M;',
+      'const a = <StillImage src="https://example.invalid/private.png?token=SECRET" />;',
+      'const b = <Media.Audio {...props} src={("https://example.invalid/voice.wav")} />;',
+      'const c = <OffthreadVideo src="https://example.invalid/clip.mp4" {...props} />;',
+      'const d = <AnimatedImage src={`https://example.invalid/timer.gif`} />;',
+      'const e = <Gif src="./local.gif" />;',
+      'const f = measure("https://example.invalid/clip.mp4");',
+      'function unrelated(StillImage: any, measure: any) {',
+      '  measure("https://example.invalid/elsewhere");',
+      '  return <StillImage src="https://example.invalid/unrelated.png" />;',
+      '}',
+      'const g = <M.Video src="https://example.invalid/clip.mp4" src="./local.mp4" />;',
+      'const h = <StillImage src={"https://example.invalid/" + name} />;',
+      'const i = <StillImage src="https://example.invalid/q?a=1&amp;b=2" />;',
+      'throw new Error("must never be executed");',
+    ].join("\n"));
+    const initial = await checkCompatibility(scene);
+    expect(initial.issues.map(({ line, api }) => [line, api])).toEqual([
+      [6, "remotion:Img.remote-source"],
+      [7, "@remotion/media:Audio.remote-source"],
+      [9, "remotion:AnimatedImage.remote-source"],
+      [11, "@remotion/media-utils:getVideoMetadata.remote-source"],
+    ]);
+    expect(JSON.stringify(initial)).not.toContain("SECRET");
+    await Bun.write(join(root, "local.asset"), "stat only, not decoded");
+    await Bun.write(map, JSON.stringify({
+      "https://example.invalid/private.png?token=SECRET": "local.asset",
+      "https://example.invalid/voice.wav": "local.asset",
+      "https://example.invalid/timer.gif": "local.asset",
+      "https://example.invalid/clip.mp4": "local.asset",
+    }));
+    await Bun.write(env, 'RENDRIX_ASSET_MAP=' + JSON.stringify(map) + "\n");
+    expect((await checkCompatibility(scene, { assetMapPath: map })).issues).toEqual([]);
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts",
+      "check-compatibility", scene, "--env-file", env], { stdout: "pipe", stderr: "pipe" });
+    const [body, errors, status] = await Promise.all([
+      new Response(cli.stdout).text(), new Response(cli.stderr).text(), cli.exited,
+    ]);
+    expect(errors).toBe("");
+    expect(status).toBe(0);
+    expect(JSON.parse(body)).toEqual({ scannedFiles: 1, issues: [] });
+    await Bun.write(map, JSON.stringify({ "https://example.invalid/voice.wav": "missing.wav" }));
+    await expect(checkCompatibility(scene, { assetMapPath: map })).rejects.toThrow();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

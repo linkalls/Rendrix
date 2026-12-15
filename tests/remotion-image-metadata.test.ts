@@ -257,9 +257,9 @@ registerRoot(() => <Composition id="AssetSize" component={() => <AbsoluteFill st
     const same = await getImageDimensions(source);
     return {width: same.width + jpeg.width + webp.width, height: same.height + jpeg.height + webp.height};
   }} />);`);
-    expect((await checkCompatibility(input)).issues).toEqual([]);
     const map = join(dir, "map.json");
     await writeFile(map, JSON.stringify({ "https://example.invalid/photo": j }));
+    expect((await checkCompatibility(input, { assetMapPath: map })).issues).toEqual([]);
     const run = async (...args: string[]) => {
       const child = Bun.spawn([process.execPath, cli, ...args], { stdout: "pipe", stderr: "pipe",
         env: { ...process.env, RENDRIX_ASSET_MAP: map } });

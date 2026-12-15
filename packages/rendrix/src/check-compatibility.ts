@@ -1,6 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import ts from "typescript";
+import { readRemotionAssetMap } from "./remotion-assets";
 import { seriesItemSpan } from "./sequence-clock";
 
 const transitions = new Set(["fade", "slide", "wipe", "none", "iris", "clock-wipe"]);
@@ -30,13 +31,24 @@ for (const name of transitions) {
   exportsByModule.set("@remotion/transitions/" + name, exportsByModule.get("@remotion/transitions")!);
 }
 
+// Only adapters that explicitly resolve HTTP(S) through the local asset map.
+const jsxMediaByModule = new Map<string, Set<string>>([
+  ["remotion", new Set(["Img", "AnimatedImage", "Audio", "Html5Audio", "Video", "Html5Video", "OffthreadVideo"])],
+  ["@remotion/media", new Set(["Audio", "Video"])],
+  ["@remotion/gif", new Set(["Gif"])],
+]);
+const sourceFunctionsByModule = new Map<string, Set<string>>([
+  ["@remotion/gif", new Set(["getGifDurationInSeconds"])],
+  ["@remotion/media-utils", new Set(["getAudioDurationInSeconds", "getImageDimensions", "getVideoMetadata", "getAudioData", "useAudioData"])],
+]);
+
 const excluded = new Set(["node_modules", "dist", "build", "out", "coverage", "target", "artifacts"]);
 const sourceFile = /\.[cm]?[jt]sx?$/i;
 const browserMediaProps = new Set([
   "onError", "onVideoFrame", "onAutoPlayError", "crossOrigin", "preload", "pauseWhenBuffering",
   "showInTimeline", "premountFor", "postmountFor", "stack", "ref",
 ]);
-const checkedMediaProps = new Set([...browserMediaProps,
+const checkedMediaProps = new Set([...browserMediaProps, "src",
   "playbackRate", "toneFrequency", "audioStreamIndex", "trimBefore", "trimAfter", "startFrom", "endAt", "volume",
 ]);
 
@@ -59,7 +71,7 @@ export type CompatibilityIssue = {
   migration: string;
 };
 
-function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIssue[]) {
+function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIssue[], mappedSources: Readonly<Record<string, string>>) {
   function add(node: ts.Node, api: string, migration: string) {
     const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
     issues.push({ file: name, line: line + 1, column: character + 1, api, migration });
@@ -142,7 +154,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
   collectLiteralBindings(file);
   const mayUseScopedMedia = literalBindings.size > 0 || file.statements.some(statement =>
     ts.isImportDeclaration(statement) && ts.isStringLiteralLike(statement.moduleSpecifier) &&
-    (statement.moduleSpecifier.text === "remotion" || statement.moduleSpecifier.text === "@remotion/media"));
+    jsxMediaByModule.has(statement.moduleSpecifier.text));
 
   let bindingChecker: ts.TypeChecker | undefined;
   function getDeclarations(expression: ts.Identifier): readonly ts.Declaration[] {
@@ -187,6 +199,11 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     }
   }
   function importedExport(expression: ts.Expression): { module: string; name: string } | undefined {
+    while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
+    if (ts.isElementAccessExpression(expression) && ts.isStringLiteralLike(expression.argumentExpression)) {
+      const module = namespaceModule(expression.expression);
+      return module ? { module, name: expression.argumentExpression.text } : undefined;
+    }
     if (ts.isPropertyAccessExpression(expression)) {
       const module = namespaceModule(expression.expression);
       return module ? { module, name: expression.name.text } : undefined;
@@ -213,6 +230,14 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     if (match?.module !== "remotion") return undefined;
     if (match.name === "Sequence" || match.name === "Series" || match.name === "Loop") return match.name;
     return undefined;
+  }
+  function checkRemoteSource(input: ts.Expression | undefined, module: string, name: string) {
+    while (input && ts.isParenthesizedExpression(input)) input = input.expression;
+    if (!input || !ts.isStringLiteralLike(input) || !/^https?:/i.test(input.text) ||
+        Object.hasOwn(mappedSources, input.text)) return;
+    // Do not echo literal URLs: a query string may contain a signed token.
+    add(input, module + ":" + name + ".remote-source",
+      "Use a local asset (for example staticFile()), or map this exact HTTP(S) URL to a local file in RENDRIX_ASSET_MAP.");
   }
   function literalNumber(input: ts.Expression | undefined): number | undefined {
     while (input && ts.isParenthesizedExpression(input)) input = input.expression;
@@ -314,11 +339,19 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     const tag = importedExport(node.tagName);
     if (!tag) return;
     const { module, name } = tag;
+    if (!jsxMediaByModule.get(module)?.has(name)) return;
+    const effective = effectiveJsxProps(properties);
+    const src = effective.get("src");
+    const srcValue = jsxValue(src);
+    // The bundler decodes entities in JSX string attributes, unlike this scanner.
+    if (!src?.initializer || !ts.isStringLiteral(src.initializer) ||
+        !/&(?:#\w+|[a-z][a-z0-9]*);/i.test(src.initializer.text)) {
+      if (srcValue && ts.isStringLiteralLike(srcValue)) checkRemoteSource(srcValue, module, name);
+    }
     const audio = name === "Audio" || name === "Html5Audio";
     const video = name === "Video" || name === "Html5Video" || name === "OffthreadVideo";
     if (!(module === "remotion" && (audio || video)) &&
         !(module === "@remotion/media" && (name === "Audio" || name === "Video"))) return;
-    const effective = effectiveJsxProps(properties);
     const spread = properties.some(ts.isJsxSpreadAttribute);
     const valueOf = (prop: string) => jsxValue(effective.get(prop));
     const numberOf = (prop: string) => {
@@ -369,6 +402,16 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       checkTimelineProps(node);
       checkMediaProps(node);
+    }
+    if (ts.isCallExpression(node) && node.arguments.length) {
+      let value = node.arguments[0]!;
+      while (ts.isParenthesizedExpression(value)) value = value.expression;
+      if (ts.isStringLiteralLike(value) && /^https?:/i.test(value.text)) {
+        const target = importedExport(node.expression);
+        if (target && sourceFunctionsByModule.get(target.module)?.has(target.name)) {
+          checkRemoteSource(value, target.module, target.name);
+        }
+      }
     }
     // An object pattern reads its top-level keys from the namespace. A local
     // rename, nested pattern or default value does not change those keys.
@@ -425,7 +468,8 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
 }
 
 /** Scan source text without importing or executing the project. */
-export async function checkCompatibility(input: string) {
+export async function checkCompatibility(input: string, { assetMapPath }: { assetMapPath?: string } = {}) {
+  const mappedSources = assetMapPath ? readRemotionAssetMap(assetMapPath) : {};
   const target = resolve(input);
   const directory = (await stat(target)).isDirectory();
   if (!directory && !sourceFile.test(target)) throw new Error("Compatibility check requires a JS/TS source file or directory");
@@ -433,7 +477,7 @@ export async function checkCompatibility(input: string) {
   let scannedFiles = 0;
   for await (const path of directory ? sourceFiles(target) : [target]) {
     const file = ts.createSourceFile(path, await Bun.file(path).text(), ts.ScriptTarget.Latest, true);
-    checkSource(file, directory ? relative(target, path) : relative(resolve(input, ".."), path), issues);
+    checkSource(file, directory ? relative(target, path) : relative(resolve(input, ".."), path), issues, mappedSources);
     scannedFiles++;
   }
   return { scannedFiles, issues };
