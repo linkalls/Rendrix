@@ -71,7 +71,8 @@ export type CompatibilityIssue = {
   migration: string;
 };
 
-function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIssue[], mappedSources: Readonly<Record<string, string>>, hasPublicFile?: (name: string) => boolean) {
+function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIssue[], mappedSources: Readonly<Record<string, string>>, hasPublicFile?: (name: string) => boolean,
+  onLiteralImport?: (specifier: ts.StringLiteralLike) => void) {
   function add(node: ts.Node, api: string, migration: string) {
     const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
     issues.push({ file: name, line: line + 1, column: character + 1, api, migration });
@@ -457,6 +458,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     } else if (ts.isCallExpression(node) && node.arguments.length && ts.isStringLiteralLike(node.arguments[0]) &&
       isModuleLoader(node)) {
       checkImport(node.arguments[0].text, node.arguments[0], directImportNames(node));
+      onLiteralImport?.(node.arguments[0]);
     } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
         node.expression.name.text === "getContext" && node.arguments.length &&
         ts.isStringLiteralLike(node.arguments[0]) && /^(2d|webgl2?|experimental-webgl|webgpu)$/.test(node.arguments[0].text)) {
@@ -497,6 +499,10 @@ async function reachableSource(root: string, from: string, specifier: string) {
   }
 }
 
+function isRelativeSourceImport(specifier: string) {
+  return relativeModule.test(specifier) && (!extname(specifier) || sourceFile.test(specifier));
+}
+
 function staticLocalImports(file: ts.SourceFile) {
   const imports: ts.StringLiteralLike[] = [];
   for (const node of file.statements) {
@@ -512,8 +518,7 @@ function staticLocalImports(file: ts.SourceFile) {
       if (node.exportClause && ts.isNamedExports(node.exportClause) && node.exportClause.elements.length &&
           node.exportClause.elements.every(item => item.isTypeOnly)) continue;
     }
-    const specifier = node.moduleSpecifier.text;
-    if (relativeModule.test(specifier) && (!extname(specifier) || sourceFile.test(specifier))) imports.push(node.moduleSpecifier);
+    if (isRelativeSourceImport(node.moduleSpecifier.text)) imports.push(node.moduleSpecifier);
   }
   return imports;
 }
@@ -557,8 +562,12 @@ export async function checkCompatibility(input: string,
       if (!input.isFile() || input.size > 4 * 1024 * 1024) throw new Error("Unsupported source file in --follow-local: " + name);
       if ((sourceBytes += input.size) > 64 * 1024 * 1024) throw new Error("--follow-local source exceeds 64 MiB");
       const file = ts.createSourceFile(path, await Bun.file(path).text(), ts.ScriptTarget.Latest, true);
-      checkSource(file, name, issues, mappedSources, hasPublicFile);
-      for (const specifier of staticLocalImports(file)) {
+      const imports = staticLocalImports(file);
+      checkSource(file, name, issues, mappedSources, hasPublicFile, specifier => {
+        if (isRelativeSourceImport(specifier.text)) imports.push(specifier);
+      });
+      imports.sort((left, right) => left.pos - right.pos);
+      for (const specifier of imports) {
         if (++checkedImports > maxFollowImports) throw new Error("--follow-local exceeds 10000 relative imports");
         const next = await reachableSource(root, path, specifier.text);
         if (next === undefined) {

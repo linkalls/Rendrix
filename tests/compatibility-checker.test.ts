@@ -546,3 +546,35 @@ test("CLI source root reaches shared files above the entry but not outside the p
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("follow-local reaches literal lazy imports and require without evaluating the entry", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-lazy-"));
+  try {
+    const entry = join(root, "entry.tsx"), bin = join(import.meta.dir, "../packages/rendrix/src/cli.ts");
+    await Bun.write(entry, [
+      'const load = () => import("./lazy");',
+      'const legacy = () => require("./legacy.cjs");',
+      'const missing = () => import("./missing");',
+      'function ignored(require: (name: string) => unknown) { return require("./unrelated"); }',
+      'const computed = (name: string) => import("./" + name);',
+      'throw new Error("must not execute");',
+    ].join("\n"));
+    await Bun.write(join(root, "lazy.tsx"), 'import { delayRender } from "remotion";');
+    await Bun.write(join(root, "legacy.cjs"), 'const { continueRender } = require("remotion");');
+    await Bun.write(join(root, "unrelated.ts"), 'import "@remotion/unrelated";');
+    expect(await checkCompatibility(entry)).toEqual({ scannedFiles: 1, issues: [] });
+    const report = await checkCompatibility(entry, { followLocal: true });
+    expect(report.scannedFiles).toBe(3);
+    expect(report.issues.map(({ file, line, api }) => [file, line, api])).toEqual([
+      ["entry.tsx", 3, "local-import:unresolved"],
+      ["lazy.tsx", 1, "remotion:delayRender"],
+      ["legacy.cjs", 1, "remotion:continueRender"],
+    ]);
+    const cli = Bun.spawn([process.execPath, bin, "check-compatibility", entry, "--follow-local"],
+      { stdout: "pipe", stderr: "inherit" });
+    expect(await new Response(cli.stdout).json()).toEqual(report);
+    expect(await cli.exited).toBe(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
