@@ -520,7 +520,12 @@ function staticLocalImports(file: ts.SourceFile) {
 
 /** Scan source text without importing or executing the project. */
 export async function checkCompatibility(input: string,
-  { assetMapPath, publicDir, followLocal }: { assetMapPath?: string; publicDir?: string; followLocal?: boolean } = {}) {
+  { assetMapPath, publicDir, followLocal, sourceRoot }: { assetMapPath?: string; publicDir?: string; followLocal?: boolean; sourceRoot?: string } = {}) {
+  if (sourceRoot !== undefined && !followLocal) throw new Error("--source-root requires --follow-local");
+  if (sourceRoot !== undefined && (!sourceRoot.trim() || sourceRoot.includes("://") ||
+      sourceRoot.includes("\0") || sourceRoot.startsWith("//") || sourceRoot.startsWith("\\\\"))) {
+    throw new Error("--source-root requires a local directory");
+  }
   const mappedSources = assetMapPath ? readRemotionAssetMap(assetMapPath) : {};
   const target = resolve(input);
   // A source tree can contain multiple apps with different public roots.
@@ -540,8 +545,10 @@ export async function checkCompatibility(input: string,
   if (followLocal && directory) throw new Error("--follow-local requires a single JS/TS entry file");
   const issues: CompatibilityIssue[] = [];
   if (followLocal) {
-    const root = await realpath(dirname(target)), entry = await realpath(target);
-    if (!insideSourceRoot(root, entry) || !sourceFile.test(entry)) throw new Error("--follow-local entry must be inside its source directory");
+    const root = await realpath(sourceRoot === undefined ? dirname(target) : resolve(sourceRoot));
+    if (!(await stat(root)).isDirectory()) throw new Error("--source-root requires a local directory");
+    const entry = await realpath(target);
+    if (!insideSourceRoot(root, entry) || !sourceFile.test(entry)) throw new Error("--follow-local entry must be inside the selected source root");
     const files = new Set([entry]);
     let checkedImports = 0, sourceBytes = 0;
     // Insertion order makes this breadth-first, and canonical paths deduplicate cycles and aliases.
@@ -557,7 +564,7 @@ export async function checkCompatibility(input: string,
         if (next === undefined) {
           const at = file.getLineAndCharacterOfPosition(specifier.getStart(file));
           issues.push({ file: name, line: at.line + 1, column: at.character + 1, api: "local-import:unresolved",
-            migration: "Could not scan " + JSON.stringify(specifier.text) + " within the entry directory. Check the path or scan the project directory." });
+            migration: "Could not scan " + JSON.stringify(specifier.text) + " within the source root. Check the path or select the project directory with --source-root." });
         } else if (!files.has(next)) {
           if (files.size >= maxFollowFiles) throw new Error("--follow-local exceeds 1000 local source files");
           files.add(next);

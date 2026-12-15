@@ -516,3 +516,33 @@ test("CLI can follow a split Remotion entry without scanning unrelated or type-o
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("CLI source root reaches shared files above the entry but not outside the project", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-root-"));
+  try {
+    const project = join(root, "workspace"), entry = join(project, "src", "entry.tsx");
+    await mkdir(join(project, "src"), { recursive: true });
+    await Bun.write(entry, 'export { Root } from "../shared";\nimport "../../outside.ts";');
+    await Bun.write(join(project, "shared.tsx"), 'import { delayRender } from "remotion";\nexport const Root = () => null;');
+    await Bun.write(join(project, "unrelated.tsx"), 'import "@remotion/unrelated";');
+    await Bun.write(join(root, "outside.ts"), 'import "@remotion/outside";');
+    const narrow = await checkCompatibility(entry, { followLocal: true });
+    expect(narrow.scannedFiles).toBe(1);
+    expect(narrow.issues.map(({api}) => api)).toEqual(["local-import:unresolved", "local-import:unresolved"]);
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", entry,
+      "--follow-local", "--source-root", project], { stdout: "pipe", stderr: "inherit" });
+    const report = await new Response(cli.stdout).json() as Awaited<ReturnType<typeof checkCompatibility>>;
+    expect(await cli.exited).toBe(1);
+    expect(report.scannedFiles).toBe(2);
+    expect(report.issues.map(({file, api}) => [file, api])).toEqual([
+      [join("src", "entry.tsx"), "local-import:unresolved"], ["shared.tsx", "remotion:delayRender"],
+    ]);
+    await expect(checkCompatibility(entry, { sourceRoot: project })).rejects.toThrow("requires --follow-local");
+    await expect(checkCompatibility(entry, { followLocal: true, sourceRoot: entry })).rejects.toThrow("requires a local directory");
+    await mkdir(join(project, "other"));
+    await expect(checkCompatibility(entry, { followLocal: true, sourceRoot: join(project, "other") }))
+      .rejects.toThrow("inside the selected source root");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
