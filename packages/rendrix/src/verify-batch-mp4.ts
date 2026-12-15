@@ -11,6 +11,7 @@ type ExpectedBatchMp4 = Readonly<{
   dimensions: Readonly<{ width: number; height: number }> | null;
   muted?: true;
   requireAudio?: boolean;
+  audioSampleRate: number;
   pixelFormat?: string;
   chapters?: readonly Mp4Chapter[];
   captionTracks?: readonly { language: string; srt: string }[];
@@ -93,7 +94,7 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
   const { stdout } = await runAudioCommand(probe, [
     ...localMp4,
     "-show_packets", "-show_streams", "-show_chapters", "-show_entries",
-    "packet=codec_type,pts,duration:packet_side_data=:stream=codec_type,codec_name,pix_fmt,width,height,avg_frame_rate,time_base,start_pts,duration_ts:stream_disposition=:stream_tags=:chapter=id:chapter_tags=",
+    "packet=codec_type,pts,duration:packet_side_data=:stream=codec_type,codec_name,pix_fmt,width,height,sample_rate,avg_frame_rate,time_base,start_pts,duration_ts:stream_disposition=:stream_tags=:chapter=id:chapter_tags=",
     "-of", "compact=p=1:nk=0", expected.out,
   ], "Existing MP4 packet check", timeoutMs, signal, output => scanMp4(output, expected.frames));
   const { streams, count, tick, badClock, hasChapters } = stdout;
@@ -123,11 +124,16 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
   if (badClock || !tick || tick * BigInt(count) !== ticks) {
     throw new Error("Video packet timestamps do not follow the planned frame clock");
   }
-  if (expected.muted && streams.some(s => s.codec_type === "audio")) {
+  const audio = streams.filter(s => s.codec_type === "audio");
+  if (expected.muted && audio.length > 0) {
     throw new Error("Expected a muted video, found an audio stream");
   }
-  if (expected.requireAudio && !streams.some(s => s.codec_type === "audio")) {
+  if (expected.requireAudio && audio.length === 0) {
     throw new Error("Expected an audio stream for the batch narration");
+  }
+  if (audio.length > 1) throw new Error("Expected at most one audio stream in the existing MP4");
+  if (audio[0] && (audio[0].codec_name !== "aac" || audio[0].sample_rate !== String(expected.audioSampleRate))) {
+    throw new Error(`Expected AAC audio at ${expected.audioSampleRate} Hz, found ${audio[0].codec_name ?? "unknown"} at ${audio[0].sample_rate ?? "unknown"} Hz`);
   }
   if (expected.chapters === undefined && hasChapters) {
     throw new Error("Unexpected chapters in existing MP4; no chapters are requested");

@@ -58,3 +58,44 @@ test.skipIf(!hasMediaTools)("batch verified resume rejects chapters or subtitles
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test.skipIf(!hasMediaTools)("batch resume verifies the codec and resolved rate of actual MP4 sound", async () => {
+  const dir = await mkdtemp(fileURLToPath(new URL(".resume-audio-", import.meta.url)));
+  try {
+    const fixture = join(dir, "audio-case.tsx");
+    const lib = new URL("../packages/rendrix/src/index.tsx", import.meta.url).href;
+    await writeFile(fixture, `import { Composition } from ${JSON.stringify(lib)};
+      export function root() { return <Composition id="Review" component={() => null}
+        width={96} height={64} fps={25} durationInFrames={10}
+        calculateMetadata={() => ({defaultSampleRate: 44100})} />; }`);
+    const args = [process.execPath, cli, "render-batch", fixture, "--out-dir", dir, "--renderer", "cpu", "--dry-run"];
+    const plan = run(args);
+    if (plan.exitCode !== 0) throw new Error(plan.stderr.toString());
+    const [{out}] = JSON.parse(plan.stdout.toString()).plan;
+
+    for (const [codec, rate, tracks, error] of [
+      ["aac", 44100, 1, undefined],
+      ["aac", 48000, 1, "Expected AAC audio at 44100 Hz"],
+      ["ac3", 44100, 1, "found ac3 at 44100 Hz"],
+      ["aac", 44100, 2, "Expected at most one audio stream"],
+    ] as const) {
+      const result = run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=96x64:r=25:d=0.4",
+        "-f", "lavfi", "-i", `sine=frequency=440:sample_rate=${rate}:duration=0.4`,
+        "-map", "0:v", "-map", "1:a", ...(tracks === 2 ? ["-map", "1:a"] : []),
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", codec, out]);
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      const bytes = await readFile(out);
+      const verify = run([...args, "--skip-existing", "--verify-existing"]);
+      if (error === undefined) {
+        if (verify.exitCode !== 0) throw new Error(verify.stderr.toString());
+        expect(JSON.parse(verify.stdout.toString()).plan[0].verification).toBe("mp4-packets");
+      } else {
+        expect(verify.exitCode).not.toBe(0);
+        expect(verify.stderr.toString()).toContain(error);
+        expect(await readFile(out)).toEqual(bytes);
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);

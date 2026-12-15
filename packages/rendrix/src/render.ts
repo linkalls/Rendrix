@@ -714,7 +714,7 @@ function resolveBatchCompositionRanges(input: unknown): ReadonlyMap<string, read
   return result;
 }
 
-type BatchJob = { result: BatchExport; planned: BatchPlannedExport; request: RenderOptions; scene: ResolvedScene; mp4PixelFormat?: string; preparedCaptions?: readonly PreparedRenderCaptionTrack[]; narration?: PreparedBatchNarration; verifiedFile?: string };
+type BatchJob = { result: BatchExport; planned: BatchPlannedExport; request: RenderOptions; scene: ResolvedScene; mp4PixelFormat?: string; audioSampleRate: number; preparedCaptions?: readonly PreparedRenderCaptionTrack[]; narration?: PreparedBatchNarration; verifiedFile?: string };
 
 /** Report resolved filenames and timings without starting the renderer or writing output. */
 export function planBatch(options: Omit<RenderBatchOptions, "onCompositionProgress" | "onCompositionComplete" | "onCompositionSkipped">): Promise<BatchPlannedExport[]> {
@@ -930,7 +930,7 @@ async function prepareBatch<T>(
       }
       const audioOnly = audioFormatForOutput(out) !== undefined;
       if (audioOnly && muted) throw new Error("Batch --muted cannot export audio-only composition " + id + "; select video compositions or use a video codec");
-      let dimensions, mp4PixelFormat: string | undefined;
+      let dimensions, mp4PixelFormat: string | undefined, resolvedSampleRate: number | undefined;
       let chapters: readonly Mp4Chapter[] | undefined;
       let preparedCaptions: PreparedRenderCaptionTrack[] | undefined;
       let narration: PreparedBatchNarration | undefined;
@@ -963,7 +963,7 @@ async function prepareBatch<T>(
         }
         const output = resolveSceneRenderOptions(request, scene);
         resolveRenderEncoding(output);
-        ({ dimensions } = validateResolvedRenderOutput(output, scene, config));
+        ({ dimensions, sampleRate: resolvedSampleRate } = validateResolvedRenderOutput(output, scene, config));
         if (isMp4Output(out)) {
           mp4PixelFormat = output.av1PixelFormat ?? output.hevcPixelFormat ?? output.avcChromaFormat ?? "yuv420p";
         }
@@ -974,7 +974,7 @@ async function prepareBatch<T>(
       const frames = windows.reduce((total, range) => total + range.endFrame - range.startFrame, 0);
       const sourceRanges = windows.map(({ startFrame, endFrame }) => ({ startFrame, endFrameExclusive: endFrame }));
       const result = { id, out, codec: selectedCodec, frames } as const;
-      jobs.push({ result, request, scene, mp4PixelFormat, preparedCaptions, narration, planned: { ...result, fps: config.fps,
+      jobs.push({ result, request, scene, mp4PixelFormat, audioSampleRate: resolvedSampleRate ?? 48_000, preparedCaptions, narration, planned: { ...result, fps: config.fps,
         durationSeconds: frames / config.fps, dimensions, status: existing ? "exists" : "ready",
         ...(chapters === undefined ? {} : { chapters }),
         ...(narration === undefined ? {} : { narration: narration.plan }),
@@ -1000,7 +1000,7 @@ async function prepareBatch<T>(
           const before = await findBatchOutput(out, true, true);
           if (!before) throw new Error("Existing output disappeared");
           const identity = batchFileIdentity(before);
-          await verifyBatchMp4({ ...job.planned, pixelFormat: job.mp4PixelFormat, captionTracks: job.preparedCaptions, requireAudio: job.narration !== undefined }, timeout, signal);
+          await verifyBatchMp4({ ...job.planned, pixelFormat: job.mp4PixelFormat, captionTracks: job.preparedCaptions, requireAudio: job.narration !== undefined, audioSampleRate: job.audioSampleRate }, timeout, signal);
           const after = await findBatchOutput(out, true, true);
           if (!after || batchFileIdentity(after) !== identity) throw new Error("Output changed during verification");
           job.verifiedFile = identity;
