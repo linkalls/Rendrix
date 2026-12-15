@@ -22,7 +22,7 @@ async function run(...args: string[]) {
 }
 function probe(file: string) {
   const info = Bun.spawnSync([ffprobe, "-v", "error",
-    "-show_entries", "stream=codec_name,codec_type,width,height,nb_frames:format=duration", "-of", "json", file]);
+    "-show_entries", "stream=codec_name,codec_type,width,height,nb_frames,pix_fmt:format=duration", "-of", "json", file]);
   if (!info.success) throw new Error(info.stderr.toString());
   return JSON.parse(info.stdout.toString());
 }
@@ -360,6 +360,7 @@ for (const [codec, encoder, tag, higherFormat] of [
         "-video_track_timescale", "10000", "-movie_timescale", "10000", output]);
       if (!make.success) throw new Error(make.stderr.toString());
       const aggregate = probe(output);
+      delete aggregate.streams[0].pix_fmt;
       if (sameClock === undefined) sameClock = aggregate;
       else expect(aggregate).toEqual(sameClock);
       const args = (pixelFormat: string) => [entry, "--out-dir", outDir, "--dry-run", "--verify-existing", "--skip-existing",
@@ -509,6 +510,70 @@ test("batch dry-run checks resolved metadata, GIF FPS and HEVC size without test
   }
   await expect(stat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
 }));
+
+test("batch CLI quality and pixel overrides are preflighted for every selected output", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch");
+  await Bun.write(entry, fixture());
+  const args = [entry, "--out-dir", outDir, "--engine", join(dir, "no-engine"), "--composition", "First"];
+  for (const [expected, ...flags] of [
+    ["Batch output for Second: Audio-only", "--composition", "Second", "--crf", "18"],
+    ["Batch output for First:", "--pixel-format", "yuv420p10le"],
+    ["--crf requires a nonnegative integer", "--crf", ""],
+    ["--crf requires an integer from 0 to 51", "--crf", "63"],
+    ["--av1-preset requires AV1", "--av1-preset", "draft"],
+    ["--av1-preset requires quality, balanced or draft", "--codec", "av1", "--av1-preset", "unknown"],
+    ["only once", "--pixel-format", "yuv420p", "--pixel-format", "yuv444p"],
+  ]) {
+    const result = await run(...args, ...flags);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(expected!);
+    expect(result.err).not.toContain("batch complete");
+  }
+  const av1 = await run(...args, "--codec", "av1", "--pixel-format", "yuv420p10le", "--crf", "63", "--av1-preset", "draft", "--dry-run");
+  if (av1.code) throw new Error(av1.err);
+  expect(JSON.parse(av1.out).plan[0]).toMatchObject({ codec: "av1", status: "ready" });
+  await expect(stat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+}));
+
+test.skipIf(!nativeAvailable)("batch encodes H.264 4:4:4 with odd dimensions and respects explicit 4:2:0 on resume", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch"), output = join(outDir, "First.mp4");
+  await Bun.write(entry, `
+    import { Composition } from "rendrix";
+    const Scene = () => <div style={{ background: "red", width: 65, height: 65 }} />;
+    export const root = () => <Composition id="First" component={Scene} width={64} height={64} fps={25}
+      durationInFrames={3} calculateMetadata={() => ({ defaultPixelFormat: "yuv444p" })}/>;
+  `);
+  const args = [entry, "--out-dir", outDir, "--renderer", "cpu", "--muted", "--crf", "18"];
+  const result = await run(...args, "--pixel-format", "yuv444p", "--width", "65", "--height", "65");
+  if (result.code) throw new Error(result.err);
+  expect(probe(output).streams[0]).toMatchObject({ codec_name: "h264", pix_fmt: "yuv444p", width:65, height:65, nb_frames:"3" });
+  // Make dimensions identical to isolate the format check on resume.
+  const otherArgs = [entry, "--out-dir", join(dir, "even"), ...args.slice(3)];
+  const even = await run(...otherArgs, "--pixel-format", "yuv420p");
+  if (even.code) throw new Error(even.err);
+  const evenFile = join(dir, "even", "First.mp4");
+  expect(probe(evenFile).streams[0].pix_fmt).toBe("yuv420p");
+  const matching = await run(...otherArgs, "--pixel-format", "yuv420p", "--skip-existing", "--verify-existing");
+  if (matching.code) throw new Error(matching.err);
+  expect(JSON.parse(matching.out).skipped[0]?.verification).toBe("mp4-packets");
+  const before = Buffer.from(await Bun.file(evenFile).arrayBuffer());
+  const inherited = await run(...otherArgs, "--skip-existing", "--verify-existing");
+  expect(inherited.code).toBe(1);
+  expect(inherited.err).toContain("Expected MP4 pixel format yuv444p, found yuv420p");
+  expect(Buffer.from(await Bun.file(evenFile).arrayBuffer())).toEqual(before);
+  console.log("Verified batch CLI encodes and resumes explicit H.264 pixel formats");
+}), 30_000);
+
+test.skipIf(!nativeAvailable || (appleEncoders !== undefined && !appleEncoders.split(/\s+/u).includes("libaom-av1")))(
+  "batch encodes AV1 10-bit with its explicit draft preset and CRF", () => workspace(async dir => {
+    const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch");
+    await Bun.write(entry, fixture());
+    const result = await run(entry, "--out-dir", outDir, "--renderer", "cpu", "--muted", "--composition", "First",
+      "--codec", "av1", "--pixel-format", "yuv420p10le", "--crf", "55", "--av1-preset", "draft");
+    if (result.code) throw new Error(result.err);
+    expect(probe(join(outDir, "第一章.mp4")).streams[0]).toMatchObject({ codec_name:"av1", pix_fmt:"yuv420p10le", nb_frames:"3" });
+    console.log("Verified batch CLI encodes actual AV1 10-bit");
+  }), 30_000);
 
 test("batch previews a shared range on each resolved clock and preflights even the last selected scene", () => workspace(async dir => {
   const entry = join(dir, "entry.tsx"), outDir = join(dir, "review");

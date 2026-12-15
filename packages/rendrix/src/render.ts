@@ -594,7 +594,7 @@ export type BatchPlannedExport = BatchExport & Readonly<{
   sourceRanges?: readonly BatchSourceRange[];
 }>;
 export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
-  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted" | "reuseStaticFrames"> & RangeOptions & {
+  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted" | "reuseStaticFrames" | "crf" | "av1Preset"> & RangeOptions & {
   input: string;
   outDir: string;
   /** Shared time limit for batch preparation and all exports, before cleanup. */
@@ -607,6 +607,8 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   frameRanges?: readonly FrameRange[];
   /** Override each composition's declared codec. Otherwise use its own codec, or H.264. */
   codec?: NativeDefaultCodec;
+  /** Explicit opaque pixel format, overriding composition metadata for each export. */
+  pixelFormat?: "yuv420p" | "yuv422p" | "yuv444p" | "yuv420p10le";
   /** Leave existing non-empty regular files untouched. Does not validate their contents. */
   skipExisting?: boolean;
   /** With skipExisting, inspect existing MP4 outputs before starting any render. */
@@ -787,9 +789,10 @@ async function prepareBatch<T>(
       if (outputs.has(nameKey)) throw new Error("Duplicate batch output filename: " + out);
       outputs.add(nameKey);
       const existing = await findBatchOutput(out, dryRun || skipExisting === true, skipExisting === true);
-      const request: RenderOptions = { input, out, composition: id, renderer, engine: options.engine,
+      let request: RenderOptions = { input, out, composition: id, renderer, engine: options.engine,
         encoder: compositionEncoder(selectedCodec, out), fonts: options.fonts, overwrite: false, signal,
-        scale: options.scale, configOverrides, timeoutMs: options.timeoutMs, muted, reuseStaticFrames: options.reuseStaticFrames, ...rangeOptions,
+        scale: options.scale, configOverrides, timeoutMs: options.timeoutMs, muted, reuseStaticFrames: options.reuseStaticFrames,
+        crf: options.crf, av1Preset: options.av1Preset, ...rangeOptions,
         onProgress: onCompositionProgress && (progress => onCompositionProgress(id, progress)) };
       const config = exportConfig(scene.config, request.configOverrides);
       let windows;
@@ -807,6 +810,7 @@ async function prepareBatch<T>(
       try {
         // Plan the same resolved output as a single render, without loading
         // the engine. A problem in the last scene must not start the first.
+        if (options.pixelFormat !== undefined) request = withBatchPixelFormat(request, options.pixelFormat);
         const output = resolveSceneRenderOptions(request, scene);
         resolveRenderEncoding(output);
         ({ dimensions } = validateResolvedRenderOutput(output, scene, config));
@@ -1913,6 +1917,23 @@ function checkedProResSettings(profile: ProResProfile | undefined, options: Rend
     throw new Error(`ProRes profile ${selected.profile} requires pixelFormat ${selected.pixelFormat}`);
   }
   return selected;
+}
+
+/** Set an explicit format before metadata resolution in both planning and rendering. */
+function withBatchPixelFormat(options: RenderOptions, format: NonNullable<RenderBatchOptions["pixelFormat"]>): RenderOptions {
+  const { out, encoder } = options;
+  if (format === "yuv420p" && (isMp4Output(out) || isMkvOutput(out) || isWebmOutput(out) || isTsOutput(out))) {
+    // Even the default format is explicit: do not inherit metadata's depth or alpha.
+    return { ...options, transparent: false };
+  }
+  if (format === "yuv420p10le") {
+    if (encoder === "libx265") return { ...options, hevcPixelFormat: format };
+    if (encoder === "libaom-av1") return { ...options, av1PixelFormat: format };
+  }
+  if ((format === "yuv422p" || format === "yuv444p") && encoder === "libx264") {
+    return { ...options, avcChromaFormat: format };
+  }
+  throw new Error(`--pixel-format ${format} is incompatible with ${encoder ?? extname(out)} batch export`);
 }
 
 /** Apply a composition default only when the export has no explicit pixel choice. */
