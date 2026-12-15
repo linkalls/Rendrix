@@ -51,7 +51,7 @@ const encoderList = toolsAvailable ? command([ffmpeg, "-v", "error", "-encoders"
 const hasEncoder = (name: string) => new RegExp(`\\b${name}\\b`, "u").test(encoderList);
 
 test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("mov_text"))(
-  "replace-audio keeps WAV rates for whole tracks and preserves the AAC clock for phrase edits", async () => {
+  "replace-audio keeps PCM16/24 WAV rates for whole tracks and preserves the AAC clock for phrase edits", async () => {
     const dir = await mkdtemp(join(tmpdir(), "rendrix-narration-rates-"));
     try {
       const source = join(dir, "原本.mp4"), captions = join(dir, "字幕.srt"), meta = join(dir, "章.txt");
@@ -63,9 +63,9 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("mov_text")
         "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-c:s", "mov_text", source]);
       const picture = videoPackets(source), text = subtitlePackets(source, 0);
       const chapterList = await extractMp4Chapters({ input: source });
-      const fixture = (file: string, sampleRate: number, frequency: number, duration: number) =>
+      const fixture = (file: string, sampleRate: number, frequency: number, duration: number, encoding = "pcm_s16le") =>
         command([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
-          "sine=f=" + frequency + ":r=" + sampleRate + ":d=" + duration, "-c:a", "pcm_s16le", file]);
+          "sine=f=" + frequency + ":r=" + sampleRate + ":d=" + duration, "-c:a", encoding, file]);
       const edits: Array<{ atSeconds: number; audioWav: string; frequency: number }> = [];
       const verify = async (file: string, rate: number) => {
         expect(videoPackets(file)).toBe(picture);
@@ -80,8 +80,9 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("mov_text")
         const wav = join(dir, "通し" + rate + ".wav"), phrase = join(dir, "部分" + rate + ".wav");
         const output = join(dir, "全体" + rate + ".mp4");
         const frequency = 510 + i * 110;
-        fixture(wav, rate, frequency, 2);
-        fixture(phrase, rate, frequency, 0.3);
+        const encoding = rate === 22050 || rate === 96000 ? "pcm_s24le" : "pcm_s16le";
+        fixture(wav, rate, frequency, 2, encoding);
+        fixture(phrase, rate, frequency, 0.3, encoding);
         if (rate === 22050) {
           command([process.execPath, cli, "replace-audio", source, "--audio-wav", wav, "--out", output]);
         } else {
@@ -124,7 +125,12 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("mov_text")
       const rejected = join(dir, "非対応.wav"), previous = await Bun.file(edited).bytes();
       fixture(rejected, 88200, 610, 2);
       await expect(replaceAudio({ videoSource: source, outputLocation: edited,
-        audioWav: rejected, force: true })).rejects.toThrow("PCM16 WAV");
+        audioWav: rejected, force: true })).rejects.toThrow("PCM16 or PCM24 WAV");
+      expect(await Bun.file(edited).bytes()).toEqual(previous);
+      const float = join(dir, "浮動小数.wav");
+      fixture(float, 48000, 610, 2, "pcm_f32le");
+      await expect(replaceAudio({ videoSource: source, outputLocation: edited,
+        audioWav: float, force: true })).rejects.toThrow("PCM16 or PCM24 WAV");
       expect(await Bun.file(edited).bytes()).toEqual(previous);
     } finally { await rm(dir, { recursive: true, force: true }); }
   }, 45_000,

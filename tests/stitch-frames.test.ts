@@ -339,7 +339,7 @@ exec sleep 90
   }, 20_000,
 );
 
-test.skipIf(!ffmpegAvailable)("stitch pads/trims narration WAV at seven input rates on the exact AAC clock", async () => {
+test.skipIf(!ffmpegAvailable)("stitch pads/trims PCM16/24 narration WAV at seven input rates on the exact AAC clock", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-stitch-wav-"));
   try {
     const frame = join(dir, "source.png");
@@ -354,15 +354,17 @@ test.skipIf(!ffmpegAvailable)("stitch pads/trims narration WAV at seven input ra
       for (let sample = start; sample < end; sample++) sum += data.readFloatLE((sample * 2 + channel) * 4) ** 2;
       return Math.sqrt(sum / (end - start));
     };
-    for (const [role, length, rate, padded] of [
+    for (const [role, length, rate, padded, encoding] of [
       ["short", 0.10, 44100, true], ["long", 0.60, 44100, false],
       ["short-tts", 0.10, 24000, true], ["long-tts", 0.60, 24000, false],
       ["voice-16k", 0.10, 16000, true], ["voice-22k", 0.60, 22050, false],
       ["voice-32k", 0.10, 32000, true], ["studio-96k", 0.60, 96000, false], ["native-48k", 0.60, 48000, false],
+      ["studio-24bit-short", 0.10, 48000, true, "pcm_s24le"],
+      ["studio-24bit-long", 0.60, 96000, false, "pcm_s24le"],
     ] as const) {
       const audioWav = join(dir, role + " 左右.wav");
       command(ffmpeg, "-v", "error", "-f", "lavfi", "-i",
-        `aevalsrc=0.55*sin(2*PI*440*t)|0.15*sin(2*PI*660*t):s=${rate}:d=${length}`, "-c:a", "pcm_s16le", audioWav);
+        `aevalsrc=0.55*sin(2*PI*440*t)|0.15*sin(2*PI*660*t):s=${rate}:d=${length}`, "-c:a", encoding ?? "pcm_s16le", audioWav);
       const movie = join(dir, role + ".mp4");
       if (padded) {
         await Bun.write(movie, await stitchFramesToVideo({ ...options, audioWav }));
@@ -398,7 +400,7 @@ test.skipIf(!ffmpegAvailable)("stitch mono audio supports a single frame and rej
     const audioWav = join(dir, "mono.wav");
     const badAudioWav = join(dir, "incompatible.wav");
     command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.05", "-c:a", "pcm_s16le", audioWav);
-    command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.05", "-c:a", "pcm_s24le", badAudioWav);
+    command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.05", "-c:a", "pcm_f32le", badAudioWav);
     const movie = join(dir, "movie.mp4");
     const options = { ...size, fps: 240, frames: [frame], outputLocation: movie };
     await stitchFramesToVideo({ ...options, audioWav });
@@ -406,7 +408,7 @@ test.skipIf(!ffmpegAvailable)("stitch mono audio supports a single frame and rej
       "stream=channels,sample_rate,start_pts,duration_ts", "-of", "json", movie).toString());
     expect(clock.streams).toMatchObject([{ channels: 2, sample_rate: "48000", start_pts: 0, duration_ts: 200 }]);
     const original = await readFile(movie);
-    await expect(stitchFramesToVideo({ ...options, audioWav: badAudioWav, force: true })).rejects.toThrow("16-bit PCM WAV");
+    await expect(stitchFramesToVideo({ ...options, audioWav: badAudioWav, force: true })).rejects.toThrow("16- or 24-bit PCM WAV");
     await expect(stitchFramesToVideo({ ...options, audioWav: "https://example.test/clip.wav", force: true })).rejects.toThrow("local .wav");
     expect(await readFile(movie)).toEqual(original);
     expect((await readdir(dir)).some(name => name.startsWith(".rendrix-stitch-"))).toBe(false);

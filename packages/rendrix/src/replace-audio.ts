@@ -1,6 +1,6 @@
 import { lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
-import { isNarrationWavRate, localAudioPath, narrationWavRates, runAudioCommand as run, textOutput } from "./audio-command";
+import { isNarrationWavCodec, isNarrationWavRate, localAudioPath, narrationWavRates, runAudioCommand as run, textOutput } from "./audio-command";
 import { mp4FileStatus, publishStagedMp4, sameFileRevision } from "./publish-mp4";
 import { chapterProbeEntries, isMp4ChapterTrack, type ProbedMp4Chapter } from "./mp4-chapters";
 
@@ -32,7 +32,7 @@ const allowed = new Set(["videoSource", ...audioKeys, "edits", "outputLocation",
 const editKeys = new Set(["atSeconds", "endSeconds", ...audioKeys]);
 const maxEdits = 16;
 const mp3Rates = [16000, 22050, 24000, 32000, 44100, 48000];
-const invalidWav = `Replacement audio must be mono/stereo PCM16 WAV at ${narrationWavRates}`;
+const invalidWav = `Replacement audio must be mono/stereo PCM16 or PCM24 WAV at ${narrationWavRates}`;
 const invalidM4a = `Replacement M4A must contain only one zero-start mono/stereo AAC-LC track at ${narrationWavRates}`;
 
 function validateStart(at: unknown): asserts at is number {
@@ -252,8 +252,9 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
     const probed = await probe(path, demuxer), audio = probed.streams ?? [], [track] = audio;
     const rate = Number(track?.sample_rate), channels = Number(track?.channels);
     const supportedRate = format === "mp3" ? mp3Rates.includes(rate) : isNarrationWavRate(rate);
-    const codec = format === "wav" ? "pcm_s16le" : format === "mp3" ? "mp3" : "aac";
-    if (audio.length !== 1 || track?.codec_type !== "audio" || track.codec_name !== codec ||
+    const supportedCodec = format === "wav" ? isNarrationWavCodec(track?.codec_name)
+      : track?.codec_name === (format === "mp3" ? "mp3" : "aac");
+    if (audio.length !== 1 || track?.codec_type !== "audio" || !supportedCodec ||
         !supportedRate || ![1, 2].includes(channels) || (format !== "mp3" && track.time_base !== `1/${rate}`)) {
       throw new Error(format === "wav" ? invalidWav : format === "m4a" ? invalidM4a
         : "Replacement audio must be one mono/stereo MP3 track at 16, 22.05, 24, 32, 44.1 or 48 kHz, without other streams");

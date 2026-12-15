@@ -46,7 +46,7 @@ function maxLeftChannel(bytes: Buffer, from: number, until: number) {
   return max;
 }
 
-test("combineChunks trims or pads narration WAV at seven input rates and preserves video packets", async () => {
+test("combineChunks trims or pads PCM16/24 narration WAV at seven input rates and preserves video packets", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-sound-"));
   try {
     const first = join(dir, "a.mp4"), second = join(dir, "b.mp4"), wav = join(dir, "ミックス 'tone'.wav");
@@ -54,14 +54,16 @@ test("combineChunks trims or pads narration WAV at seven input rates and preserv
     makeClip(first, 6, "red");
     makeClip(second, 4, "blue");
     const expected = [...hashes(first), ...hashes(second)];
-    for (const [label, duration, rate, channels, padded] of [
+    for (const [label, duration, rate, channels, padded, encoding] of [
       ["padded", 0.12, 44100, 1, true], ["trimmed", 0.65, 48000, 2, false],
       ["tts-padded", 0.12, 24000, 1, true], ["tts-trimmed", 0.65, 24000, 2, false],
       ["voice-16k", 0.12, 16000, 1, true], ["voice-22k", 0.65, 22050, 2, false],
       ["voice-32k", 0.12, 32000, 1, true], ["studio-96k", 0.65, 96000, 2, false],
+      ["studio-24bit-mono", 0.12, 48000, 1, true, "pcm_s24le"],
+      ["studio-24bit-stereo", 0.65, 96000, 2, false, "pcm_s24le"],
     ] as const) {
       await rm(wav, { force: true });
-      makeWav(wav, duration, rate, channels);
+      makeWav(wav, duration, rate, channels, encoding);
       const outputLocation = join(dir, label + ".mp4");
       await combineChunks({ ...options, outputLocation, audioWav: wav });
       expect(hashes(outputLocation)).toEqual(expected);
@@ -73,12 +75,12 @@ test("combineChunks trims or pads narration WAV at seven input rates and preserv
     const outputLocation = join(dir, "padded.mp4");
     const before = await readFile(outputLocation);
     await rm(wav, { force: true });
-    makeWav(wav, 0.12, 44100, 1, "pcm_s24le");
-    await expect(combineChunks({ ...options, outputLocation, audioWav: wav, force: true })).rejects.toThrow("16-bit PCM WAV");
+    makeWav(wav, 0.12, 44100, 1, "pcm_f32le");
+    await expect(combineChunks({ ...options, outputLocation, audioWav: wav, force: true })).rejects.toThrow("16- or 24-bit PCM WAV");
     expect((await readFile(outputLocation)).equals(before)).toBe(true);
     await rm(wav, { force: true });
     makeWav(wav, 0.12, 88200);
-    await expect(combineChunks({ ...options, outputLocation, audioWav: wav, force: true })).rejects.toThrow("16-bit PCM WAV");
+    await expect(combineChunks({ ...options, outputLocation, audioWav: wav, force: true })).rejects.toThrow("16- or 24-bit PCM WAV");
     expect((await readFile(outputLocation)).equals(before)).toBe(true);
   } finally { await rm(dir, { force: true, recursive: true }); }
 }, 45_000);

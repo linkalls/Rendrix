@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { link, lstat, mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
-import { isNarrationWavRate, narrationWavRates } from "./audio-command";
+import { isNarrationWavCodec, isNarrationWavRate, narrationWavRates } from "./audio-command";
 import { waitForRenderOperation } from "./render-wait";
 import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, resolveMp4Chapters, verifyMp4Chapters, type Mp4Chapter, type ProbedMp4Chapter } from "./mp4-chapters";
 
@@ -27,7 +27,7 @@ export type StitchFramesOptions = {
   /** Opaque H.264 chroma format. Defaults to yuv420p. */
   pixelFormat?: StitchPixelFormat;
   crf?: number;
-  /** Optional premixed mono/stereo PCM16 WAV at 16, 22.05, 24, 32, 44.1, 48 or 96 kHz, starting at video time zero. */
+  /** Optional premixed mono/stereo PCM16 or PCM24 WAV at 16, 22.05, 24, 32, 44.1, 48 or 96 kHz, starting at video time zero. */
   audioWav?: string;
   outputLocation?: string | null;
   /** Overwrite the output only after a complete, verified encode. Default: false. */
@@ -310,10 +310,10 @@ async function validateSoundtrack(path: string, timeoutMs: number, signal?: Abor
     "-f", "wav", "-show_entries", "stream=codec_name,codec_type,sample_rate,channels,duration_ts,time_base", "-of", "json", path,
   ], "stitch audio input verification", timeoutMs, signal);
   const audio = streams[0];
-  if (streams.length !== 1 || audio.codec_type !== "audio" || audio.codec_name !== "pcm_s16le" ||
+  if (streams.length !== 1 || audio.codec_type !== "audio" || !isNarrationWavCodec(audio.codec_name) ||
     (audio.channels !== 1 && audio.channels !== 2) || !isNarrationWavRate(audio.sample_rate) ||
     audio.time_base !== `1/${audio.sample_rate}` || !Number.isSafeInteger(Number(audio.duration_ts)) || Number(audio.duration_ts) < 1) {
-    throw new Error(`audioWav requires a nonempty mono or stereo, ${narrationWavRates}, 16-bit PCM WAV`);
+    throw new Error(`audioWav requires a nonempty mono or stereo, ${narrationWavRates}, 16- or 24-bit PCM WAV`);
   }
 }
 

@@ -9,11 +9,15 @@ export function localAudioPath(value: unknown, name: string, operation: string) 
   return resolve(value);
 }
 
-// Shared PCM16 narration inputs, independent of each editing helper's output clock.
+// Shared local WAV inputs for the three MP4 editing helpers, independent of their output clock.
 export const narrationWavRates = "16, 22.05, 24, 32, 44.1, 48 or 96 kHz";
 const narrationWavSampleRates = new Set(["16000", "22050", "24000", "32000", "44100", "48000", "96000"]);
 export function isNarrationWavRate(rate: unknown): boolean {
   return narrationWavSampleRates.has(String(rate));
+}
+
+export function isNarrationWavCodec(codec: unknown): boolean {
+  return codec === "pcm_s16le" || codec === "pcm_s24le";
 }
 
 export const textOutput = (stdout: ReadableStream<Uint8Array>) => new Response(stdout).text();

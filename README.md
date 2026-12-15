@@ -9,7 +9,7 @@ A browserless React/TSX → Bun → Rust → MP4/WebM renderer. The initial MVP 
 
 The integration branch adds local VFR `VideoClip`, render ranges, cooperative cancellation, export progress, AudioClip, HTML export plugins, native timeline components, SRT/WebVTT captions and opt-in FFmpeg audio normalization. See the [authoring and export API](docs/integration-api.md), [integration audit](docs/integration-audit.md), [Remotion compatibility matrix](docs/compatibility-matrix.md) and [local verification results](docs/integration-results.md).
 
-Use `rendrix stitch-frames cards.json --out review.mp4` to turn pre-rendered local PNG, JPEG or WebP images into an H.264 MP4. Give each image a frame hold, optionally attach a 16, 22.05, 24, 32, 44.1, 48 or 96 kHz PCM16 WAV soundtrack, and add named MP4 chapter markers at output frame indices. Use `--pixel-format yuv444p` for full chroma and odd dimensions. This does not rerender the scene. [Stitching API](docs/integration-api.md#stitch-existing-frames).
+Use `rendrix stitch-frames cards.json --out review.mp4` to turn pre-rendered local PNG, JPEG or WebP images into an H.264 MP4. Give each image a frame hold, optionally attach a 16, 22.05, 24, 32, 44.1, 48 or 96 kHz 16- or 24-bit PCM WAV soundtrack, and add named MP4 chapter markers at output frame indices. Use `--pixel-format yuv444p` for full chroma and odd dimensions. This does not rerender the scene. [Stitching API](docs/integration-api.md#stitch-existing-frames).
 
 Use `rendrix set-chapters input.mp4 --chapters labels.json --out chaptered.mp4` to edit chapter names and timestamps without rendering or transcoding, even after adding selectable `mov_text` subtitles. The manifest uses `{startMs, title}`; an empty array removes chapters. Run `rendrix extract-chapters input.mp4 > labels.json` to start from the current labels. [Chapter editing](docs/integration-api.md#edit-chapters-in-an-existing-mp4).
 Use `rendrix add-captions input.mp4 --captions lesson.srt --language jpn --out subtitled.mp4` to add selectable subtitles without re-rendering. Pass `--append` to keep existing subtitles when adding another language. [MP4 captions](docs/integration-api.md#add-selectable-captions-to-an-existing-mp4). Use `rendrix cut-captions` to match existing subtitles to the same frame cuts as your review video. It writes SRT by default; use `--format vtt` for a browser-ready WebVTT sidecar. For chapter manifests, use [`rendrix cut-chapters`](docs/integration-api.md#match-mp4-chapters-to-an-excerpt-or-a-set-of-cuts).
@@ -672,7 +672,7 @@ bun run rendrix replace-audio source.mp4 --audio-mp3 narration.mp3 --out correct
 bun run rendrix replace-audio source.mp4 --audio-m4a recording.m4a --out corrected.mp4 --pad-shorter
 ```
 
-Choose a mono/stereo PCM16 WAV (16, 22.05, 24, 32, 44.1, 48 or 96 kHz) or a plain mono/stereo MP3
+Choose a mono/stereo 16- or 24-bit PCM WAV (16, 22.05, 24, 32, 44.1, 48 or 96 kHz) or a plain mono/stereo MP3
 (16, 22.05, 24, 32, 44.1 or 48 kHz; no cover art). Rendrix checks the
 decoded MP3 sample count rather than the packet duration, using FFmpeg's
 recognition of gapless MP3 metadata when present. If padding remains after
@@ -681,7 +681,7 @@ supported for single-track, zero-start mono/stereo AAC-LC at the WAV sample
 rates above. Rendrix checks its decoded clock and trims to the container's
 audio sample count before any resampling, so AAC tail padding does not extend
 a correction. ALAC, HE-AAC, cover art and discontinuous audio are not supported.
-The audio starts at zero without writing an intermediate WAV.
+The audio starts at zero without writing an intermediate WAV. The output is AAC, not 24-bit PCM. Replacement of selected phrases still uses the existing PCM16 splice buffer; this input support does not change the native composition mixer.
 By default the audio must match the video duration within about 2 ms.
 If the new narration is shorter, add `--pad-shorter` (`padShorter: true` in
 the API) to append silence instead of speeding up or cutting speech. This
