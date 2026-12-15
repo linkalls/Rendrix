@@ -843,7 +843,7 @@ async function prepareBatch<T>(
   const compositionRanges = resolveBatchCompositionRanges(options.compositionRanges);
   const compositionChapters = resolveBatchSourceChapters(options.compositionSourceChapters);
   const compositionCaptions = new Map(readBatchCompositionCaptions(options.compositionCaptions).map(({id, tracks}) => [id, tracks]));
-  const compositionNarration = new Map(readBatchNarrationManifest(options.compositionNarration).map(({id, wav}) => [id, wav]));
+  const compositionNarration = new Map(readBatchNarrationManifest(options.compositionNarration).map(entry => [entry.id, entry]));
   const renderer = previewRenderer(options.renderer);
   if (options.concurrency !== undefined && options.concurrency !== 1 && options.concurrency !== 2) {
     throw new RangeError("Batch concurrency must be 1 or 2");
@@ -925,11 +925,13 @@ async function prepareBatch<T>(
           for (const track of preparedCaptions) captionBytes += Buffer.byteLength(track.srt);
           if (captionBytes > 32 * 1024 * 1024) throw new Error("Retimed batch captions exceed 32 MiB");
         }
-        const wav = compositionNarration.get(id);
-        if (wav !== undefined) {
+        const narrationEntry = compositionNarration.get(id);
+        if (narrationEntry !== undefined) {
           if (muted || isGifOutput(out)) throw new Error("Batch narration requires an audio-capable output without --muted");
-          narration = await inspectBatchNarration(wav, config.fps, windows, signal);
-          request.audioWav = narration.wav;
+          const { wav, startFrame = 0 } = narrationEntry;
+          narration = await inspectBatchNarration(wav, config.fps, windows, startFrame, signal);
+          if (startFrame === 0) request.audioWav = narration.wav;
+          else request.audioTracks = [{ path: narration.wav, startFrame }];
         }
         const output = resolveSceneRenderOptions(request, scene);
         resolveRenderEncoding(output);

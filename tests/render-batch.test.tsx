@@ -1162,3 +1162,39 @@ test.skipIf(!nativeAvailable)("batch narration uses each WAV on the uncut source
   expect((await planBatch({ ...narrated, input: resumeVideo, skipExisting:true, verifyExisting:true }))[0]!.verification)
     .toBe("mp4-packets");
 }), 30_000);
+
+test("batch dry-run computes delayed WAV overlap on the original clock", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), manifest = join(dir, "narration.json"), outDir = join(dir, "out");
+  await Bun.write(entry, fixture());
+  await Bun.write(join(dir, "voice.wav"), narrationWav([8_000, 16_000, -8_000]));
+  const writeManifest = (startFrame: unknown) =>
+    Bun.write(manifest, JSON.stringify([{id:"First", wav:"voice.wav", startFrame}]));
+  const args = [entry, "--out-dir", outDir, "--narration-manifest", manifest, "--composition", "First"];
+  await writeManifest(1);
+  const result = await run(...args, "--frames", "0-0,2-2", "--dry-run");
+  if (result.code) throw new Error(result.err);
+  const narration = JSON.parse(result.out).plan[0].narration;
+  expect(narration.startFrame).toBe(1);
+  expect(narration.retainedSourceSeconds).toBeCloseTo(1 / 12, 10);
+  expect((await run(...args, "--frames", "0-0")).err).toContain("does not overlap any retained source frames");
+  for (const bad of [-1, 0.5, "1", null, 2 ** 32]) {
+    await writeManifest(bad);
+    expect((await run(...args, "--dry-run")).err).toContain("startFrame must be a nonnegative source frame");
+  }
+  expect(await stat(outDir).catch(() => null)).toBeNull();
+}), 30_000);
+
+test.skipIf(!nativeAvailable)("delayed batch narration stays sample-aligned across disjoint cuts", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), wav = join(dir, "voice.wav");
+  await Bun.write(entry, fixture());
+  await Bun.write(wav, narrationWav([8_000, 16_000, -8_000]));
+  const [{out}] = await renderBatch({input:entry, outDir:join(dir, "out"), engine,
+    renderer:"cpu", codec:"wav", compositionIds:["First"],
+    compositionNarration:[{id:"First", wav, startFrame:1}],
+    frameRanges:[{startFrame:0, endFrame:1}, {startFrame:2, endFrame:3}]});
+  const audio = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", out, "-f", "s16le", "-"]);
+  if (!audio.success) throw new Error(audio.stderr.toString());
+  expect(audio.stdout.byteLength).toBe(8_000 * 4);
+  expect(audio.stdout.readInt16LE(2_000 * 4)).toBe(0);
+  expect(audio.stdout.readInt16LE(6_000 * 4)).toBe(16_000);
+}), 30_000);
