@@ -838,9 +838,9 @@ async function main(args: string[]) {
     if (sourceChapterFiles[0] !== undefined && !audio) throw new Error("--source-chapters requires audio preview mode (--audio)");
     const audioTracks = tracksFile === undefined ? undefined : await readAudioTracks(tracksFile);
     const frames = values.frames;
-    const multi = /^\d+-\d+(?:,\d+-\d+)+$/.test(frames ?? "");
+    const multi = /^\d+-\d+(?:,\d+-\d+)*,\d+-\d*$/.test(frames ?? "");
     if (!multi && frames !== undefined && !/^\d+-\d*$/.test(frames)) {
-      throw new Error("Preview --frames expects one contiguous range, or a list of closed inclusive ranges");
+      throw new Error("Preview --frames expects one contiguous range, or a list of inclusive ranges with an optional open last range");
     }
     let range: Pick<RenderOptions, "startFrame" | "endFrame" | "frameRanges"> = multi ? sequenceRanges(frames) : cliFrameRange({ frames });
     if (positionals[2] !== undefined && values.composition !== undefined) {
@@ -854,9 +854,6 @@ async function main(args: string[]) {
       const cuts = resolveBatchCompositionRanges(await readBatchManifest(values.cuts[0]!, "--cuts"));
       const selected = cuts.get(composition);
       if (!selected) throw new Error("No cut list for preview composition: " + composition);
-      if (selected.length > 1 && selected.some(cut => cut.endFrame === undefined)) {
-        throw new Error("Preview --cuts requires closed ranges when the selected composition has multiple cuts");
-      }
       range = selected.length === 1 ? selected[0]! : { frameRanges: selected };
     }
     const chapterManifest = values["chapter-manifest"];

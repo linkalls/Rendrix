@@ -486,7 +486,8 @@ frame readout and step buttons follow the original frame numbers across the cut.
 the source frame numbers, but play only the kept media. `--captions` takes the
 original SRT/VTT and trims it to the same ranges. `--chapters` takes **output**
 frame offsets (0 and 30 for the example). Ranges play in source order and
-must be closed, non-overlapping and no more than 256. Omit `--audio` to
+must be non-overlapping and no more than 256. Omit the end on the last range
+to keep through the composition’s final frame (for example, `0-29,120-`). Omit `--audio` to
 preview the same cuts on demand as native PNGs, with no MP4 or FFmpeg. The silent
 page shows one-based **source** frame numbers (CLI ranges and `--frame` are
 zero-based). Scrubbing, stepping and loops skip discarded frames. The jump
@@ -496,8 +497,8 @@ To review cuts from a batch without retyping them, run
 `rendrix preview INPUT Asuka --cuts cuts.json`, optionally with `--audio`.
 It reads the same [batch cut manifest](docs/integration-api.md),
 using only the explicitly named composition's row. Unlike the inline flag,
-manifest ranges have **exclusive** ends. A single open range is supported;
-multiple ranges must all have an end. A missing row is an error, not a
+manifest ranges have **exclusive** ends. The last range in source order can
+be open. A missing row is an error, not a
 fallback to the full composition.
 
 Use the batch's `--props-manifest props.json` with the same explicit

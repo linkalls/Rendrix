@@ -12,11 +12,11 @@ const input = "tests/preview-range-fixture.tsx";
 const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
 const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
 
-test("preview CLI rejects counts, open lists and reversed ranges", () => {
+test("preview CLI rejects counts, nonfinal open ranges and reversed ranges", () => {
   for (const audio of [[], ["--audio"]]) {
     for (const [range, diagnostic] of [
       ["10", "one contiguous range"],
-      ["1-2,10-", "one contiguous range"],
+      ["1-,10-12", "one contiguous range"],
       ["14-10", "inclusive end"],
     ] as const) {
       const result = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx", ...audio, "--frames", range]);
@@ -38,10 +38,10 @@ test("preview validates closed ranges, kept-frame seeks and output-relative chap
     expect(p.exitCode).toBe(1);
     expect(p.stderr.toString()).toContain(diagnostic);
   }
-  await expect(withPreviewServer({ input: "not-read.tsx", frameRanges: [{startFrame: 2}] }, async () => {}))
-    .rejects.toThrow("closed source ranges");
-  await expect(withPreviewServer({ input: "not-read.tsx", audio: true, frameRanges: [{startFrame: 2}] }, async () => {}))
-    .rejects.toThrow("closed source ranges");
+  await expect(withPreviewServer({ input: "not-read.tsx", frameRanges: [{startFrame: 2}, {startFrame: 5, endFrame: 10}] }, async () => {}))
+    .rejects.toThrow("must not overlap");
+  await expect(withPreviewServer({ input: "not-read.tsx", audio: true, frameRanges: [{startFrame: 2}, {startFrame: 5, endFrame: 10}] }, async () => {}))
+    .rejects.toThrow("must not overlap");
   await expect(withPreviewServer({ input: "not-read.tsx", audio: true,
     frameRanges: [{startFrame: 2, endFrame: 4}, {startFrame: 10, endFrame: 11}],
     chapters: [{startFrame: 0, title: "Start"}, {startFrame: 3, title: "Too late"}] }, async () => {}))
@@ -198,11 +198,9 @@ test("preview batch manifests reject ambiguous selection and incompatible flags 
       { selection: ["Missing"], expected: "No cut list for preview composition: Missing" },
       { selection: ["Alpha", "--frames", "1-4"], expected: "Choose either --frames or --cuts" },
       { selection: ["Alpha", "--cuts", manifest], expected: "Pass --cuts only once" },
-      { selection: ["Open"], expected: "requires closed ranges" },
     ];
     await Bun.write(manifest, JSON.stringify([
       { id: "Alpha", ranges: [{ startFrame: 1, endFrame: 5 }, { startFrame: 12, endFrame: 15 }] },
-      { id: "Open", ranges: [{ startFrame: 1, endFrame: 5 }, { startFrame: 12 }] },
     ]));
     for (const { selection, expected } of cases) {
       const p = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx", ...selection, "--cuts", manifest]);
@@ -259,7 +257,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
       `);
       await Bun.write(manifest, JSON.stringify([
         { id: "Alpha", ranges: [...ranges].reverse() },
-        { id: "Beta", ranges: [{startFrame: 17}] },
+        { id: "Beta", ranges: [{startFrame: 17}, {startFrame: 1, endFrame: 3}] },
       ]));
       const shared = { fps: 12, duration: 21, palette: { background: "red", extra: true } };
       const overrides = { duration: 19, palette: { background: "lime" } };
@@ -292,13 +290,50 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
               if (frame === 1) expect(Buffer.from(body).equals(await readFile(reference))).toBe(true);
             }
           } else {
-            expect(meta).toMatchObject({fps: 12, durationInFrames: 21, startFrame: 17, endFrame: 21});
+            expect(meta).toMatchObject({fps: 12, durationInFrames: 21, startFrame: 1, endFrame: 21,
+              sourceRanges: [{startFrame: 1, endFrame: 3}, {startFrame: 17, endFrame: 21}]});
           }
         } finally {
           running.kill();
           await running.exited;
         }
       }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
+  "open final cuts use the actual video end in audio snapshots and reject outside initial frames",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-open-tail-"));
+    try {
+      const captions = join(dir, "source.srt");
+      await Bun.write(captions, "1\n00:00:01,900 --> 00:00:02,200\n最後\n");
+      const opts = [process.execPath, cli, "preview", input, "--renderer", "cpu", "--audio",
+        "--frames", "1-2,17-", "--captions", captions];
+      const running = Bun.spawn([...opts, "--frame", "19"], {
+        stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(20_000),
+      });
+      try {
+        const url = new URL(await firstLine(running.stdout));
+        const body = await (await fetch(new URL("captions.vtt", url))).text();
+        expect(body).toContain("00:00:00.400 --> 00:00:00.500");
+        expect(body).toContain("最後");
+        for (const [frame, status] of [[19, 200], [20, 400], [3, 400]]) {
+          const response = await fetch(new URL("source-frame/" + frame + ".png", url));
+          expect(response.status).toBe(status!);
+          await response.arrayBuffer();
+        }
+      } finally {
+        running.kill();
+        await running.exited;
+      }
+      const target = join(dir, "reject.mp4");
+      const p = Bun.spawnSync([...opts, "--frame", "20", "--save-mp4", target]);
+      expect(p.exitCode).toBe(1);
+      expect(p.stderr.toString()).toContain("Initial preview frame must be inside a kept source frame range");
+      expect(await Bun.file(target).exists()).toBe(false);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

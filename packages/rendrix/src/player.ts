@@ -314,6 +314,7 @@ async function withPreviewSnapshot<T>(
   playback: Pick<PreviewServerOptions, "initialFrame" | "initialLoop" | "chapters" | "saveMp4" | "embedCaptionsLanguage" | "timeoutMs"> & {
     cues?: Subtitle[];
     ranges?: readonly { startFrame: number; endFrame: number }[];
+    openFinalRange?: boolean;
     renderSourceFrame?: (frame: number, out: string, signal: AbortSignal) => Promise<unknown>;
   } = {},
 ): Promise<T> {
@@ -327,7 +328,22 @@ async function withPreviewSnapshot<T>(
     // The native MP4 path already verifies an integer frame rate and actual
     // frame count with FFprobe. Use that result, without opening the file again.
     const fps = Number(/^(\d+)\/1$/.exec(result.probe?.streams?.[0]?.r_frame_rate ?? "")?.[1]);
-    const ranges = playback.ranges;
+    let ranges = playback.ranges;
+    if (ranges && playback.openFinalRange) {
+      // The only open interval is last in source order. Derive its exact end
+      // from the verified packed frame count, without reopening the entry.
+      const earlier = ranges.slice(0, -1);
+      const last = ranges.at(-1)!;
+      const tail = result.frames - earlier.reduce((n, r) => n + r.endFrame - r.startFrame, 0);
+      const endFrame = last.startFrame + tail;
+      if (!Number.isSafeInteger(endFrame) || tail < 1 || endFrame > 0xffffffff) {
+        throw new RangeError("Could not resolve the final preview range");
+      }
+      ranges = [...earlier, { startFrame: last.startFrame, endFrame }];
+      if (playback.initialFrame !== undefined && playback.initialFrame >= endFrame) {
+        throw new RangeError("Initial preview frame must be inside a kept source frame range");
+      }
+    }
     const captionCues = !playback.cues ? undefined : ranges
       ? previewCaptionCues(retimeCaptions(playback.cues, {
         fps, durationInFrames: ranges.at(-1)!.endFrame, frameRanges: ranges,
@@ -470,11 +486,15 @@ export async function withPreviewServer<T>(
     throw new RangeError("Preview range must be nonempty and inside the composition durationInFrames");
   }
   let ranges: { startFrame: number; endFrame: number }[] | undefined;
+  let openFinalRange = false;
   if (options.frameRanges !== undefined) {
-    if (!Array.isArray(options.frameRanges) || options.frameRanges.length > 256 ||
-        options.frameRanges.some(range => !range || range.endFrame === undefined)) {
-      throw new Error("Preview accepts at most 256 closed source ranges");
+    if (!Array.isArray(options.frameRanges) || options.frameRanges.length < 1 || options.frameRanges.length > 256 ||
+        options.frameRanges.some(range => !range)) {
+      throw new Error("Preview accepts 1–256 source ranges");
     }
+    openFinalRange = options.frameRanges.some(range => range.endFrame === undefined);
+    // Use a provisional maximum only to validate shape and gaps before
+    // loading the entry. Overlap rules ensure an open range sorts last.
     ranges = normalizeFrameRanges({ frameRanges: options.frameRanges, startFrame: options.startFrame, endFrame: stop }, 0xffffffff);
     if (initialFrame !== undefined && (!Number.isSafeInteger(initialFrame)
         || !ranges.some(r => initialFrame >= r.startFrame && initialFrame < r.endFrame))) {
@@ -487,17 +507,17 @@ export async function withPreviewServer<T>(
     if (options.transparent !== undefined && options.transparent !== false) {
       throw new Error("Audio preview is opaque H.264 MP4; use the silent PNG preview for transparency");
     }
-    const frames = ranges?.reduce((n, range) => n + range.endFrame - range.startFrame, 0);
+    const frames = openFinalRange ? undefined : ranges?.reduce((n, range) => n + range.endFrame - range.startFrame, 0);
     const chapters = chapterInput === undefined ? undefined : resolveMp4Chapters(chapterInput, frames ?? (stop === undefined ? 0xffffffff : stop - start), "preview");
     const cues = captionsFile === undefined ? undefined : await readPreviewCaptions(captionsFile, options.signal);
     // Preview always serves a browser-playable snapshot, not a delivery export.
     // Keep metadata layout/props and compatible sound settings, but don't inherit
     // output-only codec, alpha/chroma or frame-capture defaults into the MP4.
     return withPreviewSnapshot(out => render({
-      ...renderOptions, ...(ranges ? { frameRanges: ranges } : {}),
+      ...renderOptions,
       out, encoder: "libx264", transparent: false, imageFormat: "png", chapters, sourceChapters,
     }), use, ranges?.[0]!.startFrame ?? start, options.signal, {
-      initialFrame, initialLoop, chapters, cues, ranges, saveMp4, embedCaptionsLanguage, timeoutMs: options.timeoutMs,
+      initialFrame, initialLoop, chapters, cues, ranges, openFinalRange, saveMp4, embedCaptionsLanguage, timeoutMs: options.timeoutMs,
       // Render only the selected source frame on demand. It is not decoded
       // from H.264 or painted into the video element's CSS-sized canvas.
       renderSourceFrame: (frame, out, signal) => renderStill({
@@ -519,18 +539,21 @@ export async function withPreviewServer<T>(
 
   return withPreviewPlayer(options, player => {
     const duration = player.durationInFrames;
-    if (ranges && ranges.at(-1)!.endFrame > duration) {
+    const resolved = openFinalRange
+      ? normalizeFrameRanges({ frameRanges: options.frameRanges }, duration)
+      : ranges;
+    if (resolved && resolved.at(-1)!.endFrame > duration) {
       throw new RangeError("Preview ranges must be inside the composition durationInFrames");
     }
-    const first = ranges?.[0]!.startFrame ?? start;
-    const end = ranges?.at(-1)!.endFrame ?? stop ?? duration;
+    const first = resolved?.[0]!.startFrame ?? start;
+    const end = resolved?.at(-1)!.endFrame ?? stop ?? duration;
     if (start >= end || end > player.durationInFrames) {
       throw new RangeError("Preview range must be nonempty and inside the composition durationInFrames");
     }
     validatePreviewInitialFrame(initialFrame, first, end);
     const metadata = { fps: player.fps, durationInFrames: player.durationInFrames,
       ...(first !== 0 || end !== duration ? { startFrame: first, endFrame: end } : {}),
-      ...(ranges ? { sourceRanges: ranges } : {}),
+      ...(resolved ? { sourceRanges: resolved } : {}),
       ...(initialFrame !== undefined ? { initialFrame } : {}), ...(initialLoop ? { initialLoop: true } : {}) };
     return withLoopbackSite(async (route, request) => {
       if (request.method !== "GET") return new Response(null, { status: 404 });
@@ -541,7 +564,7 @@ export async function withPreviewServer<T>(
       if (!match) return new Response(null, { status: 404 });
       const frame = Number(match[1]);
       if (!Number.isSafeInteger(frame) || frame < first || frame >= end ||
-          (ranges && !ranges.some(range => frame >= range.startFrame && frame < range.endFrame))) {
+          (resolved && !resolved.some(range => frame >= range.startFrame && frame < range.endFrame))) {
         return new Response(null, { status: 400 });
       }
       const result = await player.request(frame);
