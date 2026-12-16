@@ -93,6 +93,21 @@ Images use local relative files, file URLs and data URLs. In scoped Remotion ent
 
 ![Japanese rendered with native local font registration](docs/japanese-preview.png)
 
+For horizontal furigana, use the opt-in `Furigana` component from `rendrix`:
+
+```tsx
+import { Furigana } from "rendrix";
+
+// In a scene with a registered Japanese font:
+<Furigana reading="こくぶんじ" readingSize="0.5em" gap={4}>国分寺</Furigana>
+```
+
+Each reading is centered above its base and the pair stays together as one
+inline box. Use `gap` to add space above the kanji, and `readingSize` to keep the
+reading smaller than the base. Register a font with both kana and kanji. This
+does not change how existing HTML `<ruby>` renders or implement vertical ruby,
+inter-character annotations, or in-word line breaks.
+
 This is a Blitz-supported HTML/CSS subset, not general browser or full Remotion API compatibility. Browser APIs, canvas, component-declared audio tracks, embedded video, client effects, asynchronous/Suspense content and general React application interactivity are outside this MVP. CSS filters and advanced blend/color behavior have not been validated across backends. Layout is rebuilt for each frame; retained DOM updates are planned.
 
 ## List and render compositions

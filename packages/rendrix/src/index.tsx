@@ -251,3 +251,5 @@ export { Composition, Folder, type CompositionInfo, type InputProps, type Calcul
 export type { RendrixPlugin, PluginContext, PluginFrame, PluginFramePatch } from "./plugins";
 export { Series, Loop, Transition, Captions, parseSrt, parseWebVtt, type Subtitle } from "./timeline";
 export { AudioClip, VideoClip, type AudioClipProps, type VideoClipProps, type Rational } from "./media";
+
+export { Furigana, type FuriganaProps } from "./furigana";
