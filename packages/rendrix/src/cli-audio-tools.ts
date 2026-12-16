@@ -161,14 +161,14 @@ export async function extractCaptionsCli(args: string[]) {
   });
 }
 
-export async function readCaptionManifest(file: string, outputLocation: string, signal?: AbortSignal) {
+export async function readCaptionManifest(file: string, outputLocation: string | undefined, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const manifest = local(file, "Caption manifest"), limit = 65_536;
-  const output = local(outputLocation, "Caption manifest");
+  const output = outputLocation === undefined ? undefined : local(outputLocation, "Caption manifest");
   if (manifest === output) throw new Error("Output must differ from the caption manifest");
   const current = await lstat(manifest, { bigint: true });
   if (!current.isFile() || current.size > limit) throw new Error("Caption manifest must be a regular JSON file up to 64 KiB");
-  const out = await lstat(output, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+  const out = output === undefined ? null : await lstat(output, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
     throw error;
   });

@@ -900,6 +900,13 @@ Search works with captions turned off, recognizes Japanese, and lists only
 cues kept in the preview. Captions do not change the MP4 or its exports.
 Use plain-text cues; styling and cue positioning are not supported.
 
+To reuse the export's caption list without copying paths, run
+`rendrix preview INPUT --audio --caption-manifest tracks.json --caption-track 1`.
+The zero-based index selects one track for preview and caption search (default:
+0); paths in the manifest are relative to that file. To embed the selected
+track in a saved preview MP4, use `--save-mp4` and `--embed-captions` with the
+track's language. The full render still embeds all tracks.
+
 Use **Copy preview time** to copy the playback position in decimal seconds.
 Paste it after `replace-audio --at` when editing that same MP4.
 For a clipped or disjoint preview, this is the downloaded preview MP4's time,

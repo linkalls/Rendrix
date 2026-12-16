@@ -815,3 +815,70 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
       await rm(dir, { recursive: true, force: true });
     }
   }, 30_000);
+
+test("preview caption manifest rejects incompatible or invalid flags", () => {
+  for (const [args, diagnostic] of [
+    [["--caption-manifest", "tracks.json"], "requires audio preview mode"],
+    [["--audio", "--caption-track", "0"], "requires --caption-manifest"],
+    [["--audio", "--caption-manifest", "tracks.json", "--caption-track=-1"], "zero-based"],
+    [["--audio", "--caption-manifest", "tracks.json", "--caption-track", "0", "--caption-track", "1"], "only once"],
+    [["--audio", "--caption-manifest", "tracks.json", "--captions", "captions.srt"], "Choose either"],
+  ] as const) {
+    const p = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx", ...args]);
+    expect(p.exitCode).toBe(1);
+    expect(p.stderr.toString()).toContain(diagnostic);
+    expect(p.stdout.toString()).toBe("");
+  }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
+  "audio preview selects a relative track from the export manifest and retimes it over cuts",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-caption-manifest-"));
+    try {
+      const manifest = join(dir, "tracks.json"), saved = join(dir, "preview.mp4");
+      await Bun.write(join(dir, "en.vtt"), "WEBVTT\n\n00:00.000 --> 00:02.000\nEnglish\n");
+      await Bun.write(join(dir, "字幕.vtt"),
+        "WEBVTT\n\n00:00.200 --> 00:01.600\n日本語\n\n00:00.800 --> 00:01.400\n除外\n");
+      await Bun.write(manifest, JSON.stringify([
+        {captionsFile: "en.vtt", language: "eng"}, {captionsFile: "字幕.vtt", language: "jpn"},
+      ]));
+      const base = [process.execPath, cli, "preview", input, "--renderer", "cpu", "--audio",
+        "--frames", "0-3,15-19", "--caption-manifest", manifest];
+      for (const [args, diagnostic] of [
+        [["--caption-track", "2", "--save-mp4", saved], "not found; manifest has 2"],
+        [["--caption-track", "1", "--save-mp4", saved, "--embed-captions", "eng"], "must match"],
+      ] as const) {
+        const p = Bun.spawnSync([...base, ...args]);
+        expect(p.exitCode).toBe(1);
+        expect(p.stderr.toString()).toContain(diagnostic);
+        expect(await Bun.file(saved).exists()).toBe(false);
+      }
+      const first = Bun.spawn(base, {stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(20_000)});
+      try {
+        const url = new URL(await firstLine(first.stdout));
+        const captions = await (await fetch(new URL("captions.vtt", url))).text();
+        expect(captions).toContain("English");
+        expect(captions).not.toContain("日本語");
+      } finally {
+        first.kill();
+        await first.exited;
+      }
+      const p = Bun.spawn([...base, "--caption-track", "1", "--save-mp4", saved, "--embed-captions", "jpn"],
+        {stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(20_000)});
+      try {
+        const url = new URL(await firstLine(p.stdout));
+        expect(await (await fetch(new URL("caption-cues.json", url))).json()).toEqual([
+          {startMs: 200, endMs: 400, text: "日本語"}, {startMs: 400, endMs: 500, text: "日本語"},
+        ]);
+        const {streams} = JSON.parse(new TextDecoder().decode(await output([ffprobe, "-v", "error", "-select_streams", "s",
+          "-show_entries", "stream=codec_name:stream_tags=language", "-of", "json", saved])));
+        expect(streams).toEqual([{codec_name: "mov_text", tags: {language: "jpn"}}]);
+      } finally {
+        p.kill();
+        await p.exited;
+      }
+    } finally {
+      await rm(dir, {recursive: true, force: true});
+    }
+  }, 30_000);

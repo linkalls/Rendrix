@@ -172,7 +172,7 @@ function cliConfigOverrides(values: Partial<Record<keyof typeof configFlags, str
 
 const usages = {
   "compositions": "Usage: rendrix compositions INPUT [--resolved [--composition ID] [--width N] [--height N] [--fps N] [--duration N]] [--props JSON|PATH] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
-  "preview": "Usage: rendrix preview INPUT [COMPOSITION] [--frame N] [--frames START-END|START-|0-29,120-149 | --cuts PATH] [--scale N] [--width N] [--height N] [--fps N] [--duration N] [--audio] [--save-mp4 PATH.mp4] [--embed-captions jpn] [--loop] [--captions FILE.srt|FILE.vtt] [--chapters CHAPTERS.json | --source-chapters CHAPTERS.json | --chapter-manifest PATH] [--audio-wav PATH | --audio-tracks PATH | --narration-manifest PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--props-manifest PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
+  "preview": "Usage: rendrix preview INPUT [COMPOSITION] [--frame N] [--frames START-END|START-|0-29,120-149 | --cuts PATH] [--scale N] [--width N] [--height N] [--fps N] [--duration N] [--audio] [--save-mp4 PATH.mp4] [--embed-captions jpn] [--loop] [--captions FILE.srt|FILE.vtt | --caption-manifest TRACKS.json [--caption-track N]] [--chapters CHAPTERS.json | --source-chapters CHAPTERS.json | --chapter-manifest PATH] [--audio-wav PATH | --audio-tracks PATH | --narration-manifest PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--props-manifest PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "sequence": "Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--no-overwrite] [--frames 0,30-59,90-] [--every-nth-frame N] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]. Video-only flags are not supported in image sequence mode.",
   "render-batch": "Usage: rendrix render-batch INPUT --out-dir DIR [--dry-run] [--concurrency 1|2] [--skip-existing [--verify-existing]] [--revision LABEL] [--composition ID ...] [--frames N|START-END|START-|0-29,120-149 | --cuts PATH] [--chapter-manifest PATH] [--caption-manifest PATH] [--narration-manifest PATH] [--muted | --sample-rate 44100|48000] [--renderer auto|cpu|gpu|hybrid] [--reuse-static-frames] [--codec h264|h264-mkv|h264-ts|h265|av1|vp8|vp9|prores|gif|wav|mp3|aac] [--pixel-format yuv420p|yuv422p|yuv444p|yuv420p10le] [--crf N] [--av1-preset quality|balanced|draft] [--props JSON|PATH] [--props-manifest FILE] [--width N] [--height N] [--fps N] [--duration N] [--scale N] [--font PATH ...] [--engine PATH] [--total-timeout-ms N] [--timeout-ms N] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH] [--progress]",
   "render-frames": "Usage: rendrix render-frames INPUT [DIR | --out DIR] [--no-overwrite] [--timeout-ms N] [--metadata-timeout-ms N] [--frames N|START-END|START-|0,30-59,90-] [--image-sequence-pattern NAME] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
@@ -534,7 +534,7 @@ async function main(args: string[]) {
     }
   }
   const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true,
-    options: { cuts: { type: "string", multiple: true }, "narration-manifest": { type: "string", multiple: true }, "chapter-manifest": { type: "string", multiple: true }, "props-manifest": { type: "string", multiple: true }, "follow-local": { type: "boolean" }, "source-root": { type: "string" }, "save-mp4": { type: "string", multiple: true }, "embed-captions": { type: "string", multiple: true }, captions: { type: "string", multiple: true }, "caption-manifest": { type: "string", multiple: true }, chapters: { type: "string", multiple: true }, "source-chapters": { type: "string", multiple: true }, "artifacts-dir": { type: "string", multiple: true }, sequence: { type: "boolean" }, "image-sequence-pattern": { type: "string" }, transparent: { type: "boolean" }, "number-of-gif-loops": { type: "string" }, "prores-profile": { type: "string" }, "prores-bits-per-macroblock": { type: "string" }, "every-nth-frame": { type: "string" }, "pixel-format": { type: "string" }, scale: { type: "string" }, codec: { type: "string" }, output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "video-bitrate": { type: "string" }, "max-rate": { type: "string" }, "buffer-size": { type: "string" }, gop: { type: "string" }, metadata: { type: "string", multiple: true }, "x264-preset": { type: "string" }, "x265-preset": { type: "string" }, "av1-preset": { type: "string" }, "color-space": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, "reuse-static-frames": { type: "boolean" }, "enforce-audio-track": { type: "boolean" }, "separate-audio-to": { type: "string" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, overwrite: { type: "string", multiple: true }, audio: { type: "boolean" }, "audio-tracks": { type: "string" }, loop: { type: "boolean" }, "audio-bitrate": { type: "string" }, "audio-codec": { type: "string" }, "sample-rate": { type: "string" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, "asset-map": { type: "string" }, "env-file": { type: "string", multiple: true }, composition: { type: "string" }, resolved: { type: "boolean" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, "metadata-timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
+    options: { cuts: { type: "string", multiple: true }, "narration-manifest": { type: "string", multiple: true }, "chapter-manifest": { type: "string", multiple: true }, "props-manifest": { type: "string", multiple: true }, "follow-local": { type: "boolean" }, "source-root": { type: "string" }, "save-mp4": { type: "string", multiple: true }, "embed-captions": { type: "string", multiple: true }, captions: { type: "string", multiple: true }, "caption-manifest": { type: "string", multiple: true }, "caption-track": { type: "string", multiple: true }, chapters: { type: "string", multiple: true }, "source-chapters": { type: "string", multiple: true }, "artifacts-dir": { type: "string", multiple: true }, sequence: { type: "boolean" }, "image-sequence-pattern": { type: "string" }, transparent: { type: "boolean" }, "number-of-gif-loops": { type: "string" }, "prores-profile": { type: "string" }, "prores-bits-per-macroblock": { type: "string" }, "every-nth-frame": { type: "string" }, "pixel-format": { type: "string" }, scale: { type: "string" }, codec: { type: "string" }, output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "video-bitrate": { type: "string" }, "max-rate": { type: "string" }, "buffer-size": { type: "string" }, gop: { type: "string" }, metadata: { type: "string", multiple: true }, "x264-preset": { type: "string" }, "x265-preset": { type: "string" }, "av1-preset": { type: "string" }, "color-space": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, "reuse-static-frames": { type: "boolean" }, "enforce-audio-track": { type: "boolean" }, "separate-audio-to": { type: "string" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, overwrite: { type: "string", multiple: true }, audio: { type: "boolean" }, "audio-tracks": { type: "string" }, loop: { type: "boolean" }, "audio-bitrate": { type: "string" }, "audio-codec": { type: "string" }, "sample-rate": { type: "string" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, "asset-map": { type: "string" }, "env-file": { type: "string", multiple: true }, composition: { type: "string" }, resolved: { type: "boolean" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, "metadata-timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
   if (values["props-manifest"] !== undefined && positionals[0] !== "preview") {
     throw new Error("--props-manifest is only supported by preview or render-batch");
   }
@@ -578,9 +578,22 @@ async function main(args: string[]) {
   const captionManifests = values["caption-manifest"] ?? [];
   if (captionManifests.length > 1) throw new Error("Pass --caption-manifest only once");
   const captionManifest = captionManifests[0];
-  if (captionManifest !== undefined) {
+  const previewCaptionManifest = positionals[0] === "preview" ? captionManifest : undefined;
+  const previewCaptionTracks = values["caption-track"] ?? [];
+  if (previewCaptionTracks.length > 1) throw new Error("Pass --caption-track only once");
+  const previewCaptionTrack = previewCaptionTracks[0];
+  if (previewCaptionTrack !== undefined) {
+    if (previewCaptionManifest === undefined) throw new Error("Preview --caption-track requires --caption-manifest");
+    if (!/^\d{1,2}$/u.test(previewCaptionTrack) || Number(previewCaptionTrack) > 15) {
+      throw new Error("Preview --caption-track must be a zero-based integer from 0 to 15");
+    }
+  }
+  if (previewCaptionManifest !== undefined && captionsFile !== undefined) {
+    throw new Error("Choose either --caption-manifest or --captions in preview");
+  }
+  if (captionManifest !== undefined && previewCaptionManifest === undefined) {
     if (positionals[0] !== "render" || sequence || nativeSequence) {
-      throw new Error("--caption-manifest only applies to rendrix render MP4 or add-captions");
+      throw new Error("--caption-manifest only applies to rendrix preview, MP4 render or add-captions");
     }
     if (captionsFile !== undefined || embedCaptionsLanguage !== undefined) {
       throw new Error("Choose either --caption-manifest or --captions with --embed-captions");
@@ -593,8 +606,8 @@ async function main(args: string[]) {
   if (embedCaptionsLanguage !== undefined) {
     if (positionals[0] !== "preview" && !renderCaptions) throw new Error("--embed-captions only applies to rendrix preview or MP4 render");
     if (!/^[a-z]{3}$/u.test(embedCaptionsLanguage)) throw new Error("--embed-captions expects an ISO 639-2 language such as jpn");
-    if (positionals[0] === "preview" && (saveMp4 === undefined || captionsFile === undefined)) {
-      throw new Error("--embed-captions requires --save-mp4 and --captions in preview");
+    if (positionals[0] === "preview" && (saveMp4 === undefined || (captionsFile === undefined && previewCaptionManifest === undefined))) {
+      throw new Error("--embed-captions requires --save-mp4 and --captions or --caption-manifest in preview");
     }
     if (renderCaptions && captionsFile === undefined) throw new Error("Render --embed-captions requires --captions");
   }
@@ -831,12 +844,15 @@ async function main(args: string[]) {
     if (scale !== undefined && !(scale > 0 && scale <= 16)) {
       throw new Error("Preview scale must be greater than 0 and at most 16");
     }
-    const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "asset-map", "env-file", "composition", "props", "props-manifest", "audio", "save-mp4", "embed-captions", "loop", "captions", "chapters", "source-chapters", "chapter-manifest", "narration-manifest", "audio-wav", "audio-tracks", "timeout-ms", "metadata-timeout-ms", "frames", "cuts", "frame", "scale", ...Object.keys(configFlags)];
+    const allowed = ["renderer", "engine", "font", "remotion-entry", "public-dir", "asset-map", "env-file", "composition", "props", "props-manifest", "audio", "save-mp4", "embed-captions", "loop", "captions", "caption-manifest", "caption-track", "chapters", "source-chapters", "chapter-manifest", "narration-manifest", "audio-wav", "audio-tracks", "timeout-ms", "metadata-timeout-ms", "frames", "cuts", "frame", "scale", ...Object.keys(configFlags)];
     if (positionals.length < 2 || positionals.length > 3 || Object.keys(values).some(key => !allowed.includes(key))) {
       throw new Error(usages["preview"]);
     }
     const audio = values.audio || values["audio-wav"] !== undefined || tracksFile !== undefined;
     if (captionsFile !== undefined && !audio) throw new Error("--captions requires audio preview mode (--audio)");
+    if (previewCaptionManifest !== undefined && !audio) {
+      throw new Error("--caption-manifest requires audio preview mode (--audio)");
+    }
     if (chapterFiles[0] !== undefined && !audio) throw new Error("--chapters requires audio preview mode (--audio)");
     if (sourceChapterFiles[0] !== undefined && !audio) throw new Error("--source-chapters requires audio preview mode (--audio)");
     const frames = values.frames;
@@ -900,9 +916,20 @@ async function main(args: string[]) {
     process.on("SIGINT", cancel);
     process.on("SIGTERM", cancel);
     try {
+      let previewCaptions = captionsFile;
+      if (previewCaptionManifest !== undefined) {
+        const tracks = await readCaptionManifest(previewCaptionManifest, saveMp4, stop.signal);
+        const index = Number(previewCaptionTrack ?? 0);
+        const track = tracks[index];
+        if (!track) throw new Error("Preview caption track " + index + " not found; manifest has " + tracks.length + " track(s)");
+        if (embedCaptionsLanguage !== undefined && embedCaptionsLanguage !== (track.language ?? "und")) {
+          throw new Error("--embed-captions language must match the selected manifest track (" + (track.language ?? "und") + ")");
+        }
+        previewCaptions = track.captionsFile;
+      }
       await withPreviewServer({
         input: positionals[1]!, engine: values.engine, fonts: values.font, renderer: values.renderer as Renderer,
-        audio, audioWav: values["audio-wav"], audioTracks, sourceNarration, captionsFile, chapters, sourceChapters, saveMp4, embedCaptionsLanguage, scale, signal: stop.signal,
+        audio, audioWav: values["audio-wav"], audioTracks, sourceNarration, captionsFile: previewCaptions, chapters, sourceChapters, saveMp4, embedCaptionsLanguage, scale, signal: stop.signal,
         ...range, initialFrame, initialLoop: values.loop, configOverrides,
         timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), metadataTimeoutMs,
         remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], assetMapFile,
