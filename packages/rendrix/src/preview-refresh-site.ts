@@ -12,13 +12,14 @@ const toolbar = `<p><button id="refresh-preview" type="button">Render updated pr
   const status = document.querySelector("#refresh-preview-status");
   button.addEventListener("click", async () => {
     if (button.disabled) return;
-    const visibleFrame = /^Source frame ([0-9]+) /.exec(document.querySelector("#frame-position")?.textContent ?? "");
     button.disabled = true;
     status.textContent = "Rendering updated preview. The previous render is still available.";
     try {
       const response = await fetch("../../refresh", { method: "POST" });
       if (!response.ok) throw new Error("Refresh failed");
       const { path } = await response.json();
+      // The old preview stays interactive during rebuild; restore the latest displayed frame.
+      const visibleFrame = /^Source frame ([0-9]+) /.exec(document.querySelector("#frame-position")?.textContent ?? "");
       const next = new URL(location.href);
       next.pathname = path;
       if (visibleFrame) next.searchParams.set("frame", visibleFrame[1]);
