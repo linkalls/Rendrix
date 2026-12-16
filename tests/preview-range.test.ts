@@ -304,6 +304,66 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
     }
   }, 30000);
 
+test("preview chapter manifests reject conflicts before accessing the input", () => {
+  for (const [args, diagnostic] of [
+    [["Alpha"], "requires audio preview mode"],
+    [["--audio"], "requires an explicit composition ID"],
+    [["Alpha", "--audio", "--chapters", "other.json"], "Choose only one"],
+    [["Alpha", "--audio", "--source-chapters", "other.json"], "Choose only one"],
+    [["Alpha", "--audio", "--chapter-manifest", "other.json"], "Pass --chapter-manifest only once"],
+  ] as const) {
+    const p = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx",
+      ...args, "--chapter-manifest", "chapters.json"]);
+    expect(p.exitCode).toBe(1);
+    expect(p.stderr.toString()).toContain(diagnostic);
+    expect(p.stdout.toString()).toBe("");
+  }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
+  "preview and batch use identical chapter markers on the packed output clock",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-shared-chapters-"));
+    try {
+      const entry = join(dir, "entry.tsx");
+      const manifest = join(dir, "chapters.json");
+      const preview = join(dir, "review.mp4");
+      await Bun.write(entry, `
+        import { AbsoluteFill, Composition, registerRoot } from "remotion";
+        function Scene() { return <AbsoluteFill style={{ background: "red" }} />; }
+        registerRoot(() => <Composition id="Alpha" component={Scene} width={32} height={32}
+          fps={10} durationInFrames={20} />);
+      `);
+      await Bun.write(manifest, JSON.stringify([{id: "Alpha", chapters: [
+        {startFrame: 0, title: "問題"}, {startFrame: 6, title: "解答"}, {startFrame: 13, title: "解説"},
+      ]}]));
+      const common = ["--remotion-entry", "--renderer", "cpu", "--chapter-manifest", manifest, "--frames", "1-4,12-14"];
+      const p = Bun.spawnSync([process.execPath, cli, "render-batch", entry, "--dry-run",
+        "--out-dir", join(dir, "export"), "--composition", "Alpha", ...common]);
+      if (p.exitCode !== 0) throw new Error(p.stderr.toString());
+      const planned = JSON.parse(p.stdout.toString()).plan[0].chapters;
+      expect(planned).toEqual([
+        {startFrame: 0, title: "問題"}, {startFrame: 4, title: "解答"}, {startFrame: 5, title: "解説"},
+      ]);
+      const running = Bun.spawn([process.execPath, cli, "preview", entry, "Alpha", "--audio",
+        "--save-mp4", preview, ...common], {stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(20_000)});
+      try {
+        const url = new URL(await firstLine(running.stdout));
+        expect((await fetch(new URL("preview.mp4", url), {method: "HEAD"})).status).toBe(200);
+        const raw = await output([ffprobe, "-v", "error", "-show_chapters", "-of", "json", preview]);
+        const actual = JSON.parse(new TextDecoder().decode(raw)).chapters;
+        expect(actual.map((c: { start_time: string; tags: { title: string } }) => ({
+          startFrame: Math.round(Number(c.start_time) * 10), title: c.tags.title,
+        }))).toEqual(planned);
+      } finally {
+        running.kill();
+        await running.exited;
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30000);
+
 test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
   "preview CLI scales native PNG and audio MP4 without changing layout or source clock",
   async () => {

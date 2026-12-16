@@ -674,7 +674,7 @@ export function mergeBatchCompositionProps(inputProps: InputProps | undefined, o
   return overrides === undefined ? inputProps : { ...propsObject(inputProps, "inputProps"), ...overrides };
 }
 
-function resolveBatchSourceChapters(input: unknown): ReadonlyMap<string, readonly Mp4Chapter[]> {
+export function resolveBatchSourceChapters(input: unknown): ReadonlyMap<string, readonly Mp4Chapter[]> {
   const result = new Map<string, readonly Mp4Chapter[]>();
   if (input === undefined) return result;
   if (!Array.isArray(input) || !input.length || input.length > maxBatchCompositions) {

@@ -504,6 +504,10 @@ Use the batch's `--props-manifest props.json` with the same explicit
 composition ID to review its inputs too. The composition's row overrides
 individual top-level keys from shared `--props`, as in the batch. An
 unlisted composition uses only the shared inputs and its defaults.
+For A/V review, `--audio --chapter-manifest chapters.json` also reuses
+the batch's per-composition chapter marks. Source positions are mapped
+through the cuts, with the active chapter carried into the start of a cut.
+For unlisted compositions this flag adds no chapter marks.
 
 `--loop` enables repeating before you press Play in either preview mode. The A/V
 page’s **Loop range** checkbox repeats that same MP4, including audio, without
