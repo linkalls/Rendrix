@@ -771,8 +771,12 @@ async function checkSnapshotSubtitles(url: string, profile: string) {
 }
 
 async function checkRefreshButton(profile: string) {
+  const project = await mkdtemp(join("tests", ".refresh-browser-"));
+  const entry = join(project, "entry.tsx");
+  const originalSource = await Bun.file("tests/fixture.tsx").text();
+  await Bun.write(entry, originalSource);
   const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "preview",
-    "tests/fixture.tsx", "--audio", "--refreshable", "--renderer", "cpu"],
+    entry, "--audio", "--refreshable", "--renderer", "cpu"],
   { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
   const reader = cli.stdout.getReader();
   try {
@@ -798,6 +802,19 @@ async function checkRefreshButton(profile: string) {
       const frameShown = 'document.querySelector("#frame-position")?.textContent.startsWith("Source frame 2 ")';
       await until(async () => await evaluate(frameShown) ? true : null, "Could not select source frame 2");
       const original = await evaluate("location.pathname");
+      const generation = new URL(String(original), address);
+      const originalBytes = new Uint8Array(await (await fetch(new URL("preview.mp4", generation))).arrayBuffer());
+      await Bun.write(entry, "export default (");
+      await evaluate('document.querySelector("#refresh-preview").click()');
+      await until(async () => await evaluate(`!document.querySelector("#refresh-preview").disabled &&
+        document.querySelector("#refresh-preview-status").textContent.includes("Could not rebuild") &&
+        location.pathname === ${JSON.stringify(original)} &&
+        document.querySelector("video")?.readyState >= 2`)
+        ? true : null, "A bad edit did not leave the previous preview ready and retryable");
+      assert.deepEqual(new Uint8Array(await (await fetch(new URL("preview.mp4", generation))).arrayBuffer()), originalBytes);
+      const editedSource = originalSource.replace("#102030", "#18dd24");
+      assert.notEqual(editedSource, originalSource);
+      await Bun.write(entry, editedSource);
       await evaluate(`(() => {
         // Hold back the response so navigation cannot race the editor's second seek.
         const fetchNow = window.fetch.bind(window);
@@ -825,10 +842,22 @@ async function checkRefreshButton(profile: string) {
         new URL(location.href).searchParams.get("frame") === "1" && (${latestFrameShown}) &&
         document.querySelector("video")?.readyState >= 2 && !document.querySelector("video").seeking`)
         ? true : null, "New generation did not restore the frame selected during rebuild");
+      const latest = new URL(String(await evaluate("location.pathname")), address);
+      assert.notDeepEqual(new Uint8Array(await (await fetch(new URL("preview.mp4", latest))).arrayBuffer()), originalBytes);
+      await until(async () => await evaluate(`(() => {
+        const video = document.querySelector("video");
+        const canvas = document.createElement("canvas");
+        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+        const context = canvas.getContext("2d");
+        context.drawImage(video, 0, 0);
+        const [red, green, blue] = context.getImageData(canvas.width - 7, canvas.height - 7, 1, 1).data;
+        return green > 140 && green > red + 80 && green > blue + 80;
+      })()`) ? true : null, "Chrome did not decode the corrected edit's green background");
     });
   } finally {
     if (cli.exitCode === null) cli.kill("SIGTERM");
     await cli.exited;
+    await rm(project, { recursive: true, force: true });
   }
 }
 
@@ -859,7 +888,7 @@ try {
   }, ({ url }) => checkSnapshotSubtitles(url.href, join(dir, "chrome-snapshot-subtitles")));
   console.log("PASS: native snapshot switches subtitles, selects caption frames and restores a bookmarked frame");
   await checkRefreshButton(join(dir, "chrome-refresh"));
-  console.log("PASS: Chrome refresh restores the frame selected during the native rebuild");
+  console.log("PASS: Chrome refresh keeps the last good MP4 on a bad edit and retries with corrected pixels and the selected frame");
   const mp4 = join(dir, "既存.mp4"), reviewText = join(dir, "レビュー字幕.srt");
   assert.equal(Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error",
     "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=0.8", "-i", tone, "-shortest",
