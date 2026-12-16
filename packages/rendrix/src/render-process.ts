@@ -1,5 +1,5 @@
-import { lstat, readFile, readdir, unlink } from "node:fs/promises";
-import { extname } from "node:path";
+import { readFile, readdir, unlink } from "node:fs/promises";
+import { basename, dirname, extname } from "node:path";
 import { within } from "./render-wait.ts";
 
 const graceMs = 750;
@@ -20,22 +20,29 @@ async function stopLinuxGroupChildren(group: number): Promise<void> {
 
 const windowsDeleteRetryMs = [25, 50, 100, 200, 400] as const;
 
-// A Windows file handle can briefly remain busy during encoder teardown.
-// Do not use force/recursive deletion: a stage is a file, and only a missing
-// path is success. Check visibility after unlink on Windows as well.
+// A Windows file can be delete-pending: unlink or path lookup may report it
+// absent while its name still appears in its directory. Verify that exact
+// name before returning cleanup success; never delete any sibling by pattern.
 async function removeWorkerStage(path: string): Promise<void> {
+  const windows = process.platform === "win32";
   for (let retry = 0; ; retry++) {
     try {
-      await unlink(path);
-      if (process.platform !== "win32") return;
-      await lstat(path);
+      try {
+        await unlink(path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      if (!windows) return;
+      const siblings = await readdir(dirname(path)).catch((error): string[] => {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+      });
+      if (!siblings.includes(basename(path))) return;
       throw Object.assign(new Error(`Render staging file is still visible: ${path}`), { code: "EBUSY" });
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT") return;
       const delay = windowsDeleteRetryMs[retry];
-      if (process.platform !== "win32" || delay === undefined ||
-          (code !== "EBUSY" && code !== "EPERM" && code !== "EACCES")) throw error;
+      if (!windows || delay === undefined || (code !== "EBUSY" && code !== "EPERM" && code !== "EACCES")) throw error;
       await Bun.sleep(delay);
     }
   }
