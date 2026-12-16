@@ -218,3 +218,40 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped cancelRender fails the CLI afte
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("migration preflight accepts scoped Remotion Artifact and the native CLI exports it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-artifact-migration-"));
+  try {
+    const input = join(dir, "entry.jsx");
+    const supported = `
+      import {Artifact as Sidecar, Composition, registerRoot} from "remotion";
+      import * as Remotion from "remotion";
+      const Scene = () => <div style={{width:64, height:64, backgroundColor:"#123456"}}>
+        <Sidecar filename="note.txt" content="migration sidecar" />
+        <Remotion.Artifact filename="second.txt" content="namespace sidecar" />
+      </div>;
+      registerRoot(() => <Composition id="ArtifactTest" component={Scene}
+        width={64} height={64} fps={30} durationInFrames={1} />);
+    `;
+    await Bun.write(input, supported);
+    const report = await runCli(["check-compatibility", input]);
+    expect(report.code).toBe(0);
+    expect(JSON.parse(report.stdout)).toEqual({scannedFiles:1, issues:[]});
+    if (process.env.RENDRIX_ENGINE) {
+      const artifacts = join(dir, "artifacts");
+      const out = join(dir, "output.png");
+      const result = await runCli(["still", input, "ArtifactTest", out,
+        "--remotion-entry", "--renderer", "cpu", "--artifacts-dir", artifacts]);
+      if (result.code) throw new Error(result.stderr);
+      expect(await Bun.file(out).exists()).toBe(true);
+      expect(await readFile(join(artifacts, "note.txt"), "utf8")).toBe("migration sidecar");
+      expect(await readFile(join(artifacts, "second.txt"), "utf8")).toBe("namespace sidecar");
+    }
+    await Bun.write(input, supported + '\nimport {delayRender} from "remotion";\n');
+    const unsupported = await runCli(["check-compatibility", input]);
+    expect(unsupported.code).toBe(1);
+    expect(JSON.parse(unsupported.stdout).issues.map((issue: {api: string}) => issue.api)).toEqual(["remotion:delayRender"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 20_000);
