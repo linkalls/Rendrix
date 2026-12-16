@@ -512,6 +512,11 @@ For A/V review, `--audio --chapter-manifest chapters.json` also reuses
 the batch's per-composition chapter marks. Source positions are mapped
 through the cuts, with the active chapter carried into the start of a cut.
 For unlisted compositions this flag adds no chapter marks.
+Use `--audio --narration-manifest narration.json` to hear the batch WAV for
+the same composition. Relative WAV paths are relative to the manifest.
+`startFrame` uses the uncut source clock, so narration in discarded parts
+isn't heard. A listed WAV must overlap a kept frame; an unlisted composition
+keeps its ordinary audio without a separate narration WAV.
 
 `--loop` enables repeating before you press Play in either preview mode. The A/V
 page’s **Loop range** checkbox repeats that same MP4, including audio, without

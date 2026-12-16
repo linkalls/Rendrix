@@ -750,3 +750,68 @@ test.skipIf(!process.env.RENDRIX_ENGINE)(
     }
   }, 30_000,
 );
+
+test("preview narration accepts only a single, explicit audio manifest source", () => {
+  for (const [args, diagnostic] of [
+    [["Alpha"], "requires audio preview mode"],
+    [["--audio"], "requires an explicit composition ID"],
+    [["Alpha", "--audio-wav", "other.wav"], "Choose only one"],
+    [["Alpha", "--audio-tracks", "other.json"], "Choose only one"],
+    [["Alpha", "--audio", "--narration-manifest", "other.json"], "Pass --narration-manifest only once"],
+  ] as const) {
+    const p = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx",
+      ...args, "--narration-manifest", "narration.json"]);
+    expect(p.exitCode).toBe(1);
+    expect(p.stderr.toString()).toContain(diagnostic);
+    expect(p.stdout.toString()).toBe("");
+  }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
+  "preview and batch produce identical audible audio from a relative WAV on the cut source clock",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-shared-narration-"));
+    try {
+      const entry = join(dir, "entry.tsx"), manifest = join(dir, "voices.json");
+      const preview = join(dir, "review.mp4"), outDir = join(dir, "export");
+      await Bun.write(entry, `
+        import { AbsoluteFill, Composition, registerRoot } from "remotion";
+        function Scene() { return <AbsoluteFill style={{ background: "red" }} />; }
+        registerRoot(() => <Composition id="Alpha" component={Scene} width={32} height={32}
+          fps={10} durationInFrames={20} />);
+      `);
+      await output([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+        "sine=frequency=650:sample_rate=48000:duration=0.6", "-ac", "2", join(dir, "朗読.wav")]);
+      await Bun.write(manifest, JSON.stringify([{id: "Alpha", wav: "朗読.wav", startFrame: 9}]));
+      const common = ["--remotion-entry", "--renderer", "cpu", "--narration-manifest", manifest];
+      const rejected = Bun.spawnSync([process.execPath, cli, "preview", entry, "Alpha", "--audio",
+        "--frames", "0-3", "--save-mp4", preview, ...common]);
+      expect(rejected.stderr.toString()).toContain("does not overlap any retained source frames");
+      expect(await Bun.file(preview).exists()).toBe(false);
+      const ranges = ["--frames", "0-4,12-17"];
+      const batch = Bun.spawnSync([process.execPath, cli, "render-batch", entry, "--out-dir", outDir,
+        "--composition", "Alpha", ...ranges, ...common]);
+      if (batch.exitCode !== 0) throw new Error(batch.stderr.toString());
+      const running = Bun.spawn([process.execPath, cli, "preview", entry, "Alpha", "--audio",
+        "--save-mp4", preview, ...ranges, ...common], {stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(20_000)});
+      try {
+        await firstLine(running.stdout);
+        const pcm = (file: string) => output([ffmpeg, "-v", "error", "-i", file, "-map", "0:a:0", "-f", "s16le", "-"]);
+        const actual = Buffer.from(await pcm(preview));
+        expect(actual.equals(Buffer.from(await pcm(join(outDir, "Alpha.mp4"))))).toBe(true);
+        const peak = (start: number, stop: number) => {
+          let max = 0;
+          for (let i = Math.round(start * 96_000); i < Math.round(stop * 96_000); i++) max = Math.max(max, Math.abs(actual.readInt16LE(i * 2)));
+          return max;
+        };
+        expect(peak(0.1, 0.4)).toBeLessThan(20);
+        expect(peak(0.56, 0.72)).toBeGreaterThan(500);
+        expect(peak(0.91, 1)).toBeLessThan(20);
+      } finally {
+        running.kill();
+        await running.exited;
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);

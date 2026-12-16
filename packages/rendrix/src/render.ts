@@ -93,7 +93,7 @@ export type X265Preset = X264Preset;
 
 export type VideoAudioCodec = "aac" | "mp3" | "opus" | "pcm-16";
 
-export type RenderOptions = { input: string; out: string; captionTrack?: RenderCaptionTrack; captionTracks?: readonly RenderCaptionTrack[]; reuseStaticFrames?: boolean; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; av1PixelFormat?: Av1PixelFormat; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; chapters?: readonly Mp4Chapter[]; sourceChapters?: readonly Mp4Chapter[]; x264Preset?: X264Preset; x265Preset?: X265Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
+export type RenderOptions = { input: string; out: string; captionTrack?: RenderCaptionTrack; captionTracks?: readonly RenderCaptionTrack[]; reuseStaticFrames?: boolean; imageFormat?: "png" | "none"; transparent?: boolean; numberOfGifLoops?: number; everyNthFrame?: number; proResProfile?: ProResProfile; proResPixelFormat?: ProResPixelFormat; proResBitsPerMacroblock?: number; hevcPixelFormat?: HevcPixelFormat; avcChromaFormat?: AvcChromaFormat; av1Preset?: Av1Preset; av1PixelFormat?: Av1PixelFormat; colorSpace?: ColorSpace; renderer?: Renderer; encoder?: Encoder; crf?: number; videoBitrate?: string; encodingMaxRate?: string; encodingBufferSize?: string; gopSize?: number; metadata?: Readonly<Record<string, string>>; chapters?: readonly Mp4Chapter[]; sourceChapters?: readonly Mp4Chapter[]; x264Preset?: X264Preset; x265Preset?: X265Preset; scale?: number; engine?: string; fonts?: string[]; stills?: string; frames?: number; startFrame?: number; endFrame?: number; frameRanges?: readonly FrameRange[]; configOverrides?: Partial<VideoConfig>; rawFrames?: string; muted?: boolean; enforceAudioTrack?: boolean; separateAudioTo?: string; audioBitrate?: string; sampleRate?: number; audioCodec?: VideoAudioCodec; audioWav?: string; audioTracks?: AudioTrackOptions[]; sourceNarration?: BatchCompositionNarration; composition?: string; inputProps?: InputProps; remotionEntry?: boolean; publicDir?: string; assetMapFile?: string; signal?: AbortSignal; plugins?: readonly RendrixPlugin[]; overwrite?: boolean; timeoutMs?: number; metadataTimeoutMs?: number; onStart?: (data: OnStartData) => void; onProgress?: (progress: RenderProgress) => void; onArtifact?: OnArtifact };
 export { resolveEngine };
 function inputPath(input: string) { return resolve(input.startsWith("file:") ? fileURLToPath(input) : input); }
 type InputModule = { root?: unknown; default?: unknown; config?: VideoConfig; fonts?: unknown; plugins?: unknown };
@@ -2222,8 +2222,18 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
   const fonts = audioOnly ? [] : renderFonts(options, input, module);
   if (!["auto", "cpu", "gpu", "hybrid"].includes(renderer)) throw new Error(`Unknown renderer: ${renderer}`);
   // Mute before declaring or opening any soundtrack; video frames still render.
-  const wavInput = options.muted ? undefined : options.audioWav;
-  const tracksInput = options.muted ? undefined : options.audioTracks;
+  const narration = options.sourceNarration;
+  if (narration !== undefined && (options.audioWav !== undefined || options.audioTracks !== undefined ||
+      options.muted || gif)) {
+    throw new Error("Source narration requires unmuted audio output and cannot be combined with other external audio inputs");
+  }
+  const narrationStart = narration?.startFrame ?? 0;
+  const preparedNarration = narration === undefined ? undefined : await inspectBatchNarration(
+    narration.wav, config.fps, multiRanges ?? [{ startFrame, endFrame }], narrationStart, options.signal);
+  const wavInput = options.muted ? undefined : narrationStart === 0 && preparedNarration
+    ? preparedNarration.wav : options.audioWav;
+  const tracksInput = options.muted ? undefined : narrationStart > 0 && preparedNarration
+    ? [{ path: preparedNarration.wav, startFrame: narrationStart } as AudioTrackOptions] : options.audioTracks;
   const audioWav = wavInput === undefined ? undefined
     : wavInput.startsWith("file:") ? fileURLToPath(wavInput) : resolve(wavInput);
   if (tracksInput !== undefined && wavInput !== undefined) {
@@ -2336,6 +2346,7 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
       }, "engine input");
     }
     try {
+      await preparedNarration?.ensureUnchanged();
       await send({ width: config.width, height: config.height, fps: config.fps, frames, ...(startFrame ? { start_frame: startFrame } : {}),
         ...(multiRanges ? { source_ranges: multiRanges.map(({ startFrame, endFrame }) => ({ start: startFrame, end: endFrame })) } : {}),
         ...(scale !== 1 ? { scale } : {}),

@@ -61,7 +61,7 @@ export async function withPreviewPlayer<T>(
 
 
 export type PreviewServerOptions = PreviewSessionOptions &
-  Pick<RenderOptions, "audioWav" | "audioTracks" | "startFrame" | "endFrame" | "frameRanges" | "chapters" | "sourceChapters"> & {
+  Pick<RenderOptions, "audioWav" | "audioTracks" | "sourceNarration" | "startFrame" | "endFrame" | "frameRanges" | "chapters" | "sourceChapters"> & {
     audio?: boolean;
     /** Local UTF-8 SRT/WebVTT on the untrimmed composition clock. */
     captionsFile?: string;
@@ -464,8 +464,9 @@ export async function withPreviewServer<T>(
   options: PreviewServerOptions,
   use: (preview: PreviewSite) => Promise<T>,
 ): Promise<T> {
-  const { initialFrame, initialLoop, chapters: chapterInput, sourceChapters, captionsFile, saveMp4: savePath, embedCaptionsLanguage,
+  const { initialFrame, initialLoop, chapters: chapterInput, sourceChapters, sourceNarration, captionsFile, saveMp4: savePath, embedCaptionsLanguage,
     ...renderOptions } = options;
+  if (sourceNarration !== undefined && !options.audio) throw new Error("Narration requires audio preview mode");
   if (sourceChapters !== undefined) {
     if (chapterInput !== undefined) throw new Error("Choose either chapters (output frames) or sourceChapters (composition frames)");
     if (!options.audio) throw new Error("Source chapters require audio preview mode");
@@ -515,7 +516,7 @@ export async function withPreviewServer<T>(
     // output-only codec, alpha/chroma or frame-capture defaults into the MP4.
     return withPreviewSnapshot(out => render({
       ...renderOptions,
-      out, encoder: "libx264", transparent: false, imageFormat: "png", chapters, sourceChapters,
+      out, encoder: "libx264", transparent: false, imageFormat: "png", chapters, sourceChapters, sourceNarration,
     }), use, ranges?.[0]!.startFrame ?? start, options.signal, {
       initialFrame, initialLoop, chapters, cues, ranges, openFinalRange, saveMp4, embedCaptionsLanguage, timeoutMs: options.timeoutMs,
       // Render only the selected source frame on demand. It is not decoded
