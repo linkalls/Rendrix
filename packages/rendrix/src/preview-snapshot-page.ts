@@ -183,12 +183,12 @@ const playbackToolsSource = `function attachPlaybackTools(video, beforeSeek = ()
 }
 `;
 
-type ReviewCaptionTracks = { tracks: readonly { value: number; label: string }[]; initial: number };
+type ReviewCaptionTracks = { tracks: readonly { value: number; label: string; key?: string }[]; initial: number };
 
 function subtitlePicker(picker: ReviewCaptionTracks | undefined) {
   if (!picker) return "";
-  const options = picker.tracks.map(({ value, label }) =>
-    `<option value="${value}"${value === picker.initial ? " selected" : ""}>${optionText(label)}</option>`).join("");
+  const options = picker.tracks.map(({ value, label, key }) =>
+    `<option value="${value}"${key && /^[a-f0-9]{64}$/.test(key) ? ` data-track-key="${key}"` : ""}${value === picker.initial ? " selected" : ""}>${optionText(label)}</option>`).join("");
   return '<p><label>Subtitle track <select id="caption-track-select">' + options +
     '</select></label> <span id="caption-track-status" role="status"></span></p>';
 }

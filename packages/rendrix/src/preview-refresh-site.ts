@@ -17,6 +17,15 @@ const toolbar = `<p><button id="refresh-preview" type="button">Render updated pr
     const params = new URLSearchParams(location.search);
     const video = document.querySelector("video");
     const loop = document.querySelector("#loop-range");
+    const pick = document.querySelector("#caption-track-select");
+    const key = params.get("previewTrack");
+    if (pick && /^[a-f0-9]{64}$/.test(key ?? "")) {
+      const matches = Array.from(pick.options).filter(option => option.dataset.trackKey === key);
+      if (matches.length === 1 && pick.value !== matches[0].value) {
+        pick.value = matches[0].value;
+        pick.dispatchEvent(new Event("change"));
+      }
+    }
     const rate = Number(params.get("previewSpeed"));
     if (video && supportedRate(rate)) video.playbackRate = rate;
     if (loop && (params.get("previewLoop") === "1" || params.get("previewLoop") === "0")) {
@@ -42,6 +51,9 @@ const toolbar = `<p><button id="refresh-preview" type="button">Render updated pr
       else next.searchParams.delete("previewSpeed");
       const loop = document.querySelector("#loop-range");
       if (loop) next.searchParams.set("previewLoop", loop.checked ? "1" : "0");
+      const trackKey = document.querySelector("#caption-track-select")?.selectedOptions[0]?.dataset.trackKey;
+      if (/^[a-f0-9]{64}$/.test(trackKey ?? "")) next.searchParams.set("previewTrack", trackKey);
+      else next.searchParams.delete("previewTrack");
       location.replace(next);
     } catch {
       button.disabled = false;

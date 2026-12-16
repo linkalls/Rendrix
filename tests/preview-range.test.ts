@@ -871,7 +871,9 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
         expect(await (await fetch(new URL("caption-cues.json", url))).json()).toEqual([
           {startMs: 200, endMs: 400, text: "日本語"}, {startMs: 400, endMs: 500, text: "日本語"},
         ]);
-        expect(await (await fetch(url)).text()).toContain('<option value="1" selected>jpn (#1)</option>');
+        const html = await (await fetch(url)).text();
+        expect(html).toMatch(/<option value="1" data-track-key="[a-f0-9]{64}" selected>jpn \(#1\)<\/option>/u);
+        expect(html).not.toContain(join(dir, "字幕.vtt"));
         expect(await (await fetch(new URL("subtitle/0.json", url))).json()).toEqual([
           {startMs: 0, endMs: 400, text: "English"}, {startMs: 400, endMs: 900, text: "English"},
         ]);
