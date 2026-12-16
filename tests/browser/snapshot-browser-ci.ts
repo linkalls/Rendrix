@@ -837,10 +837,20 @@ async function checkRefreshButton(profile: string) {
       })()`);
       const latestFrameShown = 'document.querySelector("#frame-position")?.textContent.startsWith("Source frame 1 ")';
       await until(async () => await evaluate(latestFrameShown) ? true : null, "Could not seek while rebuilding");
-      await evaluate("window.releasePreviewRefresh()");
+      await evaluate(`(() => {
+        const speed = document.querySelector("#speed");
+        speed.value = "1.5";
+        speed.dispatchEvent(new Event("change"));
+        const loop = document.querySelector("#loop-range");
+        loop.checked = true;
+        loop.dispatchEvent(new Event("change"));
+        window.releasePreviewRefresh();
+      })()`);
       await until(async () => await evaluate(`location.pathname !== ${JSON.stringify(original)} &&
         new URL(location.href).searchParams.get("frame") === "1" && (${latestFrameShown}) &&
-        document.querySelector("video")?.readyState >= 2 && !document.querySelector("video").seeking`)
+        document.querySelector("video")?.readyState >= 2 && !document.querySelector("video").seeking &&
+        document.querySelector("video").playbackRate === 1.5 && document.querySelector("#speed").value === "1.5" &&
+        document.querySelector("video").loop && document.querySelector("#loop-range").checked`)
         ? true : null, "New generation did not restore the frame selected during rebuild");
       const latest = new URL(String(await evaluate("location.pathname")), address);
       assert.notDeepEqual(new Uint8Array(await (await fetch(new URL("preview.mp4", latest))).arrayBuffer()), originalBytes);
@@ -888,7 +898,7 @@ try {
   }, ({ url }) => checkSnapshotSubtitles(url.href, join(dir, "chrome-snapshot-subtitles")));
   console.log("PASS: native snapshot switches subtitles, selects caption frames and restores a bookmarked frame");
   await checkRefreshButton(join(dir, "chrome-refresh"));
-  console.log("PASS: Chrome refresh keeps the last good MP4 on a bad edit and retries with corrected pixels and the selected frame");
+  console.log("PASS: Chrome refresh restores speed, range loop and current frame alongside corrected pixels after a bad edit");
   const mp4 = join(dir, "既存.mp4"), reviewText = join(dir, "レビュー字幕.srt");
   assert.equal(Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error",
     "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=0.8", "-i", tone, "-shortest",

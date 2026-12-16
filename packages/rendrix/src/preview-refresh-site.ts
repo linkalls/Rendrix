@@ -10,6 +10,20 @@ const toolbar = `<p><button id="refresh-preview" type="button">Render updated pr
 (() => {
   const button = document.querySelector("#refresh-preview");
   const status = document.querySelector("#refresh-preview-status");
+  const supportedRate = (rate) => Number.isFinite(rate) && rate >= 0.25 && rate <= 2;
+  // A new generation has a fresh media element. Restore only review settings,
+  // not transport state or a selection loop whose source range may be gone.
+  document.addEventListener("DOMContentLoaded", () => {
+    const params = new URLSearchParams(location.search);
+    const video = document.querySelector("video");
+    const loop = document.querySelector("#loop-range");
+    const rate = Number(params.get("previewSpeed"));
+    if (video && supportedRate(rate)) video.playbackRate = rate;
+    if (loop && (params.get("previewLoop") === "1" || params.get("previewLoop") === "0")) {
+      loop.checked = params.get("previewLoop") === "1";
+      loop.dispatchEvent(new Event("change"));
+    }
+  }, { once: true });
   button.addEventListener("click", async () => {
     if (button.disabled) return;
     button.disabled = true;
@@ -23,6 +37,11 @@ const toolbar = `<p><button id="refresh-preview" type="button">Render updated pr
       const next = new URL(location.href);
       next.pathname = path;
       if (visibleFrame) next.searchParams.set("frame", visibleFrame[1]);
+      const rate = document.querySelector("video")?.playbackRate;
+      if (supportedRate(rate)) next.searchParams.set("previewSpeed", String(rate));
+      else next.searchParams.delete("previewSpeed");
+      const loop = document.querySelector("#loop-range");
+      if (loop) next.searchParams.set("previewLoop", loop.checked ? "1" : "0");
       location.replace(next);
     } catch {
       button.disabled = false;

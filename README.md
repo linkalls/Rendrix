@@ -539,8 +539,10 @@ the URL falls back to the configured starting frame.
 For edits to source files, start `rendrix preview INPUT --audio --refreshable`.
 Use **Render updated preview** after saving an edit. It builds a fresh native
 A/V render, including edits to imported modules. A successful rebuild opens
-the new version at the previous source frame if it is still in range. A failed
-rebuild leaves the last playable preview available; see the terminal for errors.
+the new version at the previous source frame if it is still in range, keeping
+the playback speed and **Loop range** setting. A selected subsection loop does
+not carry over. A failed rebuild leaves the last playable preview available;
+see the terminal for errors.
 The first URL printed by the command always opens its latest version. This is
 an explicit rebuild, not a file watcher. Use **Download preview MP4** for each
 version; `--save-mp4` and `--embed-captions` cannot be combined with this mode.
