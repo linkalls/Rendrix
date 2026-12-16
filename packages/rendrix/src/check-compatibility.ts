@@ -157,6 +157,9 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     ts.isImportDeclaration(statement) && ts.isStringLiteralLike(statement.moduleSpecifier) &&
     jsxMediaByModule.has(statement.moduleSpecifier.text));
 
+  const mayUseSourceFunctions = file.statements.some(statement =>
+    ts.isImportDeclaration(statement) && ts.isStringLiteralLike(statement.moduleSpecifier) &&
+    sourceFunctionsByModule.has(statement.moduleSpecifier.text));
   let bindingChecker: ts.TypeChecker | undefined;
   function getDeclarations(expression: ts.Identifier): readonly ts.Declaration[] {
     if (!bindingChecker) {
@@ -232,10 +235,25 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     if (match.name === "Sequence" || match.name === "Series" || match.name === "Loop") return match.name;
     return undefined;
   }
-  function checkRemoteSource(input: ts.Expression | undefined, module: string, name: string) {
-    while (input && ts.isParenthesizedExpression(input)) input = input.expression;
-    if (!input || !ts.isStringLiteralLike(input) || !/^https?:/i.test(input.text) ||
-        Object.hasOwn(mappedSources, input.text)) return;
+  // Resolve only same-file immutable aliases. Never evaluate project code.
+  function sourceLiteral(input: ts.Expression | undefined): ts.StringLiteralLike | undefined {
+    for (let hop = 0; input && hop <= 16; hop++) {
+      while (ts.isParenthesizedExpression(input)) input = input.expression;
+      if (ts.isStringLiteralLike(input)) return input;
+      if (!ts.isIdentifier(input)) return undefined;
+      const declarations = getDeclarations(input);
+      const declaration = declarations[0];
+      if (declarations.length !== 1 || !declaration || !ts.isVariableDeclaration(declaration) ||
+          !ts.isIdentifier(declaration.name) || !declaration.initializer ||
+          !ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const) ||
+          declaration.getEnd() > input.getStart(file)) return undefined;
+      input = declaration.initializer;
+    }
+    return undefined;
+  }
+  function checkRemoteSource(input: ts.Expression | undefined, module: string, name: string, literal = sourceLiteral(input)) {
+    if (!input || !literal || !/^https?:/i.test(literal.text) ||
+        Object.hasOwn(mappedSources, literal.text)) return;
     // Do not echo literal URLs: a query string may contain a signed token.
     add(input, module + ":" + name + ".remote-source",
       "Use a local asset (for example staticFile()), or map this exact HTTP(S) URL to a local file in RENDRIX_ASSET_MAP.");
@@ -347,7 +365,8 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     // The bundler decodes entities in JSX string attributes, unlike this scanner.
     if (!src?.initializer || !ts.isStringLiteral(src.initializer) ||
         !/&(?:#\w+|[a-z][a-z0-9]*);/i.test(src.initializer.text)) {
-      if (srcValue && ts.isStringLiteralLike(srcValue)) checkRemoteSource(srcValue, module, name);
+      if (srcValue && (ts.isIdentifier(srcValue) || ts.isStringLiteralLike(srcValue)))
+        checkRemoteSource(srcValue, module, name);
     }
     const audio = name === "Audio" || name === "Html5Audio";
     const video = name === "Video" || name === "Html5Video" || name === "OffthreadVideo";
@@ -407,15 +426,17 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     if (ts.isCallExpression(node) && node.arguments.length) {
       let value = node.arguments[0]!;
       while (ts.isParenthesizedExpression(value)) value = value.expression;
-      if (ts.isStringLiteralLike(value) && ((hasPublicFile !== undefined && mayUseScopedMedia) || /^https?:/i.test(value.text))) {
+      const literal = ts.isStringLiteralLike(value) ? value :
+        ts.isIdentifier(value) && (mayUseScopedMedia || mayUseSourceFunctions) ? sourceLiteral(value) : undefined;
+      if (literal && ((hasPublicFile !== undefined && mayUseScopedMedia) || /^https?:/i.test(literal.text))) {
         const target = importedExport(node.expression);
         if (target?.module === "remotion" && target.name === "staticFile") {
-          if (hasPublicFile && !hasPublicFile(value.text)) {
+          if (hasPublicFile && !hasPublicFile(literal.text)) {
             add(value, "remotion:staticFile.local-source",
               "Use a path to an accessible file inside the configured public directory; check spelling and filename case.");
           }
         } else if (target && sourceFunctionsByModule.get(target.module)?.has(target.name)) {
-          checkRemoteSource(value, target.module, target.name);
+          checkRemoteSource(value, target.module, target.name, literal);
         }
       }
     }
