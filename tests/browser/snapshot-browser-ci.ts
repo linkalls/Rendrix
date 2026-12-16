@@ -688,6 +688,9 @@ async function checkSnapshotSubtitles(url: string, profile: string) {
         vtt.href.endsWith("/subtitle/${index}.vtt");
     })()`) ? true : null, "Subtitle display, search and download should switch together on the same MP4");
     await check(1, "日本語");
+    await evaluate('document.querySelector("#caption-results [data-caption-range]").click()');
+    assert.equal(await evaluate('document.querySelector("#snapshot-export-frames").value'), "--frames 12-15");
+    await check(1, "日本語");
     await evaluate(`(() => {
       const picker = document.querySelector("#caption-track-select");
       for (const value of ["0", "1", "0"]) {
@@ -708,6 +711,10 @@ async function checkSnapshotSubtitles(url: string, profile: string) {
         input.dispatchEvent(new Event("input"));
       }
     })()`);
+    await evaluate('document.querySelector("#caption-results [data-caption-range]").click()');
+    assert.deepEqual(await rangeState(), ["--frames 12-14", false]);
+    await check(0, "English");
+    await bounds("", "");
     assert.deepEqual(await rangeState(), ["--frames 1-3,12-16", false]);
     await evaluate('document.querySelector("#loop-out").click()');
     assert.deepEqual(await rangeState(), ["--frames 1-3,12-13", false]);
@@ -763,7 +770,7 @@ try {
     frameRanges: [{startFrame: 1, endFrame: 4}, {startFrame: 12, endFrame: 17}], initialFrame: 13,
     subtitleTracks: { tracks: [{captionsFile: firstTrack, language: "eng"}, {captionsFile: secondTrack, language: "jpn"}], initial: 1 },
   }, ({ url }) => checkSnapshotSubtitles(url.href, join(dir, "chrome-snapshot-subtitles")));
-  console.log("PASS: native snapshot switches authoring subtitles, search, and VTT without replacing the MP4");
+  console.log("PASS: native snapshot switches subtitles and converts caption times into kept source export frames");
   const mp4 = join(dir, "既存.mp4"), reviewText = join(dir, "レビュー字幕.srt");
   assert.equal(Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error",
     "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=0.8", "-i", tone, "-shortest",

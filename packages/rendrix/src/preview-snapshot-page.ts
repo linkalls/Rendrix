@@ -615,6 +615,22 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     exportStatus.textContent = "";
     updateExportRange();
   }
+  function useCaptionFrames(startMs, endMs) {
+    if (field.disabled || !Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) ||
+        startMs < 0 || endMs <= startMs) return;
+    // The subtitle is on the packed MP4 clock and the end is exclusive.
+    // Include only kept source frames whose display intervals overlap it.
+    const start = Math.floor(startMs * fps / 1000);
+    const end = Math.min(frames - 1, Math.ceil(endMs * fps / 1000) - 1);
+    if (start > end) return;
+    clearSelection();
+    loopFirst.value = String(sourceAt(start));
+    loopLast.value = String(sourceAt(end));
+    changedExportBounds();
+    loopStatus.textContent = (end - start + 1) / fps >= 0.25
+      ? "Caption frames selected. Repeat them or copy the export range."
+      : "Caption frames selected. Too short for repeat playback; copy the export range instead.";
+  }
   loopFirst.addEventListener("input", changedExportBounds);
   loopLast.addEventListener("input", changedExportBounds);
   loopIn.addEventListener("click", () => { loopFirst.value = String(currentFrame()); changedExportBounds(); });
@@ -731,7 +747,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     speed.value = value;
   });
   ${playbackToolsSource}
-  const updatePlaybackTools = attachPlaybackTools(video, clearSelection, showPosition);
+  const updatePlaybackTools = attachPlaybackTools(video, clearSelection, showPosition, useCaptionFrames);
   initializePosition();
 })();
 </script>`;
