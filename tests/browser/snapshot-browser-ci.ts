@@ -664,6 +664,41 @@ async function checkSilentCuts(url: URL, profile: string, downloads: string, exp
   });
 }
 
+async function checkSnapshotSubtitles(url: string, profile: string) {
+  await inChrome(profile, async (cdp, evaluate) => {
+    await cdp("Page.navigate", { url });
+    await until(async () => await evaluate(`(() => {
+      const video = document.querySelector("video"), picker = document.querySelector("#caption-track-select");
+      // Source frame 13 maps to packed frame 4; the player seeks to its 10-fps midpoint.
+      return video?.readyState >= 2 && picker?.value === "1" && !video.seeking && Math.abs(video.currentTime - .45) < .01;
+    })()`) ? true : null, "Multi-track native snapshot did not open on its selected source frame");
+    await evaluate(`(() => {
+      const video = document.querySelector("video");
+      window.snapshotMedia = { video, src: video.currentSrc, time: video.currentTime };
+      video.playbackRate = .75;
+      document.querySelector("#caption-search").open = true;
+    })()`);
+    const check = async (index: number, label: string) => until(async () => await evaluate(`(() => {
+      const {video, src, time} = window.snapshotMedia;
+      const track = video.querySelector("track")?.track, result = document.querySelector("#caption-results [data-caption-jump]");
+      const vtt = document.querySelector("#preview-caption-download");
+      return video === document.querySelector("video") && video.currentSrc === src && Math.abs(video.currentTime - time) < .001 &&
+        video.paused && video.playbackRate === .75 && video.querySelectorAll("track").length === 1 &&
+        track?.activeCues?.[0]?.text === ${JSON.stringify(label)} && result?.textContent.includes(${JSON.stringify(label)}) &&
+        vtt.href.endsWith("/subtitle/${index}.vtt");
+    })()`) ? true : null, "Subtitle display, search and download should switch together on the same MP4");
+    await check(1, "日本語");
+    await evaluate(`(() => {
+      const picker = document.querySelector("#caption-track-select");
+      for (const value of ["0", "1", "0"]) {
+        picker.value = value;
+        picker.dispatchEvent(new Event("change"));
+      }
+    })()`);
+    await check(0, "English");
+  });
+}
+
 const dir = await mkdtemp(join(tmpdir(), "rendrix-snapshot-browser-"));
 try {
   const tone = join(dir, "tone.wav");
@@ -682,6 +717,14 @@ try {
     audio: true, audioWav: tone, captionsFile, startFrame: 8, endFrame: 17, initialFrame: 10, initialLoop: true,
     chapters: [{ startFrame: 0, title: "飛鳥" }, { startFrame: 7, title: "東山 <資料> & 確認" }] }, ({ url }) => checkSnapshot(url.href, join(dir, "chrome")));
   console.log("PASS: native A/V preview seeks, loops and shows clipped UTF-8 captions on the same MP4 in Chrome");
+  const firstTrack = join(dir, "snapshot-first.srt"), secondTrack = join(dir, "snapshot-second.srt");
+  await Bun.write(firstTrack, "1\n00:00:01,100 --> 00:00:01,500\nEnglish\n");
+  await Bun.write(secondTrack, "1\n00:00:01,200 --> 00:00:01,600\n日本語\n");
+  await withPreviewServer({ input: "tests/preview-range-fixture.tsx", renderer: "cpu", audio: true, audioWav: tone,
+    frameRanges: [{startFrame: 1, endFrame: 4}, {startFrame: 12, endFrame: 17}], initialFrame: 13,
+    subtitleTracks: { tracks: [{captionsFile: firstTrack, language: "eng"}, {captionsFile: secondTrack, language: "jpn"}], initial: 1 },
+  }, ({ url }) => checkSnapshotSubtitles(url.href, join(dir, "chrome-snapshot-subtitles")));
+  console.log("PASS: native snapshot switches authoring subtitles, search, and VTT without replacing the MP4");
   const mp4 = join(dir, "既存.mp4"), reviewText = join(dir, "レビュー字幕.srt");
   assert.equal(Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error",
     "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=0.8", "-i", tone, "-shortest",
