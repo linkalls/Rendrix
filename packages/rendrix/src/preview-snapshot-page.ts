@@ -427,7 +427,9 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     previewTimeControls() +
     `<p id="frame-position">Source frame ${firstFrame} (range ${rangeLabel})</p>` +
     '<p><button id="previous-frame" type="button" disabled>Previous frame</button> ' +
-    '<button id="next-frame" type="button" disabled>Next frame</button></p>' +
+    '<button id="next-frame" type="button" disabled>Next frame</button> ' +
+    '<button id="bookmark-frame" type="button" disabled>Bookmark current frame</button> ' +
+    '<span id="bookmark-status" role="status"></span></p>' +
     `<form id="jump"><label>Jump to source frame <input type="number" min="${firstFrame}" max="${lastFrame}" step="1" required disabled></label> ` +
     '<button type="submit" disabled>Go</button></form>' +
     chapterMenu +
@@ -456,6 +458,8 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const go = form.querySelector("button");
   const previous = document.querySelector("#previous-frame");
   const next = document.querySelector("#next-frame");
+  const bookmark = document.querySelector("#bookmark-frame");
+  const bookmarkStatus = document.querySelector("#bookmark-status");
   const speed = document.querySelector("#speed");
   const loop = document.querySelector("#loop-range");
   const selectionForm = document.querySelector("#loop-selection");
@@ -517,7 +521,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   }
   function updateAvailability() {
     const unavailable = video.readyState < 1 || video.error !== null;
-    field.disabled = go.disabled = previous.disabled = next.disabled = unavailable;
+    field.disabled = go.disabled = previous.disabled = next.disabled = bookmark.disabled = unavailable;
     loop.disabled = loopFirst.disabled = loopLast.disabled = loopIn.disabled = loopOut.disabled =
       loopPlay.disabled = unavailable || selection !== null;
     loopClear.disabled = unavailable || selection === null;
@@ -571,7 +575,10 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   function initializePosition() {
     if (!initialSeekDone && video.readyState >= 1 && !video.error) {
       initialSeekDone = true;
-      if (initial !== first) seekFrame(initial);
+      const requested = new URL(location.href).searchParams.get("frame");
+      const frame = requested !== null && /^[0-9]+$/.test(requested) ? Number(requested) : -1;
+      const start = offsetOf(frame) >= 0 ? frame : initial;
+      if (start !== first) seekFrame(start);
     }
     updateAvailability();
   }
@@ -682,6 +689,14 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
       savingFrame = false;
       updateAvailability();
     }
+  });
+  bookmark.addEventListener("click", () => {
+    if (bookmark.disabled) return;
+    const frame = currentFrame();
+    const url = new URL(location.href);
+    url.searchParams.set("frame", String(frame));
+    history.replaceState(history.state, "", url);
+    bookmarkStatus.textContent = "Bookmarked source frame " + frame + " for this preview session.";
   });
   previous.addEventListener("click", () => step(-1));
   next.addEventListener("click", () => step(1));

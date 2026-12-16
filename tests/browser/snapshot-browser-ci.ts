@@ -742,6 +742,31 @@ async function checkSnapshotSubtitles(url: string, profile: string) {
       return document.activeElement === field && field.selectionStart === 0 && field.selectionEnd === field.value.length;
     })()`) ? true : null, "Export range should be manually selectable when clipboard permission is denied");
     await check(0, "English");
+    const atFrame = (frame: number, seconds: number) => until(async () => await evaluate(`(() => {
+      const video = document.querySelector("video");
+      return video?.readyState >= 2 && !video.seeking && video.paused &&
+        Math.abs(video.currentTime - ${seconds}) < .01 &&
+        document.querySelector("#frame-position")?.textContent.startsWith("Source frame ${frame} ");
+    })()`) ? true : null, "Native snapshot did not show source frame " + frame);
+    await evaluate(`(() => {
+      const input = document.querySelector("#jump input");
+      input.value = "15";
+      input.form.requestSubmit();
+    })()`);
+    await atFrame(15, .65);
+    await evaluate('window.bookmarkMedia = document.querySelector("video"); document.querySelector("#bookmark-frame").click()');
+    const bookmarked = await evaluate("location.href") as string;
+    assert.equal(new URL(bookmarked).searchParams.get("frame"), "15");
+    assert.equal(await evaluate('window.bookmarkMedia === document.querySelector("video")'), true);
+    await atFrame(15, .65);
+    await cdp("Page.reload");
+    await until(async () => await evaluate('typeof window.bookmarkMedia') === "undefined" ? true : null,
+      "The bookmarked preview document did not reload");
+    await atFrame(15, .65);
+    const discarded = new URL(url);
+    discarded.searchParams.set("frame", "7");
+    await cdp("Page.navigate", { url: discarded.href });
+    await atFrame(13, .45);
   });
 }
 
@@ -770,7 +795,7 @@ try {
     frameRanges: [{startFrame: 1, endFrame: 4}, {startFrame: 12, endFrame: 17}], initialFrame: 13,
     subtitleTracks: { tracks: [{captionsFile: firstTrack, language: "eng"}, {captionsFile: secondTrack, language: "jpn"}], initial: 1 },
   }, ({ url }) => checkSnapshotSubtitles(url.href, join(dir, "chrome-snapshot-subtitles")));
-  console.log("PASS: native snapshot switches subtitles and converts caption times into kept source export frames");
+  console.log("PASS: native snapshot switches subtitles, selects caption frames and restores a bookmarked frame");
   const mp4 = join(dir, "既存.mp4"), reviewText = join(dir, "レビュー字幕.srt");
   assert.equal(Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error",
     "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=0.8", "-i", tone, "-shortest",

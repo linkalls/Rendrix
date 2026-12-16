@@ -531,6 +531,10 @@ Even a one-frame selection can be copied without starting a loop or
 rebuilding the preview. Choose **Use range** beside a caption search result to
 fill the source-frame bounds from that caption's packed playback time. It
 selects frames that overlap the cue without seeking or starting a loop.
+**Bookmark current frame** adds that source frame to the A/V preview URL without
+seeking or interrupting playback. Reloading that tab restores the frame as long
+as the same preview command is still running. A discarded or invalid frame in
+the URL falls back to the configured starting frame.
 The **Playback speed** picker changes audio and video together from 0.25× to 2×
 without rebuilding the snapshot or changing export timing.
 **Previous frame** and **Next frame** pause the clip and move one source frame.
