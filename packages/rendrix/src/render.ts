@@ -689,7 +689,7 @@ function resolveBatchSourceChapters(input: unknown): ReadonlyMap<string, readonl
   return result;
 }
 
-function resolveBatchCompositionRanges(input: unknown): ReadonlyMap<string, readonly FrameRange[]> {
+export function resolveBatchCompositionRanges(input: unknown): ReadonlyMap<string, readonly FrameRange[]> {
   const result = new Map<string, readonly FrameRange[]>();
   if (input === undefined) return result;
   if (!Array.isArray(input) || input.length < 1 || input.length > maxBatchCompositions) {

@@ -189,6 +189,88 @@ async function firstLine(source: ReadableStream<Uint8Array>) {
   }
 }
 
+test("preview cut manifests reject ambiguous selection and incompatible flags before reading the entry", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-cuts-"));
+  try {
+    const manifest = join(dir, "cuts.json");
+    const cases = [
+      { selection: [], expected: "requires an explicit composition ID" },
+      { selection: ["Missing"], expected: "No cut list for preview composition: Missing" },
+      { selection: ["Alpha", "--frames", "1-4"], expected: "Choose either --frames or --cuts" },
+      { selection: ["Alpha", "--cuts", manifest], expected: "Pass --cuts only once" },
+      { selection: ["Open"], expected: "requires closed ranges" },
+    ];
+    await Bun.write(manifest, JSON.stringify([
+      { id: "Alpha", ranges: [{ startFrame: 1, endFrame: 5 }, { startFrame: 12, endFrame: 15 }] },
+      { id: "Open", ranges: [{ startFrame: 1, endFrame: 5 }, { startFrame: 12 }] },
+    ]));
+    for (const { selection, expected } of cases) {
+      const p = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx", ...selection, "--cuts", manifest]);
+      expect(p.exitCode).toBe(1);
+      expect(p.stderr.toString()).toContain(expected);
+      expect(p.stdout.toString()).toBe("");
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
+  "preview CLI uses the same exclusive cuts as the batch plan",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-shared-cuts-"));
+    try {
+      const entry = join(dir, "entry.tsx");
+      const manifest = join(dir, "cuts.json");
+      const ranges = [{ startFrame: 1, endFrame: 5 }, { startFrame: 12, endFrame: 15 }];
+      await Bun.write(entry, `
+        import { AbsoluteFill, Composition, registerRoot, useCurrentFrame } from "remotion";
+        function Scene() {
+          return <AbsoluteFill style={{ background: useCurrentFrame() < 10 ? "red" : "lime" }} />;
+        }
+        registerRoot(() => <>
+          <Composition id="Alpha" component={Scene} width={32} height={32} fps={10} durationInFrames={20} />
+          <Composition id="Beta" component={Scene} width={32} height={32} fps={10} durationInFrames={20} />
+        </>);
+      `);
+      await Bun.write(manifest, JSON.stringify([
+        { id: "Alpha", ranges: [...ranges].reverse() },
+        { id: "Beta", ranges: [{startFrame: 17}] },
+      ]));
+      const common = ["--remotion-entry", "--renderer", "cpu", "--cuts", manifest];
+      const planned = Bun.spawnSync([process.execPath, cli, "render-batch", entry,
+        "--dry-run", "--out-dir", join(dir, "export"), "--composition", "Alpha", ...common]);
+      if (planned.exitCode !== 0) throw new Error(planned.stderr.toString());
+      const selected = JSON.parse(planned.stdout.toString()).plan[0];
+      expect(selected.frames).toBe(7);
+      expect(selected.sourceRanges).toEqual(ranges.map(({startFrame, endFrame}) => ({startFrame, endFrameExclusive: endFrame})));
+      for (const id of ["Alpha", "Beta"]) {
+        const running = Bun.spawn([process.execPath, cli, "preview", entry, id, ...common], {
+          stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(15_000),
+        });
+        try {
+          const url = new URL(await firstLine(running.stdout));
+          const meta = await (await fetch(new URL("metadata", url))).json();
+          if (id === "Alpha") {
+            expect(meta.sourceRanges).toEqual(ranges);
+            for (const [frame, status] of [[1, 200], [5, 400], [12, 200], [15, 400]]) {
+              const response = await fetch(new URL("frame/" + frame, url));
+              expect(response.status).toBe(status!);
+              await response.arrayBuffer();
+            }
+          } else {
+            expect(meta).toMatchObject({startFrame: 17, endFrame: 20});
+          }
+        } finally {
+          running.kill();
+          await running.exited;
+        }
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30000);
+
 test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
   "preview CLI scales native PNG and audio MP4 without changing layout or source clock",
   async () => {

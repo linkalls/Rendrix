@@ -492,6 +492,14 @@ page shows one-based **source** frame numbers (CLI ranges and `--frame` are
 zero-based). Scrubbing, stepping and loops skip discarded frames. The jump
 field rejects discarded frames; **Clear Range** restores all of the selected
 segments, not the discarded parts.
+To review cuts from a batch without retyping them, run
+`rendrix preview INPUT Asuka --cuts cuts.json`, optionally with `--audio`.
+It reads the same [batch cut manifest](docs/integration-api.md),
+using only the explicitly named composition's row. Unlike the inline flag,
+manifest ranges have **exclusive** ends. A single open range is supported;
+multiple ranges must all have an end. A missing row is an error, not a
+fallback to the full composition.
+
 `--loop` enables repeating before you press Play in either preview mode. The A/V
 page’s **Loop range** checkbox repeats that same MP4, including audio, without
 another render. It does not change export settings or guarantee a gapless join.
