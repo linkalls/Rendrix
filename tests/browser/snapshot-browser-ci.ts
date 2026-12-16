@@ -798,11 +798,33 @@ async function checkRefreshButton(profile: string) {
       const frameShown = 'document.querySelector("#frame-position")?.textContent.startsWith("Source frame 2 ")';
       await until(async () => await evaluate(frameShown) ? true : null, "Could not select source frame 2");
       const original = await evaluate("location.pathname");
-      await evaluate('document.querySelector("#refresh-preview").click()');
+      await evaluate(`(() => {
+        // Hold back the response so navigation cannot race the editor's second seek.
+        const fetchNow = window.fetch.bind(window);
+        let release;
+        const gate = new Promise(resolve => { release = resolve; });
+        window.releasePreviewRefresh = release;
+        window.fetch = async (input, init) => {
+          const response = await fetchNow(input, init);
+          if (input === "../../refresh" && init?.method === "POST") await gate;
+          return response;
+        };
+        document.querySelector("#refresh-preview").click();
+      })()`);
+      await until(async () => await evaluate('document.querySelector("#refresh-preview").disabled') ? true : null,
+        "Refresh did not start");
+      await evaluate(`(() => {
+        const frame = document.querySelector("#jump input");
+        frame.value = "4";
+        frame.form.requestSubmit();
+      })()`);
+      const latestFrameShown = 'document.querySelector("#frame-position")?.textContent.startsWith("Source frame 4 ")';
+      await until(async () => await evaluate(latestFrameShown) ? true : null, "Could not seek while rebuilding");
+      await evaluate("window.releasePreviewRefresh()");
       await until(async () => await evaluate(`location.pathname !== ${JSON.stringify(original)} &&
-        new URL(location.href).searchParams.get("frame") === "2" && (${frameShown}) &&
+        new URL(location.href).searchParams.get("frame") === "4" && (${latestFrameShown}) &&
         document.querySelector("video")?.readyState >= 2 && !document.querySelector("video").seeking`)
-        ? true : null, "Clicking Render updated preview did not open a new generation at the source frame");
+        ? true : null, "New generation did not restore the frame selected during rebuild");
     });
   } finally {
     if (cli.exitCode === null) cli.kill("SIGTERM");
@@ -837,7 +859,7 @@ try {
   }, ({ url }) => checkSnapshotSubtitles(url.href, join(dir, "chrome-snapshot-subtitles")));
   console.log("PASS: native snapshot switches subtitles, selects caption frames and restores a bookmarked frame");
   await checkRefreshButton(join(dir, "chrome-refresh"));
-  console.log("PASS: Chrome refresh button opens a new native generation at the selected source frame");
+  console.log("PASS: Chrome refresh restores the frame selected during the native rebuild");
   const mp4 = join(dir, "既存.mp4"), reviewText = join(dir, "レビュー字幕.srt");
   assert.equal(Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error",
     "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=0.8", "-i", tone, "-shortest",
