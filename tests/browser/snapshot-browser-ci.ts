@@ -774,9 +774,19 @@ async function checkRefreshButton(profile: string) {
   const project = await mkdtemp(join("tests", ".refresh-browser-"));
   const entry = join(project, "entry.tsx");
   const originalSource = await Bun.file("tests/fixture.tsx").text();
+  const manifest = join(project, "captions.json");
+  const tracks = [
+    { captionsFile: "en.srt", language: "eng" },
+    { captionsFile: "ja-review.srt", language: "jpn" },
+    { captionsFile: "ja-other.srt", language: "jpn" },
+  ];
+  for (const track of tracks) {
+    await Bun.write(join(project, track.captionsFile), "1\n00:00:00,000 --> 00:00:00,120\n" + track.captionsFile + "\n");
+  }
+  await Bun.write(manifest, JSON.stringify(tracks));
   await Bun.write(entry, originalSource);
   const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "preview",
-    entry, "--audio", "--refreshable", "--renderer", "cpu"],
+    entry, "--audio", "--refreshable", "--caption-manifest", manifest, "--renderer", "cpu"],
   { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
   const reader = cli.stdout.getReader();
   try {
@@ -815,6 +825,8 @@ async function checkRefreshButton(profile: string) {
       const editedSource = originalSource.replace("#102030", "#18dd24");
       assert.notEqual(editedSource, originalSource);
       await Bun.write(entry, editedSource);
+      // Another Japanese track now occupies the old index; the chosen file moves to index 2.
+      await Bun.write(manifest, JSON.stringify([tracks[0], tracks[2], tracks[1]]));
       await evaluate(`(() => {
         // Hold back the response so navigation cannot race the editor's second seek.
         const fetchNow = window.fetch.bind(window);
@@ -844,15 +856,21 @@ async function checkRefreshButton(profile: string) {
         const loop = document.querySelector("#loop-range");
         loop.checked = true;
         loop.dispatchEvent(new Event("change"));
+        const subtitles = document.querySelector("#caption-track-select");
+        subtitles.value = "1";
+        subtitles.dispatchEvent(new Event("change"));
         window.releasePreviewRefresh();
       })()`);
       await until(async () => await evaluate(`location.pathname !== ${JSON.stringify(original)} &&
         new URL(location.href).searchParams.get("frame") === "1" && (${latestFrameShown}) &&
         document.querySelector("video")?.readyState >= 2 && !document.querySelector("video").seeking &&
         document.querySelector("video").playbackRate === 1.5 && document.querySelector("#speed").value === "1.5" &&
-        document.querySelector("video").loop && document.querySelector("#loop-range").checked`)
+        document.querySelector("video").loop && document.querySelector("#loop-range").checked &&
+        document.querySelector("#caption-track-select").value === "2" &&
+        document.querySelector("video track")?.src.endsWith("/subtitle/2.vtt")`)
         ? true : null, "New generation did not restore the frame selected during rebuild");
       const latest = new URL(String(await evaluate("location.pathname")), address);
+      assert.match(await (await fetch(new URL("subtitle/2.vtt", latest))).text(), /ja-review/);
       assert.notDeepEqual(new Uint8Array(await (await fetch(new URL("preview.mp4", latest))).arrayBuffer()), originalBytes);
       await until(async () => await evaluate(`(() => {
         const video = document.querySelector("video");
@@ -898,7 +916,7 @@ try {
   }, ({ url }) => checkSnapshotSubtitles(url.href, join(dir, "chrome-snapshot-subtitles")));
   console.log("PASS: native snapshot switches subtitles, selects caption frames and restores a bookmarked frame");
   await checkRefreshButton(join(dir, "chrome-refresh"));
-  console.log("PASS: Chrome refresh restores speed, range loop and current frame alongside corrected pixels after a bad edit");
+  console.log("PASS: Chrome refresh restores the selected caption file even after two same-language tracks are reordered");
   const mp4 = join(dir, "既存.mp4"), reviewText = join(dir, "レビュー字幕.srt");
   assert.equal(Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error",
     "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=0.8", "-i", tone, "-shortest",

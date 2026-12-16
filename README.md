@@ -540,7 +540,9 @@ For edits to source files, start `rendrix preview INPUT --audio --refreshable`.
 Use **Render updated preview** after saving an edit. It builds a fresh native
 A/V render, including edits to imported modules. A successful rebuild opens
 the new version at the previous source frame if it is still in range, keeping
-the playback speed and **Loop range** setting. A selected subsection loop does
+the playback speed and **Loop range** setting. A selected subtitle track also
+carries over if the same file and language appear once in the updated manifest,
+even when reordered. A selected subsection loop does
 not carry over. A failed rebuild leaves the last playable preview available;
 see the terminal for errors.
 The first URL printed by the command always opens its latest version. This is

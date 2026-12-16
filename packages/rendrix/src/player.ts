@@ -1,4 +1,5 @@
 import { createElement, type ComponentType } from "react";
+import { createHash } from "node:crypto";
 import { copyFile, link, lstat, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
@@ -318,7 +319,7 @@ async function withPreviewSnapshot<T>(
   signal?: AbortSignal,
   playback: Pick<PreviewServerOptions, "initialFrame" | "initialLoop" | "chapters" | "saveMp4" | "embedCaptionsLanguage" | "timeoutMs"> & {
     cues?: Subtitle[];
-    subtitleSources?: readonly { cues: Subtitle[]; label: string }[];
+    subtitleSources?: readonly { cues: Subtitle[]; label: string; key: string }[];
     initialSubtitleTrack?: number;
     ranges?: readonly { startFrame: number; endFrame: number }[];
     openFinalRange?: boolean;
@@ -356,16 +357,16 @@ async function withPreviewSnapshot<T>(
         fps, durationInFrames: ranges.at(-1)!.endFrame, frameRanges: ranges,
       }).cues, fps, 0, result.frames)
       : previewCaptionCues(cues, fps, firstFrame, result.frames);
-    const tracks = playback.subtitleSources?.map(({ cues, label }) => {
+    const tracks = playback.subtitleSources?.map(({ cues, label, key }) => {
       const packed = packCues(cues);
-      return { cues: packed, label, vtt: writePlainWebVtt(packed) };
+      return { cues: packed, label, key, vtt: writePlainWebVtt(packed) };
     });
     const initial = playback.initialSubtitleTrack ?? 0;
     const selected = tracks?.[initial];
     const captionCues = selected?.cues ?? (playback.cues === undefined ? undefined : packCues(playback.cues));
     const captions = selected?.vtt ?? (captionCues === undefined ? undefined : writePlainWebVtt(captionCues));
     const picker = tracks && tracks.length > 1
-      ? { tracks: tracks.map(({ label }, value) => ({ label, value })), initial } : undefined;
+      ? { tracks: tracks.map(({ label, key }, value) => ({ label, key, value })), initial } : undefined;
     const body = snapshotPageBody(fps, firstFrame, result.frames, playback.initialFrame, playback.initialLoop,
       result.chapters ?? playback.chapters, captions !== undefined, ranges, playback.renderSourceFrame !== undefined, picker);
     let playable = out;
@@ -555,11 +556,12 @@ export async function withPreviewServer<T>(
     const frames = openFinalRange ? undefined : ranges?.reduce((n, range) => n + range.endFrame - range.startFrame, 0);
     const chapters = chapterInput === undefined ? undefined : resolveMp4Chapters(chapterInput, frames ?? (stop === undefined ? 0xffffffff : stop - start), "preview");
     const cues = captionsFile === undefined ? undefined : await readPreviewCaptions(captionsFile, options.signal);
-    const subtitleSources: { cues: Subtitle[]; label: string }[] | undefined = subtitleTracks === undefined ? undefined : [];
+    const subtitleSources: { cues: Subtitle[]; label: string; key: string }[] | undefined = subtitleTracks === undefined ? undefined : [];
     if (subtitleTracks && subtitleSources) for (const [index, track] of subtitleTracks.tracks.entries()) {
       subtitleSources.push({
         cues: await readPreviewCaptions(track.captionsFile, options.signal),
         label: (track.language ?? "Unknown language") + " (#" + index + ")",
+        key: createHash("sha256").update(JSON.stringify([resolve(track.captionsFile), track.language ?? null])).digest("hex"),
       });
     }
     // Preview always serves a browser-playable snapshot, not a delivery export.
