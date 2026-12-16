@@ -492,7 +492,10 @@ preview the same cuts on demand as native PNGs, with no MP4 or FFmpeg. The silen
 page shows one-based **source** frame numbers (CLI ranges and `--frame` are
 zero-based). Scrubbing, stepping and loops skip discarded frames. The jump
 field rejects discarded frames; **Clear Range** restores all of the selected
-segments, not the discarded parts.
+segments, not the discarded parts. In silent preview, use **Set In** and
+**Set Out** to narrow the selection, then copy **Export range (zero-based)**
+into `rendrix render`. The copied `--frames` argument keeps gaps out and
+uses zero-based inclusive source numbers even though the page is one-based.
 To review cuts from a batch without retyping them, run
 `rendrix preview INPUT Asuka --cuts cuts.json`, optionally with `--audio`.
 It reads the same [batch cut manifest](docs/integration-api.md),

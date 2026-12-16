@@ -14,6 +14,8 @@ export interface BrowserPlayerOptions<T> {
   initialLoop?: boolean;
   /** Inclusive zero-based limits. Clear Range restores these bounds. */
   bounds?: PreviewRange;
+  /** Observe initial bounds and user edits in zero-based playback frames. */
+  onRangeChange?(range: PreviewRange): void;
   /** Optional source-frame labels for an internally compact playback order. */
   frameLabels?: {
     sourceDuration: number;
@@ -193,6 +195,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   const onLoop = () => playback.setLoop(loop.checked);
   const setRange = (start: number, end: number) => {
     playback.setRange(start, end);
+    options.onRangeChange?.(playback.getRange());
     update();
   };
   const onMarkIn = () => setRange(playback.getSnapshot().frame, playback.getRange().end);
@@ -226,6 +229,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   markOut.addEventListener("click", onMarkOut);
   resetRange.addEventListener("click", onResetRange);
   void playback.seek(initialFrame);
+  options.onRangeChange?.(playback.getRange());
   update();
 
   return Object.freeze({

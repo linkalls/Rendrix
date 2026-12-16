@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withPreviewServer } from "rendrix/player";
 import { renderStill, selectComposition } from "rendrix/render";
-import { createPreviewFrameTimeline } from "../packages/rendrix/src/preview-frame-timeline";
+import { createPreviewFrameTimeline, formatPreviewExportFrames } from "../packages/rendrix/src/preview-frame-timeline";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const input = "tests/preview-range-fixture.tsx";
@@ -57,6 +57,14 @@ test("kept-frame clock maps cuts without expanding omitted frames", () => {
   expect(t.toIndex(3)).toBeUndefined();
   expect(t.toIndex(NaN)).toBeUndefined();
   expect(() => t.toSource(5)).toThrow("outside the kept frames");
+});
+
+test("exporting a preview range clips source segments without filling discarded frames", () => {
+  const ranges = [{startFrame: 1, endFrame: 5}, {startFrame: 12, endFrame: 15}];
+  expect(formatPreviewExportFrames(ranges, 1, 14)).toBe("1-4,12-14");
+  expect(formatPreviewExportFrames(ranges, 4, 13)).toBe("4-4,12-13");
+  expect(formatPreviewExportFrames(ranges, 13, 13)).toBe("13-13");
+  expect(formatPreviewExportFrames(ranges, 5, 11)).toBe("");
 });
 
 test("preview CLI rejects invalid configuration before reading the scene", () => {

@@ -20,3 +20,16 @@ export function createPreviewFrameTimeline(ranges: readonly { startFrame: number
     },
   };
 }
+
+/** Format inclusive source bounds without adding back discarded frames. */
+export function formatPreviewExportFrames(
+  ranges: readonly { startFrame: number; endFrame: number }[],
+  start: number,
+  end: number,
+): string {
+  return ranges.flatMap(range => {
+    const first = Math.max(range.startFrame, start);
+    const last = Math.min(range.endFrame - 1, end);
+    return first <= last ? [`${first}-${last}`] : [];
+  }).join(",");
+}

@@ -1,5 +1,5 @@
 import { mountBrowserPlayer } from "./browser-player";
-import { createPreviewFrameTimeline } from "./preview-frame-timeline";
+import { createPreviewFrameTimeline, formatPreviewExportFrames } from "./preview-frame-timeline";
 
 const host = document.querySelector<HTMLElement>("#preview")!;
 try {
@@ -42,11 +42,24 @@ try {
     }, 30_000);
     download = { blob, url, timer };
   });
+  const exportLabel = document.createElement("label");
+  const exportArg = document.createElement("input");
+  exportLabel.textContent = "Export range (zero-based): ";
+  exportArg.id = "preview-export-frames";
+  exportArg.type = "text";
+  exportArg.readOnly = true;
+  exportArg.size = 32;
+  exportArg.spellcheck = false;
+  exportLabel.append(exportArg);
+  const kept = sourceRanges ?? [{ startFrame, endFrame }];
   const player = mountBrowserPlayer(host, {
     fps, durationInFrames: timeline?.length ?? durationInFrames, initialFrame, initialLoop,
     bounds: timeline ? undefined : { start: startFrame, end: endFrame - 1 },
     frameLabels: timeline ? { sourceDuration: durationInFrames, toSource, toIndex } : undefined,
     label: "Rendrix preview",
+    onRangeChange({ start, end }) {
+      exportArg.value = "--frames " + formatPreviewExportFrames(kept, toSource(start), toSource(end));
+    },
     async load(frame, signal) {
       const response = await fetch(`./frame/${toSource(frame)}`, { signal });
       if (!response.ok) throw new Error(`Could not load frame ${frame}`);
@@ -78,7 +91,7 @@ try {
       }
     },
   });
-  player.root.append(save);
+  player.root.append(save, exportLabel);
   window.addEventListener("pagehide", () => { displayed = undefined; void player.dispose(); }, { once: true });
 } catch (error) {
   host.textContent = error instanceof Error ? error.message : "Preview could not start.";

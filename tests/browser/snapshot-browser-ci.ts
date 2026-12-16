@@ -630,6 +630,12 @@ async function checkSilentCuts(url: URL, profile: string, downloads: string, exp
       `document.querySelector('[data-role="frame"]')?.textContent === "Displayed frame: ${frame} of 20"`,
     ) ? true : null, "Silent cuts did not display source frame " + frame);
     await waitDisplayed(5);
+    const exportRange = () => evaluate('document.querySelector("#preview-export-frames")?.value');
+    const action = (label: string) => evaluate(`Array.from(document.querySelectorAll("button"))
+      .find(button => button.textContent === ${JSON.stringify(label)}).click()`);
+    assert.equal(await exportRange(), "--frames 1-4,12-14");
+    await action("Set In");
+    assert.equal(await exportRange(), "--frames 4-4,12-14");
     await evaluate(`document.querySelector('section').dispatchEvent(
       new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))`);
     await waitDisplayed(13);
@@ -640,6 +646,10 @@ async function checkSilentCuts(url: URL, profile: string, downloads: string, exp
       return input.validationMessage;
     })()`), "That source frame is not in a kept range.");
     await waitDisplayed(13);
+    await action("Set Out");
+    assert.equal(await exportRange(), "--frames 4-4,12-12");
+    await action("Clear Range");
+    assert.equal(await exportRange(), "--frames 1-4,12-14");
     await evaluate(`(() => {
       const input = document.querySelector("form input");
       input.value = "15";
