@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withPreviewServer } from "rendrix/player";
 import { renderStill, selectComposition } from "rendrix/render";
+import { createPreviewFrameTimeline } from "../packages/rendrix/src/preview-frame-timeline";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const input = "tests/preview-range-fixture.tsx";
@@ -25,9 +26,10 @@ test("preview CLI rejects counts, open lists and reversed ranges", () => {
   }
 });
 
-test("audio preview validates closed ranges, kept-frame seeks and output-relative chapter offsets", async () => {
+test("preview validates closed ranges, kept-frame seeks and output-relative chapter offsets", async () => {
   for (const [args, diagnostic] of [
-    [["--frames", "1-4,12-14"], "one contiguous range"],
+    [["--frames", "1-4,4-7"], "must not overlap"],
+    [["--frames", "1-4,12-14", "--frame", "7"], "inside a kept source frame range"],
     [["--audio", "--frames", "1-4,4-7"], "must not overlap"],
     [["--audio", "--frames", "5-2,10-12"], "nonempty"],
     [["--audio", "--frames", "1-4,12-14", "--frame", "7"], "inside a kept source frame range"],
@@ -36,14 +38,25 @@ test("audio preview validates closed ranges, kept-frame seeks and output-relativ
     expect(p.exitCode).toBe(1);
     expect(p.stderr.toString()).toContain(diagnostic);
   }
-  await expect(withPreviewServer({ input: "not-read.tsx", frameRanges: [{startFrame: 2, endFrame: 3}] }, async () => {}))
-    .rejects.toThrow("require audio preview mode");
+  await expect(withPreviewServer({ input: "not-read.tsx", frameRanges: [{startFrame: 2}] }, async () => {}))
+    .rejects.toThrow("closed source ranges");
   await expect(withPreviewServer({ input: "not-read.tsx", audio: true, frameRanges: [{startFrame: 2}] }, async () => {}))
     .rejects.toThrow("closed source ranges");
   await expect(withPreviewServer({ input: "not-read.tsx", audio: true,
     frameRanges: [{startFrame: 2, endFrame: 4}, {startFrame: 10, endFrame: 11}],
     chapters: [{startFrame: 0, title: "Start"}, {startFrame: 3, title: "Too late"}] }, async () => {}))
     .rejects.toThrow("startFrame must begin at 0 and increase within the output frames");
+});
+
+test("kept-frame clock maps cuts without expanding omitted frames", () => {
+  const t = createPreviewFrameTimeline([{startFrame: 1, endFrame: 3}, {startFrame: 999_999, endFrame: 1_000_002}]);
+  expect(t.length).toBe(5);
+  expect(Array.from({ length: t.length }, (_, i) => t.toSource(i))).toEqual([1, 2, 999_999, 1_000_000, 1_000_001]);
+  expect(t.toIndex(999_999)).toBe(2);
+  expect(t.toIndex(1_000_001)).toBe(4);
+  expect(t.toIndex(3)).toBeUndefined();
+  expect(t.toIndex(NaN)).toBeUndefined();
+  expect(() => t.toSource(5)).toThrow("outside the kept frames");
 });
 
 test("preview CLI rejects invalid configuration before reading the scene", () => {
@@ -306,6 +319,41 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
       }
     }
   }, 35000,
+);
+
+test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
+  "silent cuts serve the original PNG at each kept source frame and reject gaps without FFmpeg", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-silent-cuts-"));
+    const processHandle = Bun.spawn([process.execPath, cli, "preview", input, "--renderer", "cpu",
+      "--frames", "12-14,1-4", "--frame", "13", "--loop"], {
+      stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(20_000),
+      env: { ...process.env, RENDRIX_FFMPEG: join(dir, "missing"), RENDRIX_FFPROBE: join(dir, "also-missing") },
+    });
+    try {
+      const url = new URL(await firstLine(processHandle.stdout));
+      expect(await (await fetch(new URL("metadata", url))).json()).toEqual({
+        fps: 10, durationInFrames: 20, startFrame: 1, endFrame: 15,
+        initialFrame: 13, initialLoop: true,
+        sourceRanges: [{startFrame: 1, endFrame: 5}, {startFrame: 12, endFrame: 15}],
+      });
+      for (const frame of [1, 4, 12, 13, 14]) {
+        const path = join(dir, `frame-${frame}.png`);
+        await renderStill({ input, renderer: "cpu", frame, out: path });
+        const response = await fetch(new URL(`frame/${frame}`, url));
+        expect(response.status).toBe(200);
+        expect(Buffer.from(await response.arrayBuffer()).equals(await readFile(path))).toBe(true);
+      }
+      for (const frame of [0, 5, 11, 15, 20]) expect((await fetch(new URL(`frame/${frame}`, url))).status).toBe(400);
+      expect((await fetch(new URL("preview.mp4", url))).status).toBe(404);
+    } finally {
+      processHandle.kill("SIGTERM");
+      expect(await processHandle.exited).toBe(0);
+      await rm(dir, { recursive: true, force: true });
+    }
+    await expect(withPreviewServer({ input, renderer: "cpu",
+      frameRanges: [{startFrame: 1, endFrame: 5}, {startFrame: 19, endFrame: 21}],
+    }, async () => { throw new Error("Invalid range accepted"); })).rejects.toThrow("inside the composition durationInFrames");
+  }, 30_000,
 );
 
 test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(

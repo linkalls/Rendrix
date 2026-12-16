@@ -486,7 +486,12 @@ frame readout and step buttons follow the original frame numbers across the cut.
 the source frame numbers, but play only the kept media. `--captions` takes the
 original SRT/VTT and trims it to the same ranges. `--chapters` takes **output**
 frame offsets (0 and 30 for the example). Ranges play in source order and
-must be closed, non-overlapping and no more than 256. The silent PNG preview still accepts one range only.
+must be closed, non-overlapping and no more than 256. Omit `--audio` to
+preview the same cuts on demand as native PNGs, with no MP4 or FFmpeg. The silent
+page shows one-based **source** frame numbers (CLI ranges and `--frame` are
+zero-based). Scrubbing, stepping and loops skip discarded frames. The jump
+field rejects discarded frames; **Clear Range** restores all of the selected
+segments, not the discarded parts.
 `--loop` enables repeating before you press Play in either preview mode. The A/V
 page’s **Loop range** checkbox repeats that same MP4, including audio, without
 another render. It does not change export settings or guarantee a gapless join.

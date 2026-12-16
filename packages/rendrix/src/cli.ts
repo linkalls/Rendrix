@@ -834,9 +834,8 @@ async function main(args: string[]) {
     const audioTracks = tracksFile === undefined ? undefined : await readAudioTracks(tracksFile);
     const frames = values.frames;
     const multi = /^\d+-\d+(?:,\d+-\d+)+$/.test(frames ?? "");
-    if (multi && !audio) throw new Error("Silent preview --frames expects one contiguous range: START-END or START-");
     if (!multi && frames !== undefined && !/^\d+-\d*$/.test(frames)) {
-      throw new Error("Preview --frames expects one contiguous range, or a list of closed inclusive ranges with --audio");
+      throw new Error("Preview --frames expects one contiguous range, or a list of closed inclusive ranges");
     }
     const range = multi ? sequenceRanges(frames) : cliFrameRange({ frames });
     if (positionals[2] !== undefined && values.composition !== undefined) {

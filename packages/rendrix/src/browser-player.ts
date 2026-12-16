@@ -14,6 +14,12 @@ export interface BrowserPlayerOptions<T> {
   initialLoop?: boolean;
   /** Inclusive zero-based limits. Clear Range restores these bounds. */
   bounds?: PreviewRange;
+  /** Optional source-frame labels for an internally compact playback order. */
+  frameLabels?: {
+    sourceDuration: number;
+    toSource(index: number): number;
+    toIndex(source: number): number | undefined;
+  };
 }
 
 /** Mounts an independent view. The host owns frame loading and painting. */
@@ -21,6 +27,8 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   const first = options.bounds?.start ?? 0;
   const last = options.bounds?.end ?? options.durationInFrames - 1;
   const initialFrame = options.initialFrame ?? first;
+  const toSource = (index: number) => options.frameLabels?.toSource(index) ?? index;
+  const sourceDuration = options.frameLabels?.sourceDuration ?? options.durationInFrames;
   if (!Number.isSafeInteger(initialFrame) || initialFrame < first || initialFrame > last) {
     throw new RangeError("Initial frame is outside the preview range");
   }
@@ -110,17 +118,18 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
     scrub.min = String(start);
     scrub.max = String(end);
     scrub.value = String(snapshot.frame);
-    jumpFrame.min = String(start + 1);
-    jumpFrame.max = String(end + 1);
-    jumpFrame.placeholder = String(snapshot.frame + 1);
-    const rangeText = `Frames ${start + 1}–${end + 1}`;
+    jumpFrame.min = String(toSource(start) + 1);
+    jumpFrame.max = String(toSource(end) + 1);
+    jumpFrame.placeholder = String(toSource(snapshot.frame) + 1);
+    const rangeText = `Frames ${toSource(start) + 1}–${toSource(end) + 1}${
+      options.frameLabels ? ` (${end - start + 1} kept)` : ""}`;
     if (rangeReadout.textContent !== rangeText) rangeReadout.textContent = rangeText;
     markIn.disabled = snapshot.mode === "playing" || snapshot.frame === start;
     markOut.disabled = snapshot.mode === "playing" || snapshot.frame === end;
     resetRange.disabled = start === first && end === last;
-    scrub.setAttribute("aria-valuetext", `Frame ${snapshot.frame + 1} of ${options.durationInFrames}`);
+    scrub.setAttribute("aria-valuetext", `Frame ${toSource(snapshot.frame) + 1} of ${sourceDuration}`);
     if (drawn === undefined) frameReadout.textContent = "No frame displayed";
-    else frameReadout.textContent = `Displayed frame: ${drawn + 1} of ${options.durationInFrames}`;
+    else frameReadout.textContent = `Displayed frame: ${toSource(drawn) + 1} of ${sourceDuration}`;
     const error = displayFailed ? "Could not display frame." : loadFailed() ? "Could not load frame." : "";
     if (errorReadout.textContent !== error) errorReadout.textContent = error;
   };
@@ -163,9 +172,16 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
     const { start, end } = playback.getRange();
     if (Number.isSafeInteger(target) && target >= start && target <= end) void playback.seek(target);
   };
+  const onJumpInput = () => jumpFrame.setCustomValidity("");
   const onJump = (event: SubmitEvent) => {
     event.preventDefault();
-    const target = jumpFrame.valueAsNumber - 1;
+    const source = jumpFrame.valueAsNumber - 1;
+    const target = options.frameLabels ? options.frameLabels.toIndex(source) : source;
+    if (target === undefined) {
+      jumpFrame.setCustomValidity("That source frame is not in a kept range.");
+      jumpFrame.reportValidity();
+      return;
+    }
     const { start, end } = playback.getRange();
     if (!Number.isSafeInteger(target) || target < start || target > end) return;
     jumpFrame.value = "";
@@ -202,6 +218,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
   root.addEventListener("keydown", onKeyDown);
   toggle.addEventListener("click", onToggle);
   scrub.addEventListener("input", onScrub);
+  jumpFrame.addEventListener("input", onJumpInput);
   jump.addEventListener("submit", onJump);
   speed.addEventListener("change", onSpeed);
   loop.addEventListener("change", onLoop);
@@ -226,6 +243,7 @@ export function mountBrowserPlayer<T>(host: HTMLElement, options: BrowserPlayerO
       root.removeEventListener("keydown", onKeyDown);
       toggle.removeEventListener("click", onToggle);
       scrub.removeEventListener("input", onScrub);
+      jumpFrame.removeEventListener("input", onJumpInput);
       jump.removeEventListener("submit", onJump);
       speed.removeEventListener("change", onSpeed);
       loop.removeEventListener("change", onLoop);

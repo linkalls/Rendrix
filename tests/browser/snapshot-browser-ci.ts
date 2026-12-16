@@ -619,6 +619,41 @@ async function checkSilentPng(url: string, profile: string, downloads: string, e
   }
 }
 
+async function checkSilentCuts(url: URL, profile: string, downloads: string, expected: Buffer) {
+  await mkdir(downloads);
+  await inChrome(profile, async (cdp, evaluate) => {
+    await cdp("Page.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+    const start = new URL(url);
+    start.searchParams.set("frame", "7"); // Discarded source frame falls back to the configured frame.
+    await cdp("Page.navigate", { url: start.href });
+    const waitDisplayed = (frame: number) => until(async () => await evaluate(
+      `document.querySelector('[data-role="frame"]')?.textContent === "Displayed frame: ${frame} of 20"`,
+    ) ? true : null, "Silent cuts did not display source frame " + frame);
+    await waitDisplayed(5);
+    await evaluate(`document.querySelector('section').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))`);
+    await waitDisplayed(13);
+    assert.equal(await evaluate(`(() => {
+      const input = document.querySelector("form input");
+      input.value = "9";
+      input.form.requestSubmit();
+      return input.validationMessage;
+    })()`), "That source frame is not in a kept range.");
+    await waitDisplayed(13);
+    await evaluate(`(() => {
+      const input = document.querySelector("form input");
+      input.value = "15";
+      input.dispatchEvent(new Event("input"));
+      input.form.requestSubmit();
+    })()`);
+    await waitDisplayed(15);
+    await evaluate('document.querySelector("#save-preview-png").click()', true);
+    const file = join(downloads, "frame-15.png");
+    assert.deepEqual(await until(async () => await Bun.file(file).exists() ? readFile(file) : null,
+      "The kept PNG was not downloaded under its source frame number"), expected);
+  });
+}
+
 const dir = await mkdtemp(join(tmpdir(), "rendrix-snapshot-browser-"));
 try {
   const tone = join(dir, "tone.wav");
@@ -699,6 +734,13 @@ try {
   await withPreviewServer({ input: "tests/preview-range-fixture.tsx", renderer: "cpu",
     startFrame: 8, endFrame: 12, initialFrame: 9, initialLoop: true }, ({ url }) => checkSilentPng(url.href, join(dir, "chrome-silent"), join(dir, "downloads"), expected));
   console.log("PASS: browser downloads the exact displayed native PNG, even during a pending seek, without another render");
+  const kept = join(dir, "kept-frame.png");
+  await renderStill({ input: "tests/preview-range-fixture.tsx", renderer: "cpu", frame: 14, out: kept });
+  const keptBytes = await readFile(kept);
+  await withPreviewServer({ input: "tests/preview-range-fixture.tsx", renderer: "cpu", initialFrame: 4,
+    frameRanges: [{startFrame: 1, endFrame: 5}, {startFrame: 12, endFrame: 15}],
+  }, ({ url }) => checkSilentCuts(url, join(dir, "chrome-cuts"), join(dir, "cuts-downloads"), keptBytes));
+  console.log("PASS: silent Chrome preview skipped a cut, rejected a gap jump, and downloaded the exact kept PNG by source number");
 } finally {
   await rm(dir, { recursive: true, force: true });
 }

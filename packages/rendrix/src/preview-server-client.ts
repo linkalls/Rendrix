@@ -1,15 +1,19 @@
 import { mountBrowserPlayer } from "./browser-player";
+import { createPreviewFrameTimeline } from "./preview-frame-timeline";
 
 const host = document.querySelector<HTMLElement>("#preview")!;
 try {
   const data = await fetch("./metadata");
   if (!data.ok) throw new Error("Could not load preview metadata");
   const { fps, durationInFrames, startFrame = 0, endFrame = durationInFrames,
-    initialFrame: configuredFrame = startFrame, initialLoop = false } = await data.json();
+    initialFrame: configuredFrame = startFrame, initialLoop = false, sourceRanges } = await data.json();
+  const timeline = sourceRanges ? createPreviewFrameTimeline(sourceRanges) : undefined;
+  const toIndex = (frame: number) => timeline ? timeline.toIndex(frame) :
+    Number.isSafeInteger(frame) && frame >= startFrame && frame < endFrame ? frame : undefined;
+  const toSource = (frame: number) => timeline ? timeline.toSource(frame) : frame;
   const frameArg = new URL(location.href).searchParams.get("frame");
   const sourceFrame = frameArg && /^[1-9][0-9]*$/.test(frameArg) ? Number(frameArg) - 1 : NaN;
-  const initialFrame = Number.isSafeInteger(sourceFrame) && sourceFrame >= startFrame && sourceFrame < endFrame ?
-    sourceFrame : configuredFrame;
+  const initialFrame = toIndex(sourceFrame) ?? toIndex(configuredFrame);
   const canvas = document.createElement("canvas");
   const save = document.createElement("button");
   save.type = "button";
@@ -39,9 +43,12 @@ try {
     download = { blob, url, timer };
   });
   const player = mountBrowserPlayer(host, {
-    fps, durationInFrames, initialFrame, initialLoop, bounds: { start: startFrame, end: endFrame - 1 }, label: "Rendrix preview",
+    fps, durationInFrames: timeline?.length ?? durationInFrames, initialFrame, initialLoop,
+    bounds: timeline ? undefined : { start: startFrame, end: endFrame - 1 },
+    frameLabels: timeline ? { sourceDuration: durationInFrames, toSource, toIndex } : undefined,
+    label: "Rendrix preview",
     async load(frame, signal) {
-      const response = await fetch(`./frame/${frame}`, { signal });
+      const response = await fetch(`./frame/${toSource(frame)}`, { signal });
       if (!response.ok) throw new Error(`Could not load frame ${frame}`);
       const blob = await response.blob();
       const bitmap = await createImageBitmap(blob);
@@ -60,7 +67,7 @@ try {
         if (canvas.parentElement !== surface) surface.append(canvas);
         // A seek target is not a displayed frame. Keep the last successful
         // PNG while a new frame is pending; do not re-encode the canvas.
-        displayed = { blob, frame };
+        displayed = { blob, frame: toSource(frame) };
         save.disabled = false;
       } catch (error) {
         displayed = undefined;

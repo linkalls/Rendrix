@@ -471,10 +471,9 @@ export async function withPreviewServer<T>(
   }
   let ranges: { startFrame: number; endFrame: number }[] | undefined;
   if (options.frameRanges !== undefined) {
-    if (!options.audio) throw new Error("Multiple source ranges require audio preview mode");
     if (!Array.isArray(options.frameRanges) || options.frameRanges.length > 256 ||
         options.frameRanges.some(range => !range || range.endFrame === undefined)) {
-      throw new Error("Audio preview accepts at most 256 closed source ranges");
+      throw new Error("Preview accepts at most 256 closed source ranges");
     }
     ranges = normalizeFrameRanges({ frameRanges: options.frameRanges, startFrame: options.startFrame, endFrame: stop }, 0xffffffff);
     if (initialFrame !== undefined && (!Number.isSafeInteger(initialFrame)
@@ -519,13 +518,19 @@ export async function withPreviewServer<T>(
   const script = await bundle.outputs[0].text();
 
   return withPreviewPlayer(options, player => {
-    const end = stop ?? player.durationInFrames;
+    const duration = player.durationInFrames;
+    if (ranges && ranges.at(-1)!.endFrame > duration) {
+      throw new RangeError("Preview ranges must be inside the composition durationInFrames");
+    }
+    const first = ranges?.[0]!.startFrame ?? start;
+    const end = ranges?.at(-1)!.endFrame ?? stop ?? duration;
     if (start >= end || end > player.durationInFrames) {
       throw new RangeError("Preview range must be nonempty and inside the composition durationInFrames");
     }
-    validatePreviewInitialFrame(initialFrame, start, end);
+    validatePreviewInitialFrame(initialFrame, first, end);
     const metadata = { fps: player.fps, durationInFrames: player.durationInFrames,
-      ...(start !== 0 || end !== player.durationInFrames ? { startFrame: start, endFrame: end } : {}),
+      ...(first !== 0 || end !== duration ? { startFrame: first, endFrame: end } : {}),
+      ...(ranges ? { sourceRanges: ranges } : {}),
       ...(initialFrame !== undefined ? { initialFrame } : {}), ...(initialLoop ? { initialLoop: true } : {}) };
     return withLoopbackSite(async (route, request) => {
       if (request.method !== "GET") return new Response(null, { status: 404 });
@@ -535,7 +540,10 @@ export async function withPreviewServer<T>(
       const match = /^frame\/(\d+)$/.exec(route);
       if (!match) return new Response(null, { status: 404 });
       const frame = Number(match[1]);
-      if (!Number.isSafeInteger(frame) || frame < start || frame >= end) return new Response(null, { status: 400 });
+      if (!Number.isSafeInteger(frame) || frame < first || frame >= end ||
+          (ranges && !ranges.some(range => frame >= range.startFrame && frame < range.endFrame))) {
+        return new Response(null, { status: 400 });
+      }
       const result = await player.request(frame);
       if (result.status !== "ready") return new Response(null, { status: result.status === "error" ? 500 : 409 });
       return new Response(new Uint8Array(result.value), {
