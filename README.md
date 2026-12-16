@@ -535,6 +535,16 @@ selects frames that overlap the cue without seeking or starting a loop.
 seeking or interrupting playback. Reloading that tab restores the frame as long
 as the same preview command is still running. A discarded or invalid frame in
 the URL falls back to the configured starting frame.
+
+For edits to source files, start `rendrix preview INPUT --audio --refreshable`.
+Use **Render updated preview** after saving an edit. It builds a fresh native
+A/V render, including edits to imported modules. A successful rebuild opens
+the new version at the previous source frame if it is still in range. A failed
+rebuild leaves the last playable preview available; see the terminal for errors.
+The first URL printed by the command always opens its latest version. This is
+an explicit rebuild, not a file watcher. Use **Download preview MP4** for each
+version; `--save-mp4` and `--embed-captions` cannot be combined with this mode.
+
 The **Playback speed** picker changes audio and video together from 0.25× to 2×
 without rebuilding the snapshot or changing export timing.
 **Previous frame** and **Next frame** pause the clip and move one source frame.

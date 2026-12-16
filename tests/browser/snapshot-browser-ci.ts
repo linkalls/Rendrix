@@ -770,6 +770,46 @@ async function checkSnapshotSubtitles(url: string, profile: string) {
   });
 }
 
+async function checkRefreshButton(profile: string) {
+  const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "preview",
+    "tests/fixture.tsx", "--audio", "--refreshable", "--renderer", "cpu"],
+  { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  const reader = cli.stdout.getReader();
+  try {
+    let line = "";
+    const timer = setTimeout(() => { if (cli.exitCode === null) cli.kill(); }, 20_000);
+    try {
+      while (!line.includes("\n")) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error("Refresh CLI did not print its session URL");
+        line += new TextDecoder().decode(value);
+      }
+    } finally { clearTimeout(timer); reader.releaseLock(); }
+    const address = new URL(line.trim());
+    await inChrome(profile, async (cdp, evaluate) => {
+      await cdp("Page.navigate", { url: address.href });
+      await until(async () => await evaluate('document.querySelector("video")?.readyState >= 2') ? true : null,
+        "The initial refreshable preview did not load");
+      await evaluate(`(() => {
+        const frame = document.querySelector("#jump input");
+        frame.value = "2";
+        frame.form.requestSubmit();
+      })()`);
+      const frameShown = 'document.querySelector("#frame-position")?.textContent.startsWith("Source frame 2 ")';
+      await until(async () => await evaluate(frameShown) ? true : null, "Could not select source frame 2");
+      const original = await evaluate("location.pathname");
+      await evaluate('document.querySelector("#refresh-preview").click()');
+      await until(async () => await evaluate(`location.pathname !== ${JSON.stringify(original)} &&
+        new URL(location.href).searchParams.get("frame") === "2" && (${frameShown}) &&
+        document.querySelector("video")?.readyState >= 2 && !document.querySelector("video").seeking`)
+        ? true : null, "Clicking Render updated preview did not open a new generation at the source frame");
+    });
+  } finally {
+    if (cli.exitCode === null) cli.kill("SIGTERM");
+    await cli.exited;
+  }
+}
+
 const dir = await mkdtemp(join(tmpdir(), "rendrix-snapshot-browser-"));
 try {
   const tone = join(dir, "tone.wav");
@@ -796,6 +836,8 @@ try {
     subtitleTracks: { tracks: [{captionsFile: firstTrack, language: "eng"}, {captionsFile: secondTrack, language: "jpn"}], initial: 1 },
   }, ({ url }) => checkSnapshotSubtitles(url.href, join(dir, "chrome-snapshot-subtitles")));
   console.log("PASS: native snapshot switches subtitles, selects caption frames and restores a bookmarked frame");
+  await checkRefreshButton(join(dir, "chrome-refresh"));
+  console.log("PASS: Chrome refresh button opens a new native generation at the selected source frame");
   const mp4 = join(dir, "既存.mp4"), reviewText = join(dir, "レビュー字幕.srt");
   assert.equal(Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error",
     "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=0.8", "-i", tone, "-shortest",
