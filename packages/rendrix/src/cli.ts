@@ -916,7 +916,7 @@ async function main(args: string[]) {
     process.on("SIGINT", cancel);
     process.on("SIGTERM", cancel);
     try {
-      let previewCaptions = captionsFile;
+      let subtitleTracks: Parameters<typeof withPreviewServer>[0]["subtitleTracks"];
       if (previewCaptionManifest !== undefined) {
         const tracks = await readPreviewCaptionManifest(previewCaptionManifest, saveMp4, composition, stop.signal);
         const index = Number(previewCaptionTrack ?? 0);
@@ -925,11 +925,11 @@ async function main(args: string[]) {
         if (embedCaptionsLanguage !== undefined && embedCaptionsLanguage !== (track.language ?? "und")) {
           throw new Error("--embed-captions language must match the selected manifest track (" + (track.language ?? "und") + ")");
         }
-        previewCaptions = track.captionsFile;
+        subtitleTracks = { tracks, initial: index };
       }
       await withPreviewServer({
         input: positionals[1]!, engine: values.engine, fonts: values.font, renderer: values.renderer as Renderer,
-        audio, audioWav: values["audio-wav"], audioTracks, sourceNarration, captionsFile: previewCaptions, chapters, sourceChapters, saveMp4, embedCaptionsLanguage, scale, signal: stop.signal,
+        audio, audioWav: values["audio-wav"], audioTracks, sourceNarration, captionsFile, subtitleTracks, chapters, sourceChapters, saveMp4, embedCaptionsLanguage, scale, signal: stop.signal,
         ...range, initialFrame, initialLoop: values.loop, configOverrides,
         timeoutMs: values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]), metadataTimeoutMs,
         remotionEntry: values["remotion-entry"], publicDir: values["public-dir"], assetMapFile,

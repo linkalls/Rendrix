@@ -871,6 +871,16 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
         expect(await (await fetch(new URL("caption-cues.json", url))).json()).toEqual([
           {startMs: 200, endMs: 400, text: "日本語"}, {startMs: 400, endMs: 500, text: "日本語"},
         ]);
+        expect(await (await fetch(url)).text()).toContain('<option value="1" selected>jpn (#1)</option>');
+        expect(await (await fetch(new URL("subtitle/0.json", url))).json()).toEqual([
+          {startMs: 0, endMs: 400, text: "English"}, {startMs: 400, endMs: 900, text: "English"},
+        ]);
+        expect(await (await fetch(new URL("subtitle/1.json", url))).json()).toEqual([
+          {startMs: 200, endMs: 400, text: "日本語"}, {startMs: 400, endMs: 500, text: "日本語"},
+        ]);
+        expect((await fetch(new URL("subtitle/1.vtt", url), {method: "HEAD"})).status).toBe(200);
+        expect((await fetch(new URL("subtitle/1.json", url), {method: "POST"})).status).toBe(404);
+        expect((await fetch(new URL("subtitle/2.vtt", url))).status).toBe(404);
         const {streams} = JSON.parse(new TextDecoder().decode(await output([ffprobe, "-v", "error", "-select_streams", "s",
           "-show_entries", "stream=codec_name:stream_tags=language", "-of", "json", saved])));
         expect(streams).toEqual([{codec_name: "mov_text", tags: {language: "jpn"}}]);

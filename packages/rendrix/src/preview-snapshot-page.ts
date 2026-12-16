@@ -150,6 +150,8 @@ const playbackToolsSource = `function attachPlaybackTools(video, beforeSeek = ()
       track.kind = "captions";
       track.label = captionPicker.selectedOptions[0].textContent;
       track.src = "./subtitle/" + captionPicker.value + ".vtt";
+      const download = document.querySelector("#preview-caption-download");
+      if (download) download.href = track.src;
       trackStatus.textContent = "Loading subtitle track…";
       track.addEventListener("load", () => {
         if (track.isConnected) trackStatus.textContent = "";
@@ -379,7 +381,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
 
 /** A/V snapshots let the browser play the already-muxed audio and video together. */
 export function snapshotPageBody(fps: number, firstFrame: number, frameCount: number, initialFrame = firstFrame, initialLoop = false, chapters: readonly Mp4Chapter[] = [], hasCaptions = false,
-  sourceRanges?: readonly { startFrame: number; endFrame: number }[], canSaveSourceFrame = false): string {
+  sourceRanges?: readonly { startFrame: number; endFrame: number }[], canSaveSourceFrame = false, subtitleTracks?: ReviewCaptionTracks): string {
   const ranges = sourceRanges ?? [{ startFrame: firstFrame, endFrame: firstFrame + frameCount }];
   const lastFrame = (ranges.at(-1)?.endFrame ?? 0) - 1;
   if (!Number.isSafeInteger(fps) || fps < 1 || !Number.isSafeInteger(firstFrame) || firstFrame < 0 ||
@@ -415,10 +417,10 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const chapterMenu = chapterPicker(chapters.map(({ startFrame, title }) => ({ value: sourceAt(startFrame), label: title })));
   return '<section id="snapshot" tabindex="0" aria-label="Audio and video preview" aria-describedby="snapshot-shortcuts">' +
     `<video controls playsinline preload="metadata"${initialLoop ? " loop" : ""} src="./preview.mp4" style="max-width:100%">` +
-    (hasCaptions ? '<track kind="captions" label="Captions" src="./captions.vtt" default>' : "") +
+    (hasCaptions && !subtitleTracks ? '<track kind="captions" label="Captions" src="./captions.vtt" default>' : "") +
     '</video>' +
     '<p><a download="rendrix-preview.mp4" href="./preview.mp4">Download preview MP4</a>' +
-    (hasCaptions ? ' · <a download="rendrix-preview.vtt" href="./captions.vtt">Download captions (VTT)</a>' : '') +
+    (hasCaptions ? ' · <a id="preview-caption-download" download="rendrix-preview.vtt" href="./captions.vtt">Download captions (VTT)</a>' : '') +
     '</p>' +
     (canSaveSourceFrame ? '<p><button id="save-source-frame" type="button" disabled>Save source frame PNG</button> ' +
       '<span id="save-source-status" role="status"></span></p>' : "") +
@@ -429,7 +431,8 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     `<form id="jump"><label>Jump to source frame <input type="number" min="${firstFrame}" max="${lastFrame}" step="1" required disabled></label> ` +
     '<button type="submit" disabled>Go</button></form>' +
     chapterMenu +
-    captionSearchControls(hasCaptions) +
+    subtitlePicker(subtitleTracks) +
+    captionSearchControls(hasCaptions || subtitleTracks !== undefined) +
     `<p><label>Playback speed <select id="speed">${speeds}</select></label></p>` +
     `<p><label><input id="loop-range" type="checkbox"${initialLoop ? " checked" : ""}> Loop range</label></p>` +
     '<form id="loop-selection"><fieldset><legend>Listen to a selection</legend>' +
