@@ -524,6 +524,11 @@ another render. It does not change export settings or guarantee a gapless join.
 Pass `initialLoop: true` to `withPreviewServer` for the same initial setting.
 In the preview page, enter a zero-based source frame and press **Go** to jump
 directly to it. For the example above, frame 30 is the first frame, not frame 0.
+Use **Set In** and **Set Out** in the A/V page to copy an **Export range
+(zero-based)** for `rendrix render`. Empty bounds keep that edge of the
+preview window. It includes both endpoints but omits discarded frames.
+Even a one-frame selection can be copied without starting a loop or
+rebuilding the preview.
 The **Playback speed** picker changes audio and video together from 0.25× to 2×
 without rebuilding the snapshot or changing export timing.
 **Previous frame** and **Next frame** pause the clip and move one source frame.

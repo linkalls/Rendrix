@@ -696,6 +696,45 @@ async function checkSnapshotSubtitles(url: string, profile: string) {
       }
     })()`);
     await check(0, "English");
+    const rangeState = () => evaluate(`[
+      document.querySelector("#snapshot-export-frames").value,
+      document.querySelector("#snapshot-copy-frames").disabled
+    ]`);
+    const bounds = (a: string, b: string) => evaluate(`(() => {
+      const values = ${JSON.stringify([a,b])};
+      for (const [i,id] of ["#loop-first", "#loop-last"].entries()) {
+        const input = document.querySelector(id);
+        input.value = values[i];
+        input.dispatchEvent(new Event("input"));
+      }
+    })()`);
+    assert.deepEqual(await rangeState(), ["--frames 1-3,12-16", false]);
+    await evaluate('document.querySelector("#loop-out").click()');
+    assert.deepEqual(await rangeState(), ["--frames 1-3,12-13", false]);
+    await bounds("2", "13");
+    assert.deepEqual(await rangeState(), ["--frames 2-3,12-13", false]);
+    await evaluate(`(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true, value: { writeText: async value => { window.copiedFrameRange = value; } }
+      });
+      document.querySelector("#snapshot-copy-frames").click();
+    })()`);
+    assert.equal(await evaluate("window.copiedFrameRange"), "--frames 2-3,12-13");
+    await bounds("7", "13");
+    assert.deepEqual(await rangeState(), ["", true]);
+    await bounds("13", "2");
+    assert.deepEqual(await rangeState(), ["", true]);
+    await bounds("12", "12");
+    assert.deepEqual(await rangeState(), ["--frames 12-12", false]);
+    await evaluate(`(() => {
+      navigator.clipboard.writeText = async () => { throw new Error("clipboard denied"); };
+      document.querySelector("#snapshot-copy-frames").click();
+    })()`);
+    await until(async () => await evaluate(`(() => {
+      const field = document.querySelector("#snapshot-export-frames");
+      return document.activeElement === field && field.selectionStart === 0 && field.selectionEnd === field.value.length;
+    })()`) ? true : null, "Export range should be manually selectable when clipboard permission is denied");
+    await check(0, "English");
   });
 }
 

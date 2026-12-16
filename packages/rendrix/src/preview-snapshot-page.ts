@@ -443,6 +443,9 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     '<button id="loop-play" type="submit" disabled>Play selection on repeat</button> ' +
     '<button id="loop-clear" type="button" disabled>Clear selection loop</button>' +
     '<p id="loop-status" role="status">Choose at least 0.25 seconds. Both frame numbers are included.</p></fieldset></form>' +
+    '<p><label>Export range (zero-based) <input id="snapshot-export-frames" size="32" readonly></label> ' +
+    '<button id="snapshot-copy-frames" type="button" disabled>Copy export range</button> ' +
+    '<span id="snapshot-export-status" role="status"></span></p>' +
     '<p id="snapshot-shortcuts">Focus this preview: Space plays or pauses, Left/Right steps one frame, Home/End jumps to the range edges.</p></section>' +
     `<script>
 (() => {
@@ -463,6 +466,10 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const loopPlay = document.querySelector("#loop-play");
   const loopClear = document.querySelector("#loop-clear");
   const loopStatus = document.querySelector("#loop-status");
+  const exportFrames = document.querySelector("#snapshot-export-frames");
+  const copyFrames = document.querySelector("#snapshot-copy-frames");
+  const exportStatus = document.querySelector("#snapshot-export-status");
+  let copyingFrames = false;
   const position = document.querySelector("#frame-position");
   const saveFrame = document.querySelector("#save-source-frame");
   const saveStatus = document.querySelector("#save-source-status");
@@ -497,6 +504,17 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     position.textContent = "Source frame " + frame + " (range " + label + ")";
     field.placeholder = String(frame);
   }
+  function updateExportRange() {
+    const a = loopFirst.value === "" && !loopFirst.validity.badInput ? first : loopFirst.valueAsNumber;
+    const b = loopLast.value === "" && !loopLast.validity.badInput ? last : loopLast.valueAsNumber;
+    const valid = offsetOf(a) >= 0 && offsetOf(b) >= 0 && a <= b;
+    const parts = valid ? ranges.flatMap(([start, end]) => {
+      const low = Math.max(start, a), high = Math.min(end - 1, b);
+      return low <= high ? [low + "-" + high] : [];
+    }) : [];
+    exportFrames.value = parts.length ? "--frames " + parts.join(",") : "";
+    copyFrames.disabled = field.disabled || copyingFrames || !parts.length;
+  }
   function updateAvailability() {
     const unavailable = video.readyState < 1 || video.error !== null;
     field.disabled = go.disabled = previous.disabled = next.disabled = unavailable;
@@ -505,6 +523,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     loopClear.disabled = unavailable || selection === null;
     if (chapterSelect) chapterSelect.disabled = chapterGo.disabled = field.disabled;
     if (saveFrame) saveFrame.disabled = unavailable || savingFrame;
+    updateExportRange();
     updatePlaybackTools();
     if (!selection) video.loop = loop.checked;
     showPosition();
@@ -592,8 +611,34 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     video.currentTime = selection.start;
     void video.play().catch(clearSelection);
   });
-  loopIn.addEventListener("click", () => { loopFirst.value = String(currentFrame()); });
-  loopOut.addEventListener("click", () => { loopLast.value = String(currentFrame()); });
+  function changedExportBounds() {
+    exportStatus.textContent = "";
+    updateExportRange();
+  }
+  loopFirst.addEventListener("input", changedExportBounds);
+  loopLast.addEventListener("input", changedExportBounds);
+  loopIn.addEventListener("click", () => { loopFirst.value = String(currentFrame()); changedExportBounds(); });
+  loopOut.addEventListener("click", () => { loopLast.value = String(currentFrame()); changedExportBounds(); });
+  copyFrames.addEventListener("click", async () => {
+    if (copyFrames.disabled) return;
+    const value = exportFrames.value;
+    copyingFrames = true;
+    copyFrames.disabled = true;
+    exportStatus.textContent = "";
+    try {
+      await navigator.clipboard.writeText(value);
+      if (exportFrames.value === value) exportStatus.textContent = "Copied export range.";
+    } catch {
+      if (exportFrames.value === value) {
+        exportFrames.focus();
+        exportFrames.select();
+        exportStatus.textContent = "Copy the selected export range manually.";
+      }
+    } finally {
+      copyingFrames = false;
+      updateExportRange();
+    }
+  });
   loopClear.addEventListener("click", clearSelection);
   saveFrame?.addEventListener("click", async () => {
     if (saveFrame.disabled) return;
