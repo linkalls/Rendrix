@@ -882,3 +882,64 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
       await rm(dir, {recursive: true, force: true});
     }
   }, 30_000);
+
+test("preview rejects missing, unknown, and ambiguous batch caption sets before opening the entry", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-batch-caption-validation-"));
+  try {
+    const manifest = join(dir, "tracks.json");
+    const alpha = {id: "Alpha", tracks: [{file: "ja.vtt", language: "jpn"}]};
+    for (const [data, args, diagnostic] of [
+      [[alpha], [], "requires an explicit composition ID"],
+      [[alpha], ["Beta"], "No caption set for preview composition: Beta"],
+      [[alpha, alpha], ["Alpha"], "Duplicate batch caption set: Alpha"],
+      [[alpha, {captionsFile: "flat.vtt", language: "eng"}], ["Alpha"], "Each batch caption set requires an id and tracks"],
+    ] as const) {
+      await Bun.write(manifest, JSON.stringify(data));
+      const p = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx",
+        ...args, "--audio", "--caption-manifest", manifest]);
+      expect(p.exitCode).toBe(1);
+      expect(p.stderr.toString()).toContain(diagnostic);
+      expect(p.stdout.toString()).toBe("");
+    }
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
+  "preview and render-batch reuse the same per-composition caption manifest",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-real-batch-caption-preview-"));
+    try {
+      const entry = join(dir, "entry.tsx"), manifest = join(dir, "captions.json"), outDir = join(dir, "out");
+      await Bun.write(entry, `
+        import { AbsoluteFill, Composition, registerRoot } from "remotion";
+        function Scene() { return <AbsoluteFill style={{ background: "red" }} />; }
+        registerRoot(() => <Composition id="Beta" component={Scene} width={32} height={32}
+          fps={10} durationInFrames={20} />);
+      `);
+      await Bun.write(join(dir, "日本語.vtt"), "WEBVTT\n\n00:00.250 --> 00:00.550\n選んだ字幕\n");
+      await Bun.write(manifest, JSON.stringify([
+        {id: "Beta", tracks: [{file: "日本語.vtt", language: "jpn"}]},
+      ]));
+      const flags = ["--remotion-entry", "--renderer", "cpu", "--frames", "1-6", "--caption-manifest", manifest];
+      const p = Bun.spawn([process.execPath, cli, "preview", entry, "Beta", "--audio", ...flags],
+        {stdout: "pipe", stderr: "inherit", signal: AbortSignal.timeout(20_000)});
+      try {
+        const url = new URL(await firstLine(p.stdout));
+        expect(await (await fetch(new URL("caption-cues.json", url))).json()).toEqual([
+          {startMs: 150, endMs: 450, text: "選んだ字幕"},
+        ]);
+        await output([process.execPath, cli, "render-batch", entry, "--composition", "Beta", "--out-dir", outDir, ...flags]);
+        const srt = new TextDecoder().decode(await output([ffmpeg, "-v", "error", "-i", join(outDir, "Beta.mp4"),
+          "-map", "0:s:0", "-f", "srt", "-"]));
+        expect(srt).toContain("00:00:00,150 --> 00:00:00,450");
+        expect(srt).toContain("選んだ字幕");
+      } finally {
+        p.kill();
+        await p.exited;
+      }
+    } finally {
+      await rm(dir, {recursive: true, force: true});
+    }
+  }, 30_000);

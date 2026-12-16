@@ -8,7 +8,7 @@ import { readBatchCompositionCaptions } from "./render-mp4-captions";
 import { readChapterArray, readChapters } from "./cli-chapters";
 import { stitchFramesCli, stitchFramesUsage } from "./cli-stitch-frames";
 import { readAudioTracks } from "./cli-audio-tracks";
-import { addCaptionsCli, addCaptionsUsage, extractAudioCli, extractAudioUsage, extractCaptionsCli, extractCaptionsUsage, extractChaptersCli, extractChaptersUsage, readCaptionManifest, replaceAudioCli, replaceAudioUsage, setChaptersCli, setChaptersUsage, silentPartsCli, silentPartsUsage } from "./cli-audio-tools";
+import { addCaptionsCli, addCaptionsUsage, extractAudioCli, extractAudioUsage, extractCaptionsCli, extractCaptionsUsage, extractChaptersCli, extractChaptersUsage, readCaptionManifest, readPreviewCaptionManifest, replaceAudioCli, replaceAudioUsage, setChaptersCli, setChaptersUsage, silentPartsCli, silentPartsUsage } from "./cli-audio-tools";
 import { withCliArtifactDirectory } from "./cli-artifacts";
 import type { OnArtifact } from "./artifact";
 import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, getCompositions, listCompositions, mergeBatchCompositionProps, planBatch, proResSettings, render, renderBatch, renderFrames, renderStill, renderStillWithDefaultOutput, renderWithDefaultOutput, resolveBatchCompositionProps, resolveBatchCompositionRanges, resolveBatchSourceChapters, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type BatchCompositionRanges, type BatchCompositionChapters, type BatchCompositionProps, type BatchSkippedExport, type RenderBatchOptions, type RenderOptions, type RenderProgress, type StillFormat, type VideoAudioCodec, type X264Preset, type X265Preset } from "./render";
@@ -918,7 +918,7 @@ async function main(args: string[]) {
     try {
       let previewCaptions = captionsFile;
       if (previewCaptionManifest !== undefined) {
-        const tracks = await readCaptionManifest(previewCaptionManifest, saveMp4, stop.signal);
+        const tracks = await readPreviewCaptionManifest(previewCaptionManifest, saveMp4, composition, stop.signal);
         const index = Number(previewCaptionTrack ?? 0);
         const track = tracks[index];
         if (!track) throw new Error("Preview caption track " + index + " not found; manifest has " + tracks.length + " track(s)");

@@ -903,7 +903,10 @@ Use plain-text cues; styling and cue positioning are not supported.
 To reuse the export's caption list without copying paths, run
 `rendrix preview INPUT --audio --caption-manifest tracks.json --caption-track 1`.
 The zero-based index selects one track for preview and caption search (default:
-0); paths in the manifest are relative to that file. To embed the selected
+0); paths in the manifest are relative to that file. For the per-composition
+`render-batch` caption manifest, also pass the composition ID:
+`rendrix preview INPUT Lesson2 --audio --caption-manifest captions.json --caption-track 1`.
+The composition must have a caption set in that manifest. To embed the selected
 track in a saved preview MP4, use `--save-mp4` and `--embed-captions` with the
 track's language. The full render still embeds all tracks.
 

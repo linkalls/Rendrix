@@ -8,6 +8,7 @@ import { addMp4Captions, addMp4CaptionTracks, setMp4Chapters, validateMp4Caption
 import { readChapterArray } from "./cli-chapters";
 import { extractMp4Captions, listMp4CaptionTracks } from "./extract-mp4-captions";
 import { extractMp4Chapters } from "./extract-mp4-chapters";
+import { readBatchCompositionCaptions } from "./render-mp4-captions";
 
 export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 (--audio-wav REPLACEMENT.wav | --audio-mp3 REPLACEMENT.mp3 | --audio-m4a REPLACEMENT.m4a) --out OUTPUT.mp4 [--pad-shorter | --at SECONDS [--until SECONDS]] [--timeout-ms N] [--force]\n       rendrix replace-audio INPUT.mp4 --edits EDITS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--audio-stream-index N] [--timeout-ms N] [--force]";
@@ -161,7 +162,7 @@ export async function extractCaptionsCli(args: string[]) {
   });
 }
 
-export async function readCaptionManifest(file: string, outputLocation: string | undefined, signal?: AbortSignal) {
+async function readCaptionManifestFile(file: string, outputLocation: string | undefined, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const manifest = local(file, "Caption manifest"), limit = 65_536;
   const output = outputLocation === undefined ? undefined : local(outputLocation, "Caption manifest");
@@ -176,11 +177,36 @@ export async function readCaptionManifest(file: string, outputLocation: string |
   const bytes = await Bun.file(manifest).slice(0, limit + 1).bytes();
   if (bytes.length > limit) throw new Error("Caption manifest exceeds 64 KiB");
   const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  validateMp4CaptionTracks(data);
   signal?.throwIfAborted();
+  return { data, baseDir: dirname(manifest) };
+}
+
+function resolveCaptionManifestTracks(data: unknown, baseDir: string) {
+  validateMp4CaptionTracks(data);
   return data.map(({ captionsFile, language }) => ({
-    captionsFile: local(captionsFile, "Caption manifest", dirname(manifest)), language,
+    captionsFile: local(captionsFile, "Caption manifest", baseDir), language,
   }));
+}
+
+export async function readCaptionManifest(file: string, outputLocation: string | undefined, signal?: AbortSignal) {
+  const { data, baseDir } = await readCaptionManifestFile(file, outputLocation, signal);
+  return resolveCaptionManifestTracks(data, baseDir);
+}
+
+export async function readPreviewCaptionManifest(file: string, outputLocation: string | undefined,
+  compositionId?: string, signal?: AbortSignal) {
+  const { data, baseDir } = await readCaptionManifestFile(file, outputLocation, signal);
+  // If the file declares composition sets, validate the complete batch schema.
+  // Do not fall back to the flat schema for malformed or mixed declarations.
+  if (Array.isArray(data) && data.some(item => item && typeof item === "object" &&
+      (Object.hasOwn(item, "id") || Object.hasOwn(item, "tracks")))) {
+    const sets = readBatchCompositionCaptions(data, baseDir);
+    if (!compositionId) throw new Error("Preview batch caption manifest requires an explicit composition ID");
+    const set = sets.find(entry => entry.id === compositionId);
+    if (!set) throw new Error("No caption set for preview composition: " + compositionId);
+    return set.tracks.map(({ file: captionsFile, language }) => ({ captionsFile, language }));
+  }
+  return resolveCaptionManifestTracks(data, baseDir);
 }
 
 export async function addCaptionsCli(args: string[]) {
