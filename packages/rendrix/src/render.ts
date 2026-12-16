@@ -653,7 +653,7 @@ function batchManifestRecord(value: unknown): value is Record<string, unknown> {
     (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null));
 }
 
-function resolveBatchCompositionProps(input: unknown): ReadonlyMap<string, InputProps> {
+export function resolveBatchCompositionProps(input: unknown): ReadonlyMap<string, InputProps> {
   const result = new Map<string, InputProps>();
   if (input === undefined) return result;
   if (!Array.isArray(input) || !input.length || input.length > maxBatchCompositions) {
@@ -668,6 +668,10 @@ function resolveBatchCompositionProps(input: unknown): ReadonlyMap<string, Input
     result.set(entry.id, { ...entry.props });
   }
   return result;
+}
+
+export function mergeBatchCompositionProps(inputProps: InputProps | undefined, overrides: InputProps | undefined) {
+  return overrides === undefined ? inputProps : { ...propsObject(inputProps, "inputProps"), ...overrides };
 }
 
 function resolveBatchSourceChapters(input: unknown): ReadonlyMap<string, readonly Mp4Chapter[]> {
@@ -910,7 +914,7 @@ async function prepareBatch<T>(
     // All IDs, names and existing destination collisions are checked before any worker starts.
     for (const id of ids) {
       const overrides = compositionProps.get(id);
-      const wrapperProps = overrides === undefined ? inputProps : { ...propsObject(inputProps, "inputProps"), ...overrides };
+      const wrapperProps = mergeBatchCompositionProps(inputProps, overrides);
       const scene = sceneFromRootEntry(await resolveEntry(catalog.get(id)!, true, wrapperProps, signal, metadataTimeoutMs));
       const selectedCodec = codec ?? scene.defaultCodec ?? "h264";
       const out = await defaultDestination(outDir, scene, exportSuffix[selectedCodec]);

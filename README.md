@@ -500,6 +500,11 @@ manifest ranges have **exclusive** ends. A single open range is supported;
 multiple ranges must all have an end. A missing row is an error, not a
 fallback to the full composition.
 
+Use the batch's `--props-manifest props.json` with the same explicit
+composition ID to review its inputs too. The composition's row overrides
+individual top-level keys from shared `--props`, as in the batch. An
+unlisted composition uses only the shared inputs and its defaults.
+
 `--loop` enables repeating before you press Play in either preview mode. The A/V
 page’s **Loop range** checkbox repeats that same MP4, including audio, without
 another render. It does not change export settings or guarantee a gapless join.

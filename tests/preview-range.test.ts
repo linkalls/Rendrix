@@ -189,7 +189,7 @@ async function firstLine(source: ReadableStream<Uint8Array>) {
   }
 }
 
-test("preview cut manifests reject ambiguous selection and incompatible flags before reading the entry", async () => {
+test("preview batch manifests reject ambiguous selection and incompatible flags before reading the entry", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-cuts-"));
   try {
     const manifest = join(dir, "cuts.json");
@@ -210,39 +210,68 @@ test("preview cut manifests reject ambiguous selection and incompatible flags be
       expect(p.stderr.toString()).toContain(expected);
       expect(p.stdout.toString()).toBe("");
     }
+    const propsManifest = join(dir, "props.json");
+    await Bun.write(propsManifest, JSON.stringify([
+      { id: "Alpha", props: { color: "lime" } },
+      { id: "Alpha", props: { color: "red" } },
+    ]));
+    for (const [args, expected] of [
+      [[], "requires an explicit composition ID"],
+      [["Alpha"], "Duplicate batch prop set: Alpha"],
+      [["Alpha", "--props-manifest", propsManifest], "Pass --props-manifest only once"],
+    ] as const) {
+      const p = Bun.spawnSync([process.execPath, cli, "preview", "not-read.tsx",
+        ...args, "--props-manifest", propsManifest]);
+      expect(p.exitCode).toBe(1);
+      expect(p.stderr.toString()).toContain(expected);
+      expect(p.stdout.toString()).toBe("");
+    }
+
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
 test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
-  "preview CLI uses the same exclusive cuts as the batch plan",
+  "preview CLI uses the same props and exclusive cuts as the batch plan",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "rendrix-preview-shared-cuts-"));
     try {
       const entry = join(dir, "entry.tsx");
       const manifest = join(dir, "cuts.json");
+      const propsManifest = join(dir, "props.json");
       const ranges = [{ startFrame: 1, endFrame: 5 }, { startFrame: 12, endFrame: 15 }];
       await Bun.write(entry, `
-        import { AbsoluteFill, Composition, registerRoot, useCurrentFrame } from "remotion";
-        function Scene() {
-          return <AbsoluteFill style={{ background: useCurrentFrame() < 10 ? "red" : "lime" }} />;
+        import { AbsoluteFill, Composition, registerRoot } from "remotion";
+        function Scene({ palette }) {
+          return <AbsoluteFill style={{ background: palette.background }} />;
         }
+        function metadata({ props }) {
+          return { fps: props.fps, durationInFrames: props.duration };
+        }
+        const defaults = { fps: 10, duration: 20, palette: { background: "black" } };
         registerRoot(() => <>
-          <Composition id="Alpha" component={Scene} width={32} height={32} fps={10} durationInFrames={20} />
-          <Composition id="Beta" component={Scene} width={32} height={32} fps={10} durationInFrames={20} />
+          <Composition id="Alpha" component={Scene} width={32} height={32} fps={10} durationInFrames={20}
+            defaultProps={defaults} calculateMetadata={metadata} />
+          <Composition id="Beta" component={Scene} width={32} height={32} fps={10} durationInFrames={20}
+            defaultProps={defaults} calculateMetadata={metadata} />
         </>);
       `);
       await Bun.write(manifest, JSON.stringify([
         { id: "Alpha", ranges: [...ranges].reverse() },
         { id: "Beta", ranges: [{startFrame: 17}] },
       ]));
-      const common = ["--remotion-entry", "--renderer", "cpu", "--cuts", manifest];
+      const shared = { fps: 12, duration: 21, palette: { background: "red", extra: true } };
+      const overrides = { duration: 19, palette: { background: "lime" } };
+      await Bun.write(propsManifest, JSON.stringify([{id: "Alpha", props: overrides}]));
+      const common = ["--remotion-entry", "--renderer", "cpu", "--cuts", manifest,
+        "--props", JSON.stringify(shared), "--props-manifest", propsManifest];
       const planned = Bun.spawnSync([process.execPath, cli, "render-batch", entry,
         "--dry-run", "--out-dir", join(dir, "export"), "--composition", "Alpha", ...common]);
       if (planned.exitCode !== 0) throw new Error(planned.stderr.toString());
       const selected = JSON.parse(planned.stdout.toString()).plan[0];
       expect(selected.frames).toBe(7);
+      expect(selected.fps).toBe(12);
       expect(selected.sourceRanges).toEqual(ranges.map(({startFrame, endFrame}) => ({startFrame, endFrameExclusive: endFrame})));
       for (const id of ["Alpha", "Beta"]) {
         const running = Bun.spawn([process.execPath, cli, "preview", entry, id, ...common], {
@@ -252,14 +281,18 @@ test.skipIf(!process.env.RENDRIX_ENGINE || process.platform === "win32")(
           const url = new URL(await firstLine(running.stdout));
           const meta = await (await fetch(new URL("metadata", url))).json();
           if (id === "Alpha") {
-            expect(meta.sourceRanges).toEqual(ranges);
+            expect(meta).toMatchObject({ fps: selected.fps, durationInFrames: 19, sourceRanges: ranges });
+            const reference = join(dir, "reference.png");
+            await renderStill({ input: entry, composition: id, remotionEntry: true, renderer: "cpu",
+              frame: 1, out: reference, inputProps: {...shared, ...overrides} });
             for (const [frame, status] of [[1, 200], [5, 400], [12, 200], [15, 400]]) {
               const response = await fetch(new URL("frame/" + frame, url));
               expect(response.status).toBe(status!);
-              await response.arrayBuffer();
+              const body = await response.arrayBuffer();
+              if (frame === 1) expect(Buffer.from(body).equals(await readFile(reference))).toBe(true);
             }
           } else {
-            expect(meta).toMatchObject({startFrame: 17, endFrame: 20});
+            expect(meta).toMatchObject({fps: 12, durationInFrames: 21, startFrame: 17, endFrame: 21});
           }
         } finally {
           running.kill();
