@@ -203,24 +203,32 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     }
   }
   function importedExport(expression: ts.Expression): { module: string; name: string } | undefined {
-    while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
-    if (ts.isElementAccessExpression(expression) && ts.isStringLiteralLike(expression.argumentExpression)) {
-      const module = namespaceModule(expression.expression);
-      return module ? { module, name: expression.argumentExpression.text } : undefined;
+    for (let hop = 0; hop <= 16; hop++) {
+      while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
+      if (ts.isElementAccessExpression(expression) && ts.isStringLiteralLike(expression.argumentExpression)) {
+        const module = namespaceModule(expression.expression);
+        return module ? { module, name: expression.argumentExpression.text } : undefined;
+      }
+      if (ts.isPropertyAccessExpression(expression)) {
+        const module = namespaceModule(expression.expression);
+        return module ? { module, name: expression.name.text } : undefined;
+      }
+      if (!ts.isIdentifier(expression)) return undefined;
+      const declarations = getDeclarations(expression);
+      const declaration = declarations[0];
+      if (declarations.length !== 1 || !declaration) return undefined;
+      if (ts.isImportSpecifier(declaration)) {
+        const clause = declaration.parent.parent;
+        if (declaration.isTypeOnly || clause.isTypeOnly || !ts.isImportDeclaration(clause.parent) ||
+            !ts.isStringLiteralLike(clause.parent.moduleSpecifier)) return undefined;
+        return { module: clause.parent.moduleSpecifier.text, name: (declaration.propertyName ?? declaration.name).text };
+      }
+      if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name) || !declaration.initializer ||
+          !ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const) ||
+          declaration.getEnd() > expression.getStart(file)) return undefined;
+      expression = declaration.initializer;
     }
-    if (ts.isPropertyAccessExpression(expression)) {
-      const module = namespaceModule(expression.expression);
-      return module ? { module, name: expression.name.text } : undefined;
-    }
-    if (!ts.isIdentifier(expression)) return undefined;
-    const declarations = getDeclarations(expression);
-    const declaration = declarations[0];
-    if (declarations.length !== 1 || !declaration || !ts.isImportSpecifier(declaration) || declaration.isTypeOnly)
-      return undefined;
-    const clause = declaration.parent.parent;
-    if (clause.isTypeOnly || !ts.isImportDeclaration(clause.parent) ||
-        !ts.isStringLiteralLike(clause.parent.moduleSpecifier)) return undefined;
-    return { module: clause.parent.moduleSpecifier.text, name: (declaration.propertyName ?? declaration.name).text };
+    return undefined;
   }
   function remotionTimelineTag(tag: ts.JsxTagNameExpression): "Sequence" | "Series" | "Series.Sequence" | "Loop" | "TransitionSeries" | "TransitionSeries.Sequence" | undefined {
     if (ts.isJsxNamespacedName(tag)) return undefined;
