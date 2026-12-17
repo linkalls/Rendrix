@@ -528,7 +528,13 @@ function insideSourceRoot(root: string, path: string) {
 async function reachableSource(root: string, from: string, specifier: string) {
   const base = resolve(dirname(from), specifier);
   if (!insideSourceRoot(root, base)) return;
-  const candidates = extname(base) ? [base] : [
+  const suffix = extname(base);
+  const stem = suffix ? base.slice(0, -suffix.length) : base;
+  // TypeScript projects often import the compiled extension from their source.
+  // Keep exact filenames first; do not infer a .cts target from a .cjs import.
+  const sourceSubstitutions = suffix === ".js" || suffix === ".jsx" ? [".ts", ".tsx"]
+    : suffix === ".mjs" ? [".mts"] : [];
+  const candidates = suffix ? [base, ...sourceSubstitutions.map(extension => stem + extension)] : [
     ...localModuleExtensions.map(extension => base + extension),
     ...localModuleExtensions.map(extension => join(base, "index" + extension)),
   ];
