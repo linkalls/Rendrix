@@ -78,3 +78,34 @@ test("extract-captions rejects unsafe requests or cancellation before opening th
   expect(result(args(input,"--format","vtt")).stderr.toString()).toContain("must be srt or json");
   expect(run(args("--help"))).toContain("Usage: rendrix extract-captions");
 });
+
+test.skipIf(!ffmpegOK)("extracts one chapter with clipped and zero-based cue times, preserving the movie", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-chapter-captions-"));
+  try {
+    const video = join(dir, "story.mp4"), ja = join(dir, "ja.srt"), chapters = join(dir, "chapters.txt");
+    const spans = [[0, 722], [831, 1299], [1598, 2041], [2287, 2617], [2860, 3200]] as const;
+    await Bun.write(ja, spans.map(([from, to], i) => `${i + 1}\n${time(from)} --> ${time(to)}\n文化史 ${i + 1}\n注釈\n\n`).join(""));
+    await Bun.write(chapters, ";FFMETADATA1\n" + [[0, 1001], [1001, 1932], [1932, 2617], [2617, 2860], [2860, 3500]]
+      .map(([from, end], i) => `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${from}\nEND=${end}\ntitle=章 ${i + 1}\n`).join(""));
+    run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=96x64:r=10:d=3.5",
+      "-i", ja, "-f", "ffmetadata", "-i", chapters, "-map", "0:v", "-map", "1:s", "-map_chapters", "2",
+      "-c:v", "libx264", "-threads:v", "1", "-c:s", "mov_text", video]);
+    const original = await hash(video);
+    const expected = [
+      { startMs: 0, endMs: 298, text: "文化史 2\n注釈" },
+      { startMs: 597, endMs: 931, text: "文化史 3\n注釈" },
+    ];
+    const trimmed = await extractMp4Captions({ input: video, chapter: 2 });
+    expect(trimmed.cues).toEqual(expected);
+    expect(parseSrt(trimmed.srt)).toEqual(expected);
+    expect(JSON.parse(run(args(video, "--chapter", "2", "--format", "json"))).cues).toEqual(expected);
+    expect(run(args(video, "--chapter", "4"))).toBe("");
+    expect((await extractMp4Captions({ input: video, chapter: 5 })).cues)
+      .toEqual([{ startMs: 0, endMs: 340, text: "文化史 5\n注釈" }]);
+    expect((await extractMp4Captions({ input: video })).cues.map(cue => [cue.startMs, cue.endMs])).toEqual(spans.map(span => [...span]));
+    expect(result(args(video, "--chapter", "6")).stderr.toString()).toContain("no chapter 6");
+    expect(result(args(video, "--list", "--chapter", "1")).stderr.toString()).toContain("--list does not accept");
+    await expect(extractMp4Captions({ input: video, chapter: 0 })).rejects.toThrow("one-based integer");
+    expect(await hash(video)).toBe(original);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);

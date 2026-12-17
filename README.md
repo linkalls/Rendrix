@@ -997,6 +997,16 @@ bun run rendrix extract-captions corrected.mp4 --list
 bun run rendrix review-mp4 corrected.mp4 --caption-track 0
 ```
 
+To edit just one chapter's subtitles, export a chapter-relative sidecar:
+```sh
+bun run rendrix extract-captions corrected.mp4 --track 0 --chapter 2 > chapter2.srt
+```
+Chapter numbers are one-based. Cues touching a chapter boundary without
+overlapping are omitted; crossing cues are clipped and all retained times
+are rebased to that chapter's start. Use `--format json` for the same cue
+times as JSON. With no cues in the chapter the SRT output is empty. No
+media is altered. Without `--chapter` the full track is extracted.
+
 Track numbers are zero-based subtitle indexes, not FFmpeg stream indexes.
 Embedded captions require a zero-start MP4 and FFmpeg/FFprobe. Rendrix reads
 one track as plain text for search and display; styling and image-based
