@@ -2,6 +2,8 @@
 
 ## Unreleased integration branch
 
+- Choose 44.1 or 48 kHz AAC for the premixed WAV soundtrack in `combine-chunks`, without re-encoding video packets.
+
 - Repeat a seconds-based A/B section in the saved-MP4 review page without changing the file.
 
 - Join matching H.264 4:2:2 or 4:4:4 MP4 chunks by verified packet copy, including supported odd dimensions.

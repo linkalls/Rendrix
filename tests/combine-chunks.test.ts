@@ -29,11 +29,11 @@ function makeWav(output: string, duration: number, sampleRate = 44100, channels 
   run(ffmpeg, ["-f", "lavfi", "-i", `sine=frequency=440:sample_rate=${sampleRate}:duration=${duration}`,
     "-ac", String(channels), "-c:a", encoding, output]);
 }
-function verifySoundtrack(file: string, expectedSamples: number) {
+function verifySoundtrack(file: string, expectedSamples: number, rate = 48000) {
   const data = run(ffprobe, ["-select_streams", "a", "-show_entries",
     "stream=codec_name,channels,sample_rate,time_base,start_pts,duration_ts", "-of", "json", file]);
   expect(JSON.parse(data.toString()).streams).toEqual([{
-    codec_name: "aac", sample_rate: "48000", channels: 2, time_base: "1/48000", start_pts: 0, duration_ts: expectedSamples,
+    codec_name: "aac", sample_rate: String(rate), channels: 2, time_base: `1/${rate}`, start_pts: 0, duration_ts: expectedSamples,
   }]);
   const decoded = run(ffmpeg, ["-i", file, "-map", "0:a:0", "-f", "s16le", "pipe:1"]);
   // The AAC decoder can produce extra padding beyond the MP4 edit end.
@@ -74,6 +74,11 @@ test("combineChunks trims or pads PCM16/24 narration WAV at seven input rates an
     }
     const outputLocation = join(dir, "padded.mp4");
     const before = await readFile(outputLocation);
+    await expect(combineChunks({ ...options, outputLocation, audioWav: wav, sampleRate: 96000, force: true }))
+      .rejects.toThrow("sampleRate requires 44100 or 48000");
+    await expect(combineChunks({ ...options, outputLocation, sampleRate: 44100, force: true }))
+      .rejects.toThrow("sampleRate requires audioWav");
+    expect(await readFile(outputLocation)).toEqual(before);
     await rm(wav, { force: true });
     makeWav(wav, 0.12, 44100, 1, "pcm_f32le");
     await expect(combineChunks({ ...options, outputLocation, audioWav: wav, force: true })).rejects.toThrow("16- or 24-bit PCM WAV");
@@ -202,10 +207,11 @@ test("combines chaptered 29-fps chunks without changing encoded pictures or audi
       "-of", "compact", file]);
     const captionsFile = join(dir, "29.srt");
     await Bun.write(captionsFile, "1\n00:00:00,042 --> 00:00:00,275\n二十九\n");
-    for (const [label, audioWav] of [["silent", undefined], ["sound", wav]] as const) {
+    for (const [label, audioWav, sampleRate] of [["silent", undefined, undefined], ["sound", wav, 48000],
+      ["sound-44100", wav, 44100]] as const) {
       const plain = join(dir, label + ".mp4"), outputLocation = join(dir, label + "-chapters.mp4");
-      await combineChunks({ ...common, outputLocation: plain, audioWav });
-      await combineChunks({ ...common, outputLocation, audioWav, chapters,
+      await combineChunks({ ...common, outputLocation: plain, audioWav, sampleRate });
+      await combineChunks({ ...common, outputLocation, audioWav, sampleRate, chapters,
         captionTracks: [{ captionsFile, language: "jpn" }] });
       expect((await extractMp4Captions({ input: outputLocation })).cues)
         .toEqual([{ startMs: 42, endMs: 275, text: "二十九" }]);
@@ -213,10 +219,11 @@ test("combines chaptered 29-fps chunks without changing encoded pictures or audi
       expect(packets(outputLocation, "v:0").equals(packets(plain, "v:0"))).toBe(true);
       if (audioWav !== undefined) {
         expect(packets(outputLocation, "a:0").equals(packets(plain, "a:0"))).toBe(true);
-        verifySoundtrack(outputLocation, Math.round(10 * 48000 / 29));
+        const expectedRate = sampleRate ?? 48000;
+        verifySoundtrack(outputLocation, Math.round(10 * expectedRate / 29), expectedRate);
       }
       const packed = join(dir, label + "-source-chapters.mp4");
-      await combineChunks({ ...common, outputLocation: packed, audioWav, sourceChapters,
+      await combineChunks({ ...common, outputLocation: packed, audioWav, sampleRate, sourceChapters,
         captionTracks: [{ captionsFile, language: "jpn" }] });
       verifyChapters(packed, 29, 10, chapters);
       expect((await extractMp4Captions({ input: packed })).cues)
@@ -345,6 +352,23 @@ test("combine-chunks CLI joins local files in argument order without clobbering"
       expect(rejected.exitCode).not.toBe(0);
       expect(rejected.stderr.toString()).toContain(error);
     }
+    const rateFlags = [...flags, "--sample-rate", "44100", "--force", ...inputs];
+    const customRate = cli(rateFlags);
+    if (customRate.exitCode) throw new Error(customRate.stderr.toString());
+    verifySoundtrack(output, 8820, 44100);
+    expect(hashes(output)).toEqual([...hashes(first), ...hashes(second)]);
+    verifyChapters(output, 30, 6, chapters);
+    const customBytes = await readFile(output);
+    for (const [args, error] of [
+      [[...flags, "--sample-rate", "96000", "--force", ...inputs], "--sample-rate requires 44100 or 48000"],
+      [[...flags.filter(arg => arg !== "--audio-wav" && arg !== "mix.wav"), "--sample-rate", "44100", "--force", ...inputs],
+        "--sample-rate requires --audio-wav"],
+    ] as const) {
+      const rejected = cli([...args]);
+      expect(rejected.exitCode).not.toBe(0);
+      expect(rejected.stderr.toString()).toContain(error);
+      expect(await readFile(output)).toEqual(customBytes);
+    }
     const beforeSubtitles = join(dir, "baseline.mp4");
     await writeFile(beforeSubtitles, await readFile(output));
     const subtitleDir = join(dir, "subtitles");
@@ -353,7 +377,7 @@ test("combine-chunks CLI joins local files in argument order without clobbering"
     const trackFile = join(subtitleDir, "tracks.json");
     await Bun.write(trackFile, JSON.stringify([{ captionsFile: "ja.srt", language: "jpn" },
       { captionsFile: "en.vtt", language: "eng" }]));
-    const add = () => cli([...flags, "--caption-manifest", trackFile, "--force", ...inputs]);
+    const add = () => cli([...flags, "--caption-manifest", trackFile, "--sample-rate", "44100", "--force", ...inputs]);
     const joined = add();
     if (joined.exitCode) throw new Error(joined.stderr.toString());
     expect((await listMp4CaptionTracks({ input: output })).map(x => [x.language, x.isDefault]))
@@ -363,7 +387,7 @@ test("combine-chunks CLI joins local files in argument order without clobbering"
     expect((await extractMp4Captions({ input: output, track: 1 })).cues)
       .toEqual([{ startMs: 18, endMs: 100, text: "First part" }]);
     verifyChapters(output, 30, 6, chapters);
-    verifySoundtrack(output, 9600);
+    verifySoundtrack(output, 8820, 44100);
     const packets = (path: string, stream: string) => run(ffprobe, ["-select_streams", stream, "-show_packets",
       "-show_data_hash", "sha256", "-show_entries", "packet=pts,dts,duration,data_hash:packet_side_data=skip_samples,discard_padding",
       "-of", "compact=p=0", path]);

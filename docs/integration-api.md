@@ -691,7 +691,7 @@ No script is required for this workflow:
 
 ```sh
 bun run rendrix combine-chunks --out joined.mp4 --fps 30 --frames-per-chunk 90 \
-  --duration 150 --audio-wav mix.wav --chapters chapters.json -- first.mp4 second.mp4
+  --duration 150 --audio-wav mix.wav --sample-rate 44100 --chapters chapters.json -- first.mp4 second.mp4
 ```
 
 CLI paths may be relative to the current directory. List clips in playback order after `--`.
@@ -735,6 +735,7 @@ await combineChunks({
   framesPerChunk: 90,
   compositionDurationInFrames: 150,
   audioWav: "/renders/mix.wav", // optional, already mixed for these frames
+  sampleRate: 44100, // optional AAC output rate; defaults to 48000
   chapters: [{ startFrame: 0, title: "はじめ" }, { startFrame: 90, title: "続き" }],
 });
 ```
@@ -743,7 +744,7 @@ Render each part separately at the same integer FPS, with no audio and identical
 
 The join preserves encoded video packet bytes and builds a consistent decode clock across cuts, including a short final chunk. It verifies the output frame timestamps, packet count, and packet fingerprints before publishing. The previous output is protected unless `force: true`; errors and cancellation leave it untouched.
 
-Without `audioWav`, the assembled MP4 is silent. To add one soundtrack, pass an absolute path to a premixed, 16- or 24-bit PCM WAV at 16, 22.05, 24, 32, 44.1, 48 or 96 kHz, mono or stereo. The WAV starts at zero in the joined output even for a nonzero `frameRange`: export the WAV for the same range, not the whole original composition. The WAV is encoded once to stereo 48 kHz AAC, trimmed or padded with silence to the nearest sample at the end of the joined video, and checked for correct start and duration. This leaves the encoded video packets unchanged. Per-chunk audio, Remotion's `audioFiles`/`audioCodec` inputs, and automatic parallel rendering are not supported.
+Without `audioWav`, the assembled MP4 is silent. To add one soundtrack, pass an absolute path to a premixed, 16- or 24-bit PCM WAV at 16, 22.05, 24, 32, 44.1, 48 or 96 kHz, mono or stereo. The WAV starts at zero in the joined output even for a nonzero `frameRange`: export the WAV for the same range, not the whole original composition. The WAV is encoded once to stereo AAC at 48 kHz by default. Use `--sample-rate 44100` (API: `sampleRate: 44100`) for 44.1 kHz, independently of the input WAV rate. The option requires a WAV soundtrack; only 44.1 and 48 kHz output are supported. Audio is trimmed or padded with silence to the nearest sample at the end of the joined video, and checked for correct start and duration. This leaves the encoded video packets unchanged. Per-chunk audio, Remotion's `audioFiles`/`audioCodec` inputs, and automatic parallel rendering are not supported.
 
 
 ### Static preview cache

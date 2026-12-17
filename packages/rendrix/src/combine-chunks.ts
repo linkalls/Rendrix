@@ -16,6 +16,8 @@ export type CombineChunksOptions = {
   frameRange?: readonly [number, number | null] | number | null;
   /** One premixed local PCM16 or PCM24 WAV at 16, 22.05, 24, 32, 44.1, 48 or 96 kHz, starting at the first selected frame. */
   audioWav?: string;
+  /** Output AAC rate in Hz. Requires audioWav; defaults to 48000. */
+  sampleRate?: number;
   /** Optional MP4 navigation chapters, relative to the joined output (not the source composition). */
   chapters?: readonly Mp4Chapter[];
   /** Optional chapter manifest on the original composition, clipped to frameRange. */
@@ -33,7 +35,7 @@ export type CombineChunksOptions = {
 };
 
 const keys = new Set(["videoFiles", "outputLocation", "codec", "fps", "framesPerChunk", "compositionDurationInFrames",
-  "frameRange", "audioWav", "chapters", "sourceChapters", "captionTracks", "audioFiles", "audioCodec", "preferLossless", "everyNthFrame", "force", "timeoutMs", "signal", "cancelSignal"]);
+  "frameRange", "audioWav", "sampleRate", "chapters", "sourceChapters", "captionTracks", "audioFiles", "audioCodec", "preferLossless", "everyNthFrame", "force", "timeoutMs", "signal", "cancelSignal"]);
 const codecFields = ["codec_name", "codec_tag_string", "profile", "level", "width", "height", "pix_fmt", "sample_aspect_ratio",
   "field_order", "color_range", "color_space", "color_transfer", "color_primaries", "chroma_location", "extradata_hash"] as const;
 const videoFormats = {
@@ -43,7 +45,7 @@ const videoFormats = {
 } as const;
 type VideoFormat = typeof videoFormats[keyof typeof videoFormats];
 const videoOnlyError = (video: VideoFormat) => `Expected an audio-free MP4 chunk containing only one ${video.label} video track`;
-const audioHz = 48_000;
+type OutputAudio = { rate: 44_100 | 48_000; samples: number };
 const streamEntries = `stream=index,codec_type,${codecFields.join(",")},start_pts,duration_ts,time_base,sample_rate,channels,nb_frames:stream_side_data=rotation:stream_disposition=:stream_tags=`;
 const packetEntries = "packet=stream_index,pts,dts,duration,flags,data_hash:packet_side_data=";
 const fixedFormat = ["-protocol_whitelist", "file", "-f", "mov"] as const;
@@ -71,15 +73,15 @@ function selectedFrames(total: number, range: CombineChunksOptions["frameRange"]
   return { startFrame: start, endFrame: last + 1 };
 }
 
-function validateMetadata(streams: Record<string, unknown>[], video: VideoFormat, fps: number, outputFrames?: number, audioSamples?: number) {
+function validateMetadata(streams: Record<string, unknown>[], video: VideoFormat, fps: number, outputFrames?: number, audioOutput?: OutputAudio) {
   const stream = streams[0];
-  if (streams.length !== (audioSamples === undefined ? 1 : 2) || stream.codec_type !== "video" || stream.codec_name !== video.name ||
+  if (streams.length !== (audioOutput === undefined ? 1 : 2) || stream.codec_type !== "video" || stream.codec_name !== video.name ||
       stream.codec_tag_string !== video.tag || !video.pixels.some(pixel => pixel === stream.pix_fmt) ||
       !integer(stream.width, 2, 8192) || !integer(stream.height, 2, 8192) ||
       (stream.pix_fmt !== "yuv444p" && stream.width % 2 !== 0) ||
       (stream.pix_fmt !== "yuv444p" && stream.pix_fmt !== "yuv422p" && stream.height % 2 !== 0) ||
       typeof stream.extradata_hash !== "string" || !/^SHA256:[\da-f]{64}$/iu.test(stream.extradata_hash)) {
-    throw new Error(audioSamples === undefined
+    throw new Error(audioOutput === undefined
       ? videoOnlyError(video)
       : `Expected a combined MP4 with one ${video.label} video track and one audio track`);
   }
@@ -97,18 +99,18 @@ function validateMetadata(streams: Record<string, unknown>[], video: VideoFormat
   if (outputFrames !== undefined && (stream.start_pts !== 0 || stream.duration_ts !== outputFrames * (scale / fps))) {
     throw new Error(`Combined MP4 has start PTS ${String(stream.start_pts)} and duration ${String(stream.duration_ts)} ticks; expected 0 and ${outputFrames * (scale / fps)}`);
   }
-  if (audioSamples !== undefined) {
+  if (audioOutput !== undefined) {
     const audio = streams[1];
     if (audio.codec_type !== "audio" || audio.codec_name !== "aac" || audio.channels !== 2 ||
-        Number(audio.sample_rate) !== audioHz || audio.time_base !== `1/${audioHz}` ||
-        audio.start_pts !== 0 || audio.duration_ts !== audioSamples || !(Number(audio.nb_frames) > 0)) {
-      throw new Error(`Combined MP4 audio starts at ${String(audio.start_pts)} with duration ${String(audio.duration_ts)} ticks; expected 0 and ${audioSamples} stereo 48 kHz AAC samples`);
+        Number(audio.sample_rate) !== audioOutput.rate || audio.time_base !== `1/${audioOutput.rate}` ||
+        audio.start_pts !== 0 || audio.duration_ts !== audioOutput.samples || !(Number(audio.nb_frames) > 0)) {
+      throw new Error(`Combined MP4 audio starts at ${String(audio.start_pts)} with duration ${String(audio.duration_ts)} ticks; expected 0 and ${audioOutput.samples} stereo ${audioOutput.rate} Hz AAC samples`);
     }
   }
   return { scale, signature: JSON.stringify([scale, ...codecFields.map(key => stream[key] ?? null)]) };
 }
 
-async function outputMetadata(path: string, video: VideoFormat, fps: number, frames: number, audioSamples: number | undefined,
+async function outputMetadata(path: string, video: VideoFormat, fps: number, frames: number, audioOutput: OutputAudio | undefined,
   chapters: readonly Mp4Chapter[], timeoutMs: number, signal?: AbortSignal) {
   const { stdout } = await runMediaCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
     "-v", "error", ...fixedFormat, "-show_entries", streamEntries + ":" + chapterProbeEntries,
@@ -120,7 +122,7 @@ async function outputMetadata(path: string, video: VideoFormat, fps: number, fra
   const streams = chapters.length ? tracks.filter(track => !isMp4ChapterTrack(track)) : tracks;
   if (tracks.length - streams.length > 1) throw new Error("Combined MP4 has unexpected chapter tracks");
   verifyMp4Chapters(chapters, written, fps, frames, 0.001001, "Combined MP4");
-  return validateMetadata(streams, video, fps, frames, audioSamples);
+  return validateMetadata(streams, video, fps, frames, audioOutput);
 }
 
 async function probePackets(path: string, video: VideoFormat, fps: number, frames: number, offset: number, digest: Digest,
@@ -216,13 +218,19 @@ function gcd(a: number, b: number): number {
 export async function combineChunks(options: CombineChunksOptions): Promise<void> {
   for (const key of Object.keys(options)) if (!keys.has(key)) throw new Error(`Unsupported native combineChunks option: ${key}`);
   const { videoFiles, outputLocation, codec, fps, framesPerChunk, compositionDurationInFrames: total,
-    frameRange, audioWav, audioFiles, audioCodec, preferLossless, everyNthFrame = 1, force = false, timeoutMs = 120_000, cancelSignal } = options;
+    frameRange, audioWav, sampleRate, audioFiles, audioCodec, preferLossless, everyNthFrame = 1, force = false, timeoutMs = 120_000, cancelSignal } = options;
   if ((codec !== "h264" && codec !== "h265" && codec !== "av1") || (audioFiles !== undefined && (!Array.isArray(audioFiles) || audioFiles.length !== 0)) || audioCodec != null ||
       everyNthFrame !== 1 || (preferLossless !== undefined && typeof preferLossless !== "boolean")) {
     throw new Error("Native combineChunks requires H.264, H.265 or AV1 MP4 video chunks without audio chunks or frame sampling; use audioWav for a soundtrack");
   }
   if (!integer(fps, 1, 240) || !integer(total, 1, 1_000_000) || !integer(framesPerChunk, 1, 1_000_000)) {
     throw new RangeError("Invalid combineChunks FPS or frame count");
+  }
+  if (sampleRate !== undefined && sampleRate !== 44_100 && sampleRate !== 48_000) {
+    throw new RangeError("combineChunks sampleRate requires 44100 or 48000 Hz");
+  }
+  if (sampleRate !== undefined && audioWav === undefined) {
+    throw new Error("combineChunks sampleRate requires audioWav");
   }
   const range = selectedFrames(total, frameRange);
   const frames = range.endFrame - range.startFrame;
@@ -259,7 +267,8 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
   }
   const soundtrack = audioWav === undefined ? undefined : localAudioPath(audioWav, "audioWav", "combineChunks");
   if (soundtrack !== undefined) await validateSoundtrack(soundtrack, timeoutMs, signal);
-  const audioSamples = soundtrack === undefined ? undefined : Math.round(frames * audioHz / fps);
+  const rate = sampleRate ?? 48_000;
+  const audioOutput: OutputAudio | undefined = soundtrack === undefined ? undefined : { rate, samples: Math.round(frames * rate / fps) };
   const inputs = new Bun.CryptoHasher("sha256");
   let expected: Awaited<ReturnType<typeof validateMetadata>> | undefined;
   let reorderDelay = 0;
@@ -296,16 +305,17 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
     // decode clock so that its shorter local reorder delay won't extend the MP4.
     const timestamps = `setts=pts=PTS:dts=(N-${reorderDelay})*${tick}:duration=${tick}`;
     // Represent both video frame boundaries and AAC edit-list sample boundaries.
-    const movieScale = audioSamples === undefined ? expected.scale : fps / gcd(fps, audioHz) * audioHz;
+    const movieScale = audioOutput === undefined ? expected.scale : fps / gcd(fps, audioOutput.rate) * audioOutput.rate;
+    // Use an integer sample clock: a floating-point N/SR/TB can truncate a PTS by one tick.
     await runMediaCommand(process.env.RENDRIX_FFMPEG || "ffmpeg", [
       "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-format_whitelist", "concat,mov",
       "-f", "concat", "-safe", "0", "-auto_convert", "0", "-i", manifest,
       ...(soundtrack === undefined ? [] : ["-protocol_whitelist", "file", "-err_detect", "explode", "-f", "wav", "-i", soundtrack]),
       ...(chapterFile === undefined ? [] : ["-protocol_whitelist", "file", "-f", "ffmetadata", "-i", chapterFile]),
       "-map", "0:v:0",
-      ...(audioSamples === undefined ? [] : [
+      ...(audioOutput === undefined ? [] : [
         "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-af",
-        `aformat=sample_rates=${audioHz}:channel_layouts=stereo,apad=whole_len=${audioSamples},atrim=end_sample=${audioSamples},asetpts=N/SR/TB`,
+        `aformat=sample_rates=${audioOutput.rate}:channel_layouts=stereo,apad=whole_len=${audioOutput.samples},atrim=end_sample=${audioOutput.samples},asettb=1/${audioOutput.rate},asetpts=N`,
       ]),
       // Strip global metadata without dropping the authored chapter titles.
       chapterFile === undefined ? "-map_metadata" : "-map_metadata:g", "-1",
@@ -315,8 +325,8 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
       "-video_track_timescale", String(expected.scale), "-movie_timescale", String(movieScale), "-movflags", "+faststart", staged,
     ], "MP4 chunk joining", timeoutMs, signal, textOutput);
     const digest = new Bun.CryptoHasher("sha256");
-    const outputInfo = audioSamples === undefined && chapters.length === 0 ? undefined :
-      await outputMetadata(staged, video, fps, frames, audioSamples, chapters, timeoutMs, signal);
+    const outputInfo = audioOutput === undefined && chapters.length === 0 ? undefined :
+      await outputMetadata(staged, video, fps, frames, audioOutput, chapters, timeoutMs, signal);
     // Metadata has already checked audio and chapter tracks. Read only video
     // packets here so the uninterrupted packet and timestamp checks still apply.
     const scanned = await probePackets(staged, video, fps, frames, 0, digest, timeoutMs, signal,
