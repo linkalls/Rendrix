@@ -4,7 +4,7 @@ function optionText(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-function chapterPicker(choices: readonly { value: number; label: string }[], canUseRange = false) {
+function chapterPicker(choices: readonly { value: number; label: string }[], rangeButton?: "mp4-use-chapter" | "snapshot-use-chapter") {
   if (!choices.length) return "";
   const options = choices.map(({ value, label }) =>
     `<option value="${value}">${optionText(label)}</option>`).join("");
@@ -13,7 +13,7 @@ function chapterPicker(choices: readonly { value: number; label: string }[], can
     '<button id="next-chapter" type="button" disabled>Next chapter</button> ' +
     '<label>Jump to chapter <select disabled>' + options +
     '</select></label> <button type="submit" disabled>Go to chapter</button>' +
-    (canUseRange ? ' <button id="mp4-use-chapter" type="button" disabled>Use chapter range</button>' : "") + '</form>';
+    (rangeButton ? ` <button id="${rangeButton}" type="button" disabled>Use chapter range</button>` : "") + '</form>';
 }
 
 // Both preview clocks are monotone, but the snapshot's chapter values are
@@ -304,7 +304,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     '<p><input id="mp4-retake-value" type="text" size="30" readonly hidden aria-label="Audio replacement time flags"> ' +
     '<span id="mp4-retake-status" role="status"></span></p>' +
     '<p id="mp4-loop-status" role="status">Choose at least 0.25 seconds on the original MP4 clock.</p></fieldset></form>' +
-    chapterPicker(chapters.map(({ startMs, title }) => ({ value: startMs, label: title })), true) +
+    chapterPicker(chapters.map(({ startMs, title }) => ({ value: startMs, label: title })), "mp4-use-chapter") +
     subtitlePicker(subtitleTracks) +
     captionSearchControls(hasCaptions || subtitleTracks !== undefined) +
     `<script>
@@ -542,7 +542,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     return window[0] + offset - window[2];
   };
   const rangeLabel = map.map(([a,b]) => a + "–" + (b - 1)).join(", ");
-  const chapterMenu = chapterPicker(chapters.map(({ startFrame, title }) => ({ value: sourceAt(startFrame), label: title })));
+  const chapterMenu = chapterPicker(chapters.map(({ startFrame, title }) => ({ value: sourceAt(startFrame), label: title })), "snapshot-use-chapter");
   return '<section id="snapshot" tabindex="0" aria-label="Audio and video preview" aria-describedby="snapshot-shortcuts">' +
     `<video controls playsinline preload="metadata"${initialLoop ? " loop" : ""} src="./preview.mp4" style="max-width:100%">` +
     (hasCaptions && !subtitleTracks ? '<track kind="captions" label="Captions" src="./captions.vtt" default>' : "") +
@@ -588,6 +588,8 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const next = document.querySelector("#next-frame");
   const bookmark = document.querySelector("#bookmark-frame");
   const bookmarkStatus = document.querySelector("#bookmark-status");
+  const chapterSelect = document.querySelector("#chapter-jump select");
+  const chapterRange = document.querySelector("#snapshot-use-chapter");
   const loop = document.querySelector("#loop-range");
   const selectionForm = document.querySelector("#loop-selection");
   const loopFirst = document.querySelector("#loop-first");
@@ -649,6 +651,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     loop.disabled = loopFirst.disabled = loopLast.disabled = loopIn.disabled = loopOut.disabled =
       loopPlay.disabled = unavailable || selection !== null;
     loopClear.disabled = unavailable || selection === null;
+    if (chapterRange) chapterRange.disabled = unavailable;
     if (saveFrame) saveFrame.disabled = unavailable || savingFrame;
     updateExportRange();
     updatePlaybackTools();
@@ -752,15 +755,27 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     // Include only kept source frames whose display intervals overlap it.
     const start = Math.floor(startMs * fps / 1000);
     const end = Math.min(frames - 1, Math.ceil(endMs * fps / 1000) - 1);
-    if (start > end) return;
+    selectExportFrames(start, end, "Caption");
+  }
+  function selectExportFrames(start, end, label) {
+    if (field.disabled || start < 0 || start > end || end >= frames) return;
     clearSelection();
     loopFirst.value = String(sourceAt(start));
     loopLast.value = String(sourceAt(end));
     changedExportBounds();
     loopStatus.textContent = (end - start + 1) / fps >= 0.25
-      ? "Caption frames selected. Repeat them or copy the export range."
-      : "Caption frames selected. Too short for repeat playback; copy the export range instead.";
+      ? label + " frames selected. Repeat them or copy the export range."
+      : label + " frames selected. Too short for repeat playback; copy the export range instead.";
   }
+  chapterRange?.addEventListener("click", () => {
+    if (chapterRange.disabled || chapterSelect.selectedIndex < 0) return;
+    const start = offsetOf(Number(chapterSelect.value));
+    const next = chapterSelect.options[chapterSelect.selectedIndex + 1];
+    // Chapter starts are displayed in source frames, but chapter bounds are
+    // contiguous on the packed preview clock. The next start is exclusive.
+    const end = (next ? offsetOf(Number(next.value)) : frames) - 1;
+    selectExportFrames(start, end, "Chapter");
+  });
   loopFirst.addEventListener("input", changedExportBounds);
   loopLast.addEventListener("input", changedExportBounds);
   loopIn.addEventListener("click", () => { loopFirst.value = String(currentFrame()); changedExportBounds(); });

@@ -777,6 +777,25 @@ async function checkSnapshotSubtitles(url: string, profile: string) {
         vtt.href.endsWith("/subtitle/${index}.vtt");
     })()`) ? true : null, "Subtitle display, search and download should switch together on the same MP4");
     await check(1, "日本語");
+    // First chapter crosses the removed frames 4–11. Last chapter is one
+    // kept frame: valid for export, but not long enough for A/B playback.
+    for (const [chapter, bounds, flags, tooShort] of [
+      ["1", ["1", "12"], "--frames 1-3,12-12", false],
+      ["13", ["13", "15"], "--frames 13-15", false],
+      ["16", ["16", "16"], "--frames 16-16", true],
+    ] as const) {
+      assert.deepEqual(await evaluate(`(() => {
+        const select = document.querySelector("#chapter-jump select");
+        select.value = ${JSON.stringify(chapter)};
+        document.querySelector("#snapshot-use-chapter").click();
+        return [document.querySelector("#loop-first").value, document.querySelector("#loop-last").value,
+          document.querySelector("#snapshot-export-frames").value,
+          document.querySelector("#loop-status").textContent.includes("Too short"),
+          document.querySelector("#snapshot-copy-frames").disabled];
+      })()`), [...bounds, flags, tooShort, false]);
+      await check(1, "日本語");
+    }
+
     await evaluate('document.querySelector("#caption-results [data-caption-range]").click()');
     assert.equal(await evaluate('document.querySelector("#snapshot-export-frames").value'), "--frames 12-15");
     await check(1, "日本語");
@@ -1023,6 +1042,7 @@ try {
   await Bun.write(secondTrack, "1\n00:00:01,200 --> 00:00:01,600\n日本語\n");
   await withPreviewServer({ input: "tests/preview-range-fixture.tsx", renderer: "cpu", audio: true, audioWav: tone,
     frameRanges: [{startFrame: 1, endFrame: 4}, {startFrame: 12, endFrame: 17}], initialFrame: 13,
+    chapters: [{ startFrame: 0, title: "切り抜き" }, { startFrame: 4, title: "比較" }, { startFrame: 7, title: "最後" }],
     subtitleTracks: { tracks: [{captionsFile: firstTrack, language: "eng"}, {captionsFile: secondTrack, language: "jpn"}], initial: 1 },
   }, ({ url }) => checkSnapshotSubtitles(url.href, join(dir, "chrome-snapshot-subtitles")));
   console.log("PASS: native snapshot switches subtitles, selects caption frames and restores a bookmarked frame");
