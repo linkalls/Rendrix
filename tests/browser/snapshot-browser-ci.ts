@@ -410,11 +410,28 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
     })()`);
     await until(async () => await evaluate("Boolean(document.querySelector('#caption-search input:not(:disabled)'))")
       ? true : null, "Existing MP4 captions did not load");
+    if (!chapter) assert.equal(await evaluate('document.querySelector("#mp4-use-chapter")'), null);
     if (chapter) {
       assert.deepEqual(await evaluate(`(() => {
         const select = document.querySelector("#chapter-jump select"), option = select.options[1];
         return [select.disabled, option.value, option.textContent, option.childElementCount];
       })()`), [false, String(chapter.startMs), chapter.title, 0]);
+      for (const index of [0, 1]) {
+        const end: number = index === 0 ? chapter.startMs / 1000 : await evaluate<number>(
+          'Math.floor(document.querySelector("video").duration * 1000) / 1000');
+        assert.deepEqual(await evaluate(`(() => {
+          const video = document.querySelector("video"), picker = document.querySelector("#chapter-jump select");
+          picker.selectedIndex = ${index};
+          picker.dispatchEvent(new Event("change"));
+          document.querySelector("#mp4-use-chapter").click();
+          return [document.querySelector("#mp4-loop-start").value, document.querySelector("#mp4-loop-end").value,
+            Math.round(video.currentTime * 1000) / 1000, video.paused, video.seeking, video.playbackRate];
+        })()`), [index === 0 ? "0.000" : (chapter.startMs / 1000).toFixed(3), end.toFixed(3), initialTime, true, false, .5]);
+        await evaluate('document.querySelector("#mp4-copy-retake").click()');
+        const flags = "--at " + (index === 0 ? "0.000" : (chapter.startMs / 1000).toFixed(3)) + " --until " + end.toFixed(3);
+        await until(async () => await evaluate("window.reviewCopied === " + JSON.stringify(flags))
+          ? true : null, "Chapter retake times were not copied");
+      }
       await evaluate(`(() => {
         const select = document.querySelector("#chapter-jump select");
         select.selectedIndex = 1;

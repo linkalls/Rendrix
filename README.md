@@ -1009,6 +1009,10 @@ bun run rendrix review-mp4 corrected.mp4 --embedded-chapters --caption-track 0
 
 Use **Previous chapter** or **Next chapter**, or choose a title in **Jump to chapter** and press **Go to chapter**. The current chapter label follows normal playback and seeks. An ordinary
 chapter jump preserves playback or pause and uses the saved media's clock.
+**Use chapter range** instead loads the selected chapter's start and end into
+**Repeat a section** without seeking or changing playback speed or pause.
+Repeat that chapter or copy its boundaries as `replace-audio` flags. The final
+chapter ends at the media duration rounded down to a millisecond.
 The reader accepts the same zero-start, contiguous, named chapters supported
 by `extract-chapters`; it does not add or modify chapters.
 

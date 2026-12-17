@@ -4,7 +4,7 @@ function optionText(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-function chapterPicker(choices: readonly { value: number; label: string }[]) {
+function chapterPicker(choices: readonly { value: number; label: string }[], canUseRange = false) {
   if (!choices.length) return "";
   const options = choices.map(({ value, label }) =>
     `<option value="${value}">${optionText(label)}</option>`).join("");
@@ -12,7 +12,8 @@ function chapterPicker(choices: readonly { value: number; label: string }[]) {
     '<button id="previous-chapter" type="button" disabled>Previous chapter</button> ' +
     '<button id="next-chapter" type="button" disabled>Next chapter</button> ' +
     '<label>Jump to chapter <select disabled>' + options +
-    '</select></label> <button type="submit" disabled>Go to chapter</button></form>';
+    '</select></label> <button type="submit" disabled>Go to chapter</button>' +
+    (canUseRange ? ' <button id="mp4-use-chapter" type="button" disabled>Use chapter range</button>' : "") + '</form>';
 }
 
 // Both preview clocks are monotone, but the snapshot's chapter values are
@@ -303,7 +304,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     '<p><input id="mp4-retake-value" type="text" size="30" readonly hidden aria-label="Audio replacement time flags"> ' +
     '<span id="mp4-retake-status" role="status"></span></p>' +
     '<p id="mp4-loop-status" role="status">Choose at least 0.25 seconds on the original MP4 clock.</p></fieldset></form>' +
-    chapterPicker(chapters.map(({ startMs, title }) => ({ value: startMs, label: title }))) +
+    chapterPicker(chapters.map(({ startMs, title }) => ({ value: startMs, label: title })), true) +
     subtitlePicker(subtitleTracks) +
     captionSearchControls(hasCaptions || subtitleTracks !== undefined) +
     `<script>
@@ -312,7 +313,8 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   ${playbackSpeedSource}
   attachSpeed(video);
   ${playbackToolsSource}
-  const updatePlaybackTools = attachPlaybackTools(video, clearSelection, undefined, useCaptionRange);
+  const updatePlaybackTools = attachPlaybackTools(video, clearSelection, undefined,
+    (startMs, endMs) => useReviewRange(startMs, endMs, "Caption"));
   const unavailable = () => video.readyState < 1 || video.error !== null || !Number.isFinite(video.duration) || video.duration <= 0;
   const bookmark = document.querySelector("#bookmark-time");
   const bookmarkStatus = document.querySelector("#bookmark-time-status");
@@ -347,6 +349,8 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   const retakeStatus = document.querySelector("#mp4-retake-status");
   const sectionStatus = document.querySelector("#mp4-loop-status");
   const sectionHint = sectionStatus.textContent;
+  const chapterSelect = document.querySelector("#chapter-jump select");
+  const chapterRange = document.querySelector("#mp4-use-chapter");
   let selection = null, tick = null, copyingRetake = false, rangeRevision = 0;
   function cancelTick() {
     if (tick !== null) cancelAnimationFrame(tick);
@@ -394,19 +398,32 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     retakeValue.hidden = true;
     refreshRetake();
   }
-  function useCaptionRange(startMs, endMs) {
+  function useReviewRange(startMs, endMs, label) {
     const a = startMs / 1000, b = endMs / 1000;
     if (!insideMedia(a, b)) return;
-    // Set the actual subtitle boundaries. Do not move the playhead or
-    // silently pad a short cue just to make it long enough for a loop.
+    // Do not move the playhead or pad a short range to make it loopable.
     clearSelection();
     startField.value = a.toFixed(3);
     endField.value = b.toFixed(3);
     sectionStatus.textContent = b - a >= 0.25 - 1e-9
-      ? "Caption range loaded. Repeat it or copy its retake times."
-      : "Caption range loaded. This cue is too short to repeat, but you can copy its retake times.";
+      ? label + " range loaded. Repeat it or copy its retake times."
+      : label + " range loaded. It is too short to repeat, but you can copy its retake times.";
     rangeChanged();
   }
+  function selectedChapterRange() {
+    if (!chapterSelect || chapterSelect.selectedIndex < 0 || unavailable()) return null;
+    const nextOption = chapterSelect.options[chapterSelect.selectedIndex + 1];
+    const start = Number(chapterSelect.value);
+    // Embedded chapters are contiguous. Keep millisecond precision and do
+    // not round the final boundary past the browser’s actual media duration.
+    const end = nextOption ? Number(nextOption.value) : Math.floor(video.duration * 1000);
+    return insideMedia(start / 1000, end / 1000) ? { start, end } : null;
+  }
+  chapterSelect?.addEventListener("change", update);
+  chapterRange?.addEventListener("click", () => {
+    const range = selectedChapterRange();
+    if (range) useReviewRange(range.start, range.end, "Chapter");
+  });
   retake.addEventListener("click", async () => {
     if (retake.disabled || !insideMedia(startField.valueAsNumber, endField.valueAsNumber)) return;
     const flags = "--at " + startField.valueAsNumber.toFixed(3) + " --until " + endField.valueAsNumber.toFixed(3);
@@ -475,6 +492,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   function update() {
     updatePlaybackTools();
     bookmark.disabled = sectionFields.disabled = unavailable();
+    if (chapterRange) chapterRange.disabled = selectedChapterRange() === null;
     startField.disabled = endField.disabled = markStart.disabled = markEnd.disabled = repeat.disabled = selection !== null;
     stop.disabled = selection === null;
     refreshRetake();
