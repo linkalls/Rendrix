@@ -87,7 +87,7 @@ test.skipIf(!native)("matching render-batch cuts round-trip Japanese cues throug
     const Card=()=> <div style={{background:useCurrentFrame()<30?"#164":"#462",width:64,height:64}}/>;
     export const root=()=> <Composition id="Lesson" component={Card} width={64} height={64} fps={30} durationInFrames={90}/>;
   `);
-  await Bun.write(input,"1\n00:00:00,040 --> 00:00:00,300\n問題\n\n2\n00:00:00,900 --> 00:00:01,400\n残さない\n\n3\n00:00:02,160 --> 00:00:02,500\n解答\n");
+  await Bun.write(input,"1\n00:00:00,040 --> 00:00:00,300\n問題\n\n\n2\n00:00:00,900\t-->  00:00:01,400\n残さない\n\n \t\n\n3\n00:00:02,160 --> 00:00:02,500\n解答\n");
   const ranges="0-11,60-77";
   const outputs=JSON.parse(success(run("render-batch",entry,"--out-dir",out,"--renderer","cpu","--muted","--frames",ranges))).outputs;
   expect(outputs[0].frames).toBe(30);
@@ -98,3 +98,16 @@ test.skipIf(!native)("matching render-batch cuts round-trip Japanese cues throug
   expect(read.track.language).toBe("jpn");
   expect(read.cues).toEqual([{startMs:40,endMs:300,text:"問題"},{startMs:560,endMs:900,text:"解答"}]);
 }),30_000);
+
+test("cut-captions accepts extra blank separators and spaced SubRip timing lines", () => workspace(async dir => {
+  const srt = join(dir, "余白あり.srt"), vtt = join(dir, "余白あり.vtt");
+  await Bun.write(srt, "1  \r\n00:00:00,150\t-->  00:00:00,800  \r\n問題\r\n二行目\r\n\r\n \t\r\n\r\n2\r\n00:00:01,150 --> 00:00:01,800\r\n解答\r\n");
+  await Bun.write(vtt, "WEBVTT\n\n\n00:00.150 --> 00:00.800\n問題\n二行目\n\n \t\n\nNOTE skipped\ncomment\n\n\nanswer\n00:01.150 --> 00:01.800\n解答\n");
+  for (const input of [srt, vtt]) {
+    const out = success(run("cut-captions", input, "--fps", "20", "--duration", "40", "--frames", "10-39", "--format", "vtt"));
+    expect(parseWebVtt(out)).toEqual([
+      { startMs: 0, endMs: 300, text: "問題\n二行目" },
+      { startMs: 650, endMs: 1300, text: "解答" },
+    ]);
+  }
+}));

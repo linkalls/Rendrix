@@ -220,10 +220,10 @@ export function parseSrt(input: string): Subtitle[] {
     if (!Number.isSafeInteger(ms)) throw new Error("SRT timestamp exceeds exact integer range");
     return ms;
   }
-  return text.split(/\n[\t ]*\n/).map((block,index)=>{
+  return text.split(/\n(?:[\t ]*\n)+/).map((block,index)=>{
     const lines=block.split("\n");
-    if (/^\d+$/.test(lines[0])) lines.shift();
-    const match=/^(\S+) --> (\S+)$/.exec(lines.shift()??"");
+    if (/^[\t ]*\d+[\t ]*$/.test(lines[0])) lines.shift();
+    const match=/^[\t ]*(\S+)[\t ]+-->[\t ]+(\S+)[\t ]*$/.exec(lines.shift()??"");
     if (!match || !lines.length) throw new Error(`Invalid SRT cue ${index+1}`);
     const startMs=time(match[1]),endMs=time(match[2]);
     if(endMs<=startMs)throw new Error(`SRT cue ${index+1} must end after start`);
@@ -234,7 +234,7 @@ export function parseSrt(input: string): Subtitle[] {
 /** Parse WebVTT cues for native literal-text caption rendering. */
 export function parseWebVtt(input: string): Subtitle[] {
   const text = input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").trimEnd();
-  const [header, ...blocks] = text.split(/\n[\t ]*\n/);
+  const [header, ...blocks] = text.split(/\n(?:[\t ]*\n)+/);
   if (!/^WEBVTT(?:[\t ][^\n]*)?(?:\n|$)/.test(header) || header.includes("-->")) {
     throw new Error("Invalid WebVTT header");
   }
