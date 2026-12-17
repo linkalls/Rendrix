@@ -19,7 +19,8 @@ function previewTimeControls() {
 }
 
 function captionSearchControls(hasCaptions: boolean) {
-  return (hasCaptions ? '<details id="caption-search"><summary>Find a caption</summary>' +
+  return (hasCaptions ? '<p><label><input id="caption-visible" type="checkbox" checked> Show subtitles</label></p>' +
+      '<details id="caption-search"><summary>Find a caption</summary>' +
       '<p><label>Search captions <input type="search" maxlength="256" disabled></label></p>' +
       '<p id="caption-search-status" role="status"></p><ol id="caption-results"></ol>' +
       '<p><button id="caption-back" type="button" disabled>Previous matches</button> ' +
@@ -66,6 +67,18 @@ const playbackToolsSource = `function attachPlaybackTools(video, beforeSeek = ()
   const captionNext = document.querySelector("#caption-next");
   const pageSize = 20;
   const captionPicker = document.querySelector("#caption-track-select");
+  const captionVisible = document.querySelector("#caption-visible");
+  function applyCaptionVisibility() {
+    const selected = video.querySelector("track")?.track;
+    if (selected && captionVisible) selected.mode = captionVisible.checked ? "showing" : "hidden";
+  }
+  captionVisible?.addEventListener("change", applyCaptionVisibility);
+  // Native player controls can also change the mode. Read the current track
+  // rather than a removed track whose deferred change event may still fire.
+  if (captionVisible) video.textTracks.addEventListener("change", () => {
+    const selected = video.querySelector("track")?.track;
+    if (selected) captionVisible.checked = selected.mode === "showing";
+  });
   let captionIndex = null, captionRequest = null, captionPage = 0;
   const searchText = text => text.normalize("NFKC").toLowerCase().replace(/\\s+/gu, " ").trim();
   function updateCaptionAvailability() {
@@ -160,7 +173,7 @@ const playbackToolsSource = `function attachPlaybackTools(video, beforeSeek = ()
         if (track.isConnected) trackStatus.textContent = "Could not load this subtitle track.";
       }, {once:true});
       video.append(track);
-      track.track.mode = "showing";
+      applyCaptionVisibility();
       captionRequest?.abort();
       captionRequest = null;
       captionIndex = null;
@@ -172,7 +185,7 @@ const playbackToolsSource = `function attachPlaybackTools(video, beforeSeek = ()
     }
     captionPicker.addEventListener("change", showSelectedTrack);
     showSelectedTrack();
-  }
+  } else applyCaptionVisibility();
   captionQuery?.addEventListener("input", () => { captionPage = 0; showCaptionMatches(); });
   captionBack?.addEventListener("click", () => { captionPage--; showCaptionMatches(); });
   captionNext?.addEventListener("click", () => { captionPage++; showCaptionMatches(); });

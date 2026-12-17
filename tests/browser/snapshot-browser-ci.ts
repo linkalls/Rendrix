@@ -699,6 +699,25 @@ async function checkSnapshotSubtitles(url: string, profile: string) {
       }
     })()`);
     await check(0, "English");
+    await evaluate('document.querySelector("#caption-visible").click()');
+    await evaluate(`(() => {
+      const picker = document.querySelector("#caption-track-select");
+      picker.value = "1";
+      picker.dispatchEvent(new Event("change"));
+    })()`);
+    await check(1, "日本語");
+    assert.equal(await evaluate('document.querySelector("video track").track.mode'), "hidden");
+    assert.equal(await evaluate('document.querySelector("#caption-visible").checked'), false);
+    // Restoring from the native text track menu must also update the page control.
+    await evaluate('document.querySelector("video track").track.mode = "showing"');
+    await until(async () => await evaluate('document.querySelector("#caption-visible").checked') ? true : null,
+      "Native subtitle visibility was not reflected in the review checkbox");
+    await evaluate(`(() => {
+      const picker = document.querySelector("#caption-track-select");
+      picker.value = "0";
+      picker.dispatchEvent(new Event("change"));
+    })()`);
+    await check(0, "English");
     const rangeState = () => evaluate(`[
       document.querySelector("#snapshot-export-frames").value,
       document.querySelector("#snapshot-copy-frames").disabled
@@ -859,6 +878,7 @@ async function checkRefreshButton(profile: string) {
         const subtitles = document.querySelector("#caption-track-select");
         subtitles.value = "1";
         subtitles.dispatchEvent(new Event("change"));
+        document.querySelector("#caption-visible").click();
         window.releasePreviewRefresh();
       })()`);
       await until(async () => await evaluate(`location.pathname !== ${JSON.stringify(original)} &&
@@ -867,7 +887,9 @@ async function checkRefreshButton(profile: string) {
         document.querySelector("video").playbackRate === 1.5 && document.querySelector("#speed").value === "1.5" &&
         document.querySelector("video").loop && document.querySelector("#loop-range").checked &&
         document.querySelector("#caption-track-select").value === "2" &&
-        document.querySelector("video track")?.src.endsWith("/subtitle/2.vtt")`)
+        document.querySelector("video track")?.src.endsWith("/subtitle/2.vtt") &&
+        document.querySelector("video track").track.mode === "hidden" &&
+        !document.querySelector("#caption-visible").checked`)
         ? true : null, "New generation did not restore the frame selected during rebuild");
       const latest = new URL(String(await evaluate("location.pathname")), address);
       assert.match(await (await fetch(new URL("subtitle/2.vtt", latest))).text(), /ja-review/);

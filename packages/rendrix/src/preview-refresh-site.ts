@@ -26,6 +26,12 @@ const toolbar = `<p><button id="refresh-preview" type="button">Render updated pr
         pick.dispatchEvent(new Event("change"));
       }
     }
+    const captions = document.querySelector("#caption-visible");
+    const captionFlag = params.get("previewCaptions");
+    if (captions && (captionFlag === "0" || captionFlag === "1")) {
+      captions.checked = captionFlag === "1";
+      captions.dispatchEvent(new Event("change"));
+    }
     const rate = Number(params.get("previewSpeed"));
     if (video && supportedRate(rate)) video.playbackRate = rate;
     if (loop && (params.get("previewLoop") === "1" || params.get("previewLoop") === "0")) {
@@ -54,6 +60,9 @@ const toolbar = `<p><button id="refresh-preview" type="button">Render updated pr
       const trackKey = document.querySelector("#caption-track-select")?.selectedOptions[0]?.dataset.trackKey;
       if (/^[a-f0-9]{64}$/.test(trackKey ?? "")) next.searchParams.set("previewTrack", trackKey);
       else next.searchParams.delete("previewTrack");
+      const captions = document.querySelector("#caption-visible");
+      if (captions) next.searchParams.set("previewCaptions", captions.checked ? "1" : "0");
+      else next.searchParams.delete("previewCaptions");
       location.replace(next);
     } catch {
       button.disabled = false;
