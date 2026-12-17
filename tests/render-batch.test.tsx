@@ -1331,3 +1331,69 @@ test.skipIf(!nativeAvailable)("revision-stamped resume distinguishes same-length
   expect((await run(...legacyArgs, "--revision", "lesson-v1", ...verify)).err)
     .toContain("Existing MP4 batch revision is missing");
 }), 30_000);
+
+test("batch enforce audio preflights unsupported combinations before any export", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch-audio-track");
+  await Bun.write(entry, fixture());
+  const args = [entry, "--out-dir", outDir];
+  const valid = await run(...args, "--composition", "First", "--enforce-audio-track", "--dry-run", "--engine", join(dir, "missing"));
+  if (valid.code) throw new Error(valid.err);
+  expect(JSON.parse(valid.out).plan[0].enforceAudioTrack).toBe(true);
+  expect((await run(...args, "--enforce-audio-track", "--composition", "First", "--composition", "Second")).err)
+    .toContain("Batch output for Second: --enforce-audio-track requires video output");
+  expect((await run(...args, "--composition", "First", "--enforce-audio-track", "--codec", "gif")).err)
+    .toContain("GIF cannot contain an audio track");
+  expect((await run(...args, "--enforce-audio-track", "--muted")).err).toContain("cannot be used with --muted");
+  expect((await run(...args, "--enforce-audio-track", "--skip-existing")).err).toContain("requires --verify-existing");
+  expect(await stat(outDir).catch(() => null)).toBeNull();
+}));
+
+test.skipIf(!nativeAvailable)("batch enforce audio produces synchronized silence without replacing existing narration", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch-audio-track"), manifest = join(dir, "voice.json");
+  await Bun.write(entry, fixture());
+  await Bun.write(join(dir, "voice.wav"), narrationWav([7_000, -5_000, 8_000]));
+  await Bun.write(manifest, JSON.stringify([{ id: "Last", wav: "voice.wav" }]));
+  const args = [entry, "--out-dir", outDir, "--composition", "First", "--composition", "Last", "--renderer", "cpu",
+    "--narration-manifest", manifest, "--sample-rate", "44100"];
+  const initial = await run(...args);
+  if (initial.code) throw new Error(initial.err);
+  const [blank] = JSON.parse(initial.out).outputs;
+  const before = await Bun.file(blank.out).bytes();
+  expect(probe(blank.out).streams.map((s: {codec_name: string}) => s.codec_name)).toEqual(["h264"]);
+  const verify = ["--skip-existing", "--verify-existing", "--enforce-audio-track"];
+  const refused = await run(...args, ...verify);
+  expect(refused.code).not.toBe(0);
+  expect(refused.err).toContain("Expected an audio stream for --enforce-audio-track");
+  expect(await Bun.file(blank.out).bytes()).toEqual(before);
+  const enabledArgs = args.map(v => v === outDir ? join(dir, "enforced") : v);
+  const built = await run(...enabledArgs, "--enforce-audio-track");
+  if (built.code) throw new Error(built.err);
+  const [silent, voiced] = JSON.parse(built.out).outputs;
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  for (const output of [silent, voiced]) {
+    const info = Bun.spawnSync([ffprobe, "-v", "error", "-select_streams", "a:0",
+      "-show_entries", "stream=codec_name,sample_rate,channels,start_time,duration", "-of", "json", output.out]);
+    if (!info.success) throw new Error(info.stderr.toString());
+    expect(JSON.parse(info.stdout.toString()).streams).toEqual([
+      { codec_name: "aac", sample_rate: "44100", channels: 2, start_time: "0.000000", duration: "0.250000" },
+    ]);
+    const decoded = Bun.spawnSync([ffmpeg, "-v", "error", "-i", output.out, "-map", "0:a:0", "-f", "s16le", "-"]);
+    if (!decoded.success) throw new Error(decoded.stderr.toString());
+    expect(decoded.stdout.length).toBeGreaterThan(0);
+    expect(decoded.stdout.some(byte => byte !== 0)).toBe(output === voiced);
+  }
+  const resumed = await run(...enabledArgs, ...verify);
+  if (resumed.code) throw new Error(resumed.err);
+  expect(JSON.parse(resumed.out).skipped.map((s: {verification: string}) => s.verification)).toEqual(["mp4-packets", "mp4-packets"]);
+  const short = join(dir, "short.mp4");
+  const remux = Bun.spawnSync([ffmpeg, "-v", "error", "-i", silent.out, "-f", "lavfi", "-i",
+    "anullsrc=r=44100:cl=stereo:d=0.1", "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", short]);
+  if (!remux.success) throw new Error(remux.stderr.toString());
+  const shortBytes = await Bun.file(short).bytes();
+  await Bun.write(silent.out, shortBytes);
+  const truncated = await run(...enabledArgs, ...verify);
+  expect(truncated.code).not.toBe(0);
+  expect(truncated.err).toContain("Expected the enforced audio stream to span the video from time zero");
+  expect(await Bun.file(silent.out).bytes()).toEqual(shortBytes);
+
+}), 30_000);

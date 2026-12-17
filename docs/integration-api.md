@@ -126,6 +126,15 @@ bun run rendrix render-batch src/index.tsx --remotion-entry --out-dir out/review
 bun run rendrix render-batch src/lesson.tsx --out-dir out/av1 --codec av1 --pixel-format yuv420p10le --crf 32 --av1-preset draft
 ```
 
+For an editing pipeline that expects an audio stream in every video, add
+`--enforce-audio-track` (API: `enforceAudioTrack: true`). Silent compositions
+receive silence in the output codec's audio format; authored and supplemental
+audio are still mixed normally. The dry-run plan shows the flag on each job.
+This option conflicts with `--muted` and rejects GIF and audio-only compositions
+before starting the batch. To resume, use MP4 output with
+`--skip-existing --verify-existing`: a missing or truncated audio track stops
+the batch without replacing the file.
+
 Export all registered compositions in registration order, or repeat `--composition ID` to select them in your own order. The command evaluates the root once, resolves each selected composition's metadata once in export mode, and renders one composition at a time by default. It uses each composition's `defaultOutName` (or ID) and `defaultCodec` (or H.264 MP4); `--codec` overrides the codec for every selected composition. Shared `--props`, config overrides and local fonts also apply to the selected exports. Use `--frames N` for the first N source frames, `--frames START-END` for a zero-based inclusive interval, or `--frames START-` through each composition’s last frame. List intervals such as `--frames 0-29,120-149` to splice only those scenes into one clip per composition. Intervals are ordered chronologically, cannot overlap and must fit every selected timeline before any output starts. The output timeline has no gaps; audio follows the same cuts. A list of intervals supports the usual video and audio outputs except GIF (which still accepts one contiguous range). Clips keep their composition-derived names, so use a separate output directory to avoid collisions with full exports. Use a named Rendrix root or a trusted project with a Remotion registration entry.
 
 To export different excerpts from one batch, use `--cuts cuts.json` instead of `--frames` (API: `compositionRanges`). For example:

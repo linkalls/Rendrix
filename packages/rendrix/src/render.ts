@@ -590,6 +590,8 @@ export type BatchPlannedExport = BatchExport & Readonly<{
   verification?: "mp4-packets";
   /** Present only when sound was explicitly disabled for the batch. */
   muted?: true;
+  /** Present only when all video outputs must have an audio track. */
+  enforceAudioTrack?: true;
   /** Present for a single requested interval. Source indices are zero-based. */
   sourceRange?: BatchSourceRange;
   /** Present for a requested list of intervals, ordered by source frame. */
@@ -611,7 +613,7 @@ export type BatchCompositionProps = Readonly<{ id: string; props: InputProps }>;
 export type BatchCompositionChapters = Readonly<{ id: string; chapters: readonly Mp4Chapter[] }>;
 
 export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
-  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted" | "reuseStaticFrames" | "crf" | "av1Preset" | "sampleRate"> & RangeOptions & {
+  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted" | "enforceAudioTrack" | "reuseStaticFrames" | "crf" | "av1Preset" | "sampleRate"> & RangeOptions & {
   input: string;
   outDir: string;
   /** Shared time limit for batch preparation and all exports, before cleanup. */
@@ -836,7 +838,7 @@ async function prepareBatch<T>(
   use: (jobs: BatchJob[], input: string, module: InputModule, deadline?: AbortSignal) => Promise<T>,
   deadline?: AbortSignal,
 ): Promise<T> {
-  const { input: entry, signal, metadataTimeoutMs, inputProps, codec, compositionIds, muted, skipExisting, verifyExisting, revision,
+  const { input: entry, signal, metadataTimeoutMs, inputProps, codec, compositionIds, muted, enforceAudioTrack, skipExisting, verifyExisting, revision,
     onCompositionProgress, onCompositionComplete, onCompositionSkipped } = options;
   signal?.throwIfAborted();
   validateMetadataTimeout(metadataTimeoutMs);
@@ -850,6 +852,11 @@ async function prepareBatch<T>(
   if (skipExisting !== undefined && typeof skipExisting !== "boolean") throw new TypeError("Batch skipExisting must be a boolean");
   if (verifyExisting !== undefined && typeof verifyExisting !== "boolean") throw new TypeError("Batch verifyExisting must be a boolean");
   if (verifyExisting && !skipExisting) throw new Error("Batch --verify-existing requires --skip-existing");
+  if (enforceAudioTrack !== undefined && typeof enforceAudioTrack !== "boolean") throw new TypeError("Batch enforceAudioTrack must be a boolean");
+  if (enforceAudioTrack && muted) throw new Error("Batch --enforce-audio-track cannot be used with --muted");
+  if (enforceAudioTrack && skipExisting && !verifyExisting) {
+    throw new Error("Batch --enforce-audio-track with --skip-existing requires --verify-existing");
+  }
   if (revision !== undefined) {
     if (typeof revision !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(revision)) {
       throw new Error("Batch revision must be a 1–128 character label (letters, digits, dot, underscore or hyphen)");
@@ -928,7 +935,7 @@ async function prepareBatch<T>(
         ? { ...assignedRanges[0]! } : { frameRanges: assignedRanges };
       let request: RenderOptions = { input, out, composition: id, renderer, engine: options.engine,
         encoder: compositionEncoder(selectedCodec, out), fonts: options.fonts, overwrite: false, signal,
-        scale: options.scale, configOverrides, timeoutMs: options.timeoutMs, muted, reuseStaticFrames: options.reuseStaticFrames,
+        scale: options.scale, configOverrides, timeoutMs: options.timeoutMs, muted, enforceAudioTrack, reuseStaticFrames: options.reuseStaticFrames,
         crf: options.crf, av1Preset: options.av1Preset, sampleRate: options.sampleRate, ...selection,
         onProgress: onCompositionProgress && (progress => onCompositionProgress(id, progress)) };
       const config = exportConfig(scene.config, request.configOverrides);
@@ -950,6 +957,10 @@ async function prepareBatch<T>(
       try {
         // Plan the same resolved output as a single render, without loading
         // the engine. A problem in the last scene must not start the first.
+        if (enforceAudioTrack && audioOnly) throw new Error("--enforce-audio-track requires video output");
+        if (enforceAudioTrack && skipExisting && !isMp4Output(out)) {
+          throw new Error("--enforce-audio-track with verified resume requires MP4 output");
+        }
         if (options.pixelFormat !== undefined) request = withBatchPixelFormat(request, options.pixelFormat);
         const authoredChapters = compositionChapters.get(id);
         if (authoredChapters !== undefined) {
@@ -996,6 +1007,7 @@ async function prepareBatch<T>(
         ...(narration === undefined ? {} : { narration: narration.plan }),
         ...(preparedCaptions === undefined ? {} : { captions: preparedCaptions.map(({ language, cueCount }) => ({ language, cueCount })) }),
         ...(muted ? { muted: true as const } : {}),
+        ...(enforceAudioTrack ? { enforceAudioTrack: true as const } : {}),
         ...(request.frameRanges !== undefined ? { sourceRanges } : hasRange || assignedRanges !== undefined ? { sourceRange: sourceRanges[0]! } : {}) } });
     }
     for (const job of jobs) {

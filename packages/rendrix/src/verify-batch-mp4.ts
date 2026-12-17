@@ -11,6 +11,7 @@ type ExpectedBatchMp4 = Readonly<{
   dimensions: Readonly<{ width: number; height: number }> | null;
   muted?: true;
   requireAudio?: boolean;
+  enforceAudioTrack?: true;
   audioSampleRate: number;
   pixelFormat?: string;
   revisionTag?: string;
@@ -139,12 +140,26 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
   if (expected.muted && audio.length > 0) {
     throw new Error("Expected a muted video, found an audio stream");
   }
+  if (expected.enforceAudioTrack && audio.length === 0) {
+    throw new Error("Expected an audio stream for --enforce-audio-track");
+  }
   if (expected.requireAudio && audio.length === 0) {
     throw new Error("Expected an audio stream for the batch narration");
   }
   if (audio.length > 1) throw new Error("Expected at most one audio stream in the existing MP4");
   if (audio[0] && (audio[0].codec_name !== "aac" || audio[0].sample_rate !== String(expected.audioSampleRate))) {
     throw new Error(`Expected AAC audio at ${expected.audioSampleRate} Hz, found ${audio[0].codec_name ?? "unknown"} at ${audio[0].sample_rate ?? "unknown"} Hz`);
+  }
+  if (expected.enforceAudioTrack && audio[0]) {
+    const track = audio[0];
+    const rate = expected.audioSampleRate;
+    const samples = unsigned(track.duration_ts);
+    const wanted = Math.round(expected.frames / expected.fps * rate);
+    const tolerance = Math.ceil(.002 * rate); // MP4 track duration can round on the movie clock.
+    if (track.start_pts !== "0" || track.time_base !== `1/${rate}` || samples === undefined || samples <= 0n ||
+        Math.abs(Number(samples) - wanted) > tolerance) {
+      throw new Error("Expected the enforced audio stream to span the video from time zero");
+    }
   }
   if (expected.chapters === undefined && hasChapters) {
     throw new Error("Unexpected chapters in existing MP4; no chapters are requested");
