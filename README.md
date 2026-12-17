@@ -797,6 +797,19 @@ Both boundaries are rounded to the existing track's audio samples.
 bun run rendrix replace-audio source.mp4 --at 12.350 --until 14.100 --audio-wav phrase.wav --out corrected.mp4
 ```
 
+If the MP4 already has embedded chapters, use a one-based chapter number
+instead of copying its timestamps:
+
+```sh
+bun run rendrix replace-audio source.mp4 --chapter 2 --audio-wav phrase.wav --out corrected.mp4
+```
+
+The same bounded replacement rules apply: a short take is padded with silence,
+a take that does not fit is rejected, and other audio stays at its original
+times. The final chapter ends at the source audio track's last sample.
+Use a source with contiguous named chapters and a supported AAC-LC track.
+
+
 In a manifest or the Bun API, the optional end field is `endSeconds`.
 
 

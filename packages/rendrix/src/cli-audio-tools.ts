@@ -10,7 +10,7 @@ import { extractMp4Captions, listMp4CaptionTracks } from "./extract-mp4-captions
 import { extractMp4Chapters } from "./extract-mp4-chapters";
 import { readBatchCompositionCaptions } from "./render-mp4-captions";
 
-export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 (--audio-wav REPLACEMENT.wav | --audio-mp3 REPLACEMENT.mp3 | --audio-m4a REPLACEMENT.m4a) --out OUTPUT.mp4 [--pad-shorter | --at SECONDS [--until SECONDS]] [--timeout-ms N] [--force]\n       rendrix replace-audio INPUT.mp4 --edits EDITS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
+export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 (--audio-wav REPLACEMENT.wav | --audio-mp3 REPLACEMENT.mp3 | --audio-m4a REPLACEMENT.m4a) --out OUTPUT.mp4 [--pad-shorter | --at SECONDS [--until SECONDS] | --chapter N] [--timeout-ms N] [--force]\n       rendrix replace-audio INPUT.mp4 --edits EDITS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--audio-stream-index N] [--timeout-ms N] [--force]";
 export const extractChaptersUsage = "Usage: rendrix extract-chapters INPUT.mp4 [--timeout-ms N]";
 export const extractCaptionsUsage = "Usage: rendrix extract-captions INPUT.mp4 [--list | [--track N] [--format srt|json]] [--timeout-ms N]";
@@ -78,11 +78,16 @@ export async function extractAudioCli(args: string[]) {
 export async function replaceAudioCli(args: string[]) {
   const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
     options: { "audio-wav": { type: "string" }, "audio-mp3": { type: "string" }, "audio-m4a": { type: "string" }, out: { type: "string" }, "pad-shorter": { type: "boolean" },
-      at: { type: "string" }, until: { type: "string" }, edits: { type: "string" }, "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
+      at: { type: "string" }, until: { type: "string" }, chapter: { type: "string" }, edits: { type: "string" }, "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
   const videoSource = checkInput(positionals, tokens, replaceAudioUsage);
   const wav = values["audio-wav"], mp3 = values["audio-mp3"], m4a = values["audio-m4a"], manifest = values.edits;
   const singleInputs = [wav, mp3, m4a].filter(x => x !== undefined).length;
   if (values.out === undefined) throw new Error(replaceAudioUsage);
+  const chapter = numberFlag(values.chapter, "--chapter", true);
+  if (chapter !== undefined && (chapter < 1 || chapter > 64)) throw new Error("--chapter must be a one-based integer from 1 to 64");
+  if (chapter !== undefined && (manifest !== undefined || values.at !== undefined || values.until !== undefined || values["pad-shorter"] !== undefined)) {
+    throw new Error("--chapter cannot be combined with --edits, --at, --until or --pad-shorter");
+  }
   if (manifest !== undefined && (singleInputs || values.at !== undefined || values.until !== undefined || values["pad-shorter"] !== undefined)) {
     throw new Error("--edits cannot be combined with --audio-wav, --audio-mp3, --audio-m4a, --at, --until or --pad-shorter");
   }
@@ -115,6 +120,10 @@ export async function replaceAudioCli(args: string[]) {
     }
     const replacement = wav !== undefined ? { audioWav: local(wav) }
       : mp3 !== undefined ? { audioMp3: local(mp3) } : { audioM4a: local(m4a!) };
+    if (chapter !== undefined) {
+      console.log(JSON.stringify(await replaceAudio({ ...common, ...replacement, chapter })));
+      return;
+    }
     console.log(JSON.stringify(await replaceAudio({ ...common, ...replacement, padShorter: values["pad-shorter"], atSeconds, endSeconds })));
   });
 }

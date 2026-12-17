@@ -403,7 +403,7 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("aac") || !
 );
 
 test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame") || !hasEncoder("aac") || !hasEncoder("mov_text"))(
-  "replace-audio --at and --edits splice WAV, MP3 or M4A without moving adjacent audio, video, subtitles or chapters", async () => {
+  "replace-audio --at, --chapter and --edits splice WAV, MP3 or M4A without moving adjacent audio, video, subtitles or chapters", async () => {
     const dir = await mkdtemp(join(tmpdir(), "rendrix-partial-voice-"));
     try {
       const video = join(dir, "音読.mp4"), wav = join(dir, "一節.wav"), mp3 = join(dir, "一節.mp3"), m4a = join(dir, "一節.m4a");
@@ -534,7 +534,36 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame
       expect(subtitlePackets(slot, 0)).toBe(subtitlePackets(video, 0));
       expect(await extractMp4Chapters({ input: slot })).toEqual(await extractMp4Chapters({ input: video }));
       expect(await Bun.file(video).bytes()).toEqual(original);
+      for (const [chapter, startSeconds, endSeconds] of [[1, 0, .813], [2, .813, 3]] as const) {
+        const out = join(dir, "chapter-" + chapter + ".mp4");
+        const info = JSON.parse(command([process.execPath, cli, "replace-audio", video,
+          "--chapter", String(chapter), "--audio-wav", wav, "--out", out]).toString());
+        expect(info.replacedRange).toEqual({ startSeconds, endSeconds });
+        const decoded = pcm(out);
+        const start = Math.round(startSeconds * 48000);
+        expect(decoded.length).toBe(originalPcm.length);
+        expect(energy(decoded, 0, 660, start + 3000, 2400)).toBeGreaterThan(650);
+        expect(quiet(decoded, startSeconds + .60, startSeconds + .70)).toBeLessThan(15);
+        if (chapter === 1) expect(energy(decoded, 0, 440, 48000, 2400)).toBeGreaterThan(2400);
+        else expect(energy(decoded, 0, 440, 5000, 2400)).toBeGreaterThan(2400);
+        expect(videoPackets(out)).toBe(videoPackets(video));
+        expect(subtitlePackets(out, 0)).toBe(subtitlePackets(video, 0));
+        expect(await extractMp4Chapters({ input: out })).toEqual(await extractMp4Chapters({ input: video }));
+      }
       const savedSlot = await Bun.file(slot).bytes();
+      const chapterArgs = [process.execPath, cli, "replace-audio", video, "--audio-wav", wav, "--out", slot, "--force"];
+      for (const [extra, message] of [
+        [["--chapter", "3"], "has no chapter 3"],
+        [["--chapter", "0"], "from 1 to 64"],
+        [["--chapter", "1", "--at", "0"], "cannot be combined"],
+        [["--chapter", "1", "--pad-shorter"], "cannot be combined"],
+      ] as const) {
+        const error = Bun.spawnSync([...chapterArgs, ...extra], { stderr: "pipe" });
+        expect(error.exitCode).toBe(1);
+        expect(error.stderr.toString()).toContain(message);
+      }
+      expect(await Bun.file(slot).bytes()).toEqual(savedSlot);
+      expect(await Bun.file(video).bytes()).toEqual(original);
       const validOutput = { videoSource: video, outputLocation: slot, force: true, audioWav: wav };
       await expect(replaceAudio({ ...validOutput, endSeconds: 1 })).rejects.toThrow("requires atSeconds");
       await expect(replaceAudio({ ...validOutput, atSeconds: 1, endSeconds: 1 })).rejects.toThrow("greater than atSeconds");
