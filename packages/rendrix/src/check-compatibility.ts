@@ -340,26 +340,32 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
   function checkTimelineProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
     const attributes = node.attributes.properties;
     if (!attributes.some(attr => ts.isJsxAttribute(attr) && ts.isIdentifier(attr.name) &&
-        /^(playbackRate|premountFor|postmountFor|layout|loop)$/.test(attr.name.text))) return;
+        /^(playbackRate|premountFor|postmountFor|layout|loop|style|className|durationInFrames|times)$/.test(attr.name.text))) return;
     const component = remotionTimelineTag(node.tagName);
     if (!component) return;
     const effective = effectiveJsxProps(attributes);
+    const hasSpread = attributes.some(ts.isJsxSpreadAttribute);
     const layout = sourceLiteral(jsxValue(effective.get("layout")));
+    const withoutWrapper = layout?.text === "none" ||
+      (component === "Series" && !effective.has("layout") && !hasSpread);
+    const module = component.startsWith("TransitionSeries") ? "@remotion/transitions:" : "remotion:";
+    function invalidPositiveInteger(attr: ts.JsxAttribute) {
+      const expression = literalExpression(jsxValue(attr));
+      const n = literalNumber(expression);
+      return !attr.initializer || (expression && (ts.isStringLiteralLike(expression) ||
+        expression.kind === ts.SyntaxKind.NullKeyword || expression.kind === ts.SyntaxKind.TrueKeyword ||
+        expression.kind === ts.SyntaxKind.FalseKeyword)) || (n !== undefined && (!Number.isSafeInteger(n) || n <= 0));
+    }
     const loop = effective.get("loop");
     const loopValue = literalExpression(jsxValue(loop));
     const explicitLoop = loop && (!loop.initializer || loopValue?.kind === ts.SyntaxKind.TrueKeyword);
     if (explicitLoop && component === "TransitionSeries.Sequence") {
       add(loop.name, "@remotion/transitions:TransitionSeries.Sequence.loop",
         "Use a looping Sequence inside the scene; looping the scene item itself is not supported.");
-    } else if (explicitLoop && (component === "TransitionSeries" || component === "Series")) {
+    } else if (explicitLoop && (component === "Sequence" || component === "TransitionSeries" || component === "Series")) {
       const duration = effective.get("durationInFrames");
-      const d = literalExpression(jsxValue(duration));
-      const value = d && !ts.isStringLiteralLike(d) ? literalNumber(d) : undefined;
-      const absent = !duration && !attributes.some(ts.isJsxSpreadAttribute);
-      if (absent || (duration && (!duration.initializer || d?.kind === ts.SyntaxKind.NullKeyword ||
-          (d && ts.isStringLiteralLike(d)) || (value !== undefined && (!Number.isSafeInteger(value) || value <= 0))))) {
-        add(loop.name, component === "Series" ? "remotion:Series.loop" : "@remotion/transitions:TransitionSeries.loop",
-          "Set durationInFrames to a positive integer for each loop.");
+      if (duration ? invalidPositiveInteger(duration) : !hasSpread) {
+        add(loop.name, module + component + ".loop", "Set durationInFrames to a positive integer for each loop.");
       }
     }
     for (const [prop, attr] of effective) {
@@ -389,13 +395,19 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
             "This browser mounting hint is ignored by native rendering; load required data in calculateMetadata and use explicit frame ranges for visibility.");
         }
       }
-      if ((component === "Series.Sequence" || component === "Loop") && (prop === "style" || prop === "className") && layout &&
-          ts.isStringLiteralLike(layout) && layout.text === "none") {
+      if (component === "Loop" && (prop === "durationInFrames" || prop === "times") && invalidPositiveInteger(attr)) {
+        add(attr.name, "remotion:Loop." + prop, "Use a positive integer" +
+          (prop === "times" ? ", or omit times for an unbounded loop." : " for the loop duration."));
+      }
+      if (withoutWrapper && component !== "TransitionSeries.Sequence" && (prop === "style" || prop === "className")) {
         const value = literalExpression(jsxValue(attr));
-        // Report only a definitely defined attribute, not an arbitrary dynamic expression.
+        // A null value is inert on Sequence and Series (unlike an explicit
+        // null style on TransitionSeries, or null style/class on Series.Sequence and Loop).
+        const nullConflict = (component === "TransitionSeries" && prop === "style") ||
+          component === "Series.Sequence" || component === "Loop";
         if (!initializer || (value && (ts.isStringLiteralLike(value) || ts.isObjectLiteralExpression(value) ||
-            value.kind === ts.SyntaxKind.NullKeyword))) {
-          add(attr.name, "remotion:" + component + "." + prop,
+            (nullConflict && value.kind === ts.SyntaxKind.NullKeyword)))) {
+          add(attr.name, module + component + "." + prop,
             'Use layout="absolute-fill" to style the wrapper, or style a child instead.');
         }
       }

@@ -578,3 +578,51 @@ test("follow-local reaches literal lazy imports and require without evaluating t
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("CLI finds missing finite loop durations and styles on wrappers that will not exist", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-loop-layout-"));
+  try {
+    const scene = join(root, "scene.tsx");
+    await Bun.write(scene, [
+      'import { Sequence as Clip, Loop, Series } from "remotion";',
+      'import { TransitionSeries as Scenes } from "@remotion/transitions";',
+      'const none = "none", yes = true, n = -2;',
+      'const a = <Clip loop={yes} />;',
+      'const b = <Clip loop durationInFrames={null} />;',
+      'const c = <Clip loop durationInFrames={12} />;',
+      'const d = <Clip loop {...opts} />;',
+      'const e = <Loop durationInFrames={0} times={n} />;',
+      'const f = <Loop durationInFrames={10} times={0.5} {...opts} />;',
+      'const g = <Loop durationInFrames={12} times={Infinity} />;',
+      'const h = <Series style={{ opacity: .5 }} />;',
+      'const i = <Series {...opts} style={{ opacity: .5 }} />;',
+      'const j = <Series layout={none} className="layer" />;',
+      'const k = <Series layout={none} style={null} />;',
+      'const l = <Scenes layout={none} style={null} className="layer" />;',
+      'const m = <Clip layout={none} style={{ opacity: .5 }} className="layer" />;',
+      'const n2 = <Clip layout={none} style={maybe} className={maybe} />;',
+      'const p = <Scenes layout="absolute-fill" style={{ opacity: .5 }} />;',
+      'const q = <Loop times={runtime} durationInFrames={n} />;',
+      'throw new Error("preflight must never execute this file");',
+    ].join("\n"));
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", scene],
+      { stdout: "pipe", stderr: "inherit" });
+    const report = await new Response(cli.stdout).json() as Awaited<ReturnType<typeof checkCompatibility>>;
+    expect(report.issues.map(({ line, api }) => [line, api])).toEqual([
+      [4, "remotion:Sequence.loop"],
+      [5, "remotion:Sequence.loop"],
+      [8, "remotion:Loop.durationInFrames"],
+      [8, "remotion:Loop.times"],
+      [11, "remotion:Series.style"],
+      [13, "remotion:Series.className"],
+      [15, "@remotion/transitions:TransitionSeries.style"],
+      [15, "@remotion/transitions:TransitionSeries.className"],
+      [16, "remotion:Sequence.style"],
+      [16, "remotion:Sequence.className"],
+      [19, "remotion:Loop.durationInFrames"],
+    ]);
+    expect(await cli.exited).toBe(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
