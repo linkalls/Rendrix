@@ -276,9 +276,34 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     const value = literalExpression(input);
     return value && ts.isStringLiteralLike(value) ? value : undefined;
   }
-  function checkRemoteSource(input: ts.Expression | undefined, module: string, name: string, literal = sourceLiteral(input)) {
-    if (!input || !literal || !/^https?:/i.test(literal.text) ||
-        Object.hasOwn(mappedSources, literal.text)) return;
+  // Fold only bounded, string-only expressions. Do not inspect properties,
+  // execute calls, coerce other types, or follow mutable/cross-file bindings.
+  function assetSource(input: ts.Expression | undefined): string | undefined {
+    let remaining = 64;
+    function fold(node: ts.Expression | undefined): string | undefined {
+      if (--remaining < 0) return undefined;
+      const value = literalExpression(node);
+      if (!value) return undefined;
+      if (ts.isStringLiteralLike(value)) return value.text.length <= 8192 ? value.text : undefined;
+      if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+        const left = fold(value.left), right = fold(value.right);
+        return left !== undefined && right !== undefined && left.length + right.length <= 8192 ? left + right : undefined;
+      }
+      if (ts.isTemplateExpression(value)) {
+        let result = value.head.text;
+        for (const span of value.templateSpans) {
+          const piece = fold(span.expression);
+          if (piece === undefined || result.length + piece.length + span.literal.text.length > 8192) return undefined;
+          result += piece + span.literal.text;
+        }
+        return result;
+      }
+      return undefined;
+    }
+    return fold(input);
+  }
+  function checkRemoteSource(input: ts.Expression | undefined, module: string, name: string, source = assetSource(input)) {
+    if (!input || source === undefined || !/^https?:/i.test(source) || Object.hasOwn(mappedSources, source)) return;
     // Do not echo literal URLs: a query string may contain a signed token.
     add(input, module + ":" + name + ".remote-source",
       "Use a local asset (for example staticFile()), or map this exact HTTP(S) URL to a local file in RENDRIX_ASSET_MAP.");
@@ -390,8 +415,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     // The bundler decodes entities in JSX string attributes, unlike this scanner.
     if (!src?.initializer || !ts.isStringLiteral(src.initializer) ||
         !/&(?:#\w+|[a-z][a-z0-9]*);/i.test(src.initializer.text)) {
-      if (srcValue && (ts.isIdentifier(srcValue) || ts.isStringLiteralLike(srcValue)))
-        checkRemoteSource(srcValue, module, name);
+      checkRemoteSource(srcValue, module, name);
     }
     const audio = name === "Audio" || name === "Html5Audio";
     const video = name === "Video" || name === "Html5Video" || name === "OffthreadVideo";
@@ -451,17 +475,16 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     if (ts.isCallExpression(node) && node.arguments.length) {
       let value = node.arguments[0]!;
       while (ts.isParenthesizedExpression(value)) value = value.expression;
-      const literal = ts.isStringLiteralLike(value) ? value :
-        ts.isIdentifier(value) && (mayUseScopedMedia || mayUseSourceFunctions) ? sourceLiteral(value) : undefined;
-      if (literal && ((hasPublicFile !== undefined && mayUseScopedMedia) || /^https?:/i.test(literal.text))) {
+      const source = mayUseScopedMedia || mayUseSourceFunctions ? assetSource(value) : undefined;
+      if (source !== undefined && ((hasPublicFile !== undefined && mayUseScopedMedia) || /^https?:/i.test(source))) {
         const target = importedExport(node.expression);
         if (target?.module === "remotion" && target.name === "staticFile") {
-          if (hasPublicFile && !hasPublicFile(literal.text)) {
+          if (hasPublicFile && !hasPublicFile(source)) {
             add(value, "remotion:staticFile.local-source",
               "Use a path to an accessible file inside the configured public directory; check spelling and filename case.");
           }
         } else if (target && sourceFunctionsByModule.get(target.module)?.has(target.name)) {
-          checkRemoteSource(value, target.module, target.name, literal);
+          checkRemoteSource(value, target.module, target.name, source);
         }
       }
     }

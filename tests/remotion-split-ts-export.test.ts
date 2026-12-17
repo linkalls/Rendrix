@@ -23,7 +23,8 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("split TS Remotion entry passes preflig
       import * as Remotion from "remotion";
       const {AbsoluteFill, Img, staticFile: localFile} = Remotion;
       import {background} from "./theme.js";
-      const asset = "tile.svg";
+      const name = "tile";
+      const asset = name + ".svg";
       export const Scene = () => React.createElement(AbsoluteFill, {style: {backgroundColor: background}},
         React.createElement(Img, {src: localFile(asset), style: {width: 32, height: 24}}));
     `);

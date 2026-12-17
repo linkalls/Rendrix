@@ -128,7 +128,9 @@ bun run render tests/fixtures/remotion-scope/entry.jsx --remotion-entry --compos
 
 For an offline project, pass the same `--asset-map assets.json` or
 `--env-file offline.env` to `check-compatibility` and `render`. Pass
-`--public-dir public` to also check literal `staticFile()` references.
+`--public-dir public` to also check `staticFile()` references. Asset checks recognize literals and
+simple string concatenation or template interpolation from same-file
+`const` strings. Runtime values and function calls are not evaluated.
 The preflight reports missing assets with source locations without
 loading the project or fetching URLs.
 
