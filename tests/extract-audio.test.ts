@@ -164,3 +164,50 @@ test.skipIf(process.platform === "win32")("a spurious Opus diagnostic cannot pub
     await rm(dir, { force: true, recursive: true });
   }
 }, 30_000);
+
+test("extract-audio exports the exact decoded chapter samples and preserves the destination on invalid input", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-extract-chapter-"));
+  try {
+    const source = join(dir, "原本.mp4"), meta = join(dir, "chapters.txt"), wav = join(dir, "編集.wav");
+    // 813 ms at 44.1 kHz is not sample-aligned and is not an AAC packet boundary.
+    await writeFile(meta, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=813\ntitle=第一\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=813\nEND=2100\ntitle=第二\n");
+    run(ffmpeg, ["-f", "lavfi", "-i", "color=s=64x64:r=10:d=2.1",
+      "-f", "lavfi", "-i", "sine=frequency=413:sample_rate=44100:duration=2.1",
+      "-f", "ffmetadata", "-i", meta, "-map", "0:v", "-map", "1:a",
+      "-map_chapters", "2", "-c:v", "libx264", "-c:a", "aac", source]);
+    const original = await readFile(source);
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const cmd = (...args: string[]) => Bun.spawnSync([process.execPath, cli, "extract-audio", source, "--out", wav, ...args]);
+    const pcm = (path: string) => run(ffmpeg, ["-i", path, "-map", "0:a:0", "-c:a", "pcm_s24le", "-f", "s24le", "pipe:1"]);
+    const full = pcm(source);
+    const split = Math.round(.813 * 44100);
+    for (const [chapter, start, end] of [[1, 0, split], [2, split, 92610]] as const) {
+      const result = cmd("--chapter", String(chapter), "--force");
+      if (result.exitCode) throw new Error(result.stderr.toString());
+      expect(JSON.parse(result.stdout.toString())).toEqual({ out: wav, audioStreamIndex: 0, chapter });
+      expect(pcm(wav).equals(full.subarray(start * 3, end * 3))).toBe(true);
+    }
+    const previous = await readFile(wav);
+    for (const [args, error] of [
+      [["--chapter", "3"], "no chapter 3"], [["--chapter", "0"], "from 1 to 64"],
+      [["--chapter", "2", "--chapter", "1"], "only once"],
+    ] as const) {
+      const result = cmd("--force", ...args);
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr.toString()).toContain(error);
+    }
+    const bad = join(dir, "wrong.m4a");
+    await expect(extractAudio({videoSource: source, audioOutput: bad, chapter: 1}))
+      .rejects.toThrow("requires a .wav output");
+    const restored = join(dir, "restored.mp4");
+    const replacement = Bun.spawnSync([process.execPath, cli, "replace-audio", source, "--chapter", "2",
+      "--audio-wav", wav, "--out", restored]);
+    if (replacement.exitCode) throw new Error(replacement.stderr.toString());
+    expect(JSON.parse(replacement.stdout.toString())).toMatchObject({
+      audioSampleRate: 44100, chapterCount: 2, replacedRange: { startSeconds: split / 44100, endSeconds: 2.1 },
+    });
+    expect((await readFile(wav)).equals(previous)).toBe(true);
+    expect((await readFile(source)).equals(original)).toBe(true);
+    expect((await readdir(dir)).sort()).toEqual([meta, source, wav, restored].map(p => p.slice(dir.length + 1)).sort());
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, 30_000);

@@ -640,6 +640,22 @@ Output is protected unless `force: true`. A failed or canceled copy leaves the p
 
 On FFmpeg versions with the [Opus end-of-stream parser diagnostic](https://github.com/FFmpeg/FFmpeg/commit/618fc15e65), Rendrix only accepts a clean exit with that single diagnostic if the selected input and output packet fingerprints match and the output decodes without errors.
 
+### Export one chapter for editing
+
+```sh
+bun run rendrix extract-audio lesson.mp4 --chapter 2 --out chapter-2.wav
+bun run rendrix replace-audio lesson.mp4 --chapter 2 --audio-wav chapter-2-edited.wav --out reviewed.mp4
+```
+
+Use `chapter: 2` with the API for the same export. Chapter numbers start at one.
+Unlike the default whole-track copy, chapter mode decodes to 24-bit PCM WAV at
+the selected track's original sample rate and channel count. It requires a local
+MP4 with contiguous embedded chapters and a continuous, zero-start mono/stereo
+AAC-LC track spanning the MP4. The range uses the same boundaries as
+`replace-audio --chapter`, ending at the last actual audio sample for the final
+chapter. The original MP4 is not changed. The same no-overwrite default applies,
+and the CLI adds the chapter number to its JSON result.
+
 ## Find silent intervals
 
 ```sh

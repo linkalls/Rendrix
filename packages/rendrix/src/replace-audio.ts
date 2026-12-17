@@ -2,7 +2,7 @@ import { lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { isNarrationWavCodec, isNarrationWavRate, localAudioPath, narrationWavRates, runAudioCommand as run, textOutput } from "./audio-command";
 import { mp4FileStatus, publishStagedMp4, sameFileRevision } from "./publish-mp4";
-import { chapterManifestFromProbe } from "./extract-mp4-chapters";
+import { chapterSampleRange, checkAacClock } from "./chapter-audio-clock";
 import { chapterProbeEntries, isMp4ChapterTrack, type ProbedMp4Chapter } from "./mp4-chapters";
 
 type AudioFile =
@@ -108,34 +108,6 @@ async function fingerprint(stdout: ReadableStream<Uint8Array>) {
   pending += decoder.decode();
   if (pending) consume(pending);
   return { count, hash: digest.digest("hex") };
-}
-
-async function checkAacClock(output: ReadableStream<Uint8Array>, samples: number, label: string) {
-  const decoder = new TextDecoder();
-  const error = () => new Error(label + " requires a continuous decoded AAC-LC clock");
-  let pending = "", end = 0;
-  function frame(line: string) {
-    const row = line.trim();
-    if (!row) return;
-    const fields = row.split("|");
-    const pts = fields[0] === "frame" && fields.find(field => /^pts=\d+$/u.test(field));
-    const size = fields.find(field => /^nb_samples=\d+$/u.test(field));
-    if (!pts || !size) throw error();
-    const start = Number(pts.slice(4)), count = Number(size.slice(11));
-    // Decode rather than inferring sample counts from packet duration: MP4
-    // can stretch a packet to bridge a gap. The decoder has already removed
-    // priming, but may include up to one frame of padding at the very end.
-    if (start !== end || start >= samples || count < 1 || count > 1024) throw error();
-    end = start + count;
-  }
-  for await (const chunk of output) {
-    const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n");
-    pending = lines.pop()!;
-    for (const line of lines) frame(line);
-    if (pending.length > 1024) throw error();
-  }
-  frame(pending + decoder.decode());
-  if (end < samples) throw error();
 }
 
 type SampleRange = { start: number; end: number };
@@ -261,10 +233,6 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
   if (!Number.isSafeInteger(timeScale) || timeScale < 1 || timeScale > 2_147_483_647) throw new Error("Unsupported video time base");
   const duration = Number(source.format?.duration);
   if (!Number.isFinite(duration) || duration <= 0 || duration > 43_200) throw new Error("MP4 duration is invalid or exceeds 12 hours");
-  const chapters = chapter === undefined ? undefined : chapterManifestFromProbe(source);
-  const selectedChapter = chapter === undefined ? undefined : chapters?.[chapter - 1];
-  if (chapter !== undefined && !selectedChapter) throw new Error("Source MP4 has no chapter " + chapter);
-  const nextChapter = chapter === undefined ? undefined : chapters?.[chapter];
   const inspectReplacement = async ({ path, format, demuxer }: typeof replacements[number]) => {
     const probed = await probe(path, demuxer), audio = probed.streams ?? [], [track] = audio;
     const rate = Number(track?.sample_rate), channels = Number(track?.channels);
@@ -298,12 +266,10 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
       !Number.isSafeInteger(samples) || samples <= 0 || Math.abs(samples - expectedSamples) > tolerance)) {
     throw new Error("Partial replacement requires one zero-start mono/stereo AAC-LC track spanning the MP4");
   }
-  // The last chapter extends to the last actual AAC sample, not the
-  // container duration, which can differ by a fraction of a millisecond.
+  const chapterRange = chapter === undefined ? undefined : chapterSampleRange(source, chapter, outputRate, samples);
   const ordered = replacements.map(entry => ({ ...entry,
-    start: Math.round((selectedChapter ? selectedChapter.startMs / 1000 : entry.atSeconds ?? 0) * outputRate),
-    end: selectedChapter ? (nextChapter ? Math.round(nextChapter.startMs / 1000 * outputRate) : samples)
-      : entry.endSeconds === undefined ? undefined : Math.round(entry.endSeconds * outputRate) }))
+    start: chapterRange?.start ?? Math.round((entry.atSeconds ?? 0) * outputRate),
+    end: chapterRange?.end ?? (entry.endSeconds === undefined ? undefined : Math.round(entry.endSeconds * outputRate)) }))
     .sort((a, b) => a.start - b.start);
   if (partial && ordered.some(e => e.start >= samples)) throw new Error("An edit must start before the end of the audio track");
   if (ordered.some(e => e.end !== undefined && (e.end <= e.start || e.end > samples))) {

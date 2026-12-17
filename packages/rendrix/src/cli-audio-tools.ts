@@ -11,7 +11,7 @@ import { extractMp4Chapters } from "./extract-mp4-chapters";
 import { readBatchCompositionCaptions } from "./render-mp4-captions";
 
 export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 (--audio-wav REPLACEMENT.wav | --audio-mp3 REPLACEMENT.mp3 | --audio-m4a REPLACEMENT.m4a) --out OUTPUT.mp4 [--pad-shorter | --at SECONDS [--until SECONDS] | --chapter N] [--timeout-ms N] [--force]\n       rendrix replace-audio INPUT.mp4 --edits EDITS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
-export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--audio-stream-index N] [--timeout-ms N] [--force]";
+export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--chapter N] [--audio-stream-index N] [--timeout-ms N] [--force]";
 export const extractChaptersUsage = "Usage: rendrix extract-chapters INPUT.mp4 [--timeout-ms N]";
 export const extractCaptionsUsage = "Usage: rendrix extract-captions INPUT.mp4 [--list | [--track N] [--format srt|json]] [--timeout-ms N]";
 export const addCaptionsUsage = "Usage: rendrix add-captions INPUT.mp4 (--captions FILE.srt|FILE.vtt [--language jpn] | --caption-manifest TRACKS.json) --out OUTPUT.mp4 [--append] [--timeout-ms N] [--force]";
@@ -63,15 +63,16 @@ async function withCancellation(label: string, run: (signal: AbortSignal) => Pro
 
 export async function extractAudioCli(args: string[]) {
   const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
-    options: { ...sharedOptions, out: { type: "string" }, force: { type: "boolean" } } });
+    options: { ...sharedOptions, chapter: { type: "string" }, out: { type: "string" }, force: { type: "boolean" } } });
   const videoSource = checkInput(positionals, tokens, extractAudioUsage);
   if (values.out === undefined) throw new Error(extractAudioUsage);
   const audioOutput = local(values.out);
   const audioStreamIndex = numberFlag(values["audio-stream-index"], "--audio-stream-index", true);
   const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
+  const chapter = numberFlag(values.chapter, "--chapter", true);
   await withCancellation("extract-audio", async signal => {
-    await extractAudio({ videoSource, audioOutput, audioStreamIndex, timeoutMs, force: values.force, signal });
-    console.log(JSON.stringify({ out: audioOutput, audioStreamIndex: audioStreamIndex ?? 0 }));
+    await extractAudio({ videoSource, audioOutput, audioStreamIndex, chapter, timeoutMs, force: values.force, signal });
+    console.log(JSON.stringify({ out: audioOutput, audioStreamIndex: audioStreamIndex ?? 0, chapter }));
   });
 }
 

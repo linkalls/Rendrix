@@ -1,20 +1,24 @@
 import { link, lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
-import { localAudioPath, runAudioCommand as run, textOutput } from "./audio-command";
+import { isNarrationWavRate, localAudioPath, runAudioCommand as run, textOutput } from "./audio-command";
+import { chapterSampleRange, checkAacClock } from "./chapter-audio-clock";
+import { chapterProbeEntries, type ProbedMp4Chapter } from "./mp4-chapters";
 
 export type ExtractAudioOptions = {
   videoSource: string;
   audioOutput: string;
   /** Select a zero-based audio track, not a container stream index. */
   audioStreamIndex?: number;
-  /** Replace the destination only after the audio has been copied and verified. */
+  /** Decode this one-based MP4 chapter to 24-bit PCM WAV instead of stream-copying. */
+  chapter?: number;
+  /** Replace the destination only after the new output has been verified. */
   force?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
   cancelSignal?: AbortSignal;
 };
 
-const keys = new Set(["videoSource", "audioOutput", "audioStreamIndex", "force", "timeoutMs", "signal", "cancelSignal"]);
+const keys = new Set(["videoSource", "audioOutput", "audioStreamIndex", "chapter", "force", "timeoutMs", "signal", "cancelSignal"]);
 const sourceDemuxers = "mov,matroska,webm,mpegts";
 const outputFormats = new Map<string, { format: string; codecs: readonly string[] }>([
   [".m4a", { format: "ipod", codecs: ["aac", "alac"] }],
@@ -25,7 +29,7 @@ const outputFormats = new Map<string, { format: string; codecs: readonly string[
   [".flac", { format: "flac", codecs: ["flac"] }],
   [".wav", { format: "wav", codecs: ["pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le"] }],
 ]);
-type Track = { codec_type?: string; codec_name?: string; sample_rate?: string; channels?: number; nb_read_packets?: string };
+type Track = { codec_type?: string; codec_name?: string; sample_rate?: string; channels?: number; nb_read_packets?: string; profile?: string; start_time?: string; time_base?: string; duration_ts?: number };
 
 async function probe(path: string, options: { select?: number; verify?: boolean; timeoutMs: number; signal?: AbortSignal }) {
   const { select, verify, timeoutMs, signal } = options;
@@ -33,9 +37,33 @@ async function probe(path: string, options: { select?: number; verify?: boolean;
     "-v", "error", "-protocol_whitelist", "file",
     ...(verify ? ["-count_packets"] : ["-format_whitelist", sourceDemuxers]),
     ...(select === undefined ? [] : ["-select_streams", `a:${select}`]),
-    "-show_entries", "stream=codec_name,codec_type,sample_rate,channels,nb_read_packets", "-of", "json", path,
+    "-show_entries", "stream=codec_name,codec_type,sample_rate,channels,nb_read_packets,duration_ts,time_base", "-of", "json", path,
   ], verify ? "extracted audio verification" : "source audio inspection", timeoutMs, signal, textOutput);
   return (JSON.parse(stdout) as { streams?: Track[] }).streams ?? [];
+}
+
+async function inspectChapter(source: string, index: number, chapter: number, timeoutMs: number, signal?: AbortSignal) {
+  const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
+  const inputArgs = ["-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-select_streams", `a:${index}`];
+  const { stdout } = await run(ffprobe, [...inputArgs, "-show_entries",
+    "format=start_time,duration:stream=codec_type,codec_name,profile,start_time,time_base,duration_ts,sample_rate,channels:" +
+    chapterProbeEntries, "-of", "json", source], "chapter audio inspection", timeoutMs, signal, textOutput);
+  const report = JSON.parse(stdout) as { streams?: Track[]; chapters?: ProbedMp4Chapter[];
+    format?: { start_time?: string; duration?: string } };
+  const track = report.streams?.[0], rate = Number(track?.sample_rate), samples = Number(track?.duration_ts);
+  const duration = Number(report.format?.duration);
+  if (!track || track.codec_type !== "audio") throw new Error(`No audio stream at index ${index}`);
+  if (track.codec_name !== "aac" || track.profile !== "LC" || Number(track.start_time) !== 0 ||
+      track.time_base !== `1/${rate}` || (track.channels !== 1 && track.channels !== 2) ||
+      !isNarrationWavRate(rate) || !(duration > 0 && duration <= 43_200) ||
+      !Number.isSafeInteger(samples) || samples <= 0 || Math.abs(samples - Math.round(duration * rate)) > Math.ceil(.002 * rate)) {
+    throw new Error("Chapter extraction requires a zero-start mono/stereo AAC-LC track spanning the MP4");
+  }
+  const {start, end} = chapterSampleRange(report, chapter, rate, samples);
+  await run(ffprobe, [...inputArgs, "-show_frames", "-show_entries", "frame=pts,nb_samples:frame_side_data=",
+    "-of", "compact", source], "chapter audio clock verification", timeoutMs, signal,
+    stdout => checkAacClock(stdout, samples, "Chapter extraction"));
+  return { start, end, track };
 }
 
 async function packetDigest(output: ReadableStream<Uint8Array>) {
@@ -80,13 +108,21 @@ async function compareOpusPackets(source: string, stage: string, index: number, 
   ], "Opus decode verification", timeoutMs, signal, textOutput);
 }
 
-/** Copy one local audio stream without decoding or re-encoding. */
+/** Copy one local audio stream, or decode an explicitly selected chapter to WAV. */
 export async function extractAudio(options: ExtractAudioOptions): Promise<void> {
   for (const key of Object.keys(options)) if (!keys.has(key)) throw new Error(`Unsupported native extractAudio option: ${key}`);
-  const { videoSource, audioOutput, audioStreamIndex = 0, force = false, timeoutMs = 120_000, cancelSignal } = options;
+  const { videoSource, audioOutput, audioStreamIndex = 0, chapter, force = false, timeoutMs = 120_000, cancelSignal } = options;
   const source = localAudioPath(videoSource, "videoSource", "extractAudio");
   const output = localAudioPath(audioOutput, "audioOutput", "extractAudio");
   const extension = extname(output).toLowerCase();
+  if (chapter !== undefined) {
+    if (!Number.isInteger(chapter) || chapter < 1 || chapter > 64) {
+      throw new RangeError("extractAudio chapter must be a one-based integer from 1 to 64");
+    }
+    if (extname(source).toLowerCase() !== ".mp4" || extension !== ".wav") {
+      throw new Error("Chapter extraction requires a .wav output and a local .mp4 input");
+    }
+  }
   const muxer = outputFormats.get(extension);
   if (!muxer) throw new Error("extractAudio output must be .m4a, .aac, .mp3, .opus, .ogg, .flac, or .wav");
   if (!Number.isSafeInteger(audioStreamIndex) || audioStreamIndex < 0 || audioStreamIndex > 1023) {
@@ -108,9 +144,10 @@ export async function extractAudio(options: ExtractAudioOptions): Promise<void> 
   if (existing && !existing.isFile()) throw new Error("Audio output must be a regular file");
   if (existing && (input.dev === existing.dev && input.ino === existing.ino)) throw new Error("Audio output must differ from video source");
   if (existing && !force) throw new Error("Audio output already exists");
-  const [track] = await probe(source, { select: audioStreamIndex, timeoutMs, signal });
+  const range = chapter === undefined ? undefined : await inspectChapter(source, audioStreamIndex, chapter, timeoutMs, signal);
+  const track = range?.track ?? (await probe(source, { select: audioStreamIndex, timeoutMs, signal }))[0];
   if (track?.codec_type !== "audio" || !track.codec_name) throw new Error(`No audio stream at index ${audioStreamIndex}`);
-  if (!muxer.codecs.includes(track.codec_name)) {
+  if (!range && !muxer.codecs.includes(track.codec_name)) {
     throw new Error(`Cannot copy ${track.codec_name} into ${extension} without transcoding`);
   }
   const parent = dirname(output);
@@ -124,15 +161,17 @@ export async function extractAudio(options: ExtractAudioOptions): Promise<void> 
     // failure or publish this result without independently checking the audio.
     const { opusEof } = await run(process.env.RENDRIX_FFMPEG || "ffmpeg", [
       "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
-      "-format_whitelist", sourceDemuxers, "-i", source, "-map", `0:a:${audioStreamIndex}`,
+      ...(range ? ["-f", "mov"] : ["-format_whitelist", sourceDemuxers]), "-i", source, "-map", `0:a:${audioStreamIndex}`,
       "-map_metadata", "-1", "-map_metadata:s:a", "-1", "-map_chapters", "-1",
-      "-c:a", "copy", "-f", muxer.format, staged,
-    ], "audio stream copy", timeoutMs, signal, textOutput, track.codec_name === "opus");
+      ...(range ? ["-af", `atrim=start_sample=${range.start}:end_sample=${range.end},asetpts=N/SR/TB`,
+        "-c:a", "pcm_s24le", "-rf64", "auto"] : ["-c:a", "copy"]), "-f", muxer.format, staged,
+    ], range ? "chapter audio decode" : "audio stream copy", timeoutMs, signal, textOutput, !range && track.codec_name === "opus");
     const streams = await probe(staged, { verify: true, timeoutMs, signal });
     const [out] = streams;
-    if (streams.length !== 1 || out.codec_type !== "audio" || out.codec_name !== track.codec_name ||
+    if (streams.length !== 1 || out.codec_type !== "audio" || out.codec_name !== (range ? "pcm_s24le" : track.codec_name) ||
         out.channels !== track.channels || out.sample_rate !== track.sample_rate ||
-        !(Number(out.nb_read_packets) > 0)) {
+        !(Number(out.nb_read_packets) > 0) ||
+        (range && (Number(out.duration_ts) !== range.end - range.start || out.time_base !== `1/${out.sample_rate}`))) {
       throw new Error("Audio output failed stream verification");
     }
     if (opusEof) await compareOpusPackets(source, staged, audioStreamIndex, Number(out.nb_read_packets), timeoutMs, signal);
