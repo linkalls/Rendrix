@@ -118,13 +118,14 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
         ts.isObjectBindingPattern(parent.name)) return bindingKeys(parent.name).map(key => key.text);
     return [];
   }
+  function bindingKey(element: ts.BindingElement) {
+    if (element.dotDotDotToken) return undefined;
+    let key = element.propertyName ?? element.name;
+    if (ts.isComputedPropertyName(key) && ts.isStringLiteralLike(key.expression)) key = key.expression;
+    return ts.isIdentifier(key) || ts.isStringLiteralLike(key) ? key : undefined;
+  }
   function bindingKeys(pattern: ts.ObjectBindingPattern) {
-    return pattern.elements.flatMap(element => {
-      if (element.dotDotDotToken) return [];
-      let key = element.propertyName ?? element.name;
-      if (ts.isComputedPropertyName(key) && ts.isStringLiteralLike(key.expression)) key = key.expression;
-      return ts.isIdentifier(key) || ts.isStringLiteralLike(key) ? [key] : [];
-    });
+    return pattern.elements.flatMap(element => bindingKey(element) ?? []);
   }
   const namespaceImports = new Map<ts.NamespaceImport, string>();
   for (const statement of file.statements) {
@@ -222,6 +223,19 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
         if (declaration.isTypeOnly || clause.isTypeOnly || !ts.isImportDeclaration(clause.parent) ||
             !ts.isStringLiteralLike(clause.parent.moduleSpecifier)) return undefined;
         return { module: clause.parent.moduleSpecifier.text, name: (declaration.propertyName ?? declaration.name).text };
+      }
+      // Resolve only direct const object bindings from a known namespace.
+      // Do not guess defaults, rest objects, nested bindings, or computed keys.
+      if (ts.isBindingElement(declaration)) {
+        const pattern = declaration.parent;
+        if (declaration.dotDotDotToken || declaration.initializer || !ts.isObjectBindingPattern(pattern) ||
+            !ts.isIdentifier(declaration.name) || !ts.isVariableDeclaration(pattern.parent) ||
+            !pattern.parent.initializer || !ts.isVariableDeclarationList(pattern.parent.parent) ||
+            !(pattern.parent.parent.flags & ts.NodeFlags.Const) ||
+            pattern.parent.getEnd() > expression.getStart(file)) return undefined;
+        const key = bindingKey(declaration);
+        const module = key && namespaceModule(pattern.parent.initializer);
+        return module && key ? { module, name: key.text } : undefined;
       }
       if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name) || !declaration.initializer ||
           !ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const) ||
