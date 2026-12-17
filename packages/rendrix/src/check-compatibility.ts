@@ -49,7 +49,7 @@ const browserMediaProps = new Set([
   "showInTimeline", "premountFor", "postmountFor", "stack", "ref",
 ]);
 const checkedMediaProps = new Set([...browserMediaProps, "src",
-  "playbackRate", "toneFrequency", "audioStreamIndex", "trimBefore", "trimAfter", "startFrom", "endAt", "volume",
+  "playbackRate", "toneFrequency", "audioStreamIndex", "trimBefore", "trimAfter", "startFrom", "endAt", "durationInFrames", "loopVolumeCurveBehavior", "volume",
 ]);
 
 async function* sourceFiles(path: string): AsyncGenerator<string> {
@@ -443,6 +443,10 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       (!effective.get(prop)!.initializer || literalExpression(valueOf(prop))?.kind === ts.SyntaxKind.TrueKeyword);
     const definitelyAudible = literalExpression(valueOf("muted"))?.kind === ts.SyntaxKind.FalseKeyword || (!effective.has("muted") && !spread);
     const issue = (prop: string, migration: string) => add(effective.get(prop)!.name, module + ":" + name + "." + prop, migration);
+    const startProp = ["trimBefore", "startFrom"].find(prop => effective.has(prop));
+    const knownStart = spread || (effective.has("trimBefore") && effective.has("startFrom")) ? undefined
+      : startProp === undefined ? 0 : numberOf(startProp);
+    const validStart = knownStart !== undefined && Number.isSafeInteger(knownStart) && knownStart >= 0 ? knownStart : undefined;
     for (const prop of effective.keys()) {
       if (browserMediaProps.has(prop)) {
         issue(prop, "Remove this browser or Studio-only prop for the native export. Use a local media source and handle loading or errors in the host.");
@@ -462,10 +466,26 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
         const value = numberOf(prop);
         if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > 0xffffffff))
           issue(prop, "Use a nonnegative integer audio stream ordinal starting at 0.");
-      } else if (prop === "startFrom" || prop === "endAt") {
-        const replacement = prop === "startFrom" ? "trimBefore" : "trimAfter";
-        if (numberOf(prop) !== undefined && numberOf(replacement) !== undefined)
+      } else if (["trimBefore", "trimAfter", "startFrom", "endAt", "durationInFrames"].includes(prop)) {
+        const value = numberOf(prop);
+        if (value === undefined) continue;
+        const replacement = prop === "startFrom" ? "trimBefore" : prop === "endAt" ? "trimAfter" : undefined;
+        if (replacement !== undefined && numberOf(replacement) !== undefined) {
           issue(prop, "Specify only " + replacement + " or its legacy alias " + prop + ", not both.");
+        } else if (prop === "trimBefore" || prop === "startFrom") {
+          if (!Number.isSafeInteger(value) || value < 0) issue(prop, "Use a nonnegative whole source frame for the trim start.");
+        } else if (prop === "durationInFrames") {
+          if (!Number.isSafeInteger(value) || value <= 0 || (validStart !== undefined && !Number.isSafeInteger(validStart + value))) {
+            issue(prop, "Use a positive whole-frame media duration that stays within the safe frame range after the trim start.");
+          }
+        } else if (!Number.isSafeInteger(value) || value <= 0 || (validStart !== undefined && value <= validStart)) {
+          issue(prop, "Use a positive whole source frame strictly after the trim start; the trim end is exclusive.");
+        }
+      } else if (prop === "loopVolumeCurveBehavior") {
+        const value = sourceLiteral(valueOf(prop));
+        if (value && value.text !== "repeat" && value.text !== "extend") {
+          issue(prop, 'Use loopVolumeCurveBehavior="repeat" or "extend".');
+        }
       } else if (prop === "volume") {
         const value = literalExpression(valueOf(prop));
         const behavior = sourceLiteral(valueOf("loopVolumeCurveBehavior"));

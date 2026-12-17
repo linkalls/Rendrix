@@ -626,3 +626,45 @@ test("CLI finds missing finite loop durations and styles on wrappers that will n
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("preflight catches statically invalid media trims and loop-volume modes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-media-trims-"));
+  try {
+    const scene = join(root, "cuts.tsx");
+    await Bun.write(scene, [
+      'import { OffthreadVideo as Clip, Html5Audio } from "remotion";',
+      'import * as Media from "@remotion/media";',
+      'const negative = -1;',
+      'const a = <Clip src="local.mp4" muted trimBefore={negative} />;',
+      'const b = <Html5Audio src="local.wav" endAt={0} />;',
+      'const c = <Media.Video src="local.mp4" startFrom={18} trimAfter={18} />;',
+      'const d = <Media.Audio src="local.wav" trimBefore={1} durationInFrames={2.5} />;',
+      'const e = <Clip durationInFrames={3} trimBefore={9007199254740990} />;',
+      'const f = <Clip {...props} trimAfter={3.5} />;',
+      'const g = <Clip trimBefore={-1} {...props} />;',
+      'const h = <Clip {...props} trimBefore={2} trimAfter={1} />;',
+      'const i = <Clip trimBefore={a} trimAfter={2} />;',
+      'const j = <Clip trimBefore={0} trimAfter={1} durationInFrames={5} loopVolumeCurveBehavior="extend" />;',
+      'const mode = "wrap";',
+      'const k = <Media.Audio loopVolumeCurveBehavior={mode} />;',
+      'const l = <Media.Audio loopVolumeCurveBehavior="unknown" {...props} />;',
+      'throw new Error("must not run");',
+    ].join("\n"));
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", scene],
+      { stdout: "pipe", stderr: "inherit" });
+    const report = await new Response(cli.stdout).json() as Awaited<ReturnType<typeof checkCompatibility>>;
+    expect(report.issues.map(({ line, api }) => [line, api])).toEqual([
+      [4, "remotion:OffthreadVideo.trimBefore"],
+      [5, "remotion:Html5Audio.endAt"],
+      [6, "@remotion/media:Video.trimAfter"],
+      [7, "@remotion/media:Audio.durationInFrames"],
+      [8, "remotion:OffthreadVideo.durationInFrames"],
+      [9, "remotion:OffthreadVideo.trimAfter"],
+      [15, "@remotion/media:Audio.loopVolumeCurveBehavior"],
+    ]);
+    expect(report.issues[2]?.migration).toContain("exclusive");
+    expect(await cli.exited).toBe(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
