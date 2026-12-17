@@ -72,7 +72,7 @@ export type CompatibilityIssue = {
 };
 
 function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIssue[], mappedSources: Readonly<Record<string, string>>, hasPublicFile?: (name: string) => boolean,
-  onLiteralImport?: (specifier: ts.StringLiteralLike) => void) {
+  onLiteralImport?: (specifier: string, node: ts.Expression) => void) {
   function add(node: ts.Node, api: string, migration: string) {
     const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
     issues.push({ file: name, line: line + 1, column: character + 1, api, migration });
@@ -490,7 +490,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     } else if (ts.isCallExpression(node) && node.arguments.length && ts.isStringLiteralLike(node.arguments[0]) &&
       isModuleLoader(node)) {
       checkImport(node.arguments[0].text, node.arguments[0], directImportNames(node));
-      onLiteralImport?.(node.arguments[0]);
+      onLiteralImport?.(node.arguments[0].text, node.arguments[0]);
     } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
         node.expression.name.text === "getContext" && node.arguments.length &&
         ts.isStringLiteralLike(node.arguments[0]) && /^(2d|webgl2?|experimental-webgl|webgpu)$/.test(node.arguments[0].text)) {
@@ -500,6 +500,15 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       /^(canvas|iframe|video|audio)$/.test(node.tagName.text)) {
       add(node.tagName, "<" + node.tagName.text + ">",
         "Use native VideoClip, AudioClip, native CSS/SVG or pre-rendered images.");
+    }
+    if (onLiteralImport && ts.isCallExpression(node) && node.arguments.length && isModuleLoader(node)) {
+      const argument = node.arguments[0]!;
+      // Literal calls above already report at the argument. Resolve immutable aliases
+      // for local reachability only; this does not certify dynamic imports for export.
+      if (!ts.isStringLiteralLike(argument)) {
+        const specifier = sourceLiteral(argument);
+        if (specifier) onLiteralImport(specifier.text, argument);
+      }
     }
     ts.forEachChild(node, visit);
   }
@@ -594,18 +603,19 @@ export async function checkCompatibility(input: string,
       if (!input.isFile() || input.size > 4 * 1024 * 1024) throw new Error("Unsupported source file in --follow-local: " + name);
       if ((sourceBytes += input.size) > 64 * 1024 * 1024) throw new Error("--follow-local source exceeds 64 MiB");
       const file = ts.createSourceFile(path, await Bun.file(path).text(), ts.ScriptTarget.Latest, true);
-      const imports = staticLocalImports(file);
-      checkSource(file, name, issues, mappedSources, hasPublicFile, specifier => {
-        if (isRelativeSourceImport(specifier.text)) imports.push(specifier);
+      const imports: Array<{specifier: string; node: ts.Expression}> =
+        staticLocalImports(file).map(node => ({specifier: node.text, node}));
+      checkSource(file, name, issues, mappedSources, hasPublicFile, (specifier, node) => {
+        if (isRelativeSourceImport(specifier)) imports.push({specifier, node});
       });
-      imports.sort((left, right) => left.pos - right.pos);
-      for (const specifier of imports) {
+      imports.sort((left, right) => left.node.pos - right.node.pos);
+      for (const {specifier, node} of imports) {
         if (++checkedImports > maxFollowImports) throw new Error("--follow-local exceeds 10000 relative imports");
-        const next = await reachableSource(root, path, specifier.text);
+        const next = await reachableSource(root, path, specifier);
         if (next === undefined) {
-          const at = file.getLineAndCharacterOfPosition(specifier.getStart(file));
+          const at = file.getLineAndCharacterOfPosition(node.getStart(file));
           issues.push({ file: name, line: at.line + 1, column: at.character + 1, api: "local-import:unresolved",
-            migration: "Could not scan " + JSON.stringify(specifier.text) + " within the source root. Check the path or select the project directory with --source-root." });
+            migration: "Could not scan " + JSON.stringify(specifier) + " within the source root. Check the path or select the project directory with --source-root." });
         } else if (!files.has(next)) {
           if (files.size >= maxFollowFiles) throw new Error("--follow-local exceeds 1000 local source files");
           files.add(next);
