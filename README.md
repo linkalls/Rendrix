@@ -902,7 +902,7 @@ continues playing if it was playing when you clicked. If you changed the
 project or assets after opening the preview, rebuild the preview to compare
 with the current source. Only one still can render from a preview at a time.
 
-The audio preview adds a chapter picker to the already-rendered MP4. With
+The audio preview shows the current chapter and offers Previous/Next controls as well as a chapter picker on the already-rendered MP4. With
 `--frames 30-89`, a chapter at `startFrame: 0` navigates to source frame 30:
 chapter offsets use the zero-based output clip clock.
 
@@ -997,7 +997,7 @@ It only requires FFprobe and can be combined with either caption option:
 bun run rendrix review-mp4 corrected.mp4 --embedded-chapters --caption-track 0
 ```
 
-Choose a title in **Jump to chapter** and press **Go to chapter**. An ordinary
+Use **Previous chapter** or **Next chapter**, or choose a title in **Jump to chapter** and press **Go to chapter**. The current chapter label follows normal playback and seeks. An ordinary
 chapter jump preserves playback or pause and uses the saved media's clock.
 The reader accepts the same zero-start, contiguous, named chapters supported
 by `extract-chapters`; it does not add or modify chapters.

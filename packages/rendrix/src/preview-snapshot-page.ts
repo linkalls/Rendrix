@@ -8,9 +8,56 @@ function chapterPicker(choices: readonly { value: number; label: string }[]) {
   if (!choices.length) return "";
   const options = choices.map(({ value, label }) =>
     `<option value="${value}">${optionText(label)}</option>`).join("");
-  return '<form id="chapter-jump"><label>Jump to chapter <select disabled>' + options +
+  return '<form id="chapter-jump"><p id="current-chapter"></p>' +
+    '<button id="previous-chapter" type="button" disabled>Previous chapter</button> ' +
+    '<button id="next-chapter" type="button" disabled>Next chapter</button> ' +
+    '<label>Jump to chapter <select disabled>' + options +
     '</select></label> <button type="submit" disabled>Go to chapter</button></form>';
 }
+
+// Both preview clocks are monotone, but the snapshot's chapter values are
+// source frames and a saved file's are milliseconds. Each page supplies its clock.
+const chapterNavigationSource = `
+function attachChapters(video, available, clock, seek) {
+  const form = document.querySelector("#chapter-jump");
+  if (!form) return;
+  const select = form.querySelector("select");
+  const go = form.querySelector("button[type=submit]");
+  const previous = document.querySelector("#previous-chapter");
+  const next = document.querySelector("#next-chapter");
+  const current = document.querySelector("#current-chapter");
+  const entries = Array.from(select.options, option => ({ start: Number(option.value), title: option.textContent }));
+  function indexAtPlayhead() {
+    const position = clock();
+    return entries.findLastIndex(chapter => chapter.start <= position);
+  }
+  function update() {
+    const ready = available();
+    const index = ready ? indexAtPlayhead() : -1;
+    select.disabled = go.disabled = !ready;
+    previous.disabled = !ready || index <= 0;
+    next.disabled = !ready || index >= entries.length - 1;
+    const title = index >= 0 ? "Current chapter: " + entries[index].title : "";
+    if (current.textContent !== title) current.textContent = title;
+  }
+  function navigate(index) {
+    const entry = entries[index];
+    if (available() && entry) seek(entry.start);
+    update();
+  }
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    navigate(select.selectedIndex);
+  });
+  previous.addEventListener("click", () => navigate(indexAtPlayhead() - 1));
+  next.addEventListener("click", () => navigate(indexAtPlayhead() + 1));
+  for (const event of ["loadedmetadata", "durationchange", "timeupdate", "seeked", "ended", "emptied", "error"]) {
+    video.addEventListener(event, update);
+  }
+  // Keep the editable destination separate from the live chapter indicator.
+  update();
+}
+`;
 
 function previewTimeControls() {
   return '<p><button id="copy-preview-time" type="button" disabled>Copy preview time</button> ' +
@@ -232,9 +279,6 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   const video = document.querySelector("video");
   ${playbackToolsSource}
   const updatePlaybackTools = attachPlaybackTools(video, clearSelection, undefined, useCaptionRange);
-  const chapterForm = document.querySelector("#chapter-jump");
-  const chapterSelect = chapterForm?.querySelector("select");
-  const chapterGo = chapterForm?.querySelector("button");
   const unavailable = () => video.readyState < 1 || video.error !== null || !Number.isFinite(video.duration) || video.duration <= 0;
   const sectionForm = document.querySelector("#mp4-loop");
   const sectionFields = sectionForm.querySelector("fieldset");
@@ -365,12 +409,10 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   });
   video.addEventListener("ended", () => { if (selection) playSelection(selection); });
   for (const name of ["emptied", "error"]) video.addEventListener(name, clearSelection);
-  chapterForm?.addEventListener("submit", event => {
-    event.preventDefault();
-    const start = Number(chapterSelect.value);
-    if (unavailable() || chapterSelect.selectedIndex < 0 || !Number.isSafeInteger(start) ||
-        start < 0 || start / 1000 >= video.duration) return;
+  ${chapterNavigationSource}
+  attachChapters(video, () => !unavailable(), () => video.currentTime * 1000, start => {
     // These offsets are on the existing file's clock, not authored frames.
+    if (start / 1000 >= video.duration) return;
     clearSelection();
     video.currentTime = start / 1000;
   });
@@ -380,7 +422,6 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     startField.disabled = endField.disabled = markStart.disabled = markEnd.disabled = repeat.disabled = selection !== null;
     stop.disabled = selection === null;
     refreshRetake();
-    if (chapterSelect) chapterSelect.disabled = chapterGo.disabled = unavailable();
   }
   for (const event of ["loadedmetadata", "durationchange", "emptied", "error"]) video.addEventListener(event, update);
   const problem = document.querySelector("#playback-status");
@@ -491,9 +532,6 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const saveFrame = document.querySelector("#save-source-frame");
   const saveStatus = document.querySelector("#save-source-status");
   let savingFrame = false;
-  const chapterForm = document.querySelector("#chapter-jump");
-  const chapterSelect = chapterForm?.querySelector("select");
-  const chapterGo = chapterForm?.querySelector("button");
   const fps = ${fps}, first = ${firstFrame}, last = ${lastFrame};
   const initial = ${initialFrame};
   const ranges = ${JSON.stringify(map)};
@@ -538,7 +576,6 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     loop.disabled = loopFirst.disabled = loopLast.disabled = loopIn.disabled = loopOut.disabled =
       loopPlay.disabled = unavailable || selection !== null;
     loopClear.disabled = unavailable || selection === null;
-    if (chapterSelect) chapterSelect.disabled = chapterGo.disabled = field.disabled;
     if (saveFrame) saveFrame.disabled = unavailable || savingFrame;
     updateExportRange();
     updatePlaybackTools();
@@ -748,12 +785,6 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     }
     seekFrame(frame);
   });
-  chapterForm?.addEventListener("submit", event => {
-    event.preventDefault();
-    const frame = Number(chapterSelect.value);
-    if (chapterSelect.disabled || offsetOf(frame) < 0) return;
-    seekFrame(frame);
-  });
   // Play the same already-trimmed MP4, so its audio follows the picture.
   // The checkbox is not a request to render or change the bounds.
   loop.addEventListener("change", () => { if (!selection) video.loop = loop.checked; });
@@ -776,6 +807,8 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   });
   ${playbackToolsSource}
   const updatePlaybackTools = attachPlaybackTools(video, clearSelection, showPosition, useCaptionFrames);
+  ${chapterNavigationSource}
+  attachChapters(video, () => video.readyState >= 1 && !video.error, currentFrame, seekFrame);
   initializePosition();
 })();
 </script>`;

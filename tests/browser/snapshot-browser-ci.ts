@@ -145,6 +145,22 @@ async function checkSnapshot(url: string, profile: string) {
       }, "Expected the browser's active caption to match the clipped media clock: " + expected);
     }
     await assertCaption("推古朝 <確認> & メモ", [0.2, 0.5]);
+    async function assertChapter(title: string, previousDisabled: boolean, nextDisabled: boolean) {
+      await until(async () => await evaluate(`(() => [
+        document.querySelector("#current-chapter")?.textContent,
+        document.querySelector("#previous-chapter")?.disabled,
+        document.querySelector("#next-chapter")?.disabled
+      ])()`).then((result: unknown) => JSON.stringify(result) ===
+        JSON.stringify(["Current chapter: " + title, previousDisabled, nextDisabled])) ? true : null,
+      "Wrong active chapter or boundary buttons: " + title);
+    }
+    await assertChapter("飛鳥", true, false);
+    await evaluate('document.querySelector("#next-chapter").click()');
+    await assertFrame(15, 2);
+    await assertChapter("東山 <資料> & 確認", false, true);
+    await evaluate('document.querySelector("#previous-chapter").click()');
+    await assertFrame(8, 0);
+    await assertChapter("飛鳥", true, false);
     assert.deepEqual(await evaluate(`(() => {
       const select = document.querySelector("#chapter-jump select");
       return Array.from(select.options, option => [option.value, option.text, option.childElementCount]);
@@ -166,6 +182,9 @@ async function checkSnapshot(url: string, profile: string) {
     await evaluate("document.querySelector('#snapshot').focus()");
     await key("Home", 36);
     await assertFrame(8, 0);
+    await assertChapter("飛鳥", true, false);
+    assert.equal(await evaluate('document.querySelector("#chapter-jump select").value'), "15",
+      "Live chapter changes must not overwrite the chosen jump target");
     await assertCaption("範囲に入る", [0, 0.15]);
     await key("ArrowLeft", 37);
     await assertFrame(8, 0);
@@ -389,6 +408,21 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
         const video = document.querySelector("video");
         return !video.seeking && video.paused && Math.abs(video.currentTime - ${chapter.startMs / 1000}) < .001;
       })()`) ? true : null, "Chapter jump did not preserve pause or the saved clock");
+      await until(async () => await evaluate('document.querySelector("#current-chapter")?.textContent === ' +
+        JSON.stringify("Current chapter: " + chapter.title)) ? true : null, "Saved chapter label did not follow the jump");
+      assert.equal(await evaluate('document.querySelector("#next-chapter").disabled'), true);
+      await evaluate('document.querySelector("#previous-chapter").click()');
+      await until(async () => await evaluate(
+        'document.querySelector("video").paused && !document.querySelector("video").seeking && ' +
+        'document.querySelector("video").currentTime < .001 && ' +
+        'document.querySelector("#current-chapter").textContent === "Current chapter: 導入"'
+      ) ? true : null, "Previous chapter did not rewind the saved file without playing");
+      assert.equal(await evaluate('document.querySelector("#previous-chapter").disabled'), true);
+      await evaluate('document.querySelector("#next-chapter").click()');
+      await until(async () => await evaluate(
+        'document.querySelector("video").paused && !document.querySelector("video").seeking && ' +
+        'document.querySelector("#current-chapter").textContent === ' + JSON.stringify("Current chapter: " + chapter.title)
+      ) ? true : null, "Next chapter did not return to the saved chapter");
       await evaluate('document.querySelector("#copy-preview-time").click()');
       await until(async () => await evaluate('window.reviewCopied === ' + JSON.stringify((chapter.startMs / 1000).toFixed(3)))
         ? true : null, "Chapter position was not copied");
