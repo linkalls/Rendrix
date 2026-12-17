@@ -290,6 +290,8 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     '</video><p id="playback-status" role="status"></p>' +
     playbackSpeedControl() +
     previewTimeControls() +
+    '<p><button id="bookmark-time" type="button" disabled>Bookmark current time</button> ' +
+    '<span id="bookmark-time-status" role="status"></span></p>' +
     '<form id="mp4-loop"><fieldset disabled><legend>Repeat a section</legend>' +
     '<p><label>Start (seconds) <input id="mp4-loop-start" type="number" min="0" step="0.001" required></label> ' +
     '<button id="mp4-mark-start" type="button">Mark current time as start</button></p>' +
@@ -312,6 +314,26 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   ${playbackToolsSource}
   const updatePlaybackTools = attachPlaybackTools(video, clearSelection, undefined, useCaptionRange);
   const unavailable = () => video.readyState < 1 || video.error !== null || !Number.isFinite(video.duration) || video.duration <= 0;
+  const bookmark = document.querySelector("#bookmark-time");
+  const bookmarkStatus = document.querySelector("#bookmark-time-status");
+  let restoringBookmark = true;
+  function restoreBookmark() {
+    if (!restoringBookmark || unavailable()) return;
+    restoringBookmark = false;
+    const values = new URL(location.href).searchParams.getAll("time");
+    if (values.length !== 1 || !/^[0-9]{1,9}(?:[.][0-9]{1,3})?$/.test(values[0])) return;
+    const seconds = Number(values[0]);
+    if (seconds <= video.duration) video.currentTime = seconds;
+  }
+  bookmark.addEventListener("click", () => {
+    if (bookmark.disabled || unavailable() || !Number.isFinite(video.currentTime)) return;
+    const ms = Math.min(Math.round(video.currentTime * 1000), Math.floor(video.duration * 1000));
+    const seconds = (ms / 1000).toFixed(3);
+    const url = new URL(location.href);
+    url.searchParams.set("time", seconds);
+    history.replaceState(history.state, "", url);
+    bookmarkStatus.textContent = "Bookmarked " + seconds + " s for this review session.";
+  });
   const sectionForm = document.querySelector("#mp4-loop");
   const sectionFields = sectionForm.querySelector("fieldset");
   const startField = document.querySelector("#mp4-loop-start");
@@ -452,16 +474,18 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   }, start => (start * 1000 - 1) / 1_000_000);
   function update() {
     updatePlaybackTools();
-    sectionFields.disabled = unavailable();
+    bookmark.disabled = sectionFields.disabled = unavailable();
     startField.disabled = endField.disabled = markStart.disabled = markEnd.disabled = repeat.disabled = selection !== null;
     stop.disabled = selection === null;
     refreshRetake();
   }
+  for (const event of ["loadedmetadata", "durationchange"]) video.addEventListener(event, restoreBookmark);
   for (const event of ["loadedmetadata", "durationchange", "emptied", "error"]) video.addEventListener(event, update);
   const problem = document.querySelector("#playback-status");
   video.addEventListener("error", () => {
     problem.textContent = "Could not play this MP4. Check that your browser supports its codecs.";
   });
+  restoreBookmark();
   update();
 })();
 </script>`;

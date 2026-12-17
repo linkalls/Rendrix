@@ -593,6 +593,26 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
         "Stop repeating should allow ordinary playback beyond the end of the section");
       await evaluate('window.reviewMedia.pause()');
       console.log("PASS: existing MP4 repeated 0.101–0.437 s at half speed, then exited by scrubbing or Stop");
+      await evaluate('window.reviewMedia.currentTime = .437');
+      await until(async () => await evaluate('!window.reviewMedia.seeking && Math.abs(window.reviewMedia.currentTime - .437) < .001')
+        ? true : null, "Seek before bookmarking did not finish");
+      assert.deepEqual(await evaluate(`(() => {
+        document.querySelector("#bookmark-time").click();
+        return [new URL(location.href).searchParams.get("time"), window.reviewMedia.paused, window.reviewMedia.seeking];
+      })()`), ["0.437", true, false]);
+      await cdp("Page.reload");
+      await until(async () => await evaluate(`(() => {
+        const video = document.querySelector("video");
+        return window.reviewMedia === undefined && video?.readyState >= 2 && video.paused && !video.seeking &&
+          Math.abs(video.currentTime - .437) < .001;
+      })()`) ? true : null, "Reload did not restore the saved-MP4 bookmark without playing");
+      const invalid = new URL(url);
+      invalid.searchParams.set("time", "999");
+      await cdp("Page.navigate", {url: invalid.href});
+      await until(async () => await evaluate(`(() => {
+        const video = document.querySelector("video");
+        return video?.readyState >= 2 && video.paused && !video.seeking && video.currentTime === 0;
+      })()`) ? true : null, "An out-of-bounds saved-MP4 bookmark should be ignored");
     }
   });
 }

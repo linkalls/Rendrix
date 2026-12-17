@@ -955,6 +955,8 @@ Open the printed local URL and stop it with Ctrl+C when done. Captions are
 optional and use the saved MP4's time; the original file is not changed.
 **Playback speed** uses the same 0.25×–2× presets as the A/V preview and
 doesn't change the MP4 clock. The chosen speed also applies to repeated sections.
+**Bookmark current time** updates the local review page URL. Reload it while
+the same review session is running to resume at that position, paused.
 To check a narration edit, mark the current position or type the start and end
 in seconds, then press **Repeat section**. The section must be at least 0.25 s.
 **Stop repeating** keeps ordinary playback going; scrubbing outside the section
