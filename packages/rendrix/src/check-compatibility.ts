@@ -235,12 +235,11 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     if (match.name === "Sequence" || match.name === "Series" || match.name === "Loop") return match.name;
     return undefined;
   }
-  // Resolve only same-file immutable aliases. Never evaluate project code.
-  function sourceLiteral(input: ts.Expression | undefined): ts.StringLiteralLike | undefined {
+  // Follow only same-file immutable aliases. Callers still check the resulting syntax.
+  function literalExpression(input: ts.Expression | undefined): ts.Expression | undefined {
     for (let hop = 0; input && hop <= 16; hop++) {
       while (ts.isParenthesizedExpression(input)) input = input.expression;
-      if (ts.isStringLiteralLike(input)) return input;
-      if (!ts.isIdentifier(input)) return undefined;
+      if (!ts.isIdentifier(input)) return input;
       const declarations = getDeclarations(input);
       const declaration = declarations[0];
       if (declarations.length !== 1 || !declaration || !ts.isVariableDeclaration(declaration) ||
@@ -251,6 +250,10 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     }
     return undefined;
   }
+  function sourceLiteral(input: ts.Expression | undefined): ts.StringLiteralLike | undefined {
+    const value = literalExpression(input);
+    return value && ts.isStringLiteralLike(value) ? value : undefined;
+  }
   function checkRemoteSource(input: ts.Expression | undefined, module: string, name: string, literal = sourceLiteral(input)) {
     if (!input || !literal || !/^https?:/i.test(literal.text) ||
         Object.hasOwn(mappedSources, literal.text)) return;
@@ -259,7 +262,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       "Use a local asset (for example staticFile()), or map this exact HTTP(S) URL to a local file in RENDRIX_ASSET_MAP.");
   }
   function literalNumber(input: ts.Expression | undefined): number | undefined {
-    while (input && ts.isParenthesizedExpression(input)) input = input.expression;
+    input = literalExpression(input);
     if (!input) return undefined;
     if (ts.isNumericLiteral(input)) return Number(input.text);
     if (ts.isPrefixUnaryExpression(input) && ts.isNumericLiteral(input.operand) &&
@@ -296,14 +299,14 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     const effective = effectiveJsxProps(attributes);
     const layout = jsxValue(effective.get("layout"));
     const loop = effective.get("loop");
-    const loopValue = jsxValue(loop);
+    const loopValue = literalExpression(jsxValue(loop));
     const explicitLoop = loop && (!loop.initializer || loopValue?.kind === ts.SyntaxKind.TrueKeyword);
     if (explicitLoop && component === "TransitionSeries.Sequence") {
       add(loop.name, "@remotion/transitions:TransitionSeries.Sequence.loop",
         "Use a looping Sequence inside the scene; looping the scene item itself is not supported.");
     } else if (explicitLoop && (component === "TransitionSeries" || component === "Series")) {
       const duration = effective.get("durationInFrames");
-      const d = jsxValue(duration);
+      const d = literalExpression(jsxValue(duration));
       const value = d && !ts.isStringLiteralLike(d) ? literalNumber(d) : undefined;
       const absent = !duration && !attributes.some(ts.isJsxSpreadAttribute);
       if (absent || (duration && (!duration.initializer || d?.kind === ts.SyntaxKind.NullKeyword ||
@@ -379,8 +382,8 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       return value && ts.isJsxExpression(value) ? literalNumber(value.expression) : undefined;
     };
     const on = (prop: string) => effective.has(prop) &&
-      (!effective.get(prop)!.initializer || valueOf(prop)?.kind === ts.SyntaxKind.TrueKeyword);
-    const definitelyAudible = valueOf("muted")?.kind === ts.SyntaxKind.FalseKeyword || (!effective.has("muted") && !spread);
+      (!effective.get(prop)!.initializer || literalExpression(valueOf(prop))?.kind === ts.SyntaxKind.TrueKeyword);
+    const definitelyAudible = literalExpression(valueOf("muted"))?.kind === ts.SyntaxKind.FalseKeyword || (!effective.has("muted") && !spread);
     const issue = (prop: string, migration: string) => add(effective.get(prop)!.name, module + ":" + name + "." + prop, migration);
     for (const prop of effective.keys()) {
       if (browserMediaProps.has(prop)) {
