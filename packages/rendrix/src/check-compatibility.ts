@@ -344,7 +344,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     const component = remotionTimelineTag(node.tagName);
     if (!component) return;
     const effective = effectiveJsxProps(attributes);
-    const layout = jsxValue(effective.get("layout"));
+    const layout = sourceLiteral(jsxValue(effective.get("layout")));
     const loop = effective.get("loop");
     const loopValue = literalExpression(jsxValue(loop));
     const explicitLoop = loop && (!loop.initializer || loopValue?.kind === ts.SyntaxKind.TrueKeyword);
@@ -391,7 +391,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       }
       if ((component === "Series.Sequence" || component === "Loop") && (prop === "style" || prop === "className") && layout &&
           ts.isStringLiteralLike(layout) && layout.text === "none") {
-        const value = jsxValue(attr);
+        const value = literalExpression(jsxValue(attr));
         // Report only a definitely defined attribute, not an arbitrary dynamic expression.
         if (!initializer || (value && (ts.isStringLiteralLike(value) || ts.isObjectLiteralExpression(value) ||
             value.kind === ts.SyntaxKind.NullKeyword))) {
@@ -455,10 +455,10 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
         if (numberOf(prop) !== undefined && numberOf(replacement) !== undefined)
           issue(prop, "Specify only " + replacement + " or its legacy alias " + prop + ", not both.");
       } else if (prop === "volume") {
-        const value = valueOf(prop);
-        const behavior = valueOf("loopVolumeCurveBehavior");
+        const value = literalExpression(valueOf(prop));
+        const behavior = sourceLiteral(valueOf("loopVolumeCurveBehavior"));
         const repeat = !effective.has("loopVolumeCurveBehavior") ||
-          (behavior && ts.isStringLiteralLike(behavior) && behavior.text === "repeat");
+          behavior?.text === "repeat";
         // Audio can infer a WAV end at runtime; the preflight cannot read that clock.
         if (video && !spread && definitelyAudible && on("loop") && repeat && value &&
             (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) &&
