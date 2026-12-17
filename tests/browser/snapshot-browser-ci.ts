@@ -385,6 +385,18 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
     await until(async () => await evaluate("document.querySelector('video')?.readyState >= 2") ? true : null,
       "The existing MP4 did not decode in Chrome");
     assert.equal(await evaluate('document.querySelector("#frame-position")'), null);
+    assert.equal(await evaluate('document.querySelector("#speed").value'), "1");
+    await evaluate('document.querySelector("video").playbackRate = 1.1');
+    await until(async () => await evaluate('document.querySelector("#speed option[data-native]:checked")?.value === "1.1"')
+      ? true : null, "A native rate change was not reflected in the saved-MP4 speed control");
+    assert.deepEqual(await evaluate(`(() => {
+      const speed = document.querySelector("#speed"), video = document.querySelector("video");
+      speed.value = "0.5";
+      speed.dispatchEvent(new Event("change"));
+      return [video.playbackRate, video.paused, video.seeking, video.currentTime];
+    })()`), [.5, true, false, 0]);
+    await until(async () => await evaluate('document.querySelector("#speed option[data-native]") === null')
+      ? true : null, "The custom rate option remained after selecting a preset");
     await evaluate(`(() => {
       document.querySelector("video track").track.mode = "disabled";
       document.querySelector("#caption-search").open = true;
@@ -433,7 +445,6 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
       ) ? true : null, "A seek just before the chapter incorrectly advanced the label");
       await evaluate(`(async () => {
         const video = document.querySelector("video"), select = document.querySelector("#chapter-jump select");
-        video.playbackRate = 0.5;
         await video.play();
         select.selectedIndex = 0;
         select.form.requestSubmit();
@@ -493,7 +504,6 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
       assert.deepEqual(await evaluate(`(() => {
         const video = document.querySelector("video");
         window.reviewMedia = video;
-        video.playbackRate = .5;
         const picker = document.querySelector("#caption-track-select");
         if (!picker) throw new Error("Missing subtitle track selector");
         const options = Array.from(picker.options, option => option.textContent);
@@ -547,7 +557,6 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
         const video = document.querySelector("video");
         window.reviewMedia = video;
         video.currentTime = .101;
-        video.playbackRate = .5;
       })()`);
       await until(async () => await evaluate('!window.reviewMedia.seeking') ? true : null, "Seek to the repeat start did not finish");
       assert.equal(await evaluate(`(() => {

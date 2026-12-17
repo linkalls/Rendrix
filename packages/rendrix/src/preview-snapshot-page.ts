@@ -61,6 +61,33 @@ function attachChapters(video, available, clock, seek, clockStart = start => sta
 }
 `;
 
+function playbackSpeedControl() {
+  const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+    .map(rate => `<option value="${rate}"${rate === 1 ? " selected" : ""}>${rate}×</option>`).join("");
+  return `<p><label>Playback speed <select id="speed">${speeds}</select></label></p>`;
+}
+
+const playbackSpeedSource = `function attachSpeed(video) {
+  const speed = document.querySelector("#speed");
+  speed.addEventListener("change", () => {
+    const selected = Number(speed.value);
+    if (selected >= 0.25 && selected <= 2) video.playbackRate = selected;
+  });
+  video.addEventListener("ratechange", () => {
+    const value = String(video.playbackRate);
+    let custom = speed.querySelector("option[data-native]");
+    if (custom) custom.remove();
+    if (!Array.from(speed.options).some(option => option.value === value)) {
+      custom = document.createElement("option");
+      custom.dataset.native = "";
+      custom.value = value;
+      custom.textContent = value + "×";
+      speed.append(custom);
+    }
+    speed.value = value;
+  });
+}`;
+
 function previewTimeControls() {
   return '<p><button id="copy-preview-time" type="button" disabled>Copy preview time</button> ' +
     '<input id="preview-time-value" type="text" size="12" readonly hidden aria-label="Preview MP4 time in seconds"> ' +
@@ -261,6 +288,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     '<video controls playsinline preload="metadata" src="./preview.mp4" style="max-width:100%">' +
     (hasCaptions ? '<track kind="captions" label="Captions" src="./captions.vtt" default>' : "") +
     '</video><p id="playback-status" role="status"></p>' +
+    playbackSpeedControl() +
     previewTimeControls() +
     '<form id="mp4-loop"><fieldset disabled><legend>Repeat a section</legend>' +
     '<p><label>Start (seconds) <input id="mp4-loop-start" type="number" min="0" step="0.001" required></label> ' +
@@ -279,6 +307,8 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     `<script>
 (() => {
   const video = document.querySelector("video");
+  ${playbackSpeedSource}
+  attachSpeed(video);
   ${playbackToolsSource}
   const updatePlaybackTools = attachPlaybackTools(video, clearSelection, undefined, useCaptionRange);
   const unavailable = () => video.readyState < 1 || video.error !== null || !Number.isFinite(video.duration) || video.duration <= 0;
@@ -470,8 +500,6 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     return window[0] + offset - window[2];
   };
   const rangeLabel = map.map(([a,b]) => a + "–" + (b - 1)).join(", ");
-  const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
-    .map(rate => `<option value="${rate}"${rate === 1 ? " selected" : ""}>${rate}×</option>`).join("");
   const chapterMenu = chapterPicker(chapters.map(({ startFrame, title }) => ({ value: sourceAt(startFrame), label: title })));
   return '<section id="snapshot" tabindex="0" aria-label="Audio and video preview" aria-describedby="snapshot-shortcuts">' +
     `<video controls playsinline preload="metadata"${initialLoop ? " loop" : ""} src="./preview.mp4" style="max-width:100%">` +
@@ -493,7 +521,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     chapterMenu +
     subtitlePicker(subtitleTracks) +
     captionSearchControls(hasCaptions || subtitleTracks !== undefined) +
-    `<p><label>Playback speed <select id="speed">${speeds}</select></label></p>` +
+    playbackSpeedControl() +
     `<p><label><input id="loop-range" type="checkbox"${initialLoop ? " checked" : ""}> Loop range</label></p>` +
     '<form id="loop-selection"><fieldset><legend>Listen to a selection</legend>' +
     `<label>First source frame <input id="loop-first" type="number" min="${firstFrame}" max="${lastFrame}" step="1" required disabled></label> ` +
@@ -518,7 +546,6 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const next = document.querySelector("#next-frame");
   const bookmark = document.querySelector("#bookmark-frame");
   const bookmarkStatus = document.querySelector("#bookmark-status");
-  const speed = document.querySelector("#speed");
   const loop = document.querySelector("#loop-range");
   const selectionForm = document.querySelector("#loop-selection");
   const loopFirst = document.querySelector("#loop-first");
@@ -792,23 +819,8 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   // Play the same already-trimmed MP4, so its audio follows the picture.
   // The checkbox is not a request to render or change the bounds.
   loop.addEventListener("change", () => { if (!selection) video.loop = loop.checked; });
-  speed.addEventListener("change", () => {
-    const selected = Number(speed.value);
-    if (selected >= 0.25 && selected <= 2) video.playbackRate = selected;
-  });
-  video.addEventListener("ratechange", () => {
-    const value = String(video.playbackRate);
-    let custom = speed.querySelector("option[data-native]");
-    if (custom) custom.remove();
-    if (!Array.from(speed.options).some(option => option.value === value)) {
-      custom = document.createElement("option");
-      custom.dataset.native = "";
-      custom.value = value;
-      custom.textContent = value + "×";
-      speed.append(custom);
-    }
-    speed.value = value;
-  });
+  ${playbackSpeedSource}
+  attachSpeed(video);
   ${playbackToolsSource}
   const updatePlaybackTools = attachPlaybackTools(video, clearSelection, showPosition, useCaptionFrames);
   ${chapterNavigationSource}
