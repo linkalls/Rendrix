@@ -426,6 +426,11 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
       await evaluate('document.querySelector("#copy-preview-time").click()');
       await until(async () => await evaluate('window.reviewCopied === ' + JSON.stringify((chapter.startMs / 1000).toFixed(3)))
         ? true : null, "Chapter position was not copied");
+      await evaluate('document.querySelector("video").currentTime = ' + ((chapter.startMs - .25) / 1000));
+      await until(async () => await evaluate(
+        '!document.querySelector("video").seeking && ' +
+        'document.querySelector("#current-chapter").textContent === "Current chapter: 導入"'
+      ) ? true : null, "A seek just before the chapter incorrectly advanced the label");
       await evaluate(`(async () => {
         const video = document.querySelector("video"), select = document.querySelector("#chapter-jump select");
         video.playbackRate = 0.5;
@@ -975,7 +980,7 @@ try {
   console.log("PASS: Chrome refresh restores the selected caption file even after two same-language tracks are reordered");
   const mp4 = join(dir, "既存.mp4"), reviewText = join(dir, "レビュー字幕.srt");
   assert.equal(Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error",
-    "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=0.8", "-i", tone, "-shortest",
+    "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=1.4", "-i", tone, "-shortest",
     "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-movflags", "+faststart", mp4],
     { stderr: "inherit" }).exitCode, 0);
   await Bun.write(reviewText, ["1", "00:00:00,437 --> 00:00:00,690", "推古朝 <確認>", ""].join("\n"));
@@ -990,7 +995,8 @@ try {
   const duration = Bun.spawnSync([process.env.RENDRIX_FFPROBE ?? "ffprobe", "-v", "error", "-show_entries", "format=duration",
     "-of", "default=nokey=1:noprint_wrappers=1", mp4]);
   assert.equal(duration.exitCode, 0);
-  const chapter = { startMs: 311, title: '飛鳥 <史料> & "確認"' };
+  // 1.001 s multiplied by 1000 falls just below the chapter's integer offset.
+  const chapter = { startMs: 1001, title: '飛鳥 <史料> & "確認"' };
   const endMs = Math.round(Number(duration.stdout.toString().trim()) * 1000);
   assert(endMs > chapter.startMs);
   await Bun.write(chapterMetadata, [";FFMETADATA1", "[CHAPTER]", "TIMEBASE=1/1000", "START=0", "END=" + chapter.startMs,

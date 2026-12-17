@@ -16,9 +16,11 @@ function chapterPicker(choices: readonly { value: number; label: string }[]) {
 }
 
 // Both preview clocks are monotone, but the snapshot's chapter values are
-// source frames and a saved file's are milliseconds. Each page supplies its clock.
+// source frames and a saved file's are milliseconds. Compare saved chapter
+// starts in the media element's seconds, not milliseconds round-tripped through
+// a float: e.g. (1001 / 1000) * 1000 falls just short of 1001.
 const chapterNavigationSource = `
-function attachChapters(video, available, clock, seek) {
+function attachChapters(video, available, clock, seek, clockStart = start => start) {
   const form = document.querySelector("#chapter-jump");
   if (!form) return;
   const select = form.querySelector("select");
@@ -29,7 +31,7 @@ function attachChapters(video, available, clock, seek) {
   const entries = Array.from(select.options, option => ({ start: Number(option.value), title: option.textContent }));
   function indexAtPlayhead() {
     const position = clock();
-    return entries.findLastIndex(chapter => chapter.start <= position);
+    return entries.findLastIndex(chapter => clockStart(chapter.start) <= position);
   }
   function update() {
     const ready = available();
@@ -410,12 +412,14 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   video.addEventListener("ended", () => { if (selection) playSelection(selection); });
   for (const name of ["emptied", "error"]) video.addEventListener(name, clearSelection);
   ${chapterNavigationSource}
-  attachChapters(video, () => !unavailable(), () => video.currentTime * 1000, start => {
+  attachChapters(video, () => !unavailable(), () => video.currentTime, start => {
     // These offsets are on the existing file's clock, not authored frames.
     if (start / 1000 >= video.duration) return;
     clearSelection();
     video.currentTime = start / 1000;
-  });
+  // Chromium can quantize a requested 1.001 s seek to 1.000999 s. Allow
+  // that one-microsecond difference without rounding earlier sub-ms seeks up.
+  }, start => (start * 1000 - 1) / 1_000_000);
   function update() {
     updatePlaybackTools();
     sectionFields.disabled = unavailable();
