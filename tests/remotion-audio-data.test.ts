@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkCompatibility } from "../packages/rendrix/src/check-compatibility";
+import { readWavPcmClock, readWavSampleLayout } from "../packages/rendrix/src/remotion-wav-clock";
 import { createLocalAudioDataReader, createSmoothSvgPath, getWaveformPortion, visualizeAudio, visualizeAudioWaveform } from "../packages/rendrix/src/remotion-audio-data";
 
 const ffmpeg = process.env.RENDRIX_FFMPEG || Bun.which("ffmpeg");
@@ -12,16 +13,17 @@ const fixture = fileURLToPath(new URL("./fixtures/remotion-scope/audio-waveform.
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const levels = [.125, .5, .25, .75];
 
-function samplesWav(channelValues: number[][], sampleRate = 8000) {
+function samplesWav(channelValues: number[][], sampleRate = 8000, sampleBytes: 2 | 4 = 2) {
   const channels = channelValues.length, frames = channelValues[0]!.length;
-  const bytes = Buffer.alloc(44 + frames * channels * 2);
+  const stride = channels * sampleBytes, limit = 2 ** (8 * sampleBytes - 1);
+  const bytes = Buffer.alloc(44 + frames * stride);
   bytes.write("RIFF"); bytes.writeUInt32LE(bytes.length - 8, 4); bytes.write("WAVEfmt ", 8);
   bytes.writeUInt32LE(16, 16); bytes.writeUInt16LE(1, 20); bytes.writeUInt16LE(channels, 22);
-  bytes.writeUInt32LE(sampleRate, 24); bytes.writeUInt32LE(sampleRate * channels * 2, 28);
-  bytes.writeUInt16LE(channels * 2, 32); bytes.writeUInt16LE(16, 34);
+  bytes.writeUInt32LE(sampleRate, 24); bytes.writeUInt32LE(sampleRate * stride, 28);
+  bytes.writeUInt16LE(stride, 32); bytes.writeUInt16LE(8 * sampleBytes, 34);
   bytes.write("data", 36); bytes.writeUInt32LE(bytes.length - 44, 40);
   for (let i = 0; i < frames; i++) for (let c = 0; c < channels; c++) {
-    bytes.writeInt16LE(channelValues[c]![i]! * 32768, 44 + 2 * (i * channels + c));
+    bytes.writeIntLE(channelValues[c]![i]! * limit, 44 + sampleBytes * (i * channels + c), sampleBytes);
   }
   return bytes;
 }
@@ -125,7 +127,19 @@ test.skipIf(!ffmpeg || !ffprobe)("direct full WAV waveform preserves all channel
     const pcm24 = join(dir, "24-bit.wav");
     run([ffmpeg!, "-v", "error", "-i", path, "-af", "volume=0.3333333333333333",
       "-c:a", "pcm_s24le", pcm24]);
-    for (const src of [path, pcm24]) {
+    const pcm32 = join(dir, "32-bit.wav");
+    run([ffmpeg!, "-v", "error", "-i", path, "-af", "volume=0.3333333333333333",
+      "-c:a", "pcm_s32le", pcm32]);
+    const extensible = Buffer.from(await Bun.file(pcm32).arrayBuffer());
+    expect(extensible.readUInt16LE(20)).toBe(0xfffe);
+    expect(readWavSampleLayout(pcm32)).toMatchObject({ sampleBytes: 4, rate, samples: frames });
+    expect(readWavPcmClock(pcm32, "loop")).toBeUndefined();
+    expect(readWavPcmClock(pcm32, "duration")).toBeUndefined();
+    const mismatched = join(dir, "24-valid-bits-in-32.wav");
+    extensible.writeUInt16LE(24, 38); // WAVE_FORMAT_EXTENSIBLE valid bits field
+    await Bun.write(mismatched, extensible);
+    expect(readWavSampleLayout(mismatched)).toBeUndefined();
+    for (const src of [path, pcm24, pcm32]) {
       process.env.RENDRIX_DIRECT_PCM_WHOLE = "0";
       const baseline = createLocalAudioDataReader(dir).read(src);
       delete process.env.RENDRIX_DIRECT_PCM_WHOLE;
@@ -229,6 +243,24 @@ test.skipIf(!process.env.RENDRIX_ENGINE || !ffmpeg || !ffprobe)("scoped audio-da
     expect(audio(out)).toEqual(audio(reference));
     console.log("Whole WAV native waveform pixels and PCM equal the FFmpeg-reader export");
 
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE || !ffmpeg)("scoped 32-bit PCM waveform renders native stills without FFmpeg inputs", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-pcm32-render-"));
+  try {
+    const samples = levels.flatMap(level => Array<number>(2000).fill(level));
+    await Bun.write(join(dir, "wave.wav"), samplesWav([samples, samples.map(x => -x / 2)], 8000, 4));
+    const env = { RENDRIX_FFMPEG: join(dir, "no-ffmpeg"), RENDRIX_FFPROBE: join(dir, "no-ffprobe") };
+    for (const [frame, level] of levels.entries()) {
+      const out = join(dir, frame + ".png");
+      run([process.execPath, cli, "still", fixture, "LocalWaveform", out, "--frame", String(frame),
+        "--remotion-entry", "--renderer", "cpu", "--public-dir", dir], env);
+      const pixels = run([ffmpeg!, "-v", "error", "-i", out, "-pix_fmt", "gray", "-threads", "1", "-f", "rawvideo", "pipe:1"]);
+      expect(pixels.length).toBe(64 * 40);
+      expect(Array.from({length: 40}, (_, row) => pixels[row * 64 + 6]! > 200).filter(Boolean).length)
+        .toBe(Math.round(level * 40));
+    }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
@@ -459,7 +491,7 @@ test.skipIf(!ffmpeg || !ffprobe)("direct PCM windows match FFmpeg byte for byte 
     else process.env[name] = value;
   }
   try {
-    for (const [rate, bytesPerSample, channels] of [[48_000, 2, 2], [44_100, 3, 2], [96_000, 2, 1]] as const) {
+    for (const [rate, bytesPerSample, channels] of [[48_000, 2, 2], [44_100, 3, 2], [96_000, 2, 1], [32_000, 4, 2]] as const) {
       const frames = rate + 137, shift = (bytesPerSample * 8) - 1, limit = 2 ** shift, stride = channels * bytesPerSample;
       const bytes = Buffer.alloc(56 + frames * stride);
       bytes.write("RIFF"); bytes.writeUInt32LE(bytes.length - 8, 4); bytes.write("WAVEJUNK", 8);
@@ -469,7 +501,8 @@ test.skipIf(!ffmpeg || !ffprobe)("direct PCM windows match FFmpeg byte for byte 
       bytes.writeUInt16LE(stride, 44); bytes.writeUInt16LE(shift + 1, 46);
       bytes.write("data", 48); bytes.writeUInt32LE(frames * stride, 52);
       for (let i = 0; i < frames; i++) for (let c = 0; c < channels; c++) {
-        const signed = ((i * 52943 + c * 91237) % (2 * limit)) - limit;
+        // Sweep both signs, including full negative scale and low-order bits.
+        const signed = ((i * 53_184_521 + c * 91_237) % (2 * limit)) - limit;
         bytes.writeIntLE(signed, 56 + i * stride + c * bytesPerSample, bytesPerSample);
       }
       const src = join(dir, "波形-" + rate + ".wav");

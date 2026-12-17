@@ -39,7 +39,10 @@ function readWavPcmLayout(file: string, purpose: "loop" | "duration" | "samples"
         channels = header.readUInt16LE(2);
         rate = header.readUInt32LE(4);
         const bits = header.readUInt16LE(14);
-        if ((channels !== 1 && channels !== 2) || (bits !== 16 && bits !== 24) ||
+        // Full-width signed PCM32 is supported for waveform samples only.
+        // Duration and looping keep their separate, existing format guarantees.
+        const sampleBits = bits === 16 || bits === 24 || (purpose === "samples" && bits === 32);
+        if ((channels !== 1 && channels !== 2) || !sampleBits ||
             !(supportedWavClockRates.has(rate) || (purpose !== "loop" && rate === 8000))) return;
         if (length === 40) {
           const mask = header.readUInt32LE(20);
@@ -114,8 +117,10 @@ function readWavFloats(file: string, layout: WavPcmLayout, first: number, count:
         const target = output[c]!;
         if (sampleBytes === 2) {
           for (let j = 0; j < frames; j++, offset += stride) target[i + j] = block.readInt16LE(offset) / 32_768;
-        } else {
+        } else if (sampleBytes === 3) {
           for (let j = 0; j < frames; j++, offset += stride) target[i + j] = block.readIntLE(offset, 3) / 8_388_608;
+        } else {
+          for (let j = 0; j < frames; j++, offset += stride) target[i + j] = block.readInt32LE(offset) / 2_147_483_648;
         }
       }
     }
