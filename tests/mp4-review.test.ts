@@ -75,6 +75,16 @@ test("MP4 review rejects conflicting or invalid caption-track flags before readi
   expect(run("--embedded-chapters", "--embedded-chapters").stderr.toString()).toContain("Usage:");
 });
 
+test("MP4 review rejects malformed or duplicate start times before reading the file", () => {
+  const run = (...args: string[]) => Bun.spawnSync([process.execPath, cli, "review-mp4", "absent.mp4", ...args]);
+  for (const value of ["", "-1", "0.0001", "Infinity", "1e2", "1&bad=2", " 1", "1000000000"]) {
+    const result = run("--start-time=" + value);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("nonnegative decimal seconds");
+  }
+  expect(run("--start-time", "0", "--start-time", "1").stderr.toString()).toContain("Usage:");
+});
+
 test.skipIf(!canEmbed)("MP4 review serves fixed or selectable embedded subtitles on the saved media clock", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-review-embedded-"));
   try {

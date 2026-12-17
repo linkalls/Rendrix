@@ -964,6 +964,10 @@ or jumping to a chapter or caption also clears the loop. These are playback
 controls, not sample-accurate audio cuts or source-frame controls.
 Your browser must support the file's codecs.
 
+To start a new review session paused at a known offset, run
+`bun run rendrix review-mp4 corrected.mp4 --start-time 12.437`.
+Open the URL printed by the command. An offset past the duration is ignored.
+
 For a narration retake, search captions and click **Use range** next to a
 result. It fills the exact start and end times without seeking or playing.
 Choose **Repeat section** to listen, or **Copy retake times** to paste the

@@ -184,7 +184,7 @@ const usages = {
   "stitch-frames": stitchFramesUsage,
   "combine-chunks": "Usage: rendrix combine-chunks --out OUTPUT.mp4 [--codec h264|h265|av1] --fps N --frames-per-chunk N --duration N [--frames START-END|START-] [--audio-wav MIX.wav] [--chapters CHAPTERS.json | --source-chapters CHAPTERS.json] [--caption-manifest TRACKS.json] [--timeout-ms N] [--force] -- CHUNK.mp4 [CHUNK.mp4 ...]",
   "extract-audio": extractAudioUsage,
-  "review-mp4": "Usage: rendrix review-mp4 INPUT.mp4 [--captions INPUT.srt|INPUT.vtt | [--embedded-captions] [--caption-track N]] [--embedded-chapters]",
+  "review-mp4": "Usage: rendrix review-mp4 INPUT.mp4 [--captions INPUT.srt|INPUT.vtt | [--embedded-captions] [--caption-track N]] [--embedded-chapters] [--start-time SECONDS]",
   "replace-audio": replaceAudioUsage,
   "add-captions": addCaptionsUsage,
   "set-chapters": setChaptersUsage,
@@ -484,14 +484,20 @@ async function cutTimelineCli(kind: "cut-captions" | "cut-chapters", args: strin
 async function reviewMp4Cli(args: string[]) {
   const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true,
     options: { captions: { type: "string", multiple: true }, "caption-track": { type: "string", multiple: true },
+      "start-time": { type: "string", multiple: true },
       "embedded-chapters": { type: "boolean", multiple: true }, "embedded-captions": { type: "boolean", multiple: true } } });
   if (positionals.length !== 1 || (values.captions?.length ?? 0) > 1 || (values["caption-track"]?.length ?? 0) > 1 ||
+      (values["start-time"]?.length ?? 0) > 1 ||
       (values["embedded-chapters"]?.length ?? 0) > 1 || (values["embedded-captions"]?.length ?? 0) > 1) {
     throw new Error(usages["review-mp4"]);
   }
   const track = values["caption-track"]?.[0];
   if (track !== undefined && (!/^\d{1,2}$/u.test(track) || Number(track) > 63)) {
     throw new Error("--caption-track must be a zero-based integer from 0 to 63");
+  }
+  const startTime = values["start-time"]?.[0];
+  if (startTime !== undefined && !/^[0-9]{1,9}(?:[.][0-9]{1,3})?$/u.test(startTime)) {
+    throw new Error("--start-time must be nonnegative decimal seconds with up to three fractional digits");
   }
   const stop = new AbortController();
   const cancel = () => stop.abort();
@@ -501,7 +507,9 @@ async function reviewMp4Cli(args: string[]) {
     await withMp4Review({ input: positionals[0]!, captionsFile: values.captions?.[0],
       embeddedCaptionTrack: track === undefined ? undefined : Number(track),
       embeddedCaptions: values["embedded-captions"]?.[0], embeddedChapters: values["embedded-chapters"]?.[0], signal: stop.signal }, async ({ url }) => {
-      console.log(url.href);
+      const reviewUrl = new URL(url);
+      if (startTime !== undefined) reviewUrl.searchParams.set("time", startTime);
+      console.log(reviewUrl.href);
       if (!stop.signal.aborted) await new Promise<void>(done => stop.signal.addEventListener("abort", () => done(), { once: true }));
     });
   } catch (error) {

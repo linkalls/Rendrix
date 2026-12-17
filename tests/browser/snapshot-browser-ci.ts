@@ -379,11 +379,15 @@ async function checkSnapshot(url: string, profile: string) {
 }
 
 async function checkMp4Review(url: string, profile: string, query = "推古朝 ＜確認＞", expected = "推古朝 <確認>",
-  chapter?: { startMs: number; title: string }) {
+  chapter?: { startMs: number; title: string }, initialTime = 0) {
   await inChrome(profile, async (cdp, evaluate) => {
     await cdp("Page.navigate", { url });
     await until(async () => await evaluate("document.querySelector('video')?.readyState >= 2") ? true : null,
       "The existing MP4 did not decode in Chrome");
+    await until(async () => await evaluate(`(() => {
+      const video = document.querySelector("video");
+      return video.paused && !video.seeking && Math.abs(video.currentTime - ${initialTime}) < .001;
+    })()`) ? true : null, "Saved MP4 did not start paused at the requested offset");
     assert.equal(await evaluate('document.querySelector("#frame-position")'), null);
     assert.equal(await evaluate('document.querySelector("#speed").value'), "1");
     await evaluate('document.querySelector("video").playbackRate = 1.1');
@@ -393,8 +397,8 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
       const speed = document.querySelector("#speed"), video = document.querySelector("video");
       speed.value = "0.5";
       speed.dispatchEvent(new Event("change"));
-      return [video.playbackRate, video.paused, video.seeking, video.currentTime];
-    })()`), [.5, true, false, 0]);
+      return [video.playbackRate, video.paused, video.seeking, Math.round(video.currentTime * 1000) / 1000];
+    })()`), [.5, true, false, initialTime]);
     await until(async () => await evaluate('document.querySelector("#speed option[data-native]") === null')
       ? true : null, "The custom rate option remained after selecting a preset");
     await evaluate(`(() => {
@@ -1037,7 +1041,7 @@ try {
     "-metadata:s:s:1", "language=jpn", "-movflags", "+faststart", embedded],
     { stderr: "inherit" }).exitCode, 0);
   const embeddedBytes = await Bun.file(embedded).bytes();
-  const reviewProcess = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "review-mp4", embedded, "--embedded-captions", "--caption-track", "1", "--embedded-chapters"],
+  const reviewProcess = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "review-mp4", embedded, "--embedded-captions", "--caption-track", "1", "--embedded-chapters", "--start-time", "0.437"],
     { stdout: "pipe", stderr: "inherit", env: { ...process.env, RENDRIX_ENGINE: join(dir, "nonexistent-engine") } });
   try {
     const reader = reviewProcess.stdout.getReader();
@@ -1051,10 +1055,11 @@ try {
     reader.releaseLock();
     const url = new URL(line.trim());
     assert.equal(url.hostname, "127.0.0.1");
+    assert.equal(url.searchParams.get("time"), "0.437");
     assert.deepEqual(await (await fetch(new URL("subtitle/1.json", url))).json(), [
       { startMs: 437, endMs: 690, text: "推古朝と飛鳥文化" },
     ]);
-    await checkMp4Review(url.href, join(dir, "chrome-embedded"), "飛鳥文化", "推古朝と飛鳥文化", chapter);
+    await checkMp4Review(url.href, join(dir, "chrome-embedded"), "飛鳥文化", "推古朝と飛鳥文化", chapter, .437);
   } finally {
     if (reviewProcess.exitCode === null && reviewProcess.signalCode === null) reviewProcess.kill("SIGTERM");
     await reviewProcess.exited;
