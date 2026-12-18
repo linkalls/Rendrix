@@ -122,9 +122,15 @@ function springEasing({ allowTail = false, durationRestThreshold: threshold,
   return Object.assign(curve, { remotionShouldExtendRight: allowTail });
 }
 
+function unitInterval(curve: (fraction: number) => number) {
+  return (fraction: number) => fraction <= 0 ? 0 : fraction >= 1 ? 1 : curve(fraction);
+}
+
 /** Compatibility curves belong to the scoped import, leaving native callers unchanged. */
 export const remotionEasing = {
   ...coreEasing,
+  ease: unitInterval(coreEasing.ease),
+  bezier: (...controls: Parameters<typeof coreEasing.bezier>) => unitInterval(coreEasing.bezier(...controls)),
   circle: (fraction: number) => coreEasing.circle(Math.max(0, Math.min(1, fraction))),
   exp: (fraction: number) => fraction === 0 ? 1 / 1024 : coreEasing.exp(fraction),
   spring: springEasing,

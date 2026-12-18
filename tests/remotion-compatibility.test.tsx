@@ -159,6 +159,51 @@ test("scoped circle and exponential curves preserve Remotion endpoints without c
   expect(Number.isNaN(Easing.circle(1.25))).toBe(true);
 });
 
+test("scoped cubic easing holds endpoint values without clipping interior overshoot", () => {
+  const cases = [
+    [remotionEasing.ease, referenceEasing.ease],
+    [remotionEasing.bezier(0.25, 0.1, 0.25, 1), referenceEasing.bezier(0.25, 0.1, 0.25, 1)],
+    [remotionEasing.bezier(0, -2, 1, 3), referenceEasing.bezier(0, -2, 1, 3)],
+    [remotionEasing.bezier(0, 0, 1, 1), referenceEasing.bezier(0, 0, 1, 1)],
+  ] as const;
+  for (const [actual, reference] of cases) {
+    for (const fraction of [-1, -0.25, 0, 0.1, 0.5, 0.9, 1, 1.25, 2]) {
+      expect(actual(fraction)).toBeCloseTo(reference(fraction), 7);
+    }
+  }
+  expect(Easing.ease(-0.25)).toBe(-0.25);
+  expect(Easing.bezier(0.25, 0.1, 0.25, 1)(1.25)).toBe(1.25);
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Bezier and ease hold a graphic before and after its keyframes in native export", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-bezier-easing-"));
+  try {
+    const input = join(dir, "scene.jsx");
+    const rawFrames = join(dir, "easing.rgba");
+    await Bun.write(input, `
+      import {AbsoluteFill, Composition, Easing, interpolate, registerRoot, useCurrentFrame} from "remotion";
+      const custom = Easing.bezier(.25, .1, .25, 1);
+      function Scene() {
+        const frame = useCurrentFrame();
+        const box = (easing, top) => <div style={{position:"absolute",left:Math.round(interpolate(frame,[1,3],[8,40],{easing})),top,width:3,height:4,background:"white"}} />;
+        return <AbsoluteFill style={{background:"black"}}>{box(Easing.ease,2)}{box(custom,9)}</AbsoluteFill>;
+      }
+      registerRoot(() => <Composition id="EaseHold" component={Scene} fps={30} width={64} height={16} durationInFrames={5} />);
+    `);
+    const result = await render({input, remotionEntry: true, renderer: "cpu", out: join(dir, "easing.mp4"), rawFrames});
+    expect(result).toMatchObject({backend: "cpu", frames: 5});
+    const pixels = new Uint8Array(await Bun.file(rawFrames).arrayBuffer());
+    for (const [y, easing] of [[3, referenceEasing.ease], [10, referenceEasing.bezier(.25, .1, .25, 1)]] as const) {
+      for (let frame = 0; frame < 5; frame++) {
+        const x = Math.round(referenceInterpolate(frame, [1, 3], [8, 40], {easing}));
+        const row = pixels.subarray((frame * 16 + y) * 64 * 4, (frame * 16 + y + 1) * 64 * 4);
+        const white = Array.from({length: 64}, (_, c) => c).filter(c => row[c * 4] === 255);
+        expect(white).toEqual([x, x + 1, x + 2]);
+      }
+    }
+  } finally { await rm(dir, {recursive: true, force: true}); }
+}, 25_000);
+
 test("scoped Easing.spring follows reference endpoints and continues only enabled tails", async () => {
   const config = { damping: 9, stiffness: 92, mass: 1, durationRestThreshold: 0.08 };
   for (const allowTail of [false, true]) {
