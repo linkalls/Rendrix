@@ -310,9 +310,10 @@ async function probeMedia(args: string[], description: string, timeoutMs: number
 }
 
 async function validateSoundtrack(path: string, timeoutMs: number, signal?: AbortSignal) {
-  if (!(await lstat(path).catch(error => {
+  const revision = await lstat(path, { bigint: true }).catch(error => {
     throw new Error("audioWav must be a readable local WAV file", { cause: error });
-  })).isFile()) throw new Error("audioWav must be a regular local WAV file");
+  });
+  if (!revision.isFile()) throw new Error("audioWav must be a regular local WAV file");
   const { streams = [] } = await probeMedia([
     "-f", "wav", "-show_entries", "stream=codec_name,codec_type,sample_rate,channels,duration_ts,time_base", "-of", "json", path,
   ], "stitch audio input verification", timeoutMs, signal);
@@ -322,6 +323,7 @@ async function validateSoundtrack(path: string, timeoutMs: number, signal?: Abor
     audio.time_base !== `1/${audio.sample_rate}` || !Number.isSafeInteger(Number(audio.duration_ts)) || Number(audio.duration_ts) < 1) {
     throw new Error(`audioWav requires a nonempty mono or stereo, ${narrationWavRates}, 16- or 24-bit PCM WAV`);
   }
+  return revision;
 }
 
 export function stitchFramesToVideo(options: StitchFramesOptions & { outputLocation: string }): Promise<null>;
@@ -373,7 +375,16 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   if (captions && prior?.dev === captions.sourceStatus.dev && prior.ino === captions.sourceStatus.ino) {
     throw new Error("Stitched output must differ from the captions file");
   }
-  if (soundtrack !== undefined) await validateSoundtrack(soundtrack, timeoutMs, signal);
+  const soundtrackRevision = soundtrack === undefined ? null : await validateSoundtrack(soundtrack, timeoutMs, signal);
+  if (soundtrackRevision && prior?.dev === soundtrackRevision.dev && prior.ino === soundtrackRevision.ino) {
+    throw new Error("Stitched output must differ from the soundtrack file");
+  }
+  const verifySoundtrackRevision = async () => {
+    if (soundtrack !== undefined && soundtrackRevision &&
+      !sameFileRevision(soundtrackRevision, await mp4FileStatus(soundtrack))) {
+      throw new Error("Soundtrack changed during stitching; the output was not overwritten");
+    }
+  };
   const schedule = imageFormat === "png" ? heldFrameFilter(inputs, fps, frameCount) : undefined;
   const holdProfile = schedule ? await stableHoldInputs(inputs, signal) : undefined;
   const held = holdProfile !== undefined ? schedule : undefined;
@@ -389,6 +400,8 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     signal?.throwIfAborted();
     const chapterFile = chapters.length ? join(dir, "chapters.ffmeta") : undefined;
     if (chapterFile) await writeFile(chapterFile, chapterMetadata(chapters, fps, frameCount), { flag: "wx", signal });
+    signal?.throwIfAborted();
+    await verifySoundtrackRevision();
     signal?.throwIfAborted();
     const encoder = spawnMedia(process.env.RENDRIX_FFMPEG || "ffmpeg", [
       "-hide_banner", "-v", "error", "-xerror", "-err_detect", "explode", "-protocol_whitelist", "pipe",
@@ -488,6 +501,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
         throw new Error("Caption file changed during stitching");
       }
     }
+    await verifySoundtrackRevision();
     signal?.throwIfAborted();
     if (out === null) {
       if ((await stat(finished)).size > maxBufferBytes) throw new Error("Stitched MP4 exceeds the 256 MiB buffer limit; set outputLocation");
