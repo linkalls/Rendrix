@@ -668,3 +668,40 @@ test("preflight catches statically invalid media trims and loop-volume modes", a
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("follow-local inspects the same relative modules as Bun's scoped-entry bundler", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-bun-resolver-"));
+  try {
+    const entry = join(root, "entry.ts");
+    const cases = [
+      { importName: "ordinal", winner: "ordinal.jsx", others: ["ordinal.ts", "ordinal.js"] },
+      { importName: "bridge.cjs", winner: "bridge.cts", others: ["bridge.ts"] },
+      { importName: "exact.cjs", winner: "exact.cjs", others: ["exact.cts"] },
+      { importName: "esm.js", winner: "esm.mts", others: ["esm.cts"] },
+      { importName: "prefer-ts.js", winner: "prefer-ts.ts", others: ["prefer-ts.tsx", "prefer-ts.mts"] },
+      { importName: "folder", winner: join("folder", "index.jsx"), others: [join("folder", "index.ts")] },
+    ];
+    await mkdir(join(root, "folder"));
+    for (const [index, { winner, others }] of cases.entries()) {
+      const moduleSource = (marker: string) => 'import { delayRender } from "remotion";\nconsole.log(delayRender, ' + JSON.stringify(marker) + ');';
+      await Bun.write(join(root, winner), moduleSource("RENDRIX_WIN_" + index));
+      for (const other of others) await Bun.write(join(root, other), moduleSource("RENDRIX_WRONG"));
+    }
+    await Bun.write(entry, cases.map(({ importName }) => 'import "./' + importName + '";').join("\n"));
+    const bundle = await Bun.build({ entrypoints: [entry], target: "bun", external: ["remotion"] });
+    expect(bundle.success).toBe(true);
+    const js = await bundle.outputs[0]!.text();
+    for (const index of cases.keys()) expect(js).toContain("RENDRIX_WIN_" + index);
+    expect(js).not.toContain("RENDRIX_WRONG");
+
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", entry, "--follow-local"],
+      { stdout: "pipe", stderr: "inherit" });
+    const report = await new Response(cli.stdout).json() as Awaited<ReturnType<typeof checkCompatibility>>;
+    expect(await cli.exited).toBe(1);
+    expect(report.scannedFiles).toBe(cases.length + 1);
+    expect(report.issues.map(({file, api}) => [file, api]).sort()).toEqual(
+      cases.map(({ winner }) => [winner, "remotion:delayRender"]).sort());
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
