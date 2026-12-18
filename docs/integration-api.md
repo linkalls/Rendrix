@@ -693,6 +693,20 @@ AAC-LC track spanning the MP4. The range uses the same boundaries as
 chapter. The original MP4 is not changed. The same no-overwrite default applies,
 and the CLI adds the chapter number to its JSON result.
 
+### Export a retake interval for editing
+
+```sh
+bun run rendrix extract-audio lesson.mp4 --at 12.350 --until 14.100 --out retake.wav
+```
+
+Pass both boundaries in seconds to millisecond precision, instead of a chapter.
+The MP4 must start at zero and have a supported continuous AAC-LC track, as in
+chapter mode. The endpoints round to the nearest source sample. The start is
+included, the end is excluded, and ranges outside the track are rejected.
+The 24-bit WAV preserves the selected track's sample rate and channel count.
+The Bun API uses whole-millisecond `startMs` and `endMs` for this mode. The
+same flags work with `extract-captions` and `replace-audio`.
+
 ## Find silent intervals
 
 ```sh

@@ -187,10 +187,29 @@ test("extract-audio exports the exact decoded chapter samples and preserves the 
       expect(JSON.parse(result.stdout.toString())).toEqual({ out: wav, audioStreamIndex: 0, chapter });
       expect(pcm(wav).equals(full.subarray(start * 3, end * 3))).toBe(true);
     }
+    const timed = join(dir, "区間.wav");
+    const timedCommand = Bun.spawnSync([process.execPath, cli, "extract-audio", source, "--out", timed,
+      "--at", "0.813", "--until", "1.417"]);
+    if (timedCommand.exitCode) throw new Error(timedCommand.stderr.toString());
+    expect(JSON.parse(timedCommand.stdout.toString())).toEqual({ out: timed, audioStreamIndex: 0, startMs: 813, endMs: 1417 });
+    expect(pcm(timed).equals(full.subarray(split * 3, Math.round(1.417 * 44100) * 3))).toBe(true);
+    const edited = join(dir, "区間差し替え.mp4");
+    const reinsert = Bun.spawnSync([process.execPath, cli, "replace-audio", source, "--audio-wav", timed,
+      "--out", edited, "--at", "0.813", "--until", "1.417"]);
+    if (reinsert.exitCode) throw new Error(reinsert.stderr.toString());
+    expect(JSON.parse(reinsert.stdout.toString())).toMatchObject({
+      replacedRange: { startSeconds: split / 44100, endSeconds: Math.round(1.417 * 44100) / 44100 },
+    });
     const previous = await readFile(wav);
     for (const [args, error] of [
       [["--chapter", "3"], "no chapter 3"], [["--chapter", "0"], "from 1 to 64"],
       [["--chapter", "2", "--chapter", "1"], "only once"],
+      [["--at", "0.813"], "requires both"],
+      [["--until", "0.813"], "requires both"],
+      [["--at", "0.813", "--until", "0.813"], "ordered"],
+      [["--at", "0.8135", "--until", "1.417"], "three decimal places"],
+      [["--at", "0.813", "--until", "2.101"], "outside the source audio track"],
+      [["--chapter", "1", "--at", "0.813", "--until", "1.417"], "cannot be combined"],
     ] as const) {
       const result = cmd("--force", ...args);
       expect(result.exitCode).not.toBe(0);
@@ -198,6 +217,8 @@ test("extract-audio exports the exact decoded chapter samples and preserves the 
     }
     const bad = join(dir, "wrong.m4a");
     await expect(extractAudio({videoSource: source, audioOutput: bad, chapter: 1}))
+      .rejects.toThrow("requires a .wav output");
+    await expect(extractAudio({videoSource: source, audioOutput: bad, startMs: 0, endMs: 100}))
       .rejects.toThrow("requires a .wav output");
     const restored = join(dir, "restored.mp4");
     const replacement = Bun.spawnSync([process.execPath, cli, "replace-audio", source, "--chapter", "2",
@@ -208,6 +229,6 @@ test("extract-audio exports the exact decoded chapter samples and preserves the 
     });
     expect((await readFile(wav)).equals(previous)).toBe(true);
     expect((await readFile(source)).equals(original)).toBe(true);
-    expect((await readdir(dir)).sort()).toEqual([meta, source, wav, restored].map(p => p.slice(dir.length + 1)).sort());
+    expect((await readdir(dir)).sort()).toEqual([meta, source, wav, restored, timed, edited].map(p => p.slice(dir.length + 1)).sort());
   } finally { await rm(dir, { force: true, recursive: true }); }
 }, 30_000);

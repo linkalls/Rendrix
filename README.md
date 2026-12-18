@@ -1030,6 +1030,11 @@ Both times are required, in seconds to millisecond precision. Cues outside the
 interval are omitted; crossing cues are clipped and the result starts from the
 selected interval's clock, not the original timestamp. The MP4 is not changed.
 The Bun API accepts the same boundaries as `startMs` and `endMs`.
+To get editable audio from exactly the same interval, use
+`bun run rendrix extract-audio corrected.mp4 --at 12.350 --until 14.100 --out retake.wav`.
+This decodes the selected AAC-LC track to 24-bit PCM with sample-rounded
+boundaries. It does not change the MP4. Reuse the flags with `replace-audio`
+when reinserting the recording.
 Use `--language jpn` (or e.g. `eng`) instead of `--track` to select by a
 three-letter MP4 language tag. If it matches multiple tracks, use
 `--list` and choose by index; no track is selected automatically.

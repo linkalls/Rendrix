@@ -12,7 +12,7 @@ import { extractMp4Chapters } from "./extract-mp4-chapters";
 import { readBatchCompositionCaptions } from "./render-mp4-captions";
 
 export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 (--audio-wav REPLACEMENT.wav | --audio-mp3 REPLACEMENT.mp3 | --audio-m4a REPLACEMENT.m4a) --out OUTPUT.mp4 [--pad-shorter | --at SECONDS [--until SECONDS] | --chapter N] [--timeout-ms N] [--force]\n       rendrix replace-audio INPUT.mp4 --edits EDITS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
-export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--chapter N] [--audio-stream-index N] [--timeout-ms N] [--force]";
+export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--chapter N | --at SECONDS --until SECONDS] [--audio-stream-index N] [--timeout-ms N] [--force]";
 export const extractChaptersUsage = "Usage: rendrix extract-chapters INPUT.mp4 [--timeout-ms N]";
 export const extractCaptionsUsage = "Usage: rendrix extract-captions INPUT.mp4 [--list | [--track N | --language TAG] [--chapter N | --at SECONDS --until SECONDS] [--format srt|vtt|json]] [--timeout-ms N]";
 export const addCaptionsUsage = "Usage: rendrix add-captions INPUT.mp4 (--captions FILE.srt|FILE.vtt [--language jpn] | --caption-manifest TRACKS.json) --out OUTPUT.mp4 [--append | --replace-track N] [--timeout-ms N] [--force]";
@@ -41,6 +41,14 @@ function numberFlag(value: string | undefined, flag: string, integer = false) {
   return number;
 }
 
+function millisecondFlag(value: string | undefined, flag: string) {
+  if (value === undefined) return undefined;
+  if (!/^(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/u.test(value) || !Number.isSafeInteger(Math.round(Number(value) * 1000))) {
+    throw new Error(flag + " requires nonnegative seconds with at most three decimal places");
+  }
+  return Math.round(Number(value) * 1000);
+}
+
 function checkInput(positionals: string[], tokens: readonly { kind: string; name?: string }[], usage: string, label?: string) {
   if (positionals.length !== 1) throw new Error(usage);
   const seen = new Set<string>();
@@ -66,16 +74,17 @@ async function withCancellation(label: string, run: (signal: AbortSignal) => Pro
 
 export async function extractAudioCli(args: string[]) {
   const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
-    options: { ...sharedOptions, chapter: { type: "string" }, out: { type: "string" }, force: { type: "boolean" } } });
+    options: { ...sharedOptions, chapter: { type: "string" }, at: { type: "string" }, until: { type: "string" }, out: { type: "string" }, force: { type: "boolean" } } });
   const videoSource = checkInput(positionals, tokens, extractAudioUsage);
   if (values.out === undefined) throw new Error(extractAudioUsage);
   const audioOutput = local(values.out);
   const audioStreamIndex = numberFlag(values["audio-stream-index"], "--audio-stream-index", true);
   const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
   const chapter = numberFlag(values.chapter, "--chapter", true);
+  const startMs = millisecondFlag(values.at, "--at"), endMs = millisecondFlag(values.until, "--until");
   await withCancellation("extract-audio", async signal => {
-    await extractAudio({ videoSource, audioOutput, audioStreamIndex, chapter, timeoutMs, force: values.force, signal });
-    console.log(JSON.stringify({ out: audioOutput, audioStreamIndex: audioStreamIndex ?? 0, chapter }));
+    await extractAudio({ videoSource, audioOutput, audioStreamIndex, chapter, startMs, endMs, timeoutMs, force: values.force, signal });
+    console.log(JSON.stringify({ out: audioOutput, audioStreamIndex: audioStreamIndex ?? 0, chapter, startMs, endMs }));
   });
 }
 
@@ -169,14 +178,7 @@ export async function extractCaptionsCli(args: string[]) {
   const track = numberFlag(values.track, "--track", true);
   const chapter = numberFlag(values.chapter, "--chapter", true);
   const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
-  const ms = (value: string | undefined, flag: string) => {
-    if (value === undefined) return undefined;
-    if (!/^(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/u.test(value) || !Number.isSafeInteger(Math.round(Number(value) * 1000))) {
-      throw new Error(flag + " requires nonnegative seconds with at most three decimal places");
-    }
-    return Math.round(Number(value) * 1000);
-  };
-  const startMs = ms(values.at, "--at"), endMs = ms(values.until, "--until");
+  const startMs = millisecondFlag(values.at, "--at"), endMs = millisecondFlag(values.until, "--until");
   const format = values.format ?? "srt";
   if (format !== "srt" && format !== "vtt" && format !== "json") throw new Error("--format must be srt, vtt or json");
   await withCancellation("extract-captions", async signal => {

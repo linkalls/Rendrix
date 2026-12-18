@@ -11,6 +11,9 @@ export type ExtractAudioOptions = {
   audioStreamIndex?: number;
   /** Decode this one-based MP4 chapter to 24-bit PCM WAV instead of stream-copying. */
   chapter?: number;
+  /** Decode a half-open interval on the MP4 clock to 24-bit PCM WAV. */
+  startMs?: number;
+  endMs?: number;
   /** Replace the destination only after the new output has been verified. */
   force?: boolean;
   timeoutMs?: number;
@@ -18,7 +21,7 @@ export type ExtractAudioOptions = {
   cancelSignal?: AbortSignal;
 };
 
-const keys = new Set(["videoSource", "audioOutput", "audioStreamIndex", "chapter", "force", "timeoutMs", "signal", "cancelSignal"]);
+const keys = new Set(["videoSource", "audioOutput", "audioStreamIndex", "chapter", "startMs", "endMs", "force", "timeoutMs", "signal", "cancelSignal"]);
 const sourceDemuxers = "mov,matroska,webm,mpegts";
 const outputFormats = new Map<string, { format: string; codecs: readonly string[] }>([
   [".m4a", { format: "ipod", codecs: ["aac", "alac"] }],
@@ -45,27 +48,38 @@ async function probe(path: string, options: { select?: number; verify?: boolean;
 /** Shared sample-clock check for MP4 chapter audio operations. */
 export async function inspectChapterAudioRange(source: string, index: number, chapter: number,
   timeoutMs: number, signal?: AbortSignal, operation = "Chapter extraction") {
+  return inspectMp4AudioRange(source, index, { chapter }, timeoutMs, signal, operation);
+}
+
+async function inspectMp4AudioRange(source: string, index: number,
+  selection: { chapter: number } | { startMs: number; endMs: number },
+  timeoutMs: number, signal: AbortSignal | undefined, operation: string) {
   const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
   const inputArgs = ["-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-select_streams", `a:${index}`];
   const { stdout } = await run(ffprobe, [...inputArgs, "-show_entries",
-    "format=start_time,duration:stream=codec_type,codec_name,profile,start_time,time_base,duration_ts,sample_rate,channels:" +
-    chapterProbeEntries, "-of", "json", source], "chapter audio inspection", timeoutMs, signal, textOutput);
+    "format=start_time,duration:stream=codec_type,codec_name,profile,start_time,time_base,duration_ts,sample_rate,channels" +
+    ("chapter" in selection ? ":" + chapterProbeEntries : ""), "-of", "json", source], "MP4 audio range inspection", timeoutMs, signal, textOutput);
   const report = JSON.parse(stdout) as { streams?: Track[]; chapters?: ProbedMp4Chapter[];
     format?: { start_time?: string; duration?: string } };
   const track = report.streams?.[0], rate = Number(track?.sample_rate), samples = Number(track?.duration_ts);
   const duration = Number(report.format?.duration);
   if (!track || track.codec_type !== "audio") throw new Error(`No audio stream at index ${index}`);
   if (track.codec_name !== "aac" || track.profile !== "LC" || Number(track.start_time) !== 0 ||
+      (!("chapter" in selection) && Number(report.format?.start_time) !== 0) ||
       track.time_base !== `1/${rate}` || (track.channels !== 1 && track.channels !== 2) ||
       !isNarrationWavRate(rate) || !(duration > 0 && duration <= 43_200) ||
       !Number.isSafeInteger(samples) || samples <= 0 || Math.abs(samples - Math.round(duration * rate)) > Math.ceil(.002 * rate)) {
     throw new Error(`${"${operation}"} requires a zero-start mono/stereo AAC-LC track spanning the MP4`);
   }
-  const {start, end} = chapterSampleRange(report, chapter, rate, samples);
+  const range = "chapter" in selection ? chapterSampleRange(report, selection.chapter, rate, samples) : {
+    start: Math.round(selection.startMs / 1000 * rate),
+    end: Math.round(selection.endMs / 1000 * rate),
+  };
+  if (range.start >= range.end || range.end > samples) throw new Error("Time range is outside the source audio track");
   await run(ffprobe, [...inputArgs, "-show_frames", "-show_entries", "frame=pts,nb_samples:frame_side_data=",
-    "-of", "compact", source], "chapter audio clock verification", timeoutMs, signal,
+    "-of", "compact", source], "MP4 audio clock verification", timeoutMs, signal,
     stdout => checkAacClock(stdout, samples, operation));
-  return { start, end, track };
+  return { ...range, track };
 }
 
 async function packetDigest(output: ReadableStream<Uint8Array>) {
@@ -110,13 +124,22 @@ async function compareOpusPackets(source: string, stage: string, index: number, 
   ], "Opus decode verification", timeoutMs, signal, textOutput);
 }
 
-/** Copy one local audio stream, or decode an explicitly selected chapter to WAV. */
+/** Copy one local audio stream, or decode an explicitly selected MP4 chapter or interval to WAV. */
 export async function extractAudio(options: ExtractAudioOptions): Promise<void> {
   for (const key of Object.keys(options)) if (!keys.has(key)) throw new Error(`Unsupported native extractAudio option: ${key}`);
-  const { videoSource, audioOutput, audioStreamIndex = 0, chapter, force = false, timeoutMs = 120_000, cancelSignal } = options;
+  const { videoSource, audioOutput, audioStreamIndex = 0, chapter, startMs, endMs, force = false, timeoutMs = 120_000, cancelSignal } = options;
   const source = localAudioPath(videoSource, "videoSource", "extractAudio");
   const output = localAudioPath(audioOutput, "audioOutput", "extractAudio");
   const extension = extname(output).toLowerCase();
+  const timed = startMs !== undefined || endMs !== undefined;
+  if (timed && chapter !== undefined) throw new Error("extractAudio chapter cannot be combined with a time range");
+  if (timed && (startMs === undefined || endMs === undefined ||
+    !Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) || startMs < 0 || endMs <= startMs || endMs > 43_200_000)) {
+    throw new RangeError("extractAudio requires both startMs and endMs as ordered nonnegative whole milliseconds, up to 12 hours");
+  }
+  if (timed && (extname(source).toLowerCase() !== ".mp4" || extension !== ".wav")) {
+    throw new Error("Time range extraction requires a .wav output and a local .mp4 input");
+  }
   if (chapter !== undefined) {
     if (!Number.isInteger(chapter) || chapter < 1 || chapter > 64) {
       throw new RangeError("extractAudio chapter must be a one-based integer from 1 to 64");
@@ -146,7 +169,9 @@ export async function extractAudio(options: ExtractAudioOptions): Promise<void> 
   if (existing && !existing.isFile()) throw new Error("Audio output must be a regular file");
   if (existing && (input.dev === existing.dev && input.ino === existing.ino)) throw new Error("Audio output must differ from video source");
   if (existing && !force) throw new Error("Audio output already exists");
-  const range = chapter === undefined ? undefined : await inspectChapterAudioRange(source, audioStreamIndex, chapter, timeoutMs, signal);
+  const range = chapter !== undefined ? await inspectChapterAudioRange(source, audioStreamIndex, chapter, timeoutMs, signal) :
+    startMs !== undefined && endMs !== undefined ? await inspectMp4AudioRange(source, audioStreamIndex,
+      { startMs, endMs }, timeoutMs, signal, "Time range extraction") : undefined;
   const track = range?.track ?? (await probe(source, { select: audioStreamIndex, timeoutMs, signal }))[0];
   if (track?.codec_type !== "audio" || !track.codec_name) throw new Error(`No audio stream at index ${audioStreamIndex}`);
   if (!range && !muxer.codecs.includes(track.codec_name)) {
@@ -167,7 +192,7 @@ export async function extractAudio(options: ExtractAudioOptions): Promise<void> 
       "-map_metadata", "-1", "-map_metadata:s:a", "-1", "-map_chapters", "-1",
       ...(range ? ["-af", `atrim=start_sample=${range.start}:end_sample=${range.end},asetpts=N/SR/TB`,
         "-c:a", "pcm_s24le", "-rf64", "auto"] : ["-c:a", "copy"]), "-f", muxer.format, staged,
-    ], range ? "chapter audio decode" : "audio stream copy", timeoutMs, signal, textOutput, !range && track.codec_name === "opus");
+    ], range ? "MP4 audio range decode" : "audio stream copy", timeoutMs, signal, textOutput, !range && track.codec_name === "opus");
     const streams = await probe(staged, { verify: true, timeoutMs, signal });
     const [out] = streams;
     if (streams.length !== 1 || out.codec_type !== "audio" || out.codec_name !== (range ? "pcm_s24le" : track.codec_name) ||
