@@ -984,6 +984,10 @@ Open the URL printed by the command. An offset past the duration is ignored.
 
 For a narration retake, search captions and click **Use range** next to a
 result. It fills the exact start and end times without seeking or playing.
+Use **Bookmark section** to save both marks in the current review URL. Reloading
+opens paused at the start and restores the marks, even for cues too short to
+repeat. This is a local bookmark for the same running review session; the MP4
+is not changed. **Bookmark current time** replaces it with a point bookmark.
 Choose **Repeat section** to listen, or **Copy retake times** to paste the
 `--at … --until …` flags into `replace-audio`. A cue shorter than 0.25 s
 can still be copied but cannot loop. If the browser blocks clipboard access,
