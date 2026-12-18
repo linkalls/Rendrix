@@ -5,6 +5,7 @@ import { parseSrt, type Subtitle } from "./timeline";
 import { chapterManifestFromProbe } from "./extract-mp4-chapters";
 import { chapterProbeEntries, mp4ChapterDurationMs } from "./mp4-chapters";
 import { serializeSrt } from "./remotion-captions";
+import { cropCaptionInterval } from "./retime-captions";
 
 export type Mp4CaptionTrack = { track: number; codec: string; language: string | null; isDefault: boolean };
 export type ListMp4CaptionTracksOptions = { input: string; timeoutMs?: number; signal?: AbortSignal };
@@ -141,11 +142,7 @@ export async function extractMp4Captions(options: ExtractMp4CaptionsOptions): Pr
   if (cues.length > maxCues) throw new Error("Caption extraction supports at most 10,000 cues");
   signal?.throwIfAborted();
   if (!range) return { track, cues, srt };
-  const clipped = cues.flatMap(cue => {
-    const from = Math.max(range.startMs, cue.startMs);
-    const until = Math.min(range.endMs, cue.endMs);
-    return from < until ? [{ startMs: from - range.startMs, endMs: until - range.startMs, text: cue.text }] : [];
-  });
+  const clipped = cropCaptionInterval(cues, range.startMs, range.endMs);
   return { track, cues: clipped, srt: serializeSrt({
     lines: clipped.map(cue => [{ ...cue, timestampMs: null, confidence: null }]),
   }) };

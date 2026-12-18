@@ -301,7 +301,9 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     '<p><button id="mp4-loop-play" type="submit">Repeat section</button> ' +
     '<button id="mp4-loop-clear" type="button" disabled>Stop repeating</button> ' +
     '<button id="mp4-copy-retake" type="button" disabled>Copy retake times</button> ' +
-    '<button id="mp4-bookmark-range" type="button" disabled>Bookmark section</button></p>' +
+    '<button id="mp4-bookmark-range" type="button" disabled>Bookmark section</button>' +
+    (hasCaptions || subtitleTracks ? ' <button id="mp4-download-retake-captions" type="button" disabled>Download section subtitles (SRT)</button>' : '') +
+    '</p>' +
     '<p><input id="mp4-retake-value" type="text" size="30" readonly hidden aria-label="Audio replacement time flags"> ' +
     '<span id="mp4-retake-status" role="status"></span></p>' +
     '<p id="mp4-loop-status" role="status">Choose at least 0.25 seconds on the original MP4 clock.</p></fieldset></form>' +
@@ -374,6 +376,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   const stop = document.querySelector("#mp4-loop-clear");
   const retake = document.querySelector("#mp4-copy-retake");
   const rangeBookmark = document.querySelector("#mp4-bookmark-range");
+  const downloadCaptions = document.querySelector("#mp4-download-retake-captions");
   const retakeValue = document.querySelector("#mp4-retake-value");
   const retakeStatus = document.querySelector("#mp4-retake-status");
   const sectionStatus = document.querySelector("#mp4-loop-status");
@@ -421,6 +424,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     rangeBookmark.disabled = startField.validity.stepMismatch || endField.validity.stepMismatch ||
       !insideMedia(startField.valueAsNumber, endField.valueAsNumber);
     retake.disabled = copyingRetake || rangeBookmark.disabled;
+    if (downloadCaptions) downloadCaptions.disabled = rangeBookmark.disabled;
   }
   function rangeChanged() {
     rangeRevision++;
@@ -464,6 +468,22 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     url.searchParams.set("range-end", end);
     history.replaceState(history.state, "", url);
     bookmarkStatus.textContent = "Bookmarked " + start + "–" + end + " s for this review session.";
+  });
+  downloadCaptions?.addEventListener("click", () => {
+    if (downloadCaptions.disabled) return;
+    const start = startField.valueAsNumber, end = endField.valueAsNumber;
+    if (!insideMedia(start, end)) return;
+    const picker = document.querySelector("#caption-track-select");
+    const link = document.createElement("a");
+    const url = new URL(picker ? "./subtitle/" + picker.value + ".srt" : "./captions.srt", location.href);
+    url.searchParams.set("startMs", String(Math.round(start * 1000)));
+    url.searchParams.set("endMs", String(Math.round(end * 1000)));
+    link.href = url.href;
+    link.download = "retake.srt";
+    link.hidden = true;
+    sectionForm.append(link);
+    link.click();
+    link.remove();
   });
   retake.addEventListener("click", async () => {
     if (retake.disabled || !insideMedia(startField.valueAsNumber, endField.valueAsNumber)) return;

@@ -64,6 +64,15 @@ function srtClock(ms: number) {
 }
 
 /** Serialize already retimed plain subtitle cues as SubRip. */
+/** Clip a known half-open millisecond interval and shift it to zero. */
+export function cropCaptionInterval(cues: readonly Subtitle[], startMs: number, endMs: number): Subtitle[] {
+  return cues.flatMap(cue => {
+    const from = Math.max(startMs, cue.startMs);
+    const until = Math.min(endMs, cue.endMs);
+    return from < until ? [{ startMs: from - startMs, endMs: until - startMs, text: cue.text }] : [];
+  });
+}
+
 export function writeCutSrt(cues: readonly Subtitle[]) {
   return cues.map((cue,i) => (i + 1) + "\n" + srtClock(cue.startMs) + " --> " + srtClock(cue.endMs) +
     "\n" + cue.text + "\n\n").join("");

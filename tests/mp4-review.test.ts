@@ -29,6 +29,7 @@ test("MP4 review serves only the original local bytes and untampered sidecar clo
       expect(page).toContain("Stop repeating");
       expect(page).toContain("Find a caption");
       expect(page).toContain("Copy retake times");
+      expect(page).toContain("Download section subtitles (SRT)");
       expect(page).toContain('aria-label="Audio replacement time flags"');
       expect(page).not.toContain("Jump to source frame");
       expect(page).not.toContain(input);
@@ -46,8 +47,22 @@ test("MP4 review serves only the original local bytes and untampered sidecar clo
       const cues = await (await fetch(new URL("caption-cues.json", url))).json();
       expect(cues).toEqual([{ startMs: 437, endMs: 700, text: "推古朝 <確認>" }]);
       expect(await Bun.file(input).bytes()).toEqual(bytes);
+      const retake = new URL("captions.srt?startMs=500&endMs=650", url);
+      const download = await fetch(retake);
+      expect(download.headers.get("Content-Disposition")).toBe('attachment; filename="retake.srt"');
+      expect(await download.text()).toBe("1\n00:00:00,000 --> 00:00:00,150\n推古朝 <確認>\n\n");
+      expect(await (await fetch(new URL("captions.srt?startMs=700&endMs=900", url))).text()).toBe("");
+      for (const query of ["", "?startMs=400", "?startMs=4&startMs=5&endMs=6", "?startMs=1.2&endMs=8",
+        "?startMs=8&endMs=6", "?startMs=8&endMs=8", "?startMs=-1&endMs=8"]) {
+        expect((await fetch(new URL("captions.srt" + query, url))).status).toBe(400);
+      }
       await Bun.write(input, bytes.slice(0, 2));
       expect((await fetch(mp4)).status).toBe(409);
+      expect((await fetch(retake)).status).toBe(409);
+    });
+    await withMp4Review({ input }, async ({ url }) => {
+      expect(await (await fetch(url)).text()).not.toContain("Download section subtitles");
+      expect((await fetch(new URL("captions.srt?startMs=0&endMs=100", url))).status).toBe(404);
     });
     await expect(fetch(closed)).rejects.toThrow();
   } finally {
@@ -117,6 +132,11 @@ test.skipIf(!canEmbed)("MP4 review serves fixed or selectable embedded subtitles
       expect(await (await fetch(new URL("subtitle/1.json", url))).json()).toEqual([
         { startMs: 437, endMs: 690, text: "推古朝と飛鳥文化" },
       ]);
+      const section = "?startMs=400&endMs=600";
+      const srt = (track: number) => fetch(new URL("subtitle/" + track + ".srt" + section, url));
+      expect(await (await srt(0)).text()).toBe("1\n00:00:00,000 --> 00:00:00,090\nDifferent caption\n\n");
+      expect(await (await srt(1)).text()).toBe("1\n00:00:00,037 --> 00:00:00,200\n推古朝と飛鳥文化\n\n");
+      expect((await srt(2)).status).toBe(404);
       expect((await fetch(enVtt, { method: "HEAD" })).headers.get("Content-Type")).toContain("text/vtt");
       expect((await fetch(enCues, { method: "POST" })).status).toBe(404);
       expect((await fetch(new URL("subtitle/2.json", url))).status).toBe(404);
