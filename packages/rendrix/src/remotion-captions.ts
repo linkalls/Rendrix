@@ -150,11 +150,15 @@ export function createTikTokStyleCaptions({
     validateCue(caption);
     if (previous && caption.startMs < previous.startMs) throw new Error("Caption starts must be chronological");
     const wordBoundary = /^\s/.test(caption.text);
-    const startsPage = !page || previous?.pageBreakAfter || (wordBoundary && (
-      page.durationMs > combineTokensWithinMilliseconds ||
-      caption.startMs - (previous?.endMs ?? 0) >= breakOnSilenceAfterMilliseconds));
+    // Use the active page's latest end, not just the previous token's:
+    // chronological token starts can still have overlapping durations.
+    const silenceBreak = page !== undefined && breakOnSilenceAfterMilliseconds !== Infinity &&
+      caption.startMs - (page.startMs + page.durationMs) >= breakOnSilenceAfterMilliseconds;
+    const startsPage = !page || previous?.pageBreakAfter || silenceBreak ||
+      (wordBoundary && page.durationMs > combineTokensWithinMilliseconds);
     if (startsPage) {
-      if (page) page.durationMs = caption.startMs - page.startMs;
+      // Leave a real pause empty rather than extending old captions into it.
+      if (page && !silenceBreak) page.durationMs = caption.startMs - page.startMs;
       page = { text: "", startMs: caption.startMs, durationMs: 0, tokens: [] };
       pages.push(page);
     }

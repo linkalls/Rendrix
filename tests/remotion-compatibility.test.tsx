@@ -671,3 +671,60 @@ test("scoped spring rest measurements remain isolated by FPS, solver values and 
   expect(measureSpring({ fps: 30, config })).toBe(expected());
   expect(() => measureSpring({ fps: 30, config, threshold: 0 })).toThrow();
 });
+
+test("opt-in caption silence breaks work without spaces and leave an empty gap", () => {
+  const captions = [
+    {text:"幕末",startMs:0,endMs:200},
+    {text:"外交",startMs:200,endMs:410},
+    {text:"開港",startMs:910,endMs:1080},
+    {text:"へ",startMs:1080,endMs:1200},
+    {text:" 次",startMs:1700,endMs:1880},
+  ].map(c => ({...c, timestampMs:null, confidence:null}));
+  const base = {captions, combineTokensWithinMilliseconds:2000};
+  expect(createTikTokStyleCaptions(base).pages.map(x => x.text)).toEqual(["幕末外交開港へ 次"]);
+  expect(createTikTokStyleCaptions({...base, breakOnSilenceAfterMilliseconds:500}).pages.map(
+    ({text, startMs, durationMs}) => [text,startMs,durationMs],
+  )).toEqual([["幕末外交",0,410],["開港へ",910,290],["次",1700,180]]);
+  expect(createTikTokStyleCaptions({...base, breakOnSilenceAfterMilliseconds:501}).pages).toHaveLength(1);
+});
+
+test("the furthest end of overlapping caption tokens controls the silence threshold", () => {
+  const captions = [
+    {text:"long",startMs:0,endMs:900},
+    {text:" overlap",startMs:50,endMs:100},
+    {text:" continuation",startMs:510,endMs:550},
+    {text:" pause",startMs:1300,endMs:1360},
+  ].map(c => ({...c, timestampMs:null, confidence:null}));
+  const opts = {captions, combineTokensWithinMilliseconds:2000, breakOnSilenceAfterMilliseconds:400};
+  expect(createTikTokStyleCaptions(opts).pages.map(({text,startMs,durationMs})=>[text,startMs,durationMs])).toEqual([
+    ["long overlap continuation",0,900],["pause",1300,60],
+  ]);
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Japanese caption pages disappear during a real pause in CPU export", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-caption-gap-"));
+  try {
+    const input = join(dir, "entry.jsx"), out = join(dir, "out.mp4"), raw = join(dir, "frame.rgba");
+    await Bun.write(input, `
+      import React from "react";
+      import {AbsoluteFill, Composition, registerRoot, useCurrentFrame} from "remotion";
+      import {createTikTokStyleCaptions, parseSrt} from "@remotion/captions";
+      const {captions} = parseSrt({input:"1\\n00:00:00,000 --> 00:00:00,200\\n幕末\\n\\n2\\n00:00:00,200 --> 00:00:00,400\\n外交\\n\\n3\\n00:00:00,900 --> 00:00:01,100\\n開港\\n"});
+      const {pages} = createTikTokStyleCaptions({captions,combineTokensWithinMilliseconds:2000,breakOnSilenceAfterMilliseconds:500});
+      function Scene() {
+        const now = useCurrentFrame() * 100;
+        const page = pages.find(p => p.startMs <= now && now < p.startMs + p.durationMs);
+        const color = page?.text === "幕末外交" ? "red" : page?.text === "開港" ? "blue" : page ? "lime" : "black";
+        return <AbsoluteFill style={{backgroundColor:color}}>{page?.text}</AbsoluteFill>;
+      }
+      registerRoot(() => <Composition id="JapanesePauses" component={Scene} width={64} height={32} fps={10} durationInFrames={12}/>);
+    `);
+    await render({ input, out, rawFrames: raw, renderer: "cpu", remotionEntry: true });
+    const bytes = new Uint8Array(await Bun.file(raw).arrayBuffer());
+    const pixel = (frame: number) => [...bytes.subarray((frame * 64 * 32 + 1000) * 4, (frame * 64 * 32 + 1000) * 4 + 3)];
+    expect(bytes.length).toBe(64 * 32 * 4 * 12);
+    for (const frame of [0,3]) expect(pixel(frame)).toEqual([255,0,0]);
+    for (const frame of [4,8,11]) expect(pixel(frame)).toEqual([0,0,0]);
+    for (const frame of [9,10]) expect(pixel(frame)).toEqual([0,0,255]);
+  } finally { await rm(dir, {recursive:true,force:true}); }
+}, 20_000);
