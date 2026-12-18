@@ -101,7 +101,9 @@ jobs:
           path: artifacts/paired-color.json
           retention-days: 7
       - name: Compare held-still CPU exports with the parent
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/stitch-holds-')
+        if: ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/stitch-holds-')) || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'dot/stitch-holds-rgb')))
+        env:
+          RENDRIX_STITCH_FORMAT: ${{ startsWith(github.head_ref, 'dot/stitch-holds-rgb') && 'rgb24' || 'rgba' }}
         timeout-minutes: 5
         shell: bash
         run: |
@@ -113,7 +115,7 @@ jobs:
           git show "$RENDRIX_STITCH_BASE:packages/rendrix/src/stitch-frames.ts" > "$base"
           bun benchmarks/stitch-holds.ts "$base" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/stitch-holds-')
+        if: ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/stitch-holds-')) || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'dot/stitch-holds-rgb')))
         with:
           name: paired-stitch-holds
           path: artifacts/stitch-holds-results.json

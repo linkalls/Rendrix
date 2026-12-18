@@ -20,13 +20,15 @@ const base = await import(pathToFileURL(resolve(basePath)).href) as {
 const resultPath = resolve(process.argv[3] ?? "artifacts/stitch-holds-results.json");
 const dir = await mkdtemp(join(tmpdir(), "rendrix-hold-pairs-"));
 const width = 1280, height = 720, fps = 29;
+const sourceFormat = process.env.RENDRIX_STITCH_FORMAT ?? "rgba";
+if (sourceFormat !== "rgb24" && sourceFormat !== "rgba") throw new Error("Use rgb24 or rgba for RENDRIX_STITCH_FORMAT");
 const holds = [57, 1, 120, 103, 154];
 const frameCount = holds.reduce((a, b) => a + b, 0);
 const crypt = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 try {
   // Generated media only. All setup and inspection run outside timed exports.
   run(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=1",
-    "-frames:v", String(holds.length), "-vf", "format=rgba,colorchannelmixer=aa=0.72",
+    "-frames:v", String(holds.length), "-vf", sourceFormat === "rgb24" ? "format=rgb24" : "format=rgba,colorchannelmixer=aa=0.72",
     "-filter_threads", "1", "-threads", "1", join(dir, "card-%d.png"));
   const frames = holds.map((holdFrames, i) => ({ path: join(dir, "card-" + (i + 1) + ".png"), holdFrames }));
   const audioWav = join(dir, "tone.wav");
@@ -71,7 +73,7 @@ try {
     baselineSha: process.env.RENDRIX_STITCH_BASE ?? null, candidateSha: process.env.GITHUB_SHA ?? null,
     cpu: cpus()[0]?.model, logicalCpuCount: cpus().length, kernel: release(),
     bun: Bun.version, ffmpeg: run(ffmpeg, "-version").split("\n")[0],
-    workload: { width, height, fps, frameCount, holds, crf: options.crf, audio: "24 kHz mono to 48 kHz AAC" },
+    workload: { width, height, fps, frameCount, holds, sourceFormat, crf: options.crf, audio: "24 kHz mono to 48 kHz AAC" },
     sha256: reference, pairs, baselineMedian, candidateMedian, speedup: baselineMedian / candidateMedian,
   };
   const report = JSON.stringify(result, null, 2) + "\n";

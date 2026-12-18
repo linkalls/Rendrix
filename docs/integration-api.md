@@ -566,8 +566,9 @@ holds one existing image for the indicated positive integer number of frames. At
 frames is five seconds. No repeated input files are needed and the image is read once for that
 entry. The output remains constant-frame-rate, and the limit of 100,000 frames applies after holds.
 With enough repeated frames and a bounded number of hold boundaries, the stitcher sends each source
-image once (plus one final timing sentinel) and repeats decoded pixels on the output clock. Short
-or overly complex hold plans use the original repeated-input path. Both paths use the same constant
+image once (plus one final timing sentinel) and repeats decoded pixels on the output clock. This
+fast path covers plain 8-bit RGB or RGBA PNGs when their layouts match. Mixed layouts, other image
+formats, and short or overly complex holds use the original repeated-input path. Both paths use the same constant
 frame rate, color conversion, H.264 settings, soundtrack and chapter positions.
 It accepts static local PNG, JPEG or WebP (one format per call), all with the same dimensions.
 PNG and WebP transparency is composited onto black. The output is software

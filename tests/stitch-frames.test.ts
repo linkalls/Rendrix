@@ -563,7 +563,7 @@ test.skipIf(!ffmpegAvailable)("sparse holds preserve every encoded frame, audio 
     }
     // FFmpeg can reset filter state on input pixel-format changes. Such a
     // mixed PNG sequence must take the same repeated-input path as before.
-    const rgb = join(dir, "non-rgba.png");
+    const rgb = join(dir, "rgb.png");
     makeFrame(rgb, "yellow");
     const mixed = [join(dir, "red.png"), rgb, join(dir, "blue.png")];
     const comparison = await stitchFramesToVideo({ ...size, frames: [mixed[0]!, ...Array(25).fill(rgb), mixed[2]!] });
@@ -646,6 +646,40 @@ test.skipIf(!ffmpegAvailable)("stitch embeds selectable Japanese captions withou
     expect(() => command(...args, "--out", output, "--force", "--captions", vtt))
       .toThrow("Use --captions and --embed-captions together");
     expect(await readFile(output)).toEqual(verified);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test.skipIf(!ffmpegAvailable || process.platform === "win32")("long homogeneous RGB PNG holds use timestamp scheduling and match expanded frames", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-rgb-holds-"));
+  try {
+    const red = join(dir, "red.png"), blue = join(dir, "blue.png");
+    makeFrame(red, "red"); makeFrame(blue, "blue");
+    expect((await readFile(red))[25]).toBe(2);
+    expect((await readFile(blue))[25]).toBe(2);
+    const mix = join(dir, "mix.wav");
+    command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=d=2:r=24000", "-c:a", "pcm_s16le", mix);
+    const manifest = join(dir, "cards.json"), log = join(dir, "ffmpeg-args.txt");
+    const wrapper = join(dir, "check-ffmpeg.sh");
+    await writeFile(wrapper, '#!/bin/sh\nprintf "%s\\n" "$@" > "$STITCH_FFMPEG_LOG"\nexec "$STITCH_REAL_FFMPEG" "$@"\n');
+    await chmod(wrapper, 0o700);
+    const base = { ...size, fps: 29, chapters: [{ startFrame: 0, title: "冒頭" }, { startFrame: 23, title: "後半" }] };
+    const expanded = [...Array<string>(23).fill(red), ...Array<string>(37).fill(blue)];
+    const held = [{ path: red, holdFrames: 23 }, { path: blue, holdFrames: 37 }];
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const outputs: Buffer[] = [];
+    for (const [mode, frames] of [["expanded", expanded], ["held", held]] as const) {
+      await writeFile(manifest, JSON.stringify({ ...base, frames }));
+      const output = join(dir, mode + ".mp4");
+      const child = Bun.spawnSync([process.execPath, cli, "stitch-frames", manifest, "--out", output, "--audio-wav", mix], {
+        env: { ...process.env, RENDRIX_FFMPEG: wrapper, STITCH_REAL_FFMPEG: Bun.which(ffmpeg)!, STITCH_FFMPEG_LOG: log },
+      });
+      if (!child.success) throw new Error(child.stderr.toString());
+      expect((await readFile(log, "utf8")).includes(",setpts=")).toBe(mode === "held");
+      outputs.push(await readFile(output));
+    }
+    expect(outputs[0]!.equals(outputs[1]!)).toBe(true);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
