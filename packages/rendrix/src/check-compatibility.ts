@@ -48,6 +48,7 @@ const browserMediaProps = new Set([
   "onError", "onVideoFrame", "onAutoPlayError", "crossOrigin", "preload", "pauseWhenBuffering",
   "showInTimeline", "premountFor", "postmountFor", "stack", "ref",
 ]);
+const cropProps = new Set(["cropLeft", "cropRight", "cropTop", "cropBottom"]);
 const checkedMediaProps = new Set([...browserMediaProps, "src",
   "playbackRate", "toneFrequency", "audioStreamIndex", "trimBefore", "trimAfter", "startFrom", "endAt", "durationInFrames", "loopVolumeCurveBehavior", "volume",
 ]);
@@ -350,6 +351,50 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     while (expression && ts.isParenthesizedExpression(expression)) expression = expression.expression;
     return expression;
   }
+  function checkCropProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
+    const properties = node.attributes.properties;
+    if (ts.isJsxNamespacedName(node.tagName) || !properties.some(attr => ts.isJsxAttribute(attr) &&
+        ts.isIdentifier(attr.name) && cropProps.has(attr.name.text))) return;
+    const target = importedExport(node.tagName);
+    if (target?.module !== "remotion" || (target.name !== "Sequence" && target.name !== "AnimatedImage")) return;
+    const props = effectiveJsxProps(properties);
+    const layout = sourceLiteral(jsxValue(props.get("layout")));
+    const layoutConflict = target.name === "Sequence" && layout?.text === "none";
+    // Object bindings can be mutated even if their declaration is const.
+    const style = jsxValue(props.get("style"));
+    let knownClipPath: ts.StringLiteralLike | undefined;
+    if (style && ts.isObjectLiteralExpression(style)) {
+      for (const property of style.properties) {
+        const name = property.name;
+        if (!name) {
+          knownClipPath = undefined;
+          continue;
+        }
+        const key = ts.isComputedPropertyName(name)
+          ? sourceLiteral(name.expression)?.text
+          : ts.isIdentifier(name) || ts.isStringLiteralLike(name) || ts.isNumericLiteral(name) ? name.text : undefined;
+        if (key === undefined || key === "clipPath") {
+          knownClipPath = key === "clipPath" && ts.isPropertyAssignment(property) ? sourceLiteral(property.initializer) : undefined;
+        }
+      }
+    }
+    const styleConflict = knownClipPath && knownClipPath.text !== "" && knownClipPath.text !== "none";
+    for (const [prop, attr] of props) {
+      if (!cropProps.has(prop)) continue;
+      const value = literalExpression(jsxValue(attr));
+      const ratio = literalNumber(value);
+      const badType = !attr.initializer || (value && (ts.isStringLiteralLike(value) || ts.isBigIntLiteral(value) ||
+        value.kind === ts.SyntaxKind.NullKeyword || value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword));
+      const api = "remotion:" + target.name + "." + prop;
+      if (badType || (ratio !== undefined && (!Number.isFinite(ratio) || ratio < 0 || ratio > 1))) {
+        add(attr.name, api, "Use a finite crop ratio from 0 to 1, not a percentage string.");
+      } else if (ratio !== undefined && ratio > 0) {
+        if (layoutConflict) add(attr.name, api, 'Use layout="absolute-fill" for edge crops on a Sequence, or apply the crop to a child.');
+        else if (styleConflict) add(attr.name, api, "Use edge crops or an inline clipPath, not both on the same element.");
+      }
+    }
+  }
+
   function checkCatalogProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
     if (ts.isJsxNamespacedName(node.tagName)) return;
     const imported = importedExport(node.tagName);
@@ -592,6 +637,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       checkCatalogProps(node);
       checkTimelineProps(node);
+      checkCropProps(node);
       checkMediaProps(node);
     }
     if (ts.isCallExpression(node) && node.arguments.length) {
