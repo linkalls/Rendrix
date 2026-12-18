@@ -38,7 +38,12 @@ export type AddMp4CaptionTracksOptions = Mp4EditOptions & {
   append?: boolean;
 };
 type CheckedCaptionInput = { captionsFile: string; language: string; inheritLanguage: boolean };
+export type RemoveMp4CaptionsOptions = Mp4EditOptions & {
+  /** Zero-based selectable mov_text track, or "all". */
+  track: number | "all";
+};
 type Edit =
+  | { kind: "remove-captions"; track: number | "all" }
   | { kind: "chapters"; chapters: readonly TimedMp4Chapter[] }
   | { kind: "captions"; tracks: readonly CheckedCaptionInput[]; append: boolean; replaceTrack?: number };
 export const maxCaptionTracks = 16;
@@ -104,6 +109,19 @@ function sameTrack(a: Track, b: Track) {
     JSON.stringify(a.tags ?? {}) === JSON.stringify(b.tags ?? {}) &&
     JSON.stringify(a.disposition ?? {}) === JSON.stringify(b.disposition ?? {}) &&
     JSON.stringify(a.side_data_list ?? []) === JSON.stringify(b.side_data_list ?? []);
+}
+
+/** Remove selectable text tracks without touching the encoded media or chapters. */
+export async function removeMp4Captions(options: RemoveMp4CaptionsOptions) {
+  const { track } = options;
+  for (const key of Object.keys(options)) if (key !== "track" && (key === "chapters" || !optionKeys.has(key))) {
+    throw new Error("Unsupported removeMp4Captions option: " + key);
+  }
+  if (track !== "all" && (!Number.isSafeInteger(track) || track < 0)) {
+    throw new RangeError("Expected a zero-based subtitle track or all");
+  }
+  const { captionCount: _captionCount, ...result } = await editMp4(options, { kind: "remove-captions", track });
+  return result;
 }
 
 /** Remux replacement chapters, verifying existing media and mov_text tracks before publishing. */
@@ -200,7 +218,7 @@ function srtText(cues: readonly Subtitle[]) {
 }
 
 async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: number) {
-  const operation = edit.kind === "chapters" ? "setMp4Chapters" : "addMp4Captions";
+  const operation = edit.kind === "chapters" ? "setMp4Chapters" : edit.kind === "captions" ? "addMp4Captions" : "removeMp4Captions";
   const input = localAudioPath(options.input, "input", operation);
   const outputLocation = localAudioPath(options.outputLocation, "outputLocation", operation);
   if (extname(input).toLowerCase() !== ".mp4" || extname(outputLocation).toLowerCase() !== ".mp4") {
@@ -242,11 +260,18 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
   ], "MP4 inspection", timeoutMs, signal, textOutput)).stdout);
   const source = await probe(input);
   const replacing = edit.kind === "captions" ? edit.replaceTrack : undefined;
-  const { picture, audio, captions } = editTracks(source, edit.kind === "chapters" || edit.append || replacing !== undefined);
+  const { picture, audio, captions } = editTracks(source, edit.kind !== "captions" || edit.append || replacing !== undefined);
   const replaced = replacing === undefined ? undefined : captions[replacing];
   if (replacing !== undefined && !replaced) throw new Error("Subtitle track " + replacing + " does not exist");
   const newCaptionIndex = replacing ?? captions.length;
-  const finalCaptionCount = captions.length + inputs.length - (replaced ? 1 : 0);
+  const removing = edit.kind === "remove-captions" ? edit.track : undefined;
+  if (removing === "all" && !captions.length) throw new Error("No selectable subtitle tracks to remove");
+  if (typeof removing === "number" && !captions[removing]) {
+    throw new Error("Subtitle track " + removing + " does not exist");
+  }
+  const kept = captions.flatMap((caption, i) => removing === "all" || removing === i ? [] : [{ caption, sourceIndex: i }]);
+  const surviving = kept.flatMap((item, outputIndex) => item.sourceIndex === replacing ? [] : [{ ...item, outputIndex }]);
+  const finalCaptionCount = surviving.length + inputs.length;
   if (edit.kind === "captions" && finalCaptionCount > maxCaptionTracks) {
     throw new Error("MP4 supports at most 16 subtitle tracks for add-captions");
   }
@@ -266,20 +291,27 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
   if (!Number.isSafeInteger(timescale) || timescale < 1 || timescale > 2_147_483_647) {
     throw new Error("Unsupported video time base");
   }
-  const captionSelectors = captions.flatMap((_, i) => i === replacing ? [] : ["s:" + i]);
-  const tracks = ["v:0", ...(audio ? ["a:0"] : []), ...captionSelectors];
+  const mediaSelectors = ["v:0", ...(audio ? ["a:0"] : [])];
   // Without explicit dispositions ffmpeg can mark the first track default when none is authored.
   const disposition = (caption: Track) => Object.entries(caption.disposition ?? {})
     .filter(([, enabled]) => enabled === 1).map(([name]) => name).join("+") || "0";
-  const captionDispositions = captions.flatMap((caption, i) => i === replacing ? [] :
-    ["-disposition:s:" + i, disposition(caption)]);
-  const fingerprints = (path: string) => Promise.all(tracks.map(async stream => (await run(prober, [
+  // The MP4 muxer enables a remaining alternate subtitle when all are disabled.
+  // Define that case explicitly when deleting the only default.
+  const isDefault = (caption: Track | undefined) => (caption?.disposition as { default?: number } | undefined)?.default === 1;
+  const promoteFirst = typeof removing === "number" && isDefault(captions[removing]) &&
+    surviving.length > 0 && !surviving.some(({ caption }) => isDefault(caption));
+  const expectedSurvivors = surviving.map(item => promoteFirst && item.outputIndex === 0
+    ? { ...item, caption: { ...item.caption, disposition: { ...item.caption.disposition as object, default: 1 } } }
+    : item);
+  const captionDispositions = expectedSurvivors.flatMap(({ caption, outputIndex }) =>
+    ["-disposition:s:" + outputIndex, disposition(caption)]);
+  const fingerprints = (path: string, tracks: string[]) => Promise.all(tracks.map(async stream => (await run(prober, [
     "-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-select_streams", stream,
     "-show_packets", "-show_data_hash", "sha256",
     "-show_entries", "packet=pts,dts,duration,data_hash:packet_side_data=side_data_type,skip_samples,discard_padding",
     "-of", "compact=p=0:nk=0", path,
   ], "MP4 packet verification", timeoutMs, signal, packetDigest)).stdout));
-  const before = await fingerprints(input);
+  const before = await fingerprints(input, [...mediaSelectors, ...surviving.map(({ sourceIndex }) => "s:" + sourceIndex)]);
   if (before.some(value => !value.count)) throw new Error("MP4 contains an empty media track");
   const parent = dirname(outputLocation);
   await mkdir(parent, { recursive: true });
@@ -300,9 +332,9 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
       ...(chapters.length ? ["-protocol_whitelist", "file", "-f", "ffmetadata", "-i", ffmeta] : []),
       ...sidecars.flatMap(path => ["-protocol_whitelist", "file", "-f", "srt", "-i", path]),
       "-map", "0:v:0", ...(audio ? ["-map", "0:a:0"] : []),
-      ...captions.flatMap((_, i) => ["-map", i === replacing ? "1:s:0" : "0:s:" + i]),
+      ...kept.flatMap(({ sourceIndex }) => ["-map", sourceIndex === replacing ? "1:s:0" : "0:s:" + sourceIndex]),
       ...(replaced ? [] : sidecars.flatMap((_, i) => ["-map", (i + 1) + ":s:0"])),
-      "-map_metadata", "0", "-map_chapters", edit.kind === "captions" ? "0" : chapters.length ? "1" : "-1",
+      "-map_metadata", "0", "-map_chapters", edit.kind !== "chapters" ? "0" : chapters.length ? "1" : "-1",
       "-c", "copy",
       ...captionDispositions,
       // mov_text extradata already contains the author's tx3g extensions; don't append a second bitrate box.
@@ -334,7 +366,7 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
       if (subtitles.length !== finalCaptionCount) {
         throw new Error("Caption remux did not write all requested selectable subtitle tracks");
       }
-      if (captions.some((caption, i) => i !== replacing && !sameTrack(caption, subtitles[i]!))) {
+      if (expectedSurvivors.some(({ caption, outputIndex }) => !sameTrack(caption, subtitles[outputIndex]!))) {
         throw new Error("Caption remux changed an existing subtitle track or its metadata");
       }
       for (const [i, { language, cues }] of newCaptions.entries()) {
@@ -354,7 +386,7 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
         }
       }
     }
-    const after = await fingerprints(staged);
+    const after = await fingerprints(staged, [...mediaSelectors, ...surviving.map(({ outputIndex }) => "s:" + outputIndex)]);
     if (before.some((packet, i) => packet.count !== after[i]?.count || packet.sha256 !== after[i]?.sha256)) {
       throw new Error("MP4 remux changed media packets, timing, or padding");
     }
