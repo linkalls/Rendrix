@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { isStitchPixelFormat, resolveStitchChapters, resolveStitchFrames, stitchFramesToVideo, type StitchFramesOptions } from "./stitch-frames";
 
 export const stitchFramesUsage =
-  "Usage: rendrix stitch-frames MANIFEST.json --out OUTPUT.mp4 [--pixel-format yuv420p|yuv422p|yuv444p] [--audio-wav MIX.wav] [--timeout-ms N] [--force]";
+  "Usage: rendrix stitch-frames MANIFEST.json --out OUTPUT.mp4 [--pixel-format yuv420p|yuv422p|yuv444p] [--audio-wav MIX.wav] [--captions FILE --embed-captions jpn] [--timeout-ms N] [--force]";
 
 const maxManifestBytes = 16 * 1024 * 1024;
 const manifestKeys = new Set(["frames", "chapters", "width", "height", "fps", "imageFormat", "pixelFormat", "crf"]);
@@ -63,7 +63,7 @@ export async function stitchFramesCli(args: string[]) {
     args, strict: true, allowPositionals: true, tokens: true,
     options: {
       out: { type: "string" }, output: { type: "string" }, "audio-wav": { type: "string" },
-      "pixel-format": { type: "string" },
+      "pixel-format": { type: "string" }, captions: { type: "string" }, "embed-captions": { type: "string" },
       "timeout-ms": { type: "string" }, force: { type: "boolean" },
     },
   });
@@ -82,6 +82,9 @@ export async function stitchFramesCli(args: string[]) {
   if (pixelFormat !== undefined && !isStitchPixelFormat(pixelFormat)) {
     throw new Error("--pixel-format must be yuv420p, yuv422p or yuv444p for stitch-frames");
   }
+  const file = values.captions, language = values["embed-captions"];
+  if ((file === undefined) !== (language === undefined)) throw new Error("Use --captions and --embed-captions together");
+  const captionTrack = file === undefined ? undefined : { file, language: language! };
   const { frameCount, ...options } = await readManifest(positionals[0]!);
   const controller = new AbortController();
   const cancel = () => controller.abort(new Error("stitch-frames cancelled"));
@@ -89,7 +92,7 @@ export async function stitchFramesCli(args: string[]) {
   process.on("SIGTERM", cancel);
   try {
     await stitchFramesToVideo({ ...options, pixelFormat: pixelFormat ?? options.pixelFormat,
-      outputLocation: out, audioWav: values["audio-wav"], force: values.force,
+      outputLocation: out, audioWav: values["audio-wav"], captionTrack, force: values.force,
       timeoutMs: timeoutFlag === undefined ? undefined : Number(timeoutFlag), signal: controller.signal });
     console.log(JSON.stringify({ outputLocation: resolve(out), frameCount, fps: options.fps }));
   } finally {
