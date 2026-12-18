@@ -579,7 +579,7 @@ export async function renderWithDefaultOutput(
 }
 
 export type BatchExport = Readonly<{ id: string; out: string; codec: NativeDefaultCodec; frames: number }>;
-export type BatchSkippedExport = Readonly<Pick<BatchExport, "id" | "out"> & { verification?: "mp4-packets" }>;
+export type BatchSkippedExport = Readonly<Pick<BatchExport, "id" | "out"> & { verification?: "mp4-packets" | "mp4-decoded" }>;
 type BatchSourceRange = Readonly<{ startFrame: number; endFrameExclusive: number }>;
 export type BatchPlannedExport = BatchExport & Readonly<{
   fps: number;
@@ -587,7 +587,7 @@ export type BatchPlannedExport = BatchExport & Readonly<{
   dimensions: Readonly<{ width: number; height: number }> | null;
   status: "ready" | "exists";
   /** Present only after an existing MP4 passes a packet and metadata check. */
-  verification?: "mp4-packets";
+  verification?: "mp4-packets" | "mp4-decoded";
   /** Present only when sound was explicitly disabled for the batch. */
   muted?: true;
   /** Present only when all video outputs must have an audio track. */
@@ -642,6 +642,8 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   skipExisting?: boolean;
   /** With skipExisting, inspect existing MP4 outputs before starting any render. */
   verifyExisting?: boolean;
+  /** Also decode the existing picture and sound, discarding the decoded output. */
+  verifyDecode?: boolean;
   /** Caller-defined immutable revision label, recorded as a digest in MP4 batches. */
   revision?: string;
   onCompositionProgress?: (id: string, progress: RenderProgress) => void;
@@ -759,7 +761,7 @@ export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]>
             }
             if (existing) {
               options.onCompositionSkipped?.({ id, out: result.out,
-                ...(job.verifiedFile === undefined ? {} : { verification: "mp4-packets" }) });
+                ...(job.planned.verification === undefined ? {} : { verification: job.planned.verification }) });
               continue;
             }
           }
@@ -838,7 +840,7 @@ async function prepareBatch<T>(
   use: (jobs: BatchJob[], input: string, module: InputModule, deadline?: AbortSignal) => Promise<T>,
   deadline?: AbortSignal,
 ): Promise<T> {
-  const { input: entry, signal, metadataTimeoutMs, inputProps, codec, compositionIds, muted, enforceAudioTrack, skipExisting, verifyExisting, revision,
+  const { input: entry, signal, metadataTimeoutMs, inputProps, codec, compositionIds, muted, enforceAudioTrack, skipExisting, verifyExisting, verifyDecode, revision,
     onCompositionProgress, onCompositionComplete, onCompositionSkipped } = options;
   signal?.throwIfAborted();
   validateMetadataTimeout(metadataTimeoutMs);
@@ -852,6 +854,8 @@ async function prepareBatch<T>(
   if (skipExisting !== undefined && typeof skipExisting !== "boolean") throw new TypeError("Batch skipExisting must be a boolean");
   if (verifyExisting !== undefined && typeof verifyExisting !== "boolean") throw new TypeError("Batch verifyExisting must be a boolean");
   if (verifyExisting && !skipExisting) throw new Error("Batch --verify-existing requires --skip-existing");
+  if (verifyDecode !== undefined && typeof verifyDecode !== "boolean") throw new TypeError("Batch verifyDecode must be a boolean");
+  if (verifyDecode && !verifyExisting) throw new Error("Batch --verify-decode requires --verify-existing");
   if (enforceAudioTrack !== undefined && typeof enforceAudioTrack !== "boolean") throw new TypeError("Batch enforceAudioTrack must be a boolean");
   if (enforceAudioTrack && muted) throw new Error("Batch --enforce-audio-track cannot be used with --muted");
   if (enforceAudioTrack && skipExisting && !verifyExisting) {
@@ -1016,11 +1020,11 @@ async function prepareBatch<T>(
       }
     }
     if (verifyExisting) {
-      const requestedTimeout = options.timeoutMs ?? 30_000;
+      const requestedTimeout = options.timeoutMs ?? (verifyDecode ? 120_000 : 30_000);
       if (!Number.isSafeInteger(requestedTimeout) || requestedTimeout < 1 || requestedTimeout > 2_147_483_647) {
         throw new Error("Invalid batch verification timeoutMs");
       }
-      const timeout = Math.min(requestedTimeout, 30_000);
+      const timeout = verifyDecode ? requestedTimeout : Math.min(requestedTimeout, 30_000);
       for (const job of jobs) {
         if (job.planned.status !== "exists") continue;
         const { id, out } = job.result;
@@ -1028,11 +1032,11 @@ async function prepareBatch<T>(
           const before = await findBatchOutput(out, true, true);
           if (!before) throw new Error("Existing output disappeared");
           const identity = batchFileIdentity(before);
-          await verifyBatchMp4({ ...job.planned, pixelFormat: job.mp4PixelFormat, captionTracks: job.preparedCaptions, revisionTag: job.revisionTag, requireAudio: job.narration !== undefined, audioSampleRate: job.audioSampleRate }, timeout, signal);
+          await verifyBatchMp4({ ...job.planned, pixelFormat: job.mp4PixelFormat, captionTracks: job.preparedCaptions, revisionTag: job.revisionTag, verifyDecode, requireAudio: job.narration !== undefined, audioSampleRate: job.audioSampleRate }, timeout, signal);
           const after = await findBatchOutput(out, true, true);
           if (!after || batchFileIdentity(after) !== identity) throw new Error("Output changed during verification");
           job.verifiedFile = identity;
-          job.planned = { ...job.planned, verification: "mp4-packets" };
+          job.planned = { ...job.planned, verification: verifyDecode ? "mp4-decoded" : "mp4-packets" };
         } catch (cause) {
           throw new Error("Cannot verify existing batch output for " + id + ": " +
             (cause instanceof Error ? cause.message : String(cause)) + ". File left untouched: " + out, { cause });

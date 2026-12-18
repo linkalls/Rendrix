@@ -1,6 +1,6 @@
 import { extractMp4Captions, listMp4CaptionTracks } from "./extract-mp4-captions";
 import { parseSrt } from "./timeline";
-import { runAudioCommand } from "./audio-command";
+import { runAudioCommand, textOutput } from "./audio-command";
 import { chapterProbeEntries, verifyMp4Chapters, type Mp4Chapter, type ProbedMp4Chapter } from "./mp4-chapters";
 
 type ExpectedBatchMp4 = Readonly<{
@@ -11,6 +11,7 @@ type ExpectedBatchMp4 = Readonly<{
   dimensions: Readonly<{ width: number; height: number }> | null;
   muted?: true;
   requireAudio?: boolean;
+  verifyDecode?: boolean;
   enforceAudioTrack?: true;
   audioSampleRate: number;
   pixelFormat?: string;
@@ -196,6 +197,19 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
       if (JSON.stringify(extracted.cues) !== JSON.stringify(parseSrt(track.srt))) {
         throw new Error("Existing MP4 subtitle text or timing does not match track " + (index + 1));
       }
+    }
+  }
+  if (expected.verifyDecode) {
+    const remaining = Math.floor(timeoutMs - (performance.now() - started));
+    if (remaining < 1) throw new Error("Existing MP4 decode check exhausted the verification timeout");
+    const { stdout: progress } = await runAudioCommand(process.env.RENDRIX_FFMPEG || "ffmpeg", [
+      "-hide_banner", "-nostdin", "-v", "error", "-max_error_rate", "0", "-nostats", "-stats_period", "3600", "-progress", "pipe:1",
+      "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-max_streams", "16", "-err_detect", "explode", "-threads", "2", "-i", expected.out,
+      "-map", "0:v:0", "-map", "0:a:0?", "-fps_mode", "passthrough", "-f", "null", "-",
+    ], "Existing MP4 decode check", remaining, signal, textOutput);
+    const counts = [...progress.matchAll(/^frame=\s*(\d+)\s*$/gmu)];
+    if (!/^progress=end\s*$/mu.test(progress) || Number(counts.at(-1)?.[1]) !== expected.frames) {
+      throw new Error("Existing MP4 decode check did not produce the expected " + expected.frames + " video frames");
     }
   }
 }
