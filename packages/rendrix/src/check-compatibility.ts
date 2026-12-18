@@ -584,7 +584,9 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
   visit(file);
 }
 
-const localModuleExtensions = [".tsx", ".ts", ".jsx", ".js", ".mts", ".cts", ".mjs", ".cjs"];
+// JS/TS projection of Bun.build's default relative extension order. Non-code
+// loaders and package/tsconfig resolution are outside this static scan.
+const localModuleExtensions = [".tsx", ".jsx", ".mts", ".ts", ".mjs", ".js", ".cts", ".cjs"];
 const relativeModule = /^\.\.?\//u;
 const maxFollowFiles = 1_000;
 const maxFollowImports = 10_000;
@@ -600,9 +602,9 @@ async function reachableSource(root: string, from: string, specifier: string) {
   const suffix = extname(base);
   const stem = suffix ? base.slice(0, -suffix.length) : base;
   // TypeScript projects often import the compiled extension from their source.
-  // Keep exact filenames first; do not infer a .cts target from a .cjs import.
-  const sourceSubstitutions = suffix === ".js" || suffix === ".jsx" ? [".ts", ".tsx"]
-    : suffix === ".mjs" ? [".mts"] : [];
+  // Bun keeps exact filenames first, then tries these source extensions.
+  const sourceSubstitutions = suffix === ".js" || suffix === ".jsx" ? [".ts", ".tsx", ".mts"]
+    : suffix === ".mjs" ? [".mts"] : suffix === ".cjs" ? [".cts"] : [];
   const candidates = suffix ? [base, ...sourceSubstitutions.map(extension => stem + extension)] : [
     ...localModuleExtensions.map(extension => base + extension),
     ...localModuleExtensions.map(extension => join(base, "index" + extension)),
