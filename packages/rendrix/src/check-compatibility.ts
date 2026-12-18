@@ -350,6 +350,53 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     while (expression && ts.isParenthesizedExpression(expression)) expression = expression.expression;
     return expression;
   }
+  function checkCatalogProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
+    if (ts.isJsxNamespacedName(node.tagName)) return;
+    const imported = importedExport(node.tagName);
+    if (imported?.module !== "remotion") return;
+    const component = imported.name;
+    if (component !== "Composition" && component !== "Still" && component !== "Folder") return;
+    const attributes = node.attributes.properties;
+    const effective = effectiveJsxProps(attributes);
+    const hasSpread = attributes.some(ts.isJsxSpreadAttribute);
+    const knownNotNumber = (value: ts.Expression | undefined) => value !== undefined &&
+      (ts.isStringLiteralLike(value) || ts.isBigIntLiteral(value) || value.kind === ts.SyntaxKind.TrueKeyword ||
+       value.kind === ts.SyntaxKind.FalseKeyword || value.kind === ts.SyntaxKind.NullKeyword);
+    const labelProp = component === "Folder" ? "name" : "id";
+    const label = effective.get(labelProp);
+    const labelValue = literalExpression(jsxValue(label));
+    if ((!label && !hasSpread) || (label && (!label.initializer ||
+        (labelValue && ts.isStringLiteralLike(labelValue) ? !/^[A-Za-z0-9-]+$/.test(labelValue.text)
+          : knownNotNumber(labelValue) || literalNumber(labelValue) !== undefined)))) {
+      add(label?.name ?? node.tagName, "remotion:" + component + "." + labelProp,
+        "Use a nonempty name made of ASCII letters, digits or hyphens.");
+    }
+    if (component === "Folder") return;
+    // A metadata callback may override even an invalid declaration. An
+    // unknown spread may supply such a callback, so do not infer the bounds.
+    if (component === "Composition" && (hasSpread || effective.has("calculateMetadata"))) return;
+    const dimensions = ["width", "height", "fps", "durationInFrames"];
+    for (const [prop, attr] of effective) {
+      if (!dimensions.includes(prop)) continue;
+      const value = literalExpression(jsxValue(attr));
+      const n = literalNumber(value);
+      const definite = !attr.initializer || knownNotNumber(value) || n !== undefined;
+      const max = prop === "fps" ? 240 : prop === "durationInFrames" ? Number.MAX_SAFE_INTEGER : 8192;
+      if (component === "Still" && (prop === "fps" || prop === "durationInFrames")) {
+        if (definite) add(attr.name, "remotion:Still." + prop,
+          "Remove this timing prop, or use Composition for explicit timing.");
+      } else if (!(component === "Still" && (hasSpread || effective.has("calculateMetadata"))) &&
+          definite && (n === undefined || !Number.isSafeInteger(n) || n <= 0 || n > max)) {
+        add(attr.name, "remotion:" + component + "." + prop,
+          prop === "durationInFrames" ? "Use a positive whole-frame duration." : "Use a positive integer no greater than " + max + ".");
+      }
+    }
+    if (!hasSpread && !effective.has("calculateMetadata")) {
+      for (const prop of component === "Still" ? dimensions.slice(0, 2) : dimensions) {
+        if (!effective.has(prop)) add(node.tagName, "remotion:" + component + "." + prop, "Supply " + prop + " as a positive integer.");
+      }
+    }
+  }
   function checkTimelineProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
     const attributes = node.attributes.properties;
     if (!attributes.some(attr => ts.isJsxAttribute(attr) && ts.isIdentifier(attr.name) &&
@@ -543,6 +590,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       return;
     }
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      checkCatalogProps(node);
       checkTimelineProps(node);
       checkMediaProps(node);
     }

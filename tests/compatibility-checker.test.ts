@@ -820,3 +820,42 @@ test("CLI finds invalid literal Sequence and Freeze frames without executing a p
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI preflights static Composition, Still and Folder declarations without evaluating metadata", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-catalog-preflight-"));
+  try {
+    const path = join(dir, "entry.tsx");
+    await Bun.write(path, [
+      'import { Composition as C, Folder } from "remotion";',
+      'import * as R from "remotion";',
+      'const Comp = C, badID = "bad id", zero = 0;',
+      'throw new Error("the checker must not execute this module");',
+      'export default ({ props, dynamic }) => <>',
+      '  <Comp id={badID} width={zero} height={8193} fps={241} durationInFrames="30" component={Scene} />',
+      '  <R.Folder name="bad/path" />',
+      '  <Folder />',
+      '  <R.Still id="Poster" fps={30} durationInFrames={null} width={301} height={101} component={Scene} />',
+      '  <C id="Metadata" width={0} calculateMetadata={() => ({ width: 301, height: 101, fps: 30, durationInFrames: 1 })} component={Scene} />',
+      '  <C id="Odd" width={301} height={101} fps={30} durationInFrames={1} component={Scene} />',
+      '  <C id="Unknown" width={dynamic} height={101} fps={30} durationInFrames={1} component={Scene} />',
+      '  <C id="Potentially-overwritten" width={0} {...props} />',
+      '  <R.Still id="Dynamic" fps={dynamic} {...props} />',
+      '  <Folder {...props} name={dynamic} />',
+      '  <C id="Missing" width={300} height={100} fps={30} component={Scene} />',
+      '</>;',
+    ].join("\n"));
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", path],
+      { stdout: "pipe", stderr: "inherit" });
+    const report = await new Response(cli.stdout).json();
+    expect(await cli.exited).toBe(1);
+    expect(report.issues.map(({ line, api }: { line: number; api: string }) => [line, api])).toEqual([
+      [6, "remotion:Composition.id"], [6, "remotion:Composition.width"], [6, "remotion:Composition.height"],
+      [6, "remotion:Composition.fps"], [6, "remotion:Composition.durationInFrames"], [7, "remotion:Folder.name"],
+      [8, "remotion:Folder.name"], [9, "remotion:Still.fps"], [9, "remotion:Still.durationInFrames"],
+      [16, "remotion:Composition.durationInFrames"],
+    ]);
+    expect(report.issues[0].column).toBe(9);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
