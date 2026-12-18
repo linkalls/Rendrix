@@ -744,3 +744,38 @@ test("checks TypeScript require import assignments without running the entry", a
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("checks media and asset usage after direct destructuring of scoped module loaders", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-loader-destructure-"));
+  try {
+    const entry = join(root, "entry.tsx"), publicDir = join(root, "public");
+    await mkdir(publicDir);
+    await Bun.write(entry, [
+      'const { staticFile: local, OffthreadVideo: Clip, delayRender } = (require("remotion"));',
+      'const { Audio: Sound } = await (import("@remotion/media"));',
+      'const { getVideoMetadata: info } = await import("@remotion/media-utils");',
+      'const video = <Clip src={local("missing.mp4")} onVideoFrame={() => {}} />;',
+      'const sound = <Sound src="voice.wav" playbackRate={0} />;',
+      'info("https://example.invalid/lesson.mp4");',
+      'function shadow(require: any) {',
+      '  const { Audio: LocalSound } = require("remotion");',
+      '  return <LocalSound playbackRate={0} />;',
+      '}',
+      'const { Audio: DefaultSound = () => null } = require("remotion");',
+      'const noGuess = <DefaultSound playbackRate={0} />;',
+      'throw new Error("must not execute entry");',
+    ].join("\n"));
+    const expected = [
+      "remotion:delayRender", "remotion:OffthreadVideo.onVideoFrame", "remotion:staticFile.local-source",
+      "@remotion/media:Audio.playbackRate", "@remotion/media-utils:getVideoMetadata.remote-source",
+    ].sort();
+    const report = await checkCompatibility(entry, { publicDir });
+    expect(report.issues.map(({ api }) => api).sort()).toEqual(expected);
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", entry, "--public-dir", publicDir],
+      { stdout: "pipe", stderr: "inherit" });
+    expect(await new Response(cli.stdout).json()).toEqual(report);
+    expect(await cli.exited).toBe(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
