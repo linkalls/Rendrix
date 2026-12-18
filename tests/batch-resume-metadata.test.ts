@@ -99,3 +99,43 @@ test.skipIf(!hasMediaTools)("batch resume verifies the codec and resolved rate o
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test.skipIf(!hasMediaTools)("batch deep verification rejects an undecodable packet without overwriting the MP4", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-resume-decode-"));
+  try {
+    const args = [process.execPath, cli, "render-batch", input, "--out-dir", dir, "--composition", "Detail", "--renderer", "cpu"];
+    const plan = run([...args, "--dry-run"]);
+    if (plan.exitCode !== 0) throw new Error(plan.stderr.toString());
+    const [{ out, frames, fps, dimensions }] = JSON.parse(plan.stdout.toString()).plan;
+    const encode = run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=" + dimensions.width + "x" + dimensions.height + ":r=" + fps,
+      "-frames:v", String(frames), "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", out]);
+    if (encode.exitCode !== 0) throw new Error(encode.stderr.toString());
+    const verify = [...args, "--skip-existing", "--verify-existing"];
+    const valid = run([...verify, "--verify-decode"]);
+    if (valid.exitCode !== 0) throw new Error(valid.stderr.toString());
+    expect(JSON.parse(valid.stdout.toString()).skipped[0].verification).toBe("mp4-decoded");
+
+    const missingFlag = run([...args, "--skip-existing", "--verify-decode"]);
+    expect(missingFlag.exitCode).not.toBe(0);
+    expect(missingFlag.stderr.toString()).toContain("--verify-decode requires --verify-existing");
+
+    const probe = run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_packets", "-show_entries", "packet=pos,size", "-of", "json", out]);
+    if (probe.exitCode !== 0) throw new Error(probe.stderr.toString());
+    const packets = JSON.parse(probe.stdout.toString()).packets;
+    expect(packets.length).toBeGreaterThan(1);
+    const { pos, size } = packets.at(-1);
+    const damaged = await readFile(out);
+    // Overwrite one access unit, not the MP4's packet table or timestamp metadata.
+    damaged.fill(0, Number(pos), Number(pos) + Number(size));
+    await writeFile(out, damaged);
+    const packetOnly = run([...verify, "--dry-run"]);
+    if (packetOnly.exitCode !== 0) throw new Error(packetOnly.stderr.toString());
+    expect(JSON.parse(packetOnly.stdout.toString()).plan[0].verification).toBe("mp4-packets");
+    const rejected = run([...verify, "--verify-decode", "--dry-run"]);
+    expect(rejected.exitCode).not.toBe(0);
+    expect(rejected.stderr.toString()).toContain("Existing MP4 decode check");
+    expect(await readFile(out)).toEqual(damaged);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
