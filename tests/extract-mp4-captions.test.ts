@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractMp4Captions, listMp4CaptionTracks } from "rendrix/render";
-import { parseSrt } from "../packages/rendrix/src/timeline";
+import { parseSrt, parseWebVtt } from "../packages/rendrix/src/timeline";
 
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
@@ -32,7 +32,7 @@ test.skipIf(!ffmpegOK)("extracts all 514 Japanese cues at their exact times, cho
       text: `${i + 1}｜推古朝（すいこちょう）\n次の語句を答えなさい。`,
     }));
     await Bun.write(ja, cues.map(({startMs,endMs,text},i) => `${i + 1}\n${time(startMs)} --> ${time(endMs)}\n${text}\n\n`).join(""));
-    await Bun.write(en, "1\n00:00:02,513 --> 00:00:05,000\nAsuka culture\n");
+    await Bun.write(en, "1\n00:00:02,513 --> 00:00:05,000\nAsuka & Nara\n");
     run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=96x64:r=10:d=25",
       "-i", en, "-i", ja, "-map", "0:v", "-map", "1:s", "-map", "2:s", "-c:v", "libx264", "-threads:v", "1",
       "-c:s", "mov_text", "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=jpn",
@@ -48,8 +48,11 @@ test.skipIf(!ffmpegOK)("extracts all 514 Japanese cues at their exact times, cho
     expect(result(args(out, "--track", "2")).stderr.toString()).toContain("no subtitle track 2");
     expect(JSON.parse(run(args(out, "--track", "1", "--format", "json")))).toEqual({ track: tracks[1], cues });
     expect(parseSrt(run(args(out, "--track", "1")))).toEqual(cues);
+    expect(parseWebVtt(run(args(out, "--track", "1", "--format", "vtt")))).toEqual(cues);
+    expect(run(args(out, "--track", "0", "--format", "vtt")))
+      .toBe("WEBVTT\n\n00:00:02.513 --> 00:00:05.000\nAsuka &amp; Nara\n\n");
     expect((await extractMp4Captions({ input: out, track: 0 })).cues)
-      .toEqual([{ startMs: 2513, endMs: 5000, text: "Asuka culture" }]);
+      .toEqual([{ startMs: 2513, endMs: 5000, text: "Asuka & Nara" }]);
     expect(await hash(out)).toBe(original);
     expect((await readdir(dir)).sort()).toEqual(["文化史 01.mp4", "日本語.srt", "English.srt"].sort());
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -75,7 +78,7 @@ test("extract-captions rejects unsafe requests or cancellation before opening th
   await expect(listMp4CaptionTracks({input:"https://example.com/video.mp4"})).rejects.toThrow("local");
   expect(result(args(input,"--list","--format","json")).stderr.toString()).toContain("--list does not accept");
   expect(result(args(input,"--track","0","--track","1")).stderr.toString()).toContain("Pass --track only once");
-  expect(result(args(input,"--format","vtt")).stderr.toString()).toContain("must be srt or json");
+  expect(result(args(input,"--format","ass")).stderr.toString()).toContain("must be srt, vtt or json");
   expect(run(args("--help"))).toContain("Usage: rendrix extract-captions");
 });
 
@@ -99,7 +102,9 @@ test.skipIf(!ffmpegOK)("extracts one chapter with clipped and zero-based cue tim
     expect(trimmed.cues).toEqual(expected);
     expect(parseSrt(trimmed.srt)).toEqual(expected);
     expect(JSON.parse(run(args(video, "--chapter", "2", "--format", "json"))).cues).toEqual(expected);
+    expect(parseWebVtt(run(args(video, "--chapter", "2", "--format", "vtt")))).toEqual(expected);
     expect(run(args(video, "--chapter", "4"))).toBe("");
+    expect(run(args(video, "--chapter", "4", "--format", "vtt"))).toBe("WEBVTT\n\n");
     expect((await extractMp4Captions({ input: video, chapter: 5 })).cues)
       .toEqual([{ startMs: 0, endMs: 340, text: "文化史 5\n注釈" }]);
     expect((await extractMp4Captions({ input: video })).cues.map(cue => [cue.startMs, cue.endMs])).toEqual(spans.map(span => [...span]));
