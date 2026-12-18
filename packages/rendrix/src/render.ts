@@ -262,8 +262,10 @@ function validateEncoderOptions(options: RenderOptions) {
     throw new TypeError("reuseStaticFrames must be a boolean");
   }
   if (options.reuseStaticFrames &&
-      (!isMp4Output(options.out) || !["auto", "cpu"].includes(options.renderer ?? "auto"))) {
-    throw new Error("--reuse-static-frames requires MP4 output with the CPU or auto renderer");
+      (!(isMp4Output(options.out) || isMkvOutput(options.out) || isMovOutput(options.out) ||
+        isWebmOutput(options.out) || isTsOutput(options.out)) ||
+        !["auto", "cpu"].includes(options.renderer ?? "auto"))) {
+    throw new Error("--reuse-static-frames requires MP4, MKV, MOV, WebM, or MPEG-TS video output with the CPU or auto renderer");
   }
   const transport = isTsOutput(options.out);
   if (transport && (options.encoder ?? "libx264") !== "libx264") {
