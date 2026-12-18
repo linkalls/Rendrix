@@ -591,6 +591,13 @@ fast path covers plain 8-bit RGB or RGBA PNGs when their layouts match. Mixed la
 formats, and short or overly complex holds use the original repeated-input path. Both paths use the same constant
 frame rate, color conversion, H.264 settings, soundtrack and chapter positions.
 It accepts static local PNG, JPEG or WebP (one format per call), all with the same dimensions.
+For JPEG, `--respect-jpeg-orientation` (`respectJpegOrientation: true` in the API) matches the
+manifest size against dimensions after EXIF rotation or mirroring. Each photo is normalized
+individually into a temporary in-memory RGB PNG; normal photos and rotated or mirrored photos
+can coexist, and each hold keeps its original duration. This costs an FFmpeg decode/conversion
+per source entry; without the flag, the original JPEG path and coded dimensions are unchanged.
+Only ordinary primary EXIF in the first 64 KiB before the first scan is considered; missing,
+invalid or out-of-budget tags retain the coded orientation.
 PNG and WebP transparency is composited onto black. The output is software
 H.264 MP4, at integer fps from 1 to 240. The default `pixelFormat: "yuv420p"` requires even
 width and height. Use `"yuv422p"` for even width and any height, or `"yuv444p"` for full

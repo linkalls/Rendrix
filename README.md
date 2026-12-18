@@ -740,7 +740,7 @@ Scoped `getImageDimensions()` accepts a standalone local SVG with a positive `vi
 
 ### JPEG photo orientation
 
-Native image rendering and scoped `getImageDimensions()` agree on ordinary JPEG EXIF rotation and mirroring. The primary EXIF tag must be in the first 64 KiB before the first scan. Invalid or out-of-budget metadata retains the coded orientation. This does not change standalone `stitch-frames` image decoding.
+Native image rendering and scoped `getImageDimensions()` agree on ordinary JPEG EXIF rotation and mirroring. The primary EXIF tag must be in the first 64 KiB before the first scan. Invalid or out-of-budget metadata retains the coded orientation. For JPEG photo sequences, opt in with `stitch-frames --respect-jpeg-orientation` (API: `respectJpegOrientation: true`). Each photo is normalized separately, including mirrored orientations. Set the manifest size to the displayed size; different coded directions can coexist. This adds a decode and PNG conversion per source entry. The default still uses coded pixels without normalization.
 
 ### Replace an MP4 soundtrack
 

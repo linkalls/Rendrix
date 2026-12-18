@@ -6,7 +6,7 @@ import { readCaptionManifest } from "./cli-audio-tools";
 import { isStitchPixelFormat, resolveStitchChapters, resolveStitchFrames, stitchFramesToVideo, type StitchFramesOptions } from "./stitch-frames";
 
 export const stitchFramesUsage =
-  "Usage: rendrix stitch-frames MANIFEST.json --out OUTPUT.mp4 [--pixel-format yuv420p|yuv422p|yuv444p] [--audio-wav MIX.wav] [--captions FILE --embed-captions jpn | --caption-manifest TRACKS.json] [--timeout-ms N] [--force]";
+  "Usage: rendrix stitch-frames MANIFEST.json --out OUTPUT.mp4 [--pixel-format yuv420p|yuv422p|yuv444p] [--respect-jpeg-orientation] [--audio-wav MIX.wav] [--captions FILE --embed-captions jpn | --caption-manifest TRACKS.json] [--timeout-ms N] [--force]";
 
 const maxManifestBytes = 16 * 1024 * 1024;
 const manifestKeys = new Set(["frames", "chapters", "width", "height", "fps", "imageFormat", "pixelFormat", "crf"]);
@@ -65,7 +65,7 @@ export async function stitchFramesCli(args: string[]) {
     options: {
       out: { type: "string" }, output: { type: "string" }, "audio-wav": { type: "string" },
       "pixel-format": { type: "string" }, captions: { type: "string" }, "embed-captions": { type: "string" }, "caption-manifest": { type: "string" },
-      "timeout-ms": { type: "string" }, force: { type: "boolean" },
+      "respect-jpeg-orientation": { type: "boolean" }, "timeout-ms": { type: "string" }, force: { type: "boolean" },
     },
   });
   const seen = new Set<string>();
@@ -99,7 +99,7 @@ export async function stitchFramesCli(args: string[]) {
     const captionTracks = captionManifest === undefined ? undefined : (await readCaptionManifest(captionManifest, out, controller.signal))
       .map(({ captionsFile, language = "und" }) => ({ file: captionsFile, language }));
     await stitchFramesToVideo({ ...options, pixelFormat: pixelFormat ?? options.pixelFormat,
-      outputLocation: out, audioWav: values["audio-wav"], captionTrack, captionTracks, force: values.force,
+      outputLocation: out, respectJpegOrientation: values["respect-jpeg-orientation"], audioWav: values["audio-wav"], captionTrack, captionTracks, force: values.force,
       timeoutMs: timeoutFlag === undefined ? undefined : Number(timeoutFlag), signal: controller.signal });
     console.log(JSON.stringify({ outputLocation: resolve(out), frameCount, fps: options.fps }));
   } finally {
