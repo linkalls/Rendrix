@@ -1,3 +1,5 @@
+import { extname } from "node:path";
+import { readFlacTrackClock } from "./remotion-flac-clock";
 import { localProbePathSync } from "./remotion-local-asset";
 import { readWavSampleLayout, readWavWhole, readWavWindow } from "./remotion-wav-clock";
 
@@ -56,6 +58,11 @@ function wholeAudioResult(channelWaveforms: Float32Array[], rate: number, isRemo
     numberOfChannels: channelWaveforms.length, resultId: crypto.randomUUID(), isRemote };
 }
 
+function directFlacTrack(file: string) {
+  if (process.env.RENDRIX_DIRECT_FLAC_WAVEFORM === "0" || extname(file).toLowerCase() !== ".flac") return;
+  return readFlacTrackClock(file);
+}
+
 function decodeLocalAudio(source: string, directory: string, sampleRate: number, isRemote: boolean): MediaUtilsAudioData {
   const file = localProbePathSync(source, directory, "getAudioData", "audio");
   const direct = process.env.RENDRIX_DIRECT_PCM_WHOLE === "0" ? undefined : readWavSampleLayout(file);
@@ -63,11 +70,15 @@ function decodeLocalAudio(source: string, directory: string, sampleRate: number,
     if (direct.samples > maxWholeAudioFrames(sampleRate, direct.channels)) throw new Error(wholeAudioLimit);
     return wholeAudioResult(readWavWhole(file, direct), sampleRate, isRemote);
   }
-  const metadata = audioCommand("ffprobe", ["-v", "error", ...inputFlags,
-    "-select_streams", "a:0", "-show_entries", "stream=channels", "-of", "json", "-i", file], 10_000);
-  const { streams } = JSON.parse(metadata.toString()) as { streams?: { channels?: number }[] };
-  if (!streams?.length) throw new Error("getAudioData found no audio stream");
-  const channels = streams[0]?.channels ?? 0;
+  const flac = directFlacTrack(file);
+  let channels = flac?.channels ?? 0;
+  if (!flac) {
+    const metadata = audioCommand("ffprobe", ["-v", "error", ...inputFlags,
+      "-select_streams", "a:0", "-show_entries", "stream=channels", "-of", "json", "-i", file], 10_000);
+    const { streams } = JSON.parse(metadata.toString()) as { streams?: { channels?: number }[] };
+    if (!streams?.length) throw new Error("getAudioData found no audio stream");
+    channels = streams[0]?.channels ?? 0;
+  }
   if (!Number.isInteger(channels) || channels < 1 || channels > 8) throw new Error("getAudioData supports 1 to 8 audio channels");
   // Read just beyond the limit so oversized inputs fail rather than quietly
   // providing timing and waveforms for truncated audio. The pipe stays bounded.
@@ -176,6 +187,9 @@ function probeWindowedTrack(src: string, directory: string): WindowedTrack {
   const directPcm = process.env.RENDRIX_DIRECT_PCM_WINDOWS === "0" ? undefined : readWavSampleLayout(file);
   if (directPcm) return { file, container: "wav", sampleRate: directPcm.rate,
     channels: directPcm.channels, samples: directPcm.samples, directPcm };
+  const flac = directFlacTrack(file);
+  if (flac && flac.rate <= 96_000) return { file, container: "flac", sampleRate: flac.rate,
+    channels: flac.channels, samples: flac.samples };
   const metadata = audioCommand("ffprobe", ["-v", "error", ...inputFlags, "-select_streams", "a:0",
     "-show_entries", "stream=codec_name,channels,sample_rate,duration_ts,time_base,start_pts:format=format_name",
     "-of", "json", "-i", file], 10_000, windowedAudio);

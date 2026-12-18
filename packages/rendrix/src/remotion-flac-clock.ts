@@ -2,7 +2,7 @@ import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 
 /** Read the declared sample clock of a standard native FLAC (RFC 9639 §8.2).
  * This is metadata only. It does not validate/decode the frame payload. */
-export function readFlacClock(file: string): { samples: number; rate: number } | undefined {
+export function readFlacTrackClock(file: string): { samples: number; rate: number; channels: number } | undefined {
   const fd = openSync(file, "r");
   try {
     const start = fstatSync(fd, { bigint: true });
@@ -36,8 +36,13 @@ export function readFlacClock(file: string): { samples: number; rate: number } |
         (data[2]! & 15) === 15 || (data[3]! & 1) !== 0) return;
     const end = fstatSync(fd, { bigint: true });
     if (start.size !== end.size || start.mtimeNs !== end.mtimeNs || start.ctimeNs !== end.ctimeNs) return;
-    return { samples, rate };
+    return { samples, rate, channels };
   } finally {
     closeSync(fd);
   }
+}
+
+export function readFlacClock(file: string): { samples: number; rate: number } | undefined {
+  const track = readFlacTrackClock(file);
+  return track && { samples: track.samples, rate: track.rate };
 }

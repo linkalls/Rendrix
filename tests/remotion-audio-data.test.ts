@@ -441,6 +441,56 @@ test.skipIf(!ffmpeg || !ffprobe)("windowed FLAC preserves 24-bit source samples 
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
+test.skipIf(!ffmpeg || !ffprobe)("canonical FLAC waveforms skip FFprobe with identical full and windowed samples", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-flac-waveform-clock-"));
+  const previous = process.env.RENDRIX_DIRECT_FLAC_WAVEFORM;
+  const previousProbe = process.env.RENDRIX_FFPROBE;
+  const restore = (key: string, value: string | undefined) => {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  };
+  try {
+    for (const [rate, channels, bits] of [[44_100, 1, 16], [48_000, 2, 24]] as const) {
+      const frames = rate * 4 + 17, src = join(dir, `音声-${rate}.flac`);
+      run([ffmpeg!, "-v", "error", "-f", "lavfi", "-i", `aevalsrc=sin(2*PI*251*t)|cos(2*PI*443*t):s=${rate}`,
+        "-af", `atrim=end_sample=${frames}`, "-ac", String(channels), "-c:a", "flac",
+        "-sample_fmt", bits === 24 ? "s32" : "s16", "-bits_per_raw_sample", String(bits), src]);
+      const windows = [0, 12223, frames - 3, frames].map(frame =>
+        ({ src, fps: rate, frame, channelIndex: channels - 1, windowInSeconds: .1937 }));
+      const resampled = { sampleRate: 32_000 };
+      process.env.RENDRIX_DIRECT_FLAC_WAVEFORM = "0";
+      const baseline = createLocalAudioDataReader(dir), all = baseline.read(src, resampled);
+      const expected = windows.map(window => baseline.readWindow(window));
+      process.env.RENDRIX_DIRECT_FLAC_WAVEFORM = "1";
+      process.env.RENDRIX_FFPROBE = join(dir, "no-ffprobe");
+      try {
+        const reader = createLocalAudioDataReader(dir), actual = reader.read(src, resampled);
+        expect(actual).toEqual({ ...all, resultId: actual.resultId });
+        for (const [i, window] of windows.entries()) {
+          const result = reader.readWindow(window), ref = expected[i]!;
+          expect(result).toEqual({ ...ref, audioData: ref.audioData && {
+            ...ref.audioData, resultId: result.audioData?.resultId ?? "",
+          } });
+        }
+        expect(() => reader.readWindow({ ...windows[0]!, channelIndex: channels })).toThrow("existing channelIndex");
+      } finally { restore("RENDRIX_FFPROBE", previousProbe); }
+    }
+
+    // Genuine three-channel FLAC remains on FFprobe, even when clock reads are enabled.
+    const surround = join(dir, "three.flac");
+    run([ffmpeg!, "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=3.0", "-t", "0.4",
+      "-c:a", "flac", surround]);
+    const reader = createLocalAudioDataReader(dir);
+    expect(reader.read(surround).numberOfChannels).toBe(3);
+    expect(reader.readWindow({ src: surround, frame: 0, fps: 30, windowInSeconds: .2, channelIndex: 2 })
+      .audioData?.channelWaveforms[0]?.length).toBe(19200);
+  } finally {
+    restore("RENDRIX_DIRECT_FLAC_WAVEFORM", previous);
+    restore("RENDRIX_FFPROBE", previousProbe);
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
 test.skipIf(!ffmpeg || !ffprobe)("windowed tagged MP3 matches the full gapless decode at the start, midstream and tail", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-mp3-window-"));
   try {
