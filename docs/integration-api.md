@@ -557,6 +557,7 @@ await stitchFramesToVideo({
   fps: 30,
   outputLocation: "out.mp4",
   audioWav: "mix.wav", // optional
+  captionTrack: { file: "lesson.vtt", language: "jpn" }, // optional
 });
 ```
 
@@ -598,11 +599,16 @@ The CLI reads the same ordered entries from a local JSON manifest:
 ```
 
 ```sh
-bun run rendrix stitch-frames cards.json --out review.mp4 --audio-wav mix.wav
+bun run rendrix stitch-frames cards.json --out review.mp4 --audio-wav mix.wav \
+  --captions lesson.vtt --embed-captions jpn
 ```
 
 Image paths are relative to the manifest. The output and optional WAV path are relative to the
-working directory unless absolute. The optional manifest `crf` sets H.264 quality.
+working directory unless absolute, as is the optional captions path. Pass the two caption flags
+together for one selectable UTF-8 SRT/WebVTT track, with a three-letter ISO 639-2 language code.
+Captions use the output clock after frame holds, not the manifest row numbers. Cues are clipped to
+the movie, and an empty track is rejected. The video, AAC packets and chapter positions are
+verified after embedding, before an output is published. The optional manifest `crf` sets H.264 quality.
 Set `pixelFormat` in the manifest or override it with `--pixel-format yuv444p`.
 `--force` allows replacing the existing output only after the new file has been verified.
 
