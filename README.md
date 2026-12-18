@@ -1005,6 +1005,10 @@ Choose **Repeat section** to listen, or **Copy retake times** to paste the
 can still be copied but cannot loop. If the browser blocks clipboard access,
 the flags stay selected for manual copying.
 
+With subtitles available, **Download section subtitles (SRT)** saves the
+selected track for those marks. Crossing cues are clipped and the section
+starts at zero. It works with the subtitle overlay hidden and doesn't move
+playback or change the MP4. A range with no cues produces an empty SRT.
 
 If captions are already embedded as selectable text (MP4 `mov_text`),
 open the track without exporting a separate file first:

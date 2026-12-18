@@ -14,7 +14,7 @@ import { writePlainWebVtt } from "./webvtt-text";
 import type { Subtitle } from "./timeline";
 import { resolveMp4Chapters, type Mp4Chapter } from "./mp4-chapters";
 import { normalizeFrameRanges } from "./frame-range";
-import { retimeCaptions, writeCutSrt } from "./retime-captions";
+import { cropCaptionInterval, retimeCaptions, writeCutSrt } from "./retime-captions";
 import { addMp4Captions } from "./set-mp4-chapters";
 import { render, renderLoadedComponent, renderStill, withHostPreviewSession, type PreviewSessionOptions, type RenderOptions } from "./render";
 
@@ -241,7 +241,28 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
       if (embeddedCaptionTrack !== undefined && !await sameFile()) return new Response(null, { status: 409 });
       return Response.json(fixed.cues, { headers: { "Cache-Control": "no-store" } });
     }
-    const match = initial && /^subtitle\/(0|[1-9][0-9]?)\.(vtt|json)$/u.exec(route);
+    const match = initial && /^subtitle\/(0|[1-9][0-9]?)\.(vtt|json|srt)$/u.exec(route);
+    const download = request.method === "GET" && ((fixed && route === "captions.srt") || (match && match[2] === "srt"));
+    const downloadRange = download ? (() => {
+      const params = new URL(request.url).searchParams;
+      const bound = (key: string) => {
+        const values = params.getAll(key);
+        return values.length === 1 && /^\d{1,12}$/u.test(values[0]!) ? Number(values[0]) : NaN;
+      };
+      const start = bound("startMs"), end = bound("endMs");
+      return Number.isSafeInteger(start) && Number.isSafeInteger(end) && end > start ? { start, end } : null;
+    })() : undefined;
+    if (downloadRange === null) return new Response(null, { status: 400 });
+    const srtResponse = (cues: readonly Subtitle[], { start, end }: { start: number; end: number }) =>
+      new Response(writeCutSrt(cropCaptionInterval(cues, start, end)), {headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="retake.srt"',
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+      }});
+    if (fixed && route === "captions.srt" && downloadRange) {
+      if (!await sameFile()) return new Response(null, { status: 409 });
+      return srtResponse(fixed.cues, downloadRange);
+    }
     if (match && (request.method === "GET" || (match[2] === "vtt" && request.method === "HEAD"))) {
       const track = Number(match[1]);
       if (!tracks.some(item => item.track === track)) return new Response(null, { status: 404 });
@@ -265,6 +286,7 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
           data = await job;
         }
         if (!await sameFile()) return new Response(null, { status: 409 });
+        if (downloadRange) return srtResponse(data.cues, downloadRange);
         return match[2] === "json" ? Response.json(data.cues, { headers: { "Cache-Control": "no-store" } })
           : new Response(request.method === "HEAD" ? null : data.vtt, { headers: vttHeaders });
       } catch {

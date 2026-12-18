@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withMp4Review, withPreviewServer } from "rendrix/player";
@@ -519,6 +519,29 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
       return !field.hidden && document.activeElement === field && field.value === "--at 0.437 --until 0.450" &&
         field.selectionStart === 0 && field.selectionEnd === field.value.length;
     })()`) ? true : null, "Clipboard denial should leave short valid time flags selected for manual copying");
+    const downloads = profile + "-retake";
+    await mkdir(downloads, { recursive: true });
+    await cdp("Page.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+    assert.deepEqual(await evaluate(`(() => {
+      const video = document.querySelector("video");
+      const visible = document.querySelector("#caption-visible");
+      visible.checked = false;
+      visible.dispatchEvent(new Event("change"));
+      const copy = document.querySelector("#mp4-download-retake-captions");
+      const enabled = !copy.disabled;
+      copy.click();
+      return [enabled, video.paused, Math.round(video.currentTime * 1000), video.playbackRate, video.querySelector("track").track.mode];
+    })()`, true), [true, true, 437, .5, "hidden"], "Downloading must not seek or restart playback");
+    let downloaded: string;
+    try {
+      downloaded = await until(async () => (await readdir(downloads)).includes("retake.srt")
+        ? await readFile(join(downloads, "retake.srt"), "utf8") : null, "The selected subtitle section was not downloaded");
+    } catch (error) {
+      const outcome = await evaluate('document.querySelector("#mp4-retake-caption-status").textContent');
+      throw new Error(String(error) + ". Page: " + outcome + ". Files: " + (await readdir(downloads)).join(", "), { cause: error });
+    }
+    assert.equal(downloaded, "1\n00:00:00,000 --> 00:00:00,013\n" + expected + "\n\n");
+    await evaluate('document.querySelector("#caption-visible").click()');
     console.log("PASS: saved MP4 loaded a cue range and copied exact replace-audio flags, with a selectable fallback");
     if (chapter) {
       // Use an overlapping point where Chrome has an active cue in both languages.

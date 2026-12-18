@@ -301,7 +301,10 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     '<p><button id="mp4-loop-play" type="submit">Repeat section</button> ' +
     '<button id="mp4-loop-clear" type="button" disabled>Stop repeating</button> ' +
     '<button id="mp4-copy-retake" type="button" disabled>Copy retake times</button> ' +
-    '<button id="mp4-bookmark-range" type="button" disabled>Bookmark section</button></p>' +
+    '<button id="mp4-bookmark-range" type="button" disabled>Bookmark section</button>' +
+    (hasCaptions || subtitleTracks ? ' <button id="mp4-download-retake-captions" type="button" disabled>Download section subtitles (SRT)</button> ' +
+      '<span id="mp4-retake-caption-status" role="status"></span>' : '') +
+    '</p>' +
     '<p><input id="mp4-retake-value" type="text" size="30" readonly hidden aria-label="Audio replacement time flags"> ' +
     '<span id="mp4-retake-status" role="status"></span></p>' +
     '<p id="mp4-loop-status" role="status">Choose at least 0.25 seconds on the original MP4 clock.</p></fieldset></form>' +
@@ -374,6 +377,9 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   const stop = document.querySelector("#mp4-loop-clear");
   const retake = document.querySelector("#mp4-copy-retake");
   const rangeBookmark = document.querySelector("#mp4-bookmark-range");
+  const downloadCaptions = document.querySelector("#mp4-download-retake-captions");
+  const captionDownloadStatus = document.querySelector("#mp4-retake-caption-status");
+  let downloadingCaptions = false;
   const retakeValue = document.querySelector("#mp4-retake-value");
   const retakeStatus = document.querySelector("#mp4-retake-status");
   const sectionStatus = document.querySelector("#mp4-loop-status");
@@ -421,6 +427,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     rangeBookmark.disabled = startField.validity.stepMismatch || endField.validity.stepMismatch ||
       !insideMedia(startField.valueAsNumber, endField.valueAsNumber);
     retake.disabled = copyingRetake || rangeBookmark.disabled;
+    if (downloadCaptions) downloadCaptions.disabled = downloadingCaptions || rangeBookmark.disabled;
   }
   function rangeChanged() {
     rangeRevision++;
@@ -464,6 +471,44 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     url.searchParams.set("range-end", end);
     history.replaceState(history.state, "", url);
     bookmarkStatus.textContent = "Bookmarked " + start + "–" + end + " s for this review session.";
+  });
+  downloadCaptions?.addEventListener("click", async () => {
+    if (downloadCaptions.disabled) return;
+    const start = startField.valueAsNumber, end = endField.valueAsNumber;
+    if (!insideMedia(start, end)) return;
+    const picker = document.querySelector("#caption-track-select");
+    const url = new URL(picker ? "./subtitle/" + picker.value + ".srt" : "./captions.srt", location.href);
+    url.searchParams.set("startMs", String(Math.round(start * 1000)));
+    url.searchParams.set("endMs", String(Math.round(end * 1000)));
+    downloadingCaptions = true;
+    refreshRetake();
+    captionDownloadStatus.textContent = "Preparing section subtitles…";
+    try {
+      const response = await fetch(url, { cache: "no-store" });
+      if (!response.ok) {
+        captionDownloadStatus.textContent = response.status === 409
+          ? "The source MP4 changed. Restart the review before downloading."
+          : "Could not prepare section subtitles (HTTP " + response.status + ").";
+        return;
+      }
+      const bytes = await response.arrayBuffer();
+      const downloadUrl = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+      try {
+        const link = document.createElement("a");
+        link.href = downloadUrl;
+        link.download = "retake.srt";
+        link.click();
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(downloadUrl), 1500);
+      }
+      captionDownloadStatus.textContent = bytes.byteLength ? "Section subtitles ready."
+        : "No cues in this section. An empty SRT was prepared.";
+    } catch {
+      captionDownloadStatus.textContent = "Could not prepare section subtitles. Check the local review terminal.";
+    } finally {
+      downloadingCaptions = false;
+      refreshRetake();
+    }
   });
   retake.addEventListener("click", async () => {
     if (retake.disabled || !insideMedia(startField.valueAsNumber, endField.valueAsNumber)) return;
