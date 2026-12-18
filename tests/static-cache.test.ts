@@ -8,8 +8,9 @@ const engine = process.env.RENDRIX_ENGINE;
 test("static frame reuse rejects unsupported outputs and display modes before spawning a worker", () => {
   const cli = resolve("packages/rendrix/src/cli.ts");
   for (const [args, message] of [
-    [["render", "missing.tsx", "--out", "none.wav"], "requires MP4 output"],
-    [["render", "missing.tsx", "--out", "none.mp4", "--renderer", "gpu"], "requires MP4 output"],
+    [["render", "missing.tsx", "--out", "none.gif"], "video output with the CPU or auto renderer"],
+    [["render", "missing.tsx", "--out", "none.wav"], "video output with the CPU or auto renderer"],
+    [["render", "missing.tsx", "--out", "none.mp4", "--renderer", "gpu"], "video output with the CPU or auto renderer"],
     [["render", "missing.tsx", "--out", "none", "--sequence"], "only applies to video render"],
     [["preview", "missing.tsx"], "only applies to video render"],
   ] as const) {
@@ -76,6 +77,64 @@ test.skipIf(!engine)("CPU static cache preserves RGBA, decoded audio and video P
     expect(embeddedPixels).toEqual(rgba.slice(15 * stride, 16 * stride));
     expect(embeddedPixels.some(value => value !== 255)).toBe(true);
     console.log("Verified static inline PNG reuse and mutable-path exclusion with exact RGBA and decoded MP4");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test.skipIf(!engine)("static reuse preserves decoded frames and transparent pixels outside MP4", async () => {
+  await mkdir("artifacts", { recursive: true });
+  const dir = await mkdtemp(resolve("artifacts/static-cache-containers-"));
+  const cli = resolve("packages/rendrix/src/cli.ts");
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  async function run(args: string[]) {
+    const child = Bun.spawn(args, { env: { ...process.env, RENDRIX_STATIC_CACHE: "0" },
+      stdout: "pipe", stderr: "pipe" });
+    const [code, output, errors] = await Promise.all([
+      child.exited, new Response(child.stdout).arrayBuffer(), new Response(child.stderr).text(),
+    ]);
+    if (code !== 0) throw new Error(`Process exited ${code}: ${errors}`);
+    return Buffer.from(output);
+  }
+
+  try {
+    const input = join(dir, "overlay.tsx");
+    await Bun.write(input, `import {useCurrentFrame} from "rendrix";
+      export const config={width:64,height:48,fps:30,durationInFrames:9};
+      export default function Scene() {
+        const frame = useCurrentFrame();
+        return <div style={{width:32,height:32,marginLeft:frame>=3&&frame<6?8:4,
+          background:frame>=3&&frame<6?"#0000ff":"#ff0000"}}/>;
+      }`);
+    for (const [ext, args, decoder] of [
+      ["mkv", ["--codec", "h264-mkv"], []],
+      ["ts", ["--codec", "h264-ts"], []],
+      ["mov", ["--codec", "prores", "--transparent", "--prores-profile", "4444"], []],
+      ["webm", ["--codec", "vp9", "--transparent"], ["-c:v", "libvpx-vp9"]],
+    ] as const) {
+      const alpha = ext === "mov" || ext === "webm";
+      let reference: Buffer | undefined;
+      for (const enabled of [false, true]) {
+        const out = join(dir, `${enabled}.${ext}`);
+        const report = JSON.parse((await run([process.execPath, cli, "render", input,
+          "--out", out, "--engine", engine!, "--renderer", "cpu", "--muted", ...args,
+          ...(enabled ? ["--reuse-static-frames"] : []),
+        ])).toString());
+        expect(report.backend).toBe("cpu");
+        expect(report.static_cache).toEqual({ enabled, reuses: enabled ? 6 : 0 });
+        const rgba = await run([ffmpeg, "-v", "error", ...decoder, "-i", out, "-map", "0:v:0",
+          "-c:v", "rawvideo", "-threads:v", "1", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"]);
+        const stride = 64 * 48 * 4;
+        expect(rgba.length).toBe(stride * 9);
+        if (alpha) {
+          expect(rgba[3]!).toBeLessThanOrEqual(1);
+          expect(rgba[(16 * 64 + 16) * 4 + 3]!).toBeGreaterThanOrEqual(254);
+        }
+        expect(rgba.subarray(0, stride).equals(rgba.subarray(3 * stride, 4 * stride))).toBe(false);
+        if (reference) expect(rgba.equals(reference)).toBe(true);
+        reference = rgba;
+      }
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
