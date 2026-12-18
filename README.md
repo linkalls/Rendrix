@@ -1007,6 +1007,9 @@ are rebased to that chapter's start. Use `--format json` for the same cue
 times as JSON, or `--format vtt` for a plain-text WebVTT sidecar for a
 browser `<track>`. With no cues, SRT output is empty and WebVTT has only
 its header. No media is altered. Without `--chapter` the full track is extracted.
+Use `--language jpn` (or e.g. `eng`) instead of `--track` to select by a
+three-letter MP4 language tag. If it matches multiple tracks, use
+`--list` and choose by index; no track is selected automatically.
 
 Track numbers are zero-based subtitle indexes, not FFmpeg stream indexes.
 Embedded captions require a zero-start MP4 and FFmpeg/FFprobe. Rendrix reads
