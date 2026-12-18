@@ -627,7 +627,35 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
         return window.reviewMedia === undefined && video?.readyState >= 2 && video.paused && !video.seeking &&
           Math.abs(video.currentTime - .437) < .001;
       })()`) ? true : null, "Reload did not restore the saved-MP4 bookmark without playing");
+      assert.deepEqual(await evaluate(`(() => {
+        const video = document.querySelector("video");
+        const set = (id, value) => {
+          const field = document.getElementById(id);
+          field.value = value; field.dispatchEvent(new Event("input"));
+        };
+        set("mp4-loop-start", "0.101");
+        set("mp4-loop-end", "0.203"); // Even section marks shorter than the repeat minimum can be saved.
+        document.querySelector("#mp4-bookmark-range").click();
+        const params = new URL(location.href).searchParams;
+        return [params.get("range-start"), params.get("range-end"), params.get("time"), video.paused, video.seeking];
+      })()`), ["0.101", "0.203", null, true, false]);
+      await cdp("Page.reload");
+      await until(async () => await evaluate(`(() => {
+        const video = document.querySelector("video");
+        return video?.readyState >= 2 && video.paused && !video.seeking && Math.abs(video.currentTime - .101) < .001 &&
+          document.querySelector("#mp4-loop-start").value === "0.101" &&
+          document.querySelector("#mp4-loop-end").value === "0.203" &&
+          !document.querySelector("#mp4-copy-retake").disabled &&
+          document.querySelector("#mp4-loop-clear").disabled;
+      })()`) ? true : null, "Reload did not restore the marked section without playing");
+      assert.deepEqual(await evaluate(`(() => {
+        document.querySelector("#bookmark-time").click();
+        const params = new URL(location.href).searchParams;
+        return [params.get("range-start"), params.get("range-end"), params.get("time")];
+      })()`), [null, null, "0.101"]);
       const invalid = new URL(url);
+      invalid.searchParams.set("range-start", "0.101");
+      invalid.searchParams.set("range-end", "999");
       invalid.searchParams.set("time", "999");
       await cdp("Page.navigate", {url: invalid.href});
       await until(async () => await evaluate(`(() => {
