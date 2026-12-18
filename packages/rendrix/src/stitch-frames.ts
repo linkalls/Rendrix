@@ -199,14 +199,16 @@ export function resolveStitchChapters(value: unknown, frameCount: number): Stitc
 }
 
 // FFmpeg may rebuild a stateful filter graph when a decoded frame changes
-// format, color properties or aspect ratio. Only the ordinary RGBA PNGs
-// emitted by a render (and equivalent square-pixel files) use held timestamps.
+// format, color properties or aspect ratio. Only ordinary 8-bit RGB or
+// RGBA PNGs with the same layout and square pixels use held timestamps.
 async function stableHoldPng(size: number, read: (offset: number, length: number) => Promise<Buffer>) {
   if (size < 45 || size > maxFrameBytes) return undefined;
   const header = await read(0, 33);
   if (header.length !== 33 || !header.subarray(0, 8).equals(pngSignature) ||
       header.readUInt32BE(8) !== 13 || header.toString("ascii", 12, 16) !== "IHDR" ||
-      !header.subarray(24, 29).equals(Buffer.from([8, 6, 0, 0, 0]))) return undefined;
+      header[24] !== 8 || ![2, 6].includes(header[25]!) ||
+      header[26] !== 0 || header[27] !== 0 || header[28] !== 0) return undefined;
+  const colorType = header[25];
   let sawData = false, aspectKey = "none";
   // Only need chunk headers; skip compressed payload without reading twice.
   for (let offset = 33, inspected = 0; offset + 12 <= size && inspected < 4096; inspected++) {
@@ -216,7 +218,7 @@ async function stableHoldPng(size: number, read: (offset: number, length: number
     const next = offset + 12 + length;
     if (next > size) return undefined;
     const kind = head.toString("ascii", 4);
-    if (kind === "IEND") return length === 0 && next === size && sawData ? aspectKey : undefined;
+    if (kind === "IEND") return length === 0 && next === size && sawData ? colorType + ":" + aspectKey : undefined;
     if (kind === "IDAT") sawData = true;
     else if (kind === "pHYs" && !sawData && aspectKey === "none" && length === 9) {
       const aspect = await read(offset + 8, 9);
