@@ -434,6 +434,16 @@ bun run rendrix add-captions subtitled.mp4 --captions narration.en.vtt --languag
 bun run rendrix extract-captions bilingual.mp4 --list
 ```
 
+To correct just one track in an existing bilingual or multilingual MP4 without re-rendering:
+
+```sh
+bun run rendrix extract-captions bilingual.mp4 --list
+bun run rendrix add-captions bilingual.mp4 --captions corrected.ja.srt --replace-track 0 --out corrected.mp4
+```
+
+`--replace-track` uses the zero-based index printed by `extract-captions --list` (not the FFmpeg stream number). The replaced track keeps its slot and dispositions; its language is inherited unless you pass `--language`. Other tracks, chapters, video and audio are verified before publication. This replaces an entire selectable track; it does not change burned-in text. It takes one SRT/VTT file, not `--append` or a manifest. Programmatically, pass `replaceTrack` to `addMp4Captions`.
+
+
 Pass `append: true` in the API. Each invocation adds one track, up to 16 total.
 Supported existing subtitle tracks are `mov_text` only. Their order, language,
 default/forced flags, and packet clocks and hashes are verified before
