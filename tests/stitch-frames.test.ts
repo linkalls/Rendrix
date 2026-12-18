@@ -676,7 +676,7 @@ test.skipIf(!ffmpegAvailable || process.platform === "win32")("long homogeneous 
         env: { ...process.env, RENDRIX_FFMPEG: wrapper, STITCH_REAL_FFMPEG: Bun.which(ffmpeg)!, STITCH_FFMPEG_LOG: log },
       });
       if (!child.success) throw new Error(child.stderr.toString());
-      expect((await readFile(log, "utf8")).includes("setpts=")).toBe(mode === "held");
+      expect((await readFile(log, "utf8")).includes(",setpts=")).toBe(mode === "held");
       outputs.push(await readFile(output));
     }
     expect(outputs[0]!.equals(outputs[1]!)).toBe(true);
