@@ -550,6 +550,35 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame
         expect(subtitlePackets(out, 0)).toBe(subtitlePackets(video, 0));
         expect(await extractMp4Chapters({ input: out })).toEqual(await extractMp4Chapters({ input: video }));
       }
+      const chapterBatchOut = join(dir, "二章一括.mp4");
+      const chapterBatchArgs = [process.execPath, cli, "replace-audio", video,
+        "--edits", manifest, "--out", chapterBatchOut];
+      await Bun.write(manifest, JSON.stringify([{ chapter: 2, audioMp3: "二節.mp3" }, { chapter: 1, audioWav: "一節.wav" }]));
+      const chapterBatch = JSON.parse(command(chapterBatchArgs).toString());
+      expect(chapterBatch.replacedRanges).toEqual([{ startSeconds: 0, endSeconds: .813 }, { startSeconds: .813, endSeconds: 3 }]);
+      const chapterBatchPcm = pcm(chapterBatchOut);
+      expect(chapterBatchPcm.length).toBe(originalPcm.length);
+      expect(energy(chapterBatchPcm, 0, 660, 4800, 2400)).toBeGreaterThan(650);
+      expect(energy(chapterBatchPcm, 0, 790, 43800, 2400)).toBeGreaterThan(650);
+      expect(quiet(chapterBatchPcm, 1.45, 1.55)).toBeLessThan(15);
+      expect(videoPackets(chapterBatchOut)).toBe(videoPackets(video));
+      expect(subtitlePackets(chapterBatchOut, 0)).toBe(subtitlePackets(video, 0));
+      expect(await extractMp4Chapters({ input: chapterBatchOut })).toEqual(await extractMp4Chapters({ input: video }));
+
+      const chapterBatchSnapshot = await Bun.file(chapterBatchOut).bytes();
+      for (const [entries, message] of [
+        [[{ chapter: 0, audioWav: "一節.wav" }], "from 1 to 64"],
+        [[{ chapter: 3, audioWav: "一節.wav" }], "has no chapter 3"],
+        [[{ chapter: 1, atSeconds: 0, audioWav: "一節.wav" }], "cannot be combined"],
+        [[{ chapter: 1, audioWav: "一節.wav" }, { atSeconds: .4, audioWav: "一節.wav" }], "overlap"],
+      ] as const) {
+        await Bun.write(manifest, JSON.stringify(entries));
+        const run = Bun.spawnSync([...chapterBatchArgs, "--force"], { stderr: "pipe" });
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr.toString()).toContain(message);
+        expect(await Bun.file(chapterBatchOut).bytes()).toEqual(chapterBatchSnapshot);
+      }
+
       const savedSlot = await Bun.file(slot).bytes();
       const chapterArgs = [process.execPath, cli, "replace-audio", video, "--audio-wav", wav, "--out", slot, "--force"];
       for (const [extra, message] of [
