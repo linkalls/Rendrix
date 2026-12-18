@@ -973,10 +973,31 @@ async function checkSnapshotSubtitles(url: string, profile: string) {
     await until(async () => await evaluate('typeof window.bookmarkMedia') === "undefined" ? true : null,
       "The bookmarked preview document did not reload");
     await atFrame(15, .65);
+    await bounds("7", "13");
+    assert.equal(await evaluate('document.querySelector("#snapshot-bookmark-range").disabled'), true);
+    await bounds("2", "13");
+    await evaluate('document.querySelector("#snapshot-bookmark-range").click()');
+    const selection = new URL(await evaluate("location.href") as string);
+    assert.equal(selection.searchParams.get("frame-in"), "2");
+    assert.equal(selection.searchParams.get("frame-out"), "13");
+    assert.equal(selection.searchParams.has("frame"), false);
+    await atFrame(15, .65);
+    await cdp("Page.reload");
+    await atFrame(2, .15);
+    assert.deepEqual(await rangeState(), ["--frames 2-3,12-13", false]);
+    await evaluate('document.querySelector("#bookmark-frame").click()');
+    const point = new URL(await evaluate("location.href") as string);
+    assert.equal(point.searchParams.get("frame"), "2");
+    assert.equal(point.searchParams.has("frame-in"), false);
+    assert.equal(point.searchParams.has("frame-out"), false);
+
     const discarded = new URL(url);
+    discarded.searchParams.set("frame-in", "7");
+    discarded.searchParams.set("frame-out", "13");
     discarded.searchParams.set("frame", "7");
     await cdp("Page.navigate", { url: discarded.href });
     await atFrame(13, .45);
+    assert.deepEqual(await rangeState(), ["--frames 1-3,12-16", false]);
   });
 }
 
