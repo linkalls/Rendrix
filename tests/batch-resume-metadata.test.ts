@@ -125,8 +125,10 @@ test.skipIf(!hasMediaTools)("batch deep verification rejects an undecodable pack
     expect(packets.length).toBeGreaterThan(1);
     const { pos, size } = packets.at(-1);
     const damaged = await readFile(out);
-    // Overwrite one access unit, not the MP4's packet table or timestamp metadata.
-    damaged.fill(0, Number(pos), Number(pos) + Number(size));
+    // Leave the NAL length and initial slice header bytes parseable. The
+    // demuxer can still report the exact clock, but the picture won't decode.
+    expect(Number(size)).toBeGreaterThan(12);
+    damaged.fill(0, Number(pos) + 12, Number(pos) + Number(size));
     await writeFile(out, damaged);
     const packetOnly = run([...verify, "--dry-run"]);
     if (packetOnly.exitCode !== 0) throw new Error(packetOnly.stderr.toString());
