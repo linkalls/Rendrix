@@ -300,7 +300,8 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     '<button id="mp4-mark-end" type="button">Mark current time as end</button></p>' +
     '<p><button id="mp4-loop-play" type="submit">Repeat section</button> ' +
     '<button id="mp4-loop-clear" type="button" disabled>Stop repeating</button> ' +
-    '<button id="mp4-copy-retake" type="button" disabled>Copy retake times</button></p>' +
+    '<button id="mp4-copy-retake" type="button" disabled>Copy retake times</button> ' +
+    '<button id="mp4-bookmark-range" type="button" disabled>Bookmark section</button></p>' +
     '<p><input id="mp4-retake-value" type="text" size="30" readonly hidden aria-label="Audio replacement time flags"> ' +
     '<span id="mp4-retake-status" role="status"></span></p>' +
     '<p id="mp4-loop-status" role="status">Choose at least 0.25 seconds on the original MP4 clock.</p></fieldset></form>' +
@@ -323,6 +324,16 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     if (!restoringBookmark || unavailable()) return;
     restoringBookmark = false;
     const params = new URL(location.href).searchParams;
+    const starts = params.getAll("range-start"), ends = params.getAll("range-end");
+    const secondsPattern = /^[0-9]{1,9}(?:[.][0-9]{1,3})?$/;
+    if (starts.length === 1 && ends.length === 1 && secondsPattern.test(starts[0]) && secondsPattern.test(ends[0])) {
+      const a = Number(starts[0]), b = Number(ends[0]);
+      if (insideMedia(a, b)) {
+        useReviewRange(Math.round(a * 1000), Math.round(b * 1000), "Bookmarked");
+        video.currentTime = a;
+        return;
+      }
+    }
     const values = params.getAll("time");
     if (values.length === 0 && chapterSelect) {
       const chapters = params.getAll("chapter");
@@ -337,7 +348,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
       }
       return;
     }
-    if (values.length !== 1 || !/^[0-9]{1,9}(?:[.][0-9]{1,3})?$/.test(values[0])) return;
+    if (values.length !== 1 || !secondsPattern.test(values[0])) return;
     const seconds = Number(values[0]);
     if (seconds <= video.duration) video.currentTime = seconds;
   }
@@ -347,6 +358,8 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     const seconds = (ms / 1000).toFixed(3);
     const url = new URL(location.href);
     url.searchParams.delete("chapter");
+    url.searchParams.delete("range-start");
+    url.searchParams.delete("range-end");
     url.searchParams.set("time", seconds);
     history.replaceState(history.state, "", url);
     bookmarkStatus.textContent = "Bookmarked " + seconds + " s for this review session.";
@@ -360,6 +373,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   const repeat = document.querySelector("#mp4-loop-play");
   const stop = document.querySelector("#mp4-loop-clear");
   const retake = document.querySelector("#mp4-copy-retake");
+  const rangeBookmark = document.querySelector("#mp4-bookmark-range");
   const retakeValue = document.querySelector("#mp4-retake-value");
   const retakeStatus = document.querySelector("#mp4-retake-status");
   const sectionStatus = document.querySelector("#mp4-loop-status");
@@ -404,8 +418,9 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
       b <= video.duration + 1e-9;
   }
   function refreshRetake() {
-    retake.disabled = copyingRetake || startField.validity.stepMismatch || endField.validity.stepMismatch ||
+    rangeBookmark.disabled = startField.validity.stepMismatch || endField.validity.stepMismatch ||
       !insideMedia(startField.valueAsNumber, endField.valueAsNumber);
+    retake.disabled = copyingRetake || rangeBookmark.disabled;
   }
   function rangeChanged() {
     rangeRevision++;
@@ -438,6 +453,17 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   chapterRange?.addEventListener("click", () => {
     const range = selectedChapterRange();
     if (range) useReviewRange(range.start, range.end, "Chapter");
+  });
+  rangeBookmark.addEventListener("click", () => {
+    if (rangeBookmark.disabled) return;
+    const start = startField.valueAsNumber.toFixed(3), end = endField.valueAsNumber.toFixed(3);
+    const url = new URL(location.href);
+    url.searchParams.delete("chapter");
+    url.searchParams.delete("time");
+    url.searchParams.set("range-start", start);
+    url.searchParams.set("range-end", end);
+    history.replaceState(history.state, "", url);
+    bookmarkStatus.textContent = "Bookmarked " + start + "–" + end + " s for this review session.";
   });
   retake.addEventListener("click", async () => {
     if (retake.disabled || !insideMedia(startField.valueAsNumber, endField.valueAsNumber)) return;
