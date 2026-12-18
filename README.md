@@ -1004,8 +1004,9 @@ bun run rendrix extract-captions corrected.mp4 --track 0 --chapter 2 > chapter2.
 Chapter numbers are one-based. Cues touching a chapter boundary without
 overlapping are omitted; crossing cues are clipped and all retained times
 are rebased to that chapter's start. Use `--format json` for the same cue
-times as JSON. With no cues in the chapter the SRT output is empty. No
-media is altered. Without `--chapter` the full track is extracted.
+times as JSON, or `--format vtt` for a plain-text WebVTT sidecar for a
+browser `<track>`. With no cues, SRT output is empty and WebVTT has only
+its header. No media is altered. Without `--chapter` the full track is extracted.
 
 Track numbers are zero-based subtitle indexes, not FFmpeg stream indexes.
 Embedded captions require a zero-start MP4 and FFmpeg/FFprobe. Rendrix reads
