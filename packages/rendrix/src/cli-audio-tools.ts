@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { replaceAudio, validateAudioEdits } from "./replace-audio";
 import { extractAudio } from "./extract-audio";
 import { getSilentParts } from "./silent-parts";
-import { addMp4Captions, addMp4CaptionTracks, setMp4Chapters, validateMp4CaptionTracks, type TimedMp4Chapter } from "./set-mp4-chapters";
+import { addMp4Captions, addMp4CaptionTracks, removeMp4Captions, setMp4Chapters, validateMp4CaptionTracks, type TimedMp4Chapter } from "./set-mp4-chapters";
 import { readChapterArray } from "./cli-chapters";
 import { extractMp4Captions, listMp4CaptionTracks } from "./extract-mp4-captions";
 import { writePlainWebVtt } from "./webvtt-text";
@@ -16,6 +16,7 @@ export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPU
 export const extractChaptersUsage = "Usage: rendrix extract-chapters INPUT.mp4 [--timeout-ms N]";
 export const extractCaptionsUsage = "Usage: rendrix extract-captions INPUT.mp4 [--list | [--track N | --language TAG] [--chapter N] [--format srt|vtt|json]] [--timeout-ms N]";
 export const addCaptionsUsage = "Usage: rendrix add-captions INPUT.mp4 (--captions FILE.srt|FILE.vtt [--language jpn] | --caption-manifest TRACKS.json) --out OUTPUT.mp4 [--append | --replace-track N] [--timeout-ms N] [--force]";
+export const removeCaptionsUsage = "Usage: rendrix remove-captions INPUT.mp4 (--track N | --all) --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const setChaptersUsage = "Usage: rendrix set-chapters INPUT.mp4 --chapters CHAPTERS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const silentPartsUsage = "Usage: rendrix silent-parts INPUT [--chapter N] [--threshold-db N] [--min-duration SECONDS] [--audio-stream-index N] [--timeout-ms N]";
 
@@ -247,6 +248,22 @@ export async function addCaptionsCli(args: string[]) {
     }
     console.log(JSON.stringify(await addMp4Captions({ ...common,
       captionsFile: local(single!, "Caption commands"), language: values.language, replaceTrack })));
+  });
+}
+
+export async function removeCaptionsCli(args: string[]) {
+  const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
+    options: { track: { type: "string" }, all: { type: "boolean" }, out: { type: "string" },
+      "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
+  const input = checkInput(positionals, tokens, removeCaptionsUsage, "Caption commands");
+  if (values.out === undefined || Boolean(values.all) === (values.track !== undefined)) {
+    throw new Error(removeCaptionsUsage);
+  }
+  const track = values.all ? "all" : numberFlag(values.track, "--track", true)!;
+  const outputLocation = local(values.out, "Caption commands");
+  const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
+  await withCancellation("remove-captions", async signal => {
+    console.log(JSON.stringify(await removeMp4Captions({ input, outputLocation, track, timeoutMs, force: values.force, signal })));
   });
 }
 

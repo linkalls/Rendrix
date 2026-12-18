@@ -65,3 +65,47 @@ test.skipIf(!mediaAvailable)("replaces only one selectable subtitle, leaving the
     await rm(dir, { recursive: true, force: true });
   }
 }, 25_000);
+
+test.skipIf(!mediaAvailable)("remove-captions removes a selected track or all tracks and preserves the source and chapters", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-remove-caption-"));
+  const file = (name: string) => join(dir, name);
+  const original = file("original.mp4"), labeled = file("labeled.mp4");
+  const input = file("input.mp4"), output = file("output.mp4");
+  const cliPath = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+  const inspect = (path: string) => JSON.parse(run(ffprobe, ["-v", "error",
+    "-show_entries", "stream=codec_type:stream_tags=language:stream_disposition=default:chapter", "-of", "json", path]));
+  try {
+    run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=blue:s=96x64:r=24:d=2",
+      "-f", "lavfi", "-i", "sine=frequency=420:sample_rate=48000:duration=2",
+      "-c:v", "libx264", "-c:a", "aac", original]);
+    await setMp4Chapters({ input: original, outputLocation: labeled, chapters: [{ startMs: 0, title: "港" }] });
+    const tracks = [{ language: "jpn", text: "日本語" }, { language: "eng", text: "English" }, { language: "fra", text: "Français" }];
+    await addMp4CaptionTracks({ input: labeled, outputLocation: input, tracks: await Promise.all(tracks.map(async ({ language, text }) => {
+      const captionsFile = file(language + ".srt");
+      await writeFile(captionsFile, "1\n00:00:00,230 --> 00:00:00,920\n" + text + "\n");
+      return { captionsFile, language };
+    })) });
+    const originalBytes = await readFile(input);
+    const remove = (...args: string[]) => run(process.execPath, [cliPath, "remove-captions", input, "--out", output, ...args]);
+    const languages = () => inspect(output).streams.filter((t: { codec_type: string }) => t.codec_type === "subtitle")
+      .map((t: { tags: { language: string } }) => t.tags.language);
+    expect(JSON.parse(remove("--track", "1")).chapterCount).toBe(1);
+    expect(languages()).toEqual(["jpn", "fra"]);
+    expect(run(ffmpeg, ["-v", "error", "-i", output, "-map", "0:s:1", "-f", "srt", "pipe:1"]))
+      .toContain("00:00:00,230 --> 00:00:00,920\nFrançais");
+    const committed = await readFile(output);
+    expect(() => remove("--force", "--track", "3")).toThrow("does not exist");
+    expect(() => remove("--force", "--track", "0", "--all")).toThrow("Usage:");
+    expect(await readFile(output)).toEqual(committed);
+    remove("--force", "--track", "0");
+    expect(languages()).toEqual(["eng", "fra"]);
+    expect(inspect(output).streams.filter((t: { codec_type: string }) => t.codec_type === "subtitle")
+      .map((t: { disposition: { default: number } }) => t.disposition.default)).toEqual([1, 0]);
+    remove("--force", "--all");
+    expect(languages()).toEqual([]);
+    expect(inspect(output)).toEqual(inspect(labeled));
+    expect(await readFile(input)).toEqual(originalBytes);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 25_000);
