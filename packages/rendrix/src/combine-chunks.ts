@@ -274,16 +274,23 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
   let reorderDelay = 0;
   let list = "ffconcat version 1.0\n";
   for (const [i, path] of sources.entries()) {
-    const info = await lstat(path, { bigint: true });
-    if (!info.isFile()) throw new Error("Video chunks must be regular local files");
-    if (path === output || (target && info.dev === target.dev && info.ino === target.ino)) throw new Error("Video output must differ from chunks");
     const begin = i * framesPerChunk, end = Math.min(begin + framesPerChunk, frames);
-    const scanned = await probePackets(path, video, fps, end - begin, begin, inputs, timeoutMs, signal);
-    const head = scanned.meta;
-    if (!head) throw new Error("No video chunk metadata found");
-    if (expected && expected.signature !== head.signature) throw new Error("Video chunks have mismatched encoding parameters");
-    expected ??= head;
-    reorderDelay = Math.max(reorderDelay, scanned.reorderDelay);
+    try {
+      const info = await lstat(path, { bigint: true });
+      if (!info.isFile()) throw new Error("Video chunks must be regular local files");
+      if (path === output || (target && info.dev === target.dev && info.ino === target.ino)) throw new Error("Video output must differ from chunks");
+      const scanned = await probePackets(path, video, fps, end - begin, begin, inputs, timeoutMs, signal);
+      const head = scanned.meta;
+      if (!head) throw new Error("No video chunk metadata found");
+      if (expected && expected.signature !== head.signature) throw new Error("Video chunks have mismatched encoding parameters");
+      expected ??= head;
+      reorderDelay = Math.max(reorderDelay, scanned.reorderDelay);
+    } catch (error) {
+      signal?.throwIfAborted();
+      const first = range.startFrame + begin, last = range.startFrame + end - 1;
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(`Video chunk ${i + 1}/${sources.length} (source frames ${first}-${last}, ${JSON.stringify(path)}): ${reason}`, { cause: error });
+    }
     // Round boundaries, not each chunk length independently, so the concat
     // demuxer's microsecond clock does not accumulate error across cuts.
     const micros = Math.round(end * 1_000_000 / fps) - Math.round(begin * 1_000_000 / fps);
