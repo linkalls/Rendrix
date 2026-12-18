@@ -819,7 +819,7 @@ only once:
 ```json
 [
   { "atSeconds": 12.350, "endSeconds": 14.100, "audioWav": "takes/first.wav" },
-  { "atSeconds": 54.120, "audioM4a": "takes/second.m4a" }
+  { "chapter": 4, "audioM4a": "takes/chapter-4.m4a" }
 ]
 ```
 
@@ -827,13 +827,17 @@ only once:
 bun run rendrix replace-audio source.mp4 --edits edits.json --out corrected.mp4
 ```
 
-Use 1–16 edits. Relative audio paths are relative to the JSON file.
+Use 1–16 edits. Relative audio paths are relative to the JSON file. Each edit
+can target a one-based embedded `chapter` or use `atSeconds` and optional
+`endSeconds`. A chapter entry replaces the entire chapter without shifting
+later audio and pads a shorter take with silence. Do not add seconds fields
+to a chapter entry. Chapter and timed entries may share the same manifest.
 The same AAC requirements apply. Edits run in time order, must not overlap
 after resampling, and must end within the source track. Adjacent edits are
 allowed. No overwrite or new result is published if validation fails.
 The command reports the actual times in `replacedRanges` in playback
 order. Use `edits` with absolute audio paths in the Bun API.
-Do not combine `--edits` with `--at`, `--until`, a separate audio file or `--pad-shorter`. The full padded interval counts for overlap validation.
+Do not combine `--edits` with the top-level `--chapter`, `--at`, `--until`, a separate audio file or `--pad-shorter`. The full padded interval counts for overlap validation.
 
 
 For `replace-audio`, `set-chapters` and `add-captions`, an output
