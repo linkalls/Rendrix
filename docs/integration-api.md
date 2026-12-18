@@ -627,6 +627,11 @@ bun run rendrix stitch-frames cards.json --out review.mp4 --audio-wav mix.wav \
 Image paths are relative to the manifest. The output and optional WAV path are relative to the
 working directory unless absolute, as is the optional captions path. Pass the two caption flags
 together for one selectable UTF-8 SRT/WebVTT track, with a three-letter ISO 639-2 language code.
+For multiple languages, use `--caption-manifest tracks.json` instead, with the same ordered
+`[{"captionsFile":"lesson-ja.vtt","language":"jpn"},{"captionsFile":"lesson-en.srt","language":"eng"}]`
+format as `render` and `add-captions`. Subtitle paths are relative to the caption manifest.
+In the API use `captionTracks: [{ file, language }, ...]` instead of `captionTrack` (1–16 tracks).
+Each track must have at least one cue inside the movie and must remain unchanged through export.
 Captions use the output clock after frame holds, not the manifest row numbers. Cues are clipped to
 the movie, and an empty track is rejected. The video, AAC packets and chapter positions are
 verified after embedding, before an output is published. The optional manifest `crf` sets H.264 quality.

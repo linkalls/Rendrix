@@ -34,6 +34,8 @@ export type StitchFramesOptions = {
   audioWav?: string;
   /** Optional selectable SRT/WebVTT subtitles on the expanded output frame clock. */
   captionTrack?: RenderCaptionTrack;
+  /** Multiple selectable tracks, in manifest order; use instead of captionTrack. */
+  captionTracks?: readonly RenderCaptionTrack[];
   outputLocation?: string | null;
   /** Overwrite the output only after a complete, verified encode. Default: false. */
   force?: boolean;
@@ -49,7 +51,7 @@ const maxBufferBytes = 256 * 1024 * 1024;
 const audioHz = 48_000;
 const keys = new Set([
   "frames", "chapters", "width", "height", "fps", "imageFormat", "codec", "pixelFormat",
-  "crf", "audioWav", "captionTrack", "outputLocation", "force", "signal", "cancelSignal", "timeoutMs",
+  "crf", "audioWav", "captionTrack", "captionTracks", "outputLocation", "force", "signal", "cancelSignal", "timeoutMs",
 ]);
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const vp8Keyframe = Buffer.from([0x9d, 0x01, 0x2a]);
@@ -369,11 +371,13 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   if (prior && !force) throw new Error("Output already exists");
   if (prior && !prior.isFile()) throw new Error("Output must be a regular file");
   // Clip to a whole millisecond inside the movie so MOV text cannot extend it.
-  const captions = options.captionTrack === undefined ? undefined :
-    (await loadRenderCaptions({ out: out ?? "buffer.mp4", captionTrack: options.captionTrack, signal },
-      { fps, durationInFrames: frameCount }, "floor"))[0]!;
-  if (captions && prior?.dev === captions.sourceStatus.dev && prior.ino === captions.sourceStatus.ino) {
-    throw new Error("Stitched output must differ from the captions file");
+  const captions = await loadRenderCaptions({ out: out ?? "buffer.mp4",
+    captionTrack: options.captionTrack, captionTracks: options.captionTracks, signal },
+    { fps, durationInFrames: frameCount }, "floor");
+  for (const { sourceStatus } of captions) {
+    if (prior?.dev === sourceStatus.dev && prior.ino === sourceStatus.ino) {
+      throw new Error("Stitched output must differ from the captions file");
+    }
   }
   const soundtrackRevision = soundtrack === undefined ? null : await validateSoundtrack(soundtrack, timeoutMs, signal);
   if (soundtrackRevision && prior?.dev === soundtrackRevision.dev && prior.ino === soundtrackRevision.ino) {
@@ -490,15 +494,20 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
       }
     }
     let finished = stage;
-    if (captions) {
-      const captionsFile = join(dir, "captions.srt");
-      await writeFile(captionsFile, captions.srt, { flag: "wx", encoding: "utf8", signal });
+    if (captions.length) {
+      const tracks = [];
+      for (const [index, { srt, language }] of captions.entries()) {
+        const captionsFile = join(dir, "captions-" + index + ".srt");
+        await writeFile(captionsFile, srt, { flag: "wx", encoding: "utf8", signal });
+        tracks.push({ captionsFile, language });
+      }
       finished = join(dir, "captioned.mp4");
-      await addMp4CaptionTracksOnMovieClock({ input: stage, outputLocation: finished,
-        tracks: [{ captionsFile, language: captions.language }], timeoutMs, signal },
+      await addMp4CaptionTracksOnMovieClock({ input: stage, outputLocation: finished, tracks, timeoutMs, signal },
         soundtrack === undefined ? undefined : audioHz);
-      if (!sameFileRevision(captions.sourceStatus, await stat(captions.file, { bigint: true }).catch(() => null))) {
-        throw new Error("Caption file changed during stitching");
+      for (const { file, sourceStatus } of captions) {
+        if (!sameFileRevision(sourceStatus, await stat(file, { bigint: true }).catch(() => null))) {
+          throw new Error("Caption file changed during stitching");
+        }
       }
     }
     await verifySoundtrackRevision();
