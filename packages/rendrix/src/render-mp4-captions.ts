@@ -92,7 +92,8 @@ export function readBatchCompositionCaptions(value: unknown, baseDir?: string): 
   });
 }
 
-export async function loadRenderCaptions(options: Request, timeline: RetimeCaptionsOptions): Promise<PreparedRenderCaptionTrack[]> {
+export async function loadRenderCaptions(options: Request, timeline: RetimeCaptionsOptions,
+  endRounding: "nearest" | "floor" = "nearest"): Promise<PreparedRenderCaptionTrack[]> {
   validateRenderCaptionTrack(options);
   const { captionTrack, captionTracks, signal } = options;
   const tracks = captionTracks ?? (captionTrack === undefined ? [] : [captionTrack]);
@@ -103,11 +104,14 @@ export async function loadRenderCaptions(options: Request, timeline: RetimeCapti
     const language = track.language;
     const sourceStatus = await stat(file, { bigint: true });
     const cut = retimeCaptions(await readCaptionFile(file, signal, "Render captions"), timeline);
-    if (!cut.cues.length) {
+    const end = endRounding === "floor" ? Math.floor(cut.frames * 1000 / cut.fps) : Math.round(cut.frames * 1000 / cut.fps);
+    const withinMovie = endRounding === "floor" ? cut.cues.flatMap(cue =>
+      cue.startMs < end ? [{ ...cue, endMs: Math.min(cue.endMs, end) }] : []) : cut.cues;
+    if (!withinMovie.length) {
       throw new Error("No captions are inside the retained render frames" +
         (captionTracks ? " for track " + (index + 1) + " (" + language + ")" : ""));
     }
-    const cues = normalizedCaptions(cut.cues, Math.round(cut.frames * 1000 / cut.fps));
+    const cues = normalizedCaptions(withinMovie, end);
     const srt = writeCutSrt(cues);
     if (Buffer.byteLength(srt) > maxCaptionBytes) throw new Error("Retimed render captions exceed 1 MiB");
     if (!sameFileRevision(sourceStatus, await stat(file, { bigint: true }).catch(() => null))) {

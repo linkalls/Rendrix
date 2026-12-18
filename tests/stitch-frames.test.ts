@@ -598,3 +598,55 @@ test.skipIf(!ffmpegAvailable)("sparse hold timing remains exact across hundreds 
     expect((await stitchFramesToVideo({ ...opts, frames })).equals(original)).toBe(true);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 25_000);
+
+test.skipIf(!ffmpegAvailable)("stitch embeds selectable Japanese captions without changing 29fps chapter or AAC timing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-stitch-captions-"));
+  try {
+    const red = join(dir, "red.png"), blue = join(dir, "blue.png");
+    makeFrame(red, "red"); makeFrame(blue, "blue");
+    const manifest = join(dir, "cards.json"), audio = join(dir, "mix.wav");
+    await writeFile(manifest, JSON.stringify({ ...size, fps: 29,
+      frames: [{ path: "red.png", holdFrames: 29 }, { path: "blue.png", holdFrames: 12 }],
+      chapters: [{ startFrame: 0, title: "問題" }, { startFrame: 29, title: "解答" }],
+    }));
+    command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=360:sample_rate=24000:duration=2",
+      "-c:a", "pcm_s16le", audio);
+    const vtt = join(dir, "lesson.vtt"), original = join(dir, "original.mp4"), output = join(dir, "with-captions.mp4");
+    await writeFile(vtt, "WEBVTT\n\n00:00:00.200 --> 00:00:00.800\n問題を読む\n\n00:00:01.000 --> 00:00:02.000\n答えを読む\n");
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const args = [process.execPath, cli, "stitch-frames", manifest, "--audio-wav", audio];
+    command(...args, "--out", original);
+    command(...args, "--out", output, "--captions", vtt, "--embed-captions", "jpn");
+    const chapters = (path: string) => JSON.parse(command(ffprobe, "-v", "error",
+      "-show_chapters", "-of", "json", path).toString()).chapters;
+    expect(chapters(output)).toEqual(chapters(original));
+    for (const selector of ["v:0", "a:0"]) {
+      const packets = (path: string) => command(ffprobe, "-v", "error", "-select_streams", selector,
+        "-show_packets", "-show_data_hash", "sha256", "-show_entries", "packet=pts,dts,duration,data_hash",
+        "-of", "compact=p=0", path);
+      expect(packets(output)).toEqual(packets(original));
+    }
+    expect(command(ffprobe, "-v", "error", "-select_streams", "s:0",
+      "-show_entries", "stream_tags=language", "-of", "csv=p=0", output).toString().trim()).toBe("jpn");
+    const srt = command(ffmpeg, "-v", "error", "-i", output, "-map", "0:s:0", "-f", "srt", "pipe:1").toString();
+    expect(srt).toContain("00:00:00,200 --> 00:00:00,800\n問題を読む");
+    expect(srt).toContain("00:00:01,000 --> 00:00:01,413\n答えを読む");
+
+    const silent = join(dir, "buffered.mp4");
+    await writeFile(silent, await stitchFramesToVideo({ ...size, fps: 29,
+      frames: [{ path: red, holdFrames: 41 }], captionTrack: { file: vtt, language: "jpn" },
+    }));
+    expect(command(ffprobe, "-v", "error", "-show_entries", "stream=codec_type",
+      "-of", "csv=p=0", silent).toString().trim().split(/\r?\n/u)).toEqual(["video", "subtitle"]);
+
+    const verified = await readFile(output);
+    await writeFile(vtt, "WEBVTT\n\n00:00:05.000 --> 00:00:06.000\n映像の外\n");
+    expect(() => command(...args, "--out", output, "--force", "--captions", vtt, "--embed-captions", "jpn"))
+      .toThrow("No captions are inside");
+    expect(() => command(...args, "--out", output, "--force", "--captions", vtt))
+      .toThrow("Use --captions and --embed-captions together");
+    expect(await readFile(output)).toEqual(verified);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
