@@ -144,18 +144,26 @@ export function createTikTokStyleCaptions({
   if (!Number.isFinite(combineTokensWithinMilliseconds) || combineTokensWithinMilliseconds < 0 ||
       !(breakOnSilenceAfterMilliseconds >= 0)) throw new Error("Invalid caption page interval");
   const pages: TikTokPage[] = [];
-  let previous: Caption | undefined;
+  let previousStartMs = -1;
+  let explicitBreak = false;
   let page: TikTokPage | undefined;
   for (const caption of captions) {
     validateCue(caption);
-    if (previous && caption.startMs < previous.startMs) throw new Error("Caption starts must be chronological");
+    if (caption.startMs < previousStartMs) throw new Error("Caption starts must be chronological");
+    previousStartMs = caption.startMs;
+    const visibleText = caption.text.trim() !== "";
     const wordBoundary = /^\s/.test(caption.text);
     // Use the active page's latest end, not just the previous token's:
     // chronological token starts can still have overlapping durations.
     const silenceBreak = page !== undefined && breakOnSilenceAfterMilliseconds !== Infinity &&
       caption.startMs - (page.startMs + page.durationMs) >= breakOnSilenceAfterMilliseconds;
-    const startsPage = !page || previous?.pageBreakAfter || silenceBreak ||
+    const startsPage = !page || explicitBreak || silenceBreak ||
       (wordBoundary && page.durationMs > combineTokensWithinMilliseconds);
+    // Empty recognizer tokens can carry separators, but must not create blank pages.
+    if (startsPage && !visibleText) {
+      explicitBreak ||= caption.pageBreakAfter === true;
+      continue;
+    }
     if (startsPage) {
       // Leave a real pause empty rather than extending old captions into it.
       if (page && !silenceBreak) page.durationMs = caption.startMs - page.startMs;
@@ -166,9 +174,9 @@ export function createTikTokStyleCaptions({
     const text = startsPage ? caption.text.trimStart() : caption.text;
     current.text += text;
     current.durationMs = Math.max(current.durationMs, caption.endMs - current.startMs);
-    current.tokens.push({ text, fromMs: caption.startMs, toMs: caption.endMs,
+    if (visibleText) current.tokens.push({ text, fromMs: caption.startMs, toMs: caption.endMs,
       ...(caption.pageBreakAfter ? { pageBreakAfter: true } : {}) });
-    previous = caption;
+    explicitBreak = caption.pageBreakAfter === true;
   }
   return { pages };
 }
