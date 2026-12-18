@@ -322,7 +322,21 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   function restoreBookmark() {
     if (!restoringBookmark || unavailable()) return;
     restoringBookmark = false;
-    const values = new URL(location.href).searchParams.getAll("time");
+    const params = new URL(location.href).searchParams;
+    const values = params.getAll("time");
+    if (values.length === 0 && chapterSelect) {
+      const chapters = params.getAll("chapter");
+      if (chapters.length !== 1 || !/^[1-9][0-9]?$/.test(chapters[0])) return;
+      const index = Number(chapters[0]) - 1;
+      if (index >= chapterSelect.options.length) return;
+      chapterSelect.selectedIndex = index;
+      const range = selectedChapterRange();
+      if (range) {
+        useReviewRange(range.start, range.end, "Chapter");
+        video.currentTime = range.start / 1000;
+      }
+      return;
+    }
     if (values.length !== 1 || !/^[0-9]{1,9}(?:[.][0-9]{1,3})?$/.test(values[0])) return;
     const seconds = Number(values[0]);
     if (seconds <= video.duration) video.currentTime = seconds;
@@ -332,6 +346,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     const ms = Math.min(Math.round(video.currentTime * 1000), Math.floor(video.duration * 1000));
     const seconds = (ms / 1000).toFixed(3);
     const url = new URL(location.href);
+    url.searchParams.delete("chapter");
     url.searchParams.set("time", seconds);
     history.replaceState(history.state, "", url);
     bookmarkStatus.textContent = "Bookmarked " + seconds + " s for this review session.";

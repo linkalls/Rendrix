@@ -638,6 +638,61 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
   });
 }
 
+
+async function checkInitialReviewChapter(input: string, profile: string, startMs: number) {
+  const bin = "packages/rendrix/src/cli.ts";
+  const env = { ...process.env, RENDRIX_ENGINE: join(profile, "nonexistent-engine") };
+  for (const [args, detail] of [
+    [["--chapter", "3"], "has no chapter 3"],
+    [["--chapter", "0"], "one-based integer"],
+    [["--chapter", "2", "--start-time", "0.1"], "not both"],
+  ] as const) {
+    const proc = Bun.spawnSync([process.execPath, bin, "review-mp4", input, ...args], {env, timeout: 5000});
+    assert.notEqual(proc.exitCode, 0);
+    assert.match(proc.stderr.toString(), new RegExp(detail));
+    assert.equal(proc.stdout.toString(), "");
+  }
+  const proc = Bun.spawn([process.execPath, bin, "review-mp4", input, "--chapter", "2"],
+    {env, stdout: "pipe", stderr: "inherit"});
+  try {
+    const reader = proc.stdout.getReader(), decoder = new TextDecoder();
+    let line = "";
+    while (!line.includes("\n")) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error("Chapter review exited before printing its URL");
+      line += decoder.decode(value, { stream: true });
+    }
+    reader.releaseLock();
+    const url = new URL(line.trim());
+    assert.equal(url.searchParams.get("chapter"), "2");
+    await inChrome(profile, async (cdp, evaluate) => {
+      await cdp("Page.navigate", { url: url.href });
+      await until(async () => await evaluate(`(() => {
+        const video = document.querySelector("video");
+        const picker = document.querySelector("#chapter-jump select");
+        const start = Number(document.querySelector("#mp4-loop-start")?.value);
+        const end = Number(document.querySelector("#mp4-loop-end")?.value);
+        return video?.readyState >= 2 && !video.seeking && video.paused &&
+          Math.abs(video.currentTime - ${startMs / 1000}) < 0.002 && picker?.selectedIndex === 1 &&
+          start === ${startMs / 1000} && end === Math.floor(video.duration * 1000) / 1000 &&
+          !document.querySelector("#mp4-copy-retake").disabled;
+      })()`) ? true : null, "Review did not open paused with the second chapter's exact range");
+      // An explicit bookmark time takes precedence over a chapter deep link.
+      url.searchParams.set("time", "0.437");
+      await cdp("Page.navigate", { url: url.href });
+      await until(async () => await evaluate(`(() => {
+        const video = document.querySelector("video");
+        return video?.readyState >= 2 && !video.seeking && video.paused &&
+          Math.abs(video.currentTime - .437) < 0.002 && document.querySelector("#mp4-loop-start")?.value === "";
+      })()`) ? true : null, "Bookmark time did not take precedence");
+    });
+  } finally {
+    if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGTERM");
+    await proc.exited;
+  }
+  assert.equal(proc.exitCode, 0);
+}
+
 async function checkSilentPng(url: string, profile: string, downloads: string, expected: Buffer[]) {
   await mkdir(downloads);
   const gates = new Map([9, 10].map(frame => [frame, Promise.withResolvers<void>()]));
@@ -1102,6 +1157,7 @@ try {
     await reviewProcess.exited;
   }
   assert.equal(reviewProcess.exitCode, 0);
+  await checkInitialReviewChapter(embedded, join(dir, "chrome-open-chapter"), chapter.startMs);
   assert.deepEqual(await Bun.file(embedded).bytes(), embeddedBytes);
   console.log("PASS: Chrome searched embedded subtitles and jumped to the saved MP4 chapters without changing its bytes");
   const expected = await Promise.all([9, 10].map(async frame => {
