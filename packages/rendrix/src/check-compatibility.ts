@@ -127,8 +127,19 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
   function bindingKeys(pattern: ts.ObjectBindingPattern) {
     return pattern.elements.flatMap(element => bindingKey(element) ?? []);
   }
-  const namespaceImports = new Map<ts.NamespaceImport, string>();
+  function externalImportAssignment(node: ts.Node) {
+    if (!ts.isImportEqualsDeclaration(node) || node.isTypeOnly ||
+        !ts.isExternalModuleReference(node.moduleReference)) return undefined;
+    const specifier = node.moduleReference.expression;
+    return specifier && ts.isStringLiteralLike(specifier) ? specifier : undefined;
+  }
+  const namespaceImports = new Map<ts.NamespaceImport | ts.ImportEqualsDeclaration, string>();
   for (const statement of file.statements) {
+    if (ts.isImportEqualsDeclaration(statement)) {
+      const specifier = externalImportAssignment(statement);
+      if (specifier && exportsByModule.has(specifier.text)) namespaceImports.set(statement, specifier.text);
+      continue;
+    }
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteralLike(statement.moduleSpecifier) ||
         !exportsByModule.has(statement.moduleSpecifier.text) || statement.importClause?.isTypeOnly) continue;
     const binding = statement.importClause?.namedBindings;
@@ -154,11 +165,12 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     ts.forEachChild(node, collectLiteralBindings);
   }
   collectLiteralBindings(file);
-  const mayUseScopedMedia = literalBindings.size > 0 || file.statements.some(statement =>
+  const assignedModules = Array.from(namespaceImports.values());
+  const mayUseScopedMedia = literalBindings.size > 0 || assignedModules.some(module => jsxMediaByModule.has(module)) || file.statements.some(statement =>
     ts.isImportDeclaration(statement) && ts.isStringLiteralLike(statement.moduleSpecifier) &&
     jsxMediaByModule.has(statement.moduleSpecifier.text));
 
-  const mayUseSourceFunctions = file.statements.some(statement =>
+  const mayUseSourceFunctions = assignedModules.some(module => sourceFunctionsByModule.has(module)) || file.statements.some(statement =>
     ts.isImportDeclaration(statement) && ts.isStringLiteralLike(statement.moduleSpecifier) &&
     sourceFunctionsByModule.has(statement.moduleSpecifier.text));
   let bindingChecker: ts.TypeChecker | undefined;
@@ -190,7 +202,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       const declarations = getDeclarations(expression);
       if (declarations.length !== 1) return undefined;
       const declaration = declarations[0]!;
-      if (ts.isNamespaceImport(declaration)) return namespaceImports.get(declaration);
+      if (ts.isNamespaceImport(declaration) || ts.isImportEqualsDeclaration(declaration)) return namespaceImports.get(declaration);
       if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name) ||
           !declaration.initializer || !ts.isVariableDeclarationList(declaration.parent) ||
           !(declaration.parent.flags & ts.NodeFlags.Const) || visited.has(declaration)) return undefined;
@@ -500,6 +512,14 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     }
   }
   function visit(node: ts.Node) {
+    if (ts.isImportEqualsDeclaration(node)) {
+      const specifier = externalImportAssignment(node);
+      if (specifier) {
+        checkImport(specifier.text, specifier, []);
+        onLiteralImport?.(specifier.text, specifier);
+      }
+      return;
+    }
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       checkTimelineProps(node);
       checkMediaProps(node);

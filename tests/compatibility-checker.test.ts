@@ -705,3 +705,42 @@ test("follow-local inspects the same relative modules as Bun's scoped-entry bund
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test("checks TypeScript require import assignments without running the entry", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-import-equals-"));
+  try {
+    const entry = join(root, "entry.tsx");
+    await mkdir(join(root, "public"));
+    await Bun.write(entry, [
+      'import R = require("remotion");',
+      'import bridge = require("./bridge.cjs");',
+      'import type OnlyTypes = require("./ignored");',
+      'import Player = require("@remotion/player");',
+      'R.delayRender();',
+      'R.staticFile("missing.png");',
+      'const scene = <R.Audio playbackRate={0} src="voice.wav"/>;',
+      'function shadow(R: { delayRender: () => void }) { R.delayRender(); }',
+      'console.log(scene, bridge.label, Player, typeof shadow);',
+      'throw new Error("never execute this fixture");',
+    ].join("\n"));
+    await Bun.write(join(root, "bridge.cts"), 'import "@remotion/unimplemented-bridge"; export const label = "REACHED_CTS";');
+    await Bun.write(join(root, "ignored.ts"), 'import "@remotion/unimplemented-type-only"; export type T = string;');
+    const bundle = await Bun.build({entrypoints: [entry], target: "bun", external: ["remotion", "@remotion/*", "react", "react/*"]});
+    expect(bundle.success).toBe(true);
+    const js = await bundle.outputs[0]!.text();
+    expect(js).toContain("REACHED_CTS");
+    expect(js).not.toContain("@remotion/unimplemented-type-only");
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", entry, "--follow-local", "--public-dir", join(root,"public")],
+      { stdout: "pipe", stderr: "inherit" });
+    const report = await new Response(cli.stdout).json() as Awaited<ReturnType<typeof checkCompatibility>>;
+    expect(await cli.exited).toBe(1);
+    expect(report.scannedFiles).toBe(2);
+    expect(report.issues.map(({ api }) => api).sort()).toEqual([
+      "@remotion/player", "@remotion/unimplemented-bridge", "remotion:Audio.playbackRate",
+      "remotion:delayRender", "remotion:staticFile.local-source",
+    ].sort());
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
