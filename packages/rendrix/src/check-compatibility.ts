@@ -147,7 +147,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
   }
   const literalBindings = new Map<ts.VariableDeclaration, ts.CallExpression>();
   function collectLiteralBindings(node: ts.Node) {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer &&
+    if (ts.isVariableDeclaration(node) && (ts.isIdentifier(node.name) || ts.isObjectBindingPattern(node.name)) && node.initializer &&
         ts.isVariableDeclarationList(node.parent) && (node.parent.flags & ts.NodeFlags.Const)) {
       let value = node.initializer;
       let awaited = false;
@@ -193,6 +193,11 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     return callee.kind === ts.SyntaxKind.ImportKeyword ||
       (ts.isIdentifier(callee) && callee.text === "require" && !getDeclarations(callee).length);
   }
+  function literalModuleForBinding(declaration: ts.VariableDeclaration) {
+    const loader = literalBindings.get(declaration);
+    const specifier = loader?.arguments[0];
+    return loader && specifier && ts.isStringLiteralLike(specifier) && isModuleLoader(loader) ? specifier.text : undefined;
+  }
   function namespaceModule(expression: ts.Expression) {
     if (!namespaceImports.size && !literalBindings.size) return undefined;
     const visited = new Set<ts.VariableDeclaration>();
@@ -206,11 +211,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name) ||
           !declaration.initializer || !ts.isVariableDeclarationList(declaration.parent) ||
           !(declaration.parent.flags & ts.NodeFlags.Const) || visited.has(declaration)) return undefined;
-      const loader = literalBindings.get(declaration);
-      if (loader) {
-        const module = loader.arguments[0];
-        return isModuleLoader(loader) && ts.isStringLiteralLike(module) ? module.text : undefined;
-      }
+      if (literalBindings.has(declaration)) return literalModuleForBinding(declaration);
       visited.add(declaration);
       expression = declaration.initializer;
     }
@@ -246,7 +247,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
             !(pattern.parent.parent.flags & ts.NodeFlags.Const) ||
             pattern.parent.getEnd() > expression.getStart(file)) return undefined;
         const key = bindingKey(declaration);
-        const module = key && namespaceModule(pattern.parent.initializer);
+        const module = key && (literalModuleForBinding(pattern.parent) ?? namespaceModule(pattern.parent.initializer));
         return module && key ? { module, name: key.text } : undefined;
       }
       if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name) || !declaration.initializer ||
