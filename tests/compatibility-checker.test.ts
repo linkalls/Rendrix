@@ -780,3 +780,43 @@ test("checks media and asset usage after direct destructuring of scoped module l
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("CLI finds invalid literal Sequence and Freeze frames without executing a project", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-frame-preflight-"));
+  try {
+    const path = join(dir, "clock.tsx");
+    await Bun.write(path, [
+      'import { Sequence as Clip, Freeze } from "remotion";',
+      'import * as R from "remotion";',
+      'const Cut = Clip, bad = -2;',
+      'throw new Error("do not execute the entry");',
+      'export default (props) => <>',
+      '  <Cut from={1.5} />',
+      '  <Clip durationInFrames={0} />',
+      '  <Clip trimBefore={bad} />',
+      '  <Clip freeze={-1} />',
+      '  <Freeze frame={2.5} />',
+      '  <R.Freeze frame="3" />',
+      '  <Clip from={-20} durationInFrames={Infinity} trimBefore={0} freeze={null} />',
+      '  <Freeze frame={0} />',
+      '  <Clip from={1.5} {...props} />',
+      '  <R.Freeze frame={props.frame} />',
+      '  <Clip loop durationInFrames={0} />',
+      '  <Clip {...props} from={1.5} />',
+      '</>;',
+    ].join("\n"));
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", path],
+      { stdout: "pipe", stderr: "inherit" });
+    const report = await new Response(cli.stdout).json();
+    expect(await cli.exited).toBe(1);
+    expect(report.issues.map(({ line, api }: { line: number; api: string }) => [line, api])).toEqual([
+      [6, "remotion:Sequence.from"], [7, "remotion:Sequence.durationInFrames"],
+      [8, "remotion:Sequence.trimBefore"], [9, "remotion:Sequence.freeze"],
+      [10, "remotion:Freeze.frame"], [11, "remotion:Freeze.frame"],
+      [16, "remotion:Sequence.loop"], [17, "remotion:Sequence.from"],
+    ]);
+    expect(report.issues[0].column).toBe(8);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
