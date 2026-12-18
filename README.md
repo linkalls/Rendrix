@@ -1024,6 +1024,12 @@ are rebased to that chapter's start. Use `--format json` for the same cue
 times as JSON, or `--format vtt` for a plain-text WebVTT sidecar for a
 browser `<track>`. With no cues, SRT output is empty and WebVTT has only
 its header. No media is altered. Without `--chapter` the full track is extracted.
+For an exact retake interval rather than a chapter, use
+`bun run rendrix extract-captions corrected.mp4 --track 0 --at 12.350 --until 14.100 > retake.srt`.
+Both times are required, in seconds to millisecond precision. Cues outside the
+interval are omitted; crossing cues are clipped and the result starts from the
+selected interval's clock, not the original timestamp. The MP4 is not changed.
+The Bun API accepts the same boundaries as `startMs` and `endMs`.
 Use `--language jpn` (or e.g. `eng`) instead of `--track` to select by a
 three-letter MP4 language tag. If it matches multiple tracks, use
 `--list` and choose by index; no track is selected automatically.

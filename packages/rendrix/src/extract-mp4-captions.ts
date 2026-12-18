@@ -8,7 +8,16 @@ import { serializeSrt } from "./remotion-captions";
 
 export type Mp4CaptionTrack = { track: number; codec: string; language: string | null; isDefault: boolean };
 export type ListMp4CaptionTracksOptions = { input: string; timeoutMs?: number; signal?: AbortSignal };
-export type ExtractMp4CaptionsOptions = ListMp4CaptionTracksOptions & { track?: number; /** Three-letter MP4 language tag, only if unique. */ language?: string; /** One-based embedded chapter, with rebased cue times. */ chapter?: number };
+export type ExtractMp4CaptionsOptions = ListMp4CaptionTracksOptions & {
+  track?: number;
+  /** Three-letter MP4 language tag, only if unique. */
+  language?: string;
+  /** One-based embedded chapter, with rebased cue times. */
+  chapter?: number;
+  /** Inclusive start and exclusive end on the source clock, in integer milliseconds. */
+  startMs?: number;
+  endMs?: number;
+};
 export type ExtractedMp4Captions = { track: Mp4CaptionTrack; cues: Subtitle[]; srt: string };
 
 type ProbedTrack = { codec_name?: unknown; tags?: {language?: unknown}; disposition?: {default?: unknown} };
@@ -37,11 +46,11 @@ function boundedUtf8(limit: number) {
 
 async function probeCaptions(options: ExtractMp4CaptionsOptions, extract = false) {
   for (const key of Object.keys(options)) {
-    if (!keys.has(key) && !(extract && (key === "track" || key === "language" || key === "chapter"))) throw new Error("Unsupported MP4 caption option: " + key);
+    if (!keys.has(key) && !(extract && (key === "track" || key === "language" || key === "chapter" || key === "startMs" || key === "endMs"))) throw new Error("Unsupported MP4 caption option: " + key);
   }
   const input = localAudioPath(options.input, "input", "MP4 caption tools");
   if (extname(input).toLowerCase() !== ".mp4") throw new Error("Caption extraction requires a local MP4 input");
-  const { timeoutMs = 120_000, signal, track, language, chapter } = options;
+  const { timeoutMs = 120_000, signal, track, language, chapter, startMs, endMs } = options;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) throw new RangeError("Invalid caption timeoutMs");
   if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError("Invalid caption signal");
   if (language !== undefined && (typeof language !== "string" || !/^[a-z]{3}$/i.test(language))) {
@@ -54,11 +63,20 @@ async function probeCaptions(options: ExtractMp4CaptionsOptions, extract = false
   if (chapter !== undefined && (!Number.isSafeInteger(chapter) || chapter < 1 || chapter > 64)) {
     throw new RangeError("Caption chapter must be a one-based integer from 1 to 64");
   }
+  const timed = startMs !== undefined || endMs !== undefined;
+  if (timed) {
+    if (chapter !== undefined) throw new Error("Chapter and a timed caption range cannot be combined");
+    if (startMs === undefined || endMs === undefined) throw new Error("Provide both start and end for a timed caption range");
+    if (!Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) || startMs < 0) {
+      throw new RangeError("Caption range requires nonnegative integer milliseconds");
+    }
+    if (endMs <= startMs) throw new RangeError("Caption range must end after start");
+  }
   signal?.throwIfAborted();
   if (!(await lstat(input)).isFile()) throw new Error("MP4 source must be a regular file");
   const subtitleEntries = "stream=codec_name:stream_tags=language:stream_disposition=default";
-  const entries = chapter === undefined ? "format=start_time:" + subtitleEntries :
-    "format=start_time,duration:" + subtitleEntries + ":" + chapterProbeEntries;
+  const entries = "format=start_time" + (timed || chapter !== undefined ? ",duration" : "") +
+    ":" + subtitleEntries + (chapter !== undefined ? ":" + chapterProbeEntries : "");
   const { stdout } = await runAudioCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
     ...localMediaArgs, "-select_streams", "s",
     "-show_entries", entries,
@@ -109,6 +127,11 @@ export async function extractMp4Captions(options: ExtractMp4CaptionsOptions): Pr
       startMs: selected.startMs,
       endMs: chapters[chapter]?.startMs ?? mp4ChapterDurationMs(Number(probe.format?.duration)),
     };
+  } else if (options.startMs !== undefined && options.endMs !== undefined) {
+    if (options.endMs > mp4ChapterDurationMs(Number(probe.format?.duration))) {
+      throw new RangeError("Caption range exceeds the MP4 duration");
+    }
+    range = { startMs: options.startMs, endMs: options.endMs };
   }
   const { stdout: srt } = await runAudioCommand(process.env.RENDRIX_FFMPEG || "ffmpeg", [
     "-nostdin", ...localMediaArgs, "-i", input, "-map", "0:s:" + track.track,
