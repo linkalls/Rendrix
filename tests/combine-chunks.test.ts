@@ -301,6 +301,33 @@ test("joins high-chroma H.264 with odd dimensions and preserves encoded packets 
   } finally { await rm(dir, { force: true, recursive: true }); }
 }, 30_000);
 
+
+test.skipIf(process.platform === "win32")("combine-chunks refuses to publish when another process replaces the narration WAV", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-audio-revision-"));
+  try {
+    const first = join(dir, "a.mp4"), wav = join(dir, "mix.wav"), output = join(dir, "out.mp4");
+    const replacement = join(dir, "mix-new.wav"), wrapper = join(dir, "ffmpeg-wrapper");
+    makeClip(first, 4, "blue");
+    makeWav(wav, 0.2);
+    makeWav(replacement, 0.5);
+    const replacementBytes = await readFile(replacement);
+    await combineChunks({ videoFiles: [first], outputLocation: output, codec: "h264", fps: 30,
+      framesPerChunk: 4, compositionDurationInFrames: 4, audioWav: wav });
+    const before = await readFile(output);
+    await writeFile(wrapper, '#!/bin/sh\nmv "$REPLACEMENT_WAV" "$MIX_WAV" || exit $?\nexec "$REAL_FFMPEG" "$@"\n', { mode: 0o755 });
+    const proc = Bun.spawnSync([
+      process.execPath, fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url)), "combine-chunks",
+      "--out", output, "--fps", "30", "--frames-per-chunk", "4", "--duration", "4",
+      "--audio-wav", wav, "--force", "--", first,
+    ], { env: { ...process.env, RENDRIX_FFMPEG: wrapper, REAL_FFMPEG: ffmpeg, REPLACEMENT_WAV: replacement, MIX_WAV: wav } });
+    expect(proc.exitCode).not.toBe(0);
+    expect(proc.stderr.toString()).toContain("Soundtrack changed during chunk joining");
+    expect(await readFile(wav)).toEqual(replacementBytes);
+    expect(await readFile(output)).toEqual(before);
+    expect((await readdir(dir)).some(name => name.startsWith(".rendrix-combine-"))).toBe(false);
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, 30_000);
+
 test("combine-chunks CLI joins local files in argument order without clobbering", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-chunks-cli-"));
   try {

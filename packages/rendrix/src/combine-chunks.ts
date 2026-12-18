@@ -194,7 +194,8 @@ function concatPath(path: string) {
 }
 
 async function validateSoundtrack(path: string, timeoutMs: number, signal?: AbortSignal) {
-  if (extname(path).toLowerCase() !== ".wav" || !(await lstat(path)).isFile()) {
+  const revision = await lstat(path, { bigint: true });
+  if (extname(path).toLowerCase() !== ".wav" || !revision.isFile()) {
     throw new Error("combineChunks audioWav requires a regular local .wav file");
   }
   const { stdout } = await runMediaCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
@@ -208,6 +209,7 @@ async function validateSoundtrack(path: string, timeoutMs: number, signal?: Abor
       audio.time_base !== `1/${String(audio.sample_rate)}` || !integer(audio.duration_ts, 1, Number.MAX_SAFE_INTEGER)) {
     throw new Error(`combineChunks audioWav requires a nonempty mono or stereo, ${narrationWavRates}, 16- or 24-bit PCM WAV`);
   }
+  return revision;
 }
 
 function gcd(a: number, b: number): number {
@@ -266,7 +268,16 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
     captions.push({ captionsFile, language: track.language, revision });
   }
   const soundtrack = audioWav === undefined ? undefined : localAudioPath(audioWav, "audioWav", "combineChunks");
-  if (soundtrack !== undefined) await validateSoundtrack(soundtrack, timeoutMs, signal);
+  const soundtrackRevision = soundtrack === undefined ? undefined : await validateSoundtrack(soundtrack, timeoutMs, signal);
+  if (soundtrackRevision && target?.dev === soundtrackRevision.dev && target.ino === soundtrackRevision.ino) {
+    throw new Error("Video output must differ from the soundtrack file");
+  }
+  const verifySoundtrackRevision = async () => {
+    if (soundtrack !== undefined && soundtrackRevision &&
+        !sameFileRevision(soundtrackRevision, await lstat(soundtrack, { bigint: true }).catch(() => null))) {
+      throw new Error("Soundtrack changed during chunk joining; the output was not overwritten");
+    }
+  };
   const rate = sampleRate ?? 48_000;
   const audioOutput: OutputAudio | undefined = soundtrack === undefined ? undefined : { rate, samples: Math.round(frames * rate / fps) };
   const inputs = new Bun.CryptoHasher("sha256");
@@ -314,6 +325,7 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
     // Represent both video frame boundaries and AAC edit-list sample boundaries.
     const movieScale = audioOutput === undefined ? expected.scale : fps / gcd(fps, audioOutput.rate) * audioOutput.rate;
     // Use an integer sample clock: a floating-point N/SR/TB can truncate a PTS by one tick.
+    await verifySoundtrackRevision();
     await runMediaCommand(process.env.RENDRIX_FFMPEG || "ffmpeg", [
       "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-format_whitelist", "concat,mov",
       "-f", "concat", "-safe", "0", "-auto_convert", "0", "-i", manifest,
@@ -352,6 +364,7 @@ export async function combineChunks(options: CombineChunksOptions): Promise<void
         }
       }
     }
+    await verifySoundtrackRevision();
     await publishStagedMp4(ready, output, target, signal);
   } finally {
     await rm(dir, { recursive: true, force: true });
