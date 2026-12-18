@@ -352,6 +352,20 @@ test("combine-chunks CLI joins local files in argument order without clobbering"
       expect(rejected.exitCode).not.toBe(0);
       expect(rejected.stderr.toString()).toContain(error);
     }
+    const safeBefore = await readFile(output);
+    makeClip(join(dir, "wrong-length.mp4"), 1, "blue");
+    for (const [badName, detail] of [
+      ["wrong-length.mp4", "Expected 2 video packets but found 1"],
+      ["missing.mp4", "ENOENT"],
+    ] as const) {
+      const badInput = cli([...flags, "--force", "--", "-先頭.mp4", badName]);
+      expect(badInput.exitCode).not.toBe(0);
+      const stderr = badInput.stderr.toString();
+      expect(stderr).toContain("Video chunk 2/2 (source frames 9-10,");
+      expect(stderr).toContain(badName);
+      expect(stderr).toContain(detail);
+      expect(await readFile(output)).toEqual(safeBefore);
+    }
     const rateFlags = [...flags, "--sample-rate", "44100", "--force", ...inputs];
     const customRate = cli(rateFlags);
     if (customRate.exitCode) throw new Error(customRate.stderr.toString());

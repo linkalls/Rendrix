@@ -385,7 +385,7 @@ For Matroska, use an `.mkv` filename with `--codec av1`. Sound is stereo 48 kHz 
 
 For WebM, use a `.webm` filename with `--codec av1`. Sound is stereo 48 kHz Opus when present. A bare `.webm` filename still selects VP9 unless the composition supplies a compatible codec or the caller selects another encoder.
 
-The Remotion-style API accepts `codec: "av1"` with a local `.mp4`, `.mkv` or `.webm` file. Omitted or null `outputLocation` still returns MP4 bytes. Use `pixelFormat: "yuv420p10le"` to opt into 10-bit SDR. Native calls can set `encoder: "libaom-av1"` and `av1PixelFormat: "yuv420p10le"`. Alpha, HDR and hardware encoding are outside this route. Use `combine-chunks --codec av1` to join matching 8-bit or 10-bit MP4 chunks without re-encoding their video.
+The Remotion-style API accepts `codec: "av1"` with a local `.mp4`, `.mkv` or `.webm` file. Omitted or null `outputLocation` still returns MP4 bytes. Use `pixelFormat: "yuv420p10le"` to opt into 10-bit SDR. Native calls can set `encoder: "libaom-av1"` and `av1PixelFormat: "yuv420p10le"`. Alpha, HDR and hardware encoding are outside this route. Use `combine-chunks --codec av1` to join matching 8-bit or 10-bit MP4 chunks without re-encoding their video. For any supported codec, if an input chunk fails verification, the CLI reports its one-based argument position, path and inclusive composition frame range so you can rerender just that chunk (including when joining a `--frames` subrange). An existing output is left untouched.
 
 ## Export WebM
 
