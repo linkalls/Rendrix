@@ -616,6 +616,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     '<p id="loop-status" role="status">Choose at least 0.25 seconds. Both frame numbers are included.</p></fieldset></form>' +
     '<p><label>Export range (zero-based) <input id="snapshot-export-frames" size="32" readonly></label> ' +
     '<button id="snapshot-copy-frames" type="button" disabled>Copy export range</button> ' +
+    '<button id="snapshot-bookmark-range" type="button" disabled>Bookmark selection</button> ' +
     '<span id="snapshot-export-status" role="status"></span></p>' +
     '<p id="snapshot-shortcuts">Focus this preview: Space plays or pauses, Left/Right steps one frame, Home/End jumps to the range edges.</p></section>' +
     `<script>
@@ -642,6 +643,7 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   const loopStatus = document.querySelector("#loop-status");
   const exportFrames = document.querySelector("#snapshot-export-frames");
   const copyFrames = document.querySelector("#snapshot-copy-frames");
+  const bookmarkRange = document.querySelector("#snapshot-bookmark-range");
   const exportStatus = document.querySelector("#snapshot-export-status");
   let copyingFrames = false;
   const position = document.querySelector("#frame-position");
@@ -675,16 +677,21 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
     position.textContent = "Source frame " + frame + " (range " + label + ")";
     field.placeholder = String(frame);
   }
-  function updateExportRange() {
+  function selectedBounds() {
     const a = loopFirst.value === "" && !loopFirst.validity.badInput ? first : loopFirst.valueAsNumber;
     const b = loopLast.value === "" && !loopLast.validity.badInput ? last : loopLast.valueAsNumber;
-    const valid = offsetOf(a) >= 0 && offsetOf(b) >= 0 && a <= b;
-    const parts = valid ? ranges.flatMap(([start, end]) => {
+    return offsetOf(a) >= 0 && offsetOf(b) >= 0 && a <= b ? [a, b] : null;
+  }
+  function updateExportRange() {
+    const bounds = selectedBounds();
+    const parts = bounds ? ranges.flatMap(([start, end]) => {
+      const [a, b] = bounds;
       const low = Math.max(start, a), high = Math.min(end - 1, b);
       return low <= high ? [low + "-" + high] : [];
     }) : [];
     exportFrames.value = parts.length ? "--frames " + parts.join(",") : "";
     copyFrames.disabled = field.disabled || copyingFrames || !parts.length;
+    bookmarkRange.disabled = field.disabled || !parts.length;
   }
   function updateAvailability() {
     const unavailable = video.readyState < 1 || video.error !== null;
@@ -742,9 +749,18 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
   function initializePosition() {
     if (!initialSeekDone && video.readyState >= 1 && !video.error) {
       initialSeekDone = true;
-      const requested = new URL(location.href).searchParams.get("frame");
-      const frame = requested !== null && /^[0-9]+$/.test(requested) ? Number(requested) : -1;
-      const start = offsetOf(frame) >= 0 ? frame : initial;
+      const params = new URL(location.href).searchParams;
+      const parseFrame = key => {
+        const value = params.get(key);
+        return value !== null && /^[0-9]+$/.test(value) ? Number(value) : -1;
+      };
+      const frame = parseFrame("frame"), a = parseFrame("frame-in"), b = parseFrame("frame-out");
+      const bookmarked = offsetOf(a) >= 0 && offsetOf(b) >= 0 && a <= b;
+      if (bookmarked) {
+        loopFirst.value = String(a);
+        loopLast.value = String(b);
+      }
+      const start = bookmarked ? a : offsetOf(frame) >= 0 ? frame : initial;
       if (start !== first) seekFrame(start);
     }
     updateAvailability();
@@ -869,10 +885,23 @@ export function snapshotPageBody(fps: number, firstFrame: number, frameCount: nu
       updateAvailability();
     }
   });
+  bookmarkRange.addEventListener("click", () => {
+    const bounds = selectedBounds();
+    if (bookmarkRange.disabled || !bounds) return;
+    const [a, b] = bounds;
+    const url = new URL(location.href);
+    url.searchParams.delete("frame");
+    url.searchParams.set("frame-in", String(a));
+    url.searchParams.set("frame-out", String(b));
+    history.replaceState(history.state, "", url);
+    exportStatus.textContent = "Bookmarked source frames " + a + "–" + b + " for this preview session.";
+  });
   bookmark.addEventListener("click", () => {
     if (bookmark.disabled) return;
     const frame = currentFrame();
     const url = new URL(location.href);
+    url.searchParams.delete("frame-in");
+    url.searchParams.delete("frame-out");
     url.searchParams.set("frame", String(frame));
     history.replaceState(history.state, "", url);
     bookmarkStatus.textContent = "Bookmarked source frame " + frame + " for this preview session.";
