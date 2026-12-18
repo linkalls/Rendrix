@@ -632,6 +632,38 @@ test.skipIf(!ffmpegAvailable)("stitch embeds selectable Japanese captions withou
     expect(srt).toContain("00:00:00,200 --> 00:00:00,800\n問題を読む");
     expect(srt).toContain("00:00:01,000 --> 00:00:01,413\n答えを読む");
 
+    const english = join(dir, "英語字幕.srt"), tracks = join(dir, "tracks.json"), bilingual = join(dir, "bilingual.mp4");
+    await writeFile(english, "1\n00:00:00,890 --> 00:00:01,550\nRead the answer\n");
+    await writeFile(tracks, JSON.stringify([
+      { captionsFile: "lesson.vtt", language: "jpn" },
+      { captionsFile: "英語字幕.srt", language: "eng" },
+    ]));
+    command(...args, "--out", bilingual, "--caption-manifest", tracks);
+    expect(chapters(bilingual)).toEqual(chapters(original));
+    expect(command(ffprobe, "-v", "error", "-select_streams", "s",
+      "-show_entries", "stream_tags=language", "-of", "csv=p=0", bilingual).toString().trim().split(/\r?\n/u))
+      .toEqual(["jpn", "eng"]);
+    expect(command(ffmpeg, "-v", "error", "-i", bilingual, "-map", "0:s:0", "-f", "srt", "pipe:1").toString()).toBe(srt);
+    expect(command(ffmpeg, "-v", "error", "-i", bilingual, "-map", "0:s:1", "-f", "srt", "pipe:1").toString())
+      .toContain("00:00:00,890 --> 00:00:01,413\nRead the answer");
+    for (const selector of ["v:0", "a:0"]) {
+      const fingerprint = (path: string) => command(ffprobe, "-v", "error", "-select_streams", selector,
+        "-show_packets", "-show_data_hash", "sha256", "-show_entries", "packet=pts,dts,duration,data_hash",
+        "-of", "compact=p=0", path);
+      expect(fingerprint(bilingual)).toEqual(fingerprint(original));
+    }
+    const intactDual = await readFile(bilingual);
+    await writeFile(english, "1\n00:00:05,000 --> 00:00:06,000\nOut of range\n");
+    expect(() => command(...args, "--out", bilingual, "--force", "--caption-manifest", tracks))
+      .toThrow("No captions are inside the retained render frames for track 2 (eng)");
+    expect(() => command(...args, "--out", bilingual, "--caption-manifest", tracks, "--captions", vtt, "--embed-captions", "jpn"))
+      .toThrow("Choose either --caption-manifest");
+    const captionTrack = { file: vtt, language: "jpn" };
+    await expect(stitchFramesToVideo({ ...size, frames: [red], captionTrack, captionTracks: [captionTrack] }))
+      .rejects.toThrow("Choose either captionTrack or captionTracks");
+    expect(await readFile(bilingual)).toEqual(intactDual);
+    expect((await readdir(dir)).some(name => name.startsWith(".rendrix-stitch-"))).toBe(false);
+
     const silent = join(dir, "buffered.mp4");
     await writeFile(silent, await stitchFramesToVideo({ ...size, fps: 29,
       frames: [{ path: red, holdFrames: 41 }], captionTrack: { file: vtt, language: "jpn" },
