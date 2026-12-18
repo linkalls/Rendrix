@@ -627,7 +627,8 @@ Without `audioWav`, the MP4 has no audio. Pass one premixed local 16- or 24-bit 
 16, 22.05, 24, 32, 44.1, 48 or 96 kHz. This includes mono WAV files from text-to-speech engines without preconversion.
 It starts at video time zero, is encoded to stereo 48 kHz AAC, and is trimmed or padded
 with silence to the nearest sample at the end of the selected frames. The resulting MP4 audio track's
-actual start and duration are verified. For a two-stage render of a composition, export a WAV with
+actual start and duration are verified. If the narration WAV is edited during stitching, the
+job fails rather than publishing an output with unverified audio. For a two-stage render of a composition, export a WAV with
 `renderMedia({codec: "wav", ...})` for the same frame selection and pass that file here. This does not
 take Remotion's `assetsInfo` or mix multiple sources. Use `renderMedia` to render and mix a composition
 in one step.
