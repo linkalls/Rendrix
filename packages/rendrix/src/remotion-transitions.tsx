@@ -3,6 +3,7 @@ import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from "./index
 import { measureSpring, spring } from "./remotion-spring";
 import { addSeriesFrames, exactFrameNumber, readRetimedPosition, RetimedSequenceContext, seriesItemSpan, type ExactFrame } from "./sequence-clock";
 import { SequenceAtExactStart } from "./timeline";
+import { edgeCropPath } from "./edge-crop";
 
 type Timing = {
   getDurationInFrames(options: { fps: number }): number;
@@ -100,26 +101,25 @@ function diagonalWipe(direction: DiagonalDirection, progress: number, exiting: b
 }
 
 function Wipe({ children, presentationDirection, presentationProgress, passedProps }: PresentationArgs<WipeProps>) {
-  const { width, height } = useVideoConfig();
   const progress = Math.max(0, Math.min(1, presentationProgress));
   const direction = passedProps.direction ?? "from-left";
   const exiting = presentationDirection === "exiting";
+  // Both scenes retain their full layout. Clip complementary regions so
+  // transparent pixels reveal the canvas, not the outgoing scene.
+  let clipPath: string | undefined;
   if (isDiagonal(direction)) {
-    if (exiting ? progress === 1 : progress === 0) return null;
-    const clipPath = diagonalWipe(direction, progress, exiting);
-    return <AbsoluteFill style={{ justifyContent: "center", alignItems: "center", clipPath }}>{children}</AbsoluteFill>;
+    clipPath = diagonalWipe(direction, progress, exiting);
+  } else {
+    const hidden = exiting ? progress : 1 - progress;
+    const clipFromStart = exiting === (direction === "from-left" || direction === "from-top");
+    const horizontal = direction === "from-left" || direction === "from-right";
+    clipPath = edgeCropPath("Wipe", horizontal
+      ? (clipFromStart ? { cropLeft: hidden } : { cropRight: hidden })
+      : (clipFromStart ? { cropTop: hidden } : { cropBottom: hidden }));
   }
-  if (exiting) return <AbsoluteFill>{children}</AbsoluteFill>;
-  if (progress === 0) return null;
-  const horizontal = direction === "from-left" || direction === "from-right";
-  const backwards = direction === "from-right" || direction === "from-bottom";
-  const hidden = 1 - progress;
-  const left = horizontal && backwards ? width * hidden : 0;
-  const top = !horizontal && backwards ? height * hidden : 0;
-  return <AbsoluteFill style={{ left, top, overflow: "hidden",
-    width: horizontal ? width * progress : width, height: horizontal ? height : height * progress }}>
-    <AbsoluteFill style={{ left: -left, top: -top, width, height }}>{children}</AbsoluteFill>
-  </AbsoluteFill>;
+  // Even a zero-area mask leaves child clocks and native audio intact.
+  return <AbsoluteFill style={{ justifyContent: "center", alignItems: "center",
+    clipPath: clipPath ?? "polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%)" }}>{children}</AbsoluteFill>;
 }
 export function wipe(props: WipeProps = {}): Presentation<WipeProps> {
   return { component: Wipe, props };
@@ -197,7 +197,7 @@ export function none(): Presentation<Record<string, never>> {
   return { component: NoPresentation, props: {} };
 }
 
-const skipAtRest = new Set<unknown>([Fade, Wipe, Iris, ClockWipe, NoPresentation]);
+const skipAtRest = new Set<unknown>([Fade, Iris, ClockWipe, NoPresentation]);
 
 type SequenceProps = {
   durationInFrames: number; trimBefore?: number; offset?: number; hidden?: boolean;

@@ -1,9 +1,9 @@
 import React from "react";
-import {AbsoluteFill, Composition, registerRoot} from "remotion";
+import {AbsoluteFill, Composition, Html5Audio, registerRoot, staticFile} from "remotion";
 import {TransitionSeries, linearTiming} from "@remotion/transitions";
 import {wipe} from "@remotion/transitions/wipe";
 
-const Scene = ({direction, transparentIncoming}) => <AbsoluteFill style={{background: "black"}}>
+const Scene = ({direction, transparentIncoming, withTone = false}) => <AbsoluteFill style={{background: "black"}}>
   <TransitionSeries>
     <TransitionSeries.Sequence durationInFrames={6}>
       <AbsoluteFill style={{background: "red"}}/>
@@ -11,6 +11,7 @@ const Scene = ({direction, transparentIncoming}) => <AbsoluteFill style={{backgr
     <TransitionSeries.Transition timing={linearTiming({durationInFrames: 4})} presentation={wipe({direction})}/>
     <TransitionSeries.Sequence durationInFrames={6}>
       {transparentIncoming ? null : <AbsoluteFill style={{background: "blue"}}/>}
+      {withTone && <Html5Audio src={staticFile("tone.wav")}/>}
     </TransitionSeries.Sequence>
   </TransitionSeries>
 </AbsoluteFill>;
