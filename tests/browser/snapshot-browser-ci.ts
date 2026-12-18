@@ -541,6 +541,28 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
       throw new Error(String(error) + ". Page: " + outcome + ". Files: " + (await readdir(downloads)).join(", "), { cause: error });
     }
     assert.equal(downloaded, "1\n00:00:00,000 --> 00:00:00,013\n" + expected + "\n\n");
+    if (!chapter) {
+      assert.deepEqual(await evaluate(`(() => {
+        const video = document.querySelector("video");
+        const button = document.querySelector("#mp4-download-retake-audio");
+        const enabled = !button.disabled;
+        button.click();
+        return [enabled, video.paused, Math.round(video.currentTime * 1000), video.playbackRate];
+      })()`, true), [true, true, 437, .5]);
+      const wav = join(downloads, "retake.wav");
+      try {
+        await until(async () => (await readdir(downloads)).includes("retake.wav") ? true : null,
+          "The selected audio section was not downloaded");
+      } catch (error) {
+        const outcome = await evaluate('document.querySelector("#mp4-retake-audio-status").textContent');
+        throw new Error(String(error) + ". Page: " + outcome, { cause: error });
+      }
+      const audio = Bun.spawnSync([process.env.RENDRIX_FFPROBE ?? "ffprobe", "-v", "error",
+        "-show_entries", "stream=codec_name,sample_rate,duration_ts", "-of", "json", wav]);
+      assert.equal(audio.exitCode, 0);
+      assert.deepEqual(JSON.parse(audio.stdout.toString()).streams,
+        [{ codec_name: "pcm_s24le", sample_rate: "48000", duration_ts: 624 }]);
+    }
     await evaluate('document.querySelector("#caption-visible").click()');
     console.log("PASS: saved MP4 loaded a cue range and copied exact replace-audio flags, with a selectable fallback");
     if (chapter) {
@@ -1177,7 +1199,7 @@ try {
   console.log("PASS: Chrome refresh restores the selected caption file even after two same-language tracks are reordered");
   const mp4 = join(dir, "既存.mp4"), reviewText = join(dir, "レビュー字幕.srt");
   assert.equal(Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error",
-    "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=1.4", "-i", tone, "-shortest",
+    "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=1.4", "-i", tone, "-t", "1.4",
     "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-movflags", "+faststart", mp4],
     { stderr: "inherit" }).exitCode, 0);
   await Bun.write(reviewText, ["1", "00:00:00,437 --> 00:00:00,690", "推古朝 <確認>", ""].join("\n"));

@@ -283,6 +283,8 @@ function subtitlePicker(picker: ReviewCaptionTracks | undefined) {
     '</select></label> <span id="caption-track-status" role="status"></span></p>';
 }
 
+export const maxReviewWavMs = 120_000;
+
 export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly TimedMp4Chapter[] = [], subtitleTracks?: ReviewCaptionTracks) {
   return '<h1>Review an existing MP4</h1>' +
     '<p>Playback uses the original file. No render or re-encode.</p>' +
@@ -302,6 +304,8 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     '<button id="mp4-loop-clear" type="button" disabled>Stop repeating</button> ' +
     '<button id="mp4-copy-retake" type="button" disabled>Copy retake times</button> ' +
     '<button id="mp4-bookmark-range" type="button" disabled>Bookmark section</button>' +
+    ' <button id="mp4-download-retake-audio" type="button" disabled title="First AAC-LC track, up to two minutes">Download section audio (WAV)</button> ' +
+    '<span id="mp4-retake-audio-status" role="status"></span>' +
     (hasCaptions || subtitleTracks ? ' <button id="mp4-download-retake-captions" type="button" disabled>Download section subtitles (SRT)</button> ' +
       '<span id="mp4-retake-caption-status" role="status"></span>' : '') +
     '</p>' +
@@ -379,7 +383,10 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   const rangeBookmark = document.querySelector("#mp4-bookmark-range");
   const downloadCaptions = document.querySelector("#mp4-download-retake-captions");
   const captionDownloadStatus = document.querySelector("#mp4-retake-caption-status");
-  let downloadingCaptions = false;
+  const downloadAudio = document.querySelector("#mp4-download-retake-audio");
+  const audioDownloadStatus = document.querySelector("#mp4-retake-audio-status");
+  let downloadingCaptions = false, downloadingAudio = false;
+  const maxAudioMs = ${maxReviewWavMs};
   const retakeValue = document.querySelector("#mp4-retake-value");
   const retakeStatus = document.querySelector("#mp4-retake-status");
   const sectionStatus = document.querySelector("#mp4-loop-status");
@@ -428,6 +435,8 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
       !insideMedia(startField.valueAsNumber, endField.valueAsNumber);
     retake.disabled = copyingRetake || rangeBookmark.disabled;
     if (downloadCaptions) downloadCaptions.disabled = downloadingCaptions || rangeBookmark.disabled;
+    downloadAudio.disabled = downloadingAudio || rangeBookmark.disabled ||
+      Math.round(endField.valueAsNumber * 1000) - Math.round(startField.valueAsNumber * 1000) > maxAudioMs;
   }
   function rangeChanged() {
     rangeRevision++;
@@ -472,6 +481,47 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     history.replaceState(history.state, "", url);
     bookmarkStatus.textContent = "Bookmarked " + start + "–" + end + " s for this review session.";
   });
+  function saveSectionBlob(blob, name) {
+    const downloadUrl = URL.createObjectURL(blob);
+    try {
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = name;
+      link.click();
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(downloadUrl), 1500);
+    }
+  }
+  downloadAudio.addEventListener("click", async () => {
+    if (downloadAudio.disabled) return;
+    const start = startField.valueAsNumber, end = endField.valueAsNumber;
+    const url = new URL("./section.wav", location.href);
+    url.searchParams.set("startMs", String(Math.round(start * 1000)));
+    url.searchParams.set("endMs", String(Math.round(end * 1000)));
+    downloadingAudio = true;
+    refreshRetake();
+    audioDownloadStatus.textContent = "Preparing section audio…";
+    try {
+      const response = await fetch(url, { cache: "no-store" });
+      if (!response.ok) {
+        const messages = {
+          409: "The source MP4 changed. Restart the review before downloading.",
+          422: "Could not extract audio. Check FFmpeg and that the first track is continuous, zero-start mono/stereo AAC-LC.",
+          503: "Audio extraction is busy or the review is closing.",
+          504: "Audio extraction timed out. Use extract-audio on the command line.",
+        };
+        audioDownloadStatus.textContent = messages[response.status] || "Could not prepare section audio (HTTP " + response.status + ").";
+        return;
+      }
+      saveSectionBlob(await response.blob(), "retake.wav");
+      audioDownloadStatus.textContent = "Section audio ready.";
+    } catch {
+      audioDownloadStatus.textContent = "Could not download section audio.";
+    } finally {
+      downloadingAudio = false;
+      refreshRetake();
+    }
+  });
   downloadCaptions?.addEventListener("click", async () => {
     if (downloadCaptions.disabled) return;
     const start = startField.valueAsNumber, end = endField.valueAsNumber;
@@ -492,15 +542,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
         return;
       }
       const bytes = await response.arrayBuffer();
-      const downloadUrl = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
-      try {
-        const link = document.createElement("a");
-        link.href = downloadUrl;
-        link.download = "retake.srt";
-        link.click();
-      } finally {
-        setTimeout(() => URL.revokeObjectURL(downloadUrl), 1500);
-      }
+      saveSectionBlob(new Blob([bytes], { type: "application/octet-stream" }), "retake.srt");
       captionDownloadStatus.textContent = bytes.byteLength ? "Section subtitles ready."
         : "No cues in this section. An empty SRT was prepared.";
     } catch {

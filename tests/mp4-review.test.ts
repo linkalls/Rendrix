@@ -30,6 +30,7 @@ test("MP4 review serves only the original local bytes and untampered sidecar clo
       expect(page).toContain("Find a caption");
       expect(page).toContain("Copy retake times");
       expect(page).toContain("Download section subtitles (SRT)");
+      expect(page).toContain("Download section audio (WAV)");
       expect(page).toContain('aria-label="Audio replacement time flags"');
       expect(page).not.toContain("Jump to source frame");
       expect(page).not.toContain(input);
@@ -206,3 +207,38 @@ test.skipIf(!canEmbed)("MP4 review exposes embedded chapter titles only on reque
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test.skipIf(!Bun.spawnSync([ffprobe, "-version"]).success || !/\baac\b/u.test(encoders.stdout.toString()))(
+  "MP4 review downloads the exact first-track section WAV and refuses invalid or stale requests", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-review-audio-"));
+    try {
+      const input = join(dir, "読み上げ.mp4"), expected = join(dir, "expected.wav");
+      const made = Bun.spawnSync([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=32x32:r=10:d=1.4",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=1.4",
+        "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000:duration=1.4",
+        "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "mpeg4", "-c:a", "aac", input]);
+      if (!made.success) throw new Error(made.stderr.toString());
+      const before = await Bun.file(input).bytes();
+      const reference = Bun.spawnSync([process.execPath, cli, "extract-audio", input, "--at", "0.437", "--until", "0.450", "--out", expected]);
+      if (!reference.success) throw new Error(reference.stderr.toString());
+      await withMp4Review({ input }, async ({ url }) => {
+        const section = new URL("section.wav?startMs=437&endMs=450", url);
+        expect((await fetch(section, { method: "HEAD" })).status).toBe(404);
+        for (const suffix of ["", "?startMs=0&endMs=120001", "?startMs=5&endMs=5", "?startMs=2&startMs=3&endMs=8",
+          "?startMs=-1&endMs=7", "?startMs=43200000&endMs=43200001"]) {
+          expect((await fetch(new URL("section.wav" + suffix, url))).status).toBe(400);
+        }
+        expect((await fetch(new URL("section.wav?startMs=1500&endMs=1600", url))).status).toBe(422);
+        const result = await fetch(section);
+        expect(result.status).toBe(200);
+        expect(result.headers.get("Content-Type")).toBe("audio/wav");
+        expect(result.headers.get("Content-Disposition")).toBe('attachment; filename="retake.wav"');
+        expect(result.headers.get("Cache-Control")).toBe("no-store");
+        expect(new Uint8Array(await result.arrayBuffer())).toEqual(await Bun.file(expected).bytes());
+        expect(await Bun.file(input).bytes()).toEqual(before);
+        await Bun.write(input, before.slice(0, 20));
+        expect((await fetch(section)).status).toBe(409);
+      });
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 30_000,
+);
