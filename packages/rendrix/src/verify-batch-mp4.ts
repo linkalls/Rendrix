@@ -204,7 +204,7 @@ export async function verifyBatchMp4(expected: ExpectedBatchMp4, timeoutMs: numb
     if (remaining < 1) throw new Error("Existing MP4 decode check exhausted the verification timeout");
     const { stdout: progress } = await runAudioCommand(process.env.RENDRIX_FFMPEG || "ffmpeg", [
       "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-nostats", "-stats_period", "3600", "-progress", "pipe:1",
-      "-protocol_whitelist", "file", "-f", "mov", "-err_detect", "explode", "-threads", "2", "-i", expected.out,
+      "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-max_streams", "16", "-err_detect", "explode", "-threads", "2", "-i", expected.out,
       "-map", "0:v:0", "-map", "0:a:0?", "-fps_mode", "passthrough", "-f", "null", "-",
     ], "Existing MP4 decode check", remaining, signal, textOutput);
     const counts = [...progress.matchAll(/^frame=\s*(\d+)\s*$/gmu)];
