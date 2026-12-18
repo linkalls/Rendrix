@@ -3,6 +3,7 @@ import { lstat, mkdir, mkdtemp, open, readFile, rm, stat, writeFile } from "node
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { isNarrationWavCodec, isNarrationWavRate, narrationWavRates } from "./audio-command";
+import { jpegExifOrientation } from "./jpeg-exif-orientation";
 import { waitForRenderOperation } from "./render-wait";
 import { loadRenderCaptions, type RenderCaptionTrack } from "./render-mp4-captions";
 import { addMp4CaptionTracksOnMovieClock } from "./set-mp4-chapters";
@@ -26,6 +27,8 @@ export type StitchFramesOptions = {
   height: number;
   fps: number;
   imageFormat?: "png" | "jpeg" | "webp";
+  /** JPEG only: normalize each photo to its displayed EXIF orientation before stitching. */
+  respectJpegOrientation?: boolean;
   codec?: "h264";
   /** Opaque H.264 chroma format. Defaults to yuv420p. */
   pixelFormat?: StitchPixelFormat;
@@ -50,7 +53,7 @@ const maxFrameCount = 100_000;
 const maxBufferBytes = 256 * 1024 * 1024;
 const audioHz = 48_000;
 const keys = new Set([
-  "frames", "chapters", "width", "height", "fps", "imageFormat", "codec", "pixelFormat",
+  "frames", "chapters", "width", "height", "fps", "imageFormat", "respectJpegOrientation", "codec", "pixelFormat",
   "crf", "audioWav", "captionTrack", "captionTracks", "outputLocation", "force", "signal", "cancelSignal", "timeoutMs",
 ]);
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -161,6 +164,56 @@ function spawnMedia(binary: string, args: string[], stdin: "pipe" | "ignore") {
 async function stop(child: ReturnType<typeof spawnMedia>) {
   if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   await child.exited;
+}
+
+// Apply per-image rather than stream autorotation: neighboring JPEGs can have
+// different orientations and coded sizes. RGB conversion also avoids moving
+// subsampled chroma planes under a rotation or a mirror.
+const orientationFilters = [
+  "", "", "hflip", "hflip,vflip", "vflip", "transpose=clock,hflip",
+  "transpose=clock", "transpose=clock,vflip", "transpose=cclock",
+];
+
+async function readOrientedPng(stream: ReadableStream<Uint8Array>, maxBytes: number): Promise<Buffer> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return Buffer.concat(chunks, length);
+      length += value.byteLength;
+      if (length > maxBytes) throw new Error("JPEG normalization exceeded the single-frame size limit");
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function orientedJpeg(bytes: Buffer, orientation: number, width: number, height: number, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const filter = orientationFilters[orientation];
+  const child = spawnMedia(process.env.RENDRIX_FFMPEG || "ffmpeg", [
+    "-hide_banner", "-v", "error", "-xerror", "-err_detect", "explode", "-protocol_whitelist", "pipe",
+    "-f", "image2pipe", "-c:v", "mjpeg", "-threads", "1", "-noautorotate", "-i", "pipe:0",
+    "-map", "0:v:0", "-filter_threads", "1", "-vf", "format=rgb24" + (filter ? "," + filter : ""),
+    "-frames:v", "2", "-map_metadata", "-1", "-threads", "1", "-c:v", "png", "-f", "image2pipe", "pipe:1",
+  ], "pipe");
+  const writer = (async () => { await child.stdin!.write(bytes); await child.stdin!.end(); })();
+  const output = readOrientedPng(child.stdout, width * height * 4 + 1024 * 1024);
+  const errors = new Response(child.stderr).text();
+  const work = Promise.all([child.exited, output, errors, writer]);
+  try {
+    const [exit, png, stderr] = await waitForRenderOperation(() => work, undefined, "JPEG orientation", signal);
+    if (exit !== 0 || stderr.trim()) throw new Error(`Could not normalize JPEG orientation: ${stderr.trim() || exit}`);
+    const [w, h] = pngDimensions(png);
+    if (w !== width || h !== height) throw new Error("Normalized JPEG dimensions differ from the requested size");
+    return png;
+  } finally {
+    await stop(child);
+    await Promise.allSettled([child.exited, output, errors, writer]);
+  }
 }
 
 const isPath = (value: unknown): value is string =>
@@ -337,7 +390,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     if (!keys.has(key)) throw new Error(`Unsupported native stitchFramesToVideo option: ${key}`);
   }
   const { frames, width, height, fps, imageFormat = "png", codec = "h264", pixelFormat = "yuv420p",
-    audioWav, outputLocation, force = false, crf = 18, timeoutMs = 120_000, cancelSignal } = options;
+    audioWav, outputLocation, respectJpegOrientation = false, force = false, crf = 18, timeoutMs = 120_000, cancelSignal } = options;
   const { inputs, frameCount } = resolveStitchFrames(frames);
   const chapters = resolveStitchChapters(options.chapters, frameCount);
   if (![width, height].every(n => Number.isSafeInteger(n) && n > 0 && n <= 8192) ||
@@ -347,6 +400,8 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   if ((imageFormat !== "png" && imageFormat !== "jpeg" && imageFormat !== "webp") ||
     codec !== "h264" || !isStitchPixelFormat(pixelFormat))
     throw new Error("Stitching supports PNG, JPEG or static WebP input and opaque H.264 yuv420p, yuv422p or yuv444p output");
+  if (typeof respectJpegOrientation !== "boolean" || (respectJpegOrientation && imageFormat !== "jpeg"))
+    throw new Error("respectJpegOrientation requires JPEG input and a boolean value");
   if (pixelFormat === "yuv420p" && (width % 2 || height % 2)) throw new Error("H.264 yuv420p requires even dimensions");
   if (pixelFormat === "yuv422p" && width % 2) throw new Error("H.264 yuv422p requires even width");
   const [inputCodec, dimensions] = imageFormat === "jpeg" ? ["mjpeg", jpegDimensions] as const
@@ -392,7 +447,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   const schedule = imageFormat === "png" ? heldFrameFilter(inputs, fps, frameCount) : undefined;
   const holdProfile = schedule ? await stableHoldInputs(inputs, signal) : undefined;
   const held = holdProfile !== undefined ? schedule : undefined;
-  const colorFilter = (imageFormat === "jpeg" ? "scale=out_range=tv"
+  const colorFilter = (imageFormat === "jpeg" && !respectJpegOrientation ? "scale=out_range=tv"
     : "format=gbrap,premultiply=inplace=1:planes=7") + ",format=" + pixelFormat;
   const parent = out === null ? tmpdir() : dirname(out);
   if (out !== null) await mkdir(parent, { recursive: true });
@@ -409,7 +464,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     signal?.throwIfAborted();
     const encoder = spawnMedia(process.env.RENDRIX_FFMPEG || "ffmpeg", [
       "-hide_banner", "-v", "error", "-xerror", "-err_detect", "explode", "-protocol_whitelist", "pipe",
-      "-f", "image2pipe", "-c:v", inputCodec,
+      "-f", "image2pipe", "-c:v", respectJpegOrientation ? "png" : inputCodec,
       "-framerate", String(fps), "-noautorotate", "-i", "pipe:0",
       ...(soundtrack === undefined ? [] : ["-protocol_whitelist", "file", "-f", "wav", "-i", soundtrack]),
       ...(chapterFile === undefined ? [] : ["-protocol_whitelist", "file", "-f", "ffmetadata", "-i", chapterFile,
@@ -429,6 +484,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     ], "pipe");
     const encoding = new Response(encoder.stderr).text();
     let stopped = false;
+    const normalize = new AbortController();
     try {
       await waitForRenderOperation(async () => {
         const input = encoder.stdin!;
@@ -437,8 +493,13 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
             const bytes = await readFrame(path);
             if (stopped) return;
             signal?.throwIfAborted();
-            const [w, h] = dimensions(bytes);
+            const orientation = respectJpegOrientation ? jpegExifOrientation(bytes) : 1;
+            const [codedWidth, codedHeight] = dimensions(bytes);
+            const [w, h] = orientation >= 5 ? [codedHeight, codedWidth] : [codedWidth, codedHeight];
             if (w !== width || h !== height) throw new Error(`expected ${width}x${height}, got ${w}x${h}`);
+            const frameBytes = respectJpegOrientation
+              ? await orientedJpeg(bytes, orientation, width, height, normalize.signal) : bytes;
+            if (stopped) return;
             if (held) {
               const profile = await stableHoldPng(bytes.length, async (offset, length) => bytes.subarray(offset, offset + length));
               if (profile !== holdProfile) throw new Error("PNG layout changed during stitch");
@@ -447,7 +508,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
             for (let frame = 0; frame < copies; frame++) {
               if (stopped) return;
               signal?.throwIfAborted();
-              await input.write(bytes);
+              await input.write(frameBytes);
               await input.flush();
             }
           } catch (cause) {
@@ -461,6 +522,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
       }, timeoutMs, "stitch encoding", signal);
     } finally {
       stopped = true;
+      normalize.abort();
       await stop(encoder);
       await encoding;
     }

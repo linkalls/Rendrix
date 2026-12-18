@@ -752,3 +752,71 @@ test.skipIf(!ffmpegAvailable || process.platform === "win32")("stitch keeps the 
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test.skipIf(!ffmpegAvailable)("stitch optionally respects mixed JPEG EXIF orientation without changing frame holds", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-oriented-jpeg-"));
+  try {
+    function source(width: number, height: number): Buffer {
+      const rgb = Buffer.alloc(width * height * 3);
+      const palette = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]];
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        rgb.set(palette[(x >= width / 2 ? 1 : 0) + (y >= height / 2 ? 2 : 0)]!, (width * y + x) * 3);
+      }
+      const result = Bun.spawnSync([ffmpeg, "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+        "-s", `${width}x${height}`, "-i", "pipe:0", "-pix_fmt", "yuvj444p", "-threads", "1",
+        "-q:v", "2", "-frames:v", "1", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1"],
+      { stdin: rgb, stdout: "pipe", stderr: "pipe", timeout: 10_000 });
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      return result.stdout;
+    }
+
+    const landscape = source(64, 48), portrait = source(48, 64);
+    function tagged(jpeg: Buffer, value: number): Buffer {
+      // APP1 Exif, little-endian TIFF, one SHORT orientation entry.
+      const app = Buffer.from("ffe1002245786966000049492a0008000000010012010300010000000100000000000000", "hex");
+      app.writeUInt16LE(value, 28);
+      return Buffer.concat([jpeg.subarray(0, 2), app, jpeg.subarray(2)]);
+    }
+    const paths = [];
+    for (let orientation = 1; orientation <= 8; orientation++) {
+      const path = join(dir, `${orientation}.jpg`);
+      await writeFile(path, tagged(orientation >= 5 ? portrait : landscape, orientation));
+      paths.push(path);
+    }
+    const movie = join(dir, "photos.mp4");
+    const manifest = join(dir, "photos.json");
+    await writeFile(manifest, JSON.stringify({ ...size, imageFormat: "jpeg", pixelFormat: "yuv444p",
+      frames: paths.map((path, i) => ({ path, holdFrames: i === 4 ? 2 : 1 })) }));
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    command(process.execPath, cli, "stitch-frames", manifest, "--out", movie, "--respect-jpeg-orientation");
+    const decoded = readVideo(movie);
+    expect(decoded.length).toBe(9 * frameBytes);
+    // Expected corner sequence (TL,TR,BL,BR) from TIFF orientation.
+    const expected = ["rgby", "gryb", "ybgr", "byrg", "rbgy", "bryg", "ygbr", "gyrb"];
+    expected.splice(4, 0, expected[4]!);
+    for (const [i, wanted] of expected.entries()) {
+      const seen = [[16, 12], [48, 12], [16, 36], [48, 36]].map(([x, y]) => {
+        const offset = i * frameBytes + (y! * size.width + x!) * 3;
+        const [r, g, b] = decoded.subarray(offset, offset + 3);
+        return r! > 160 ? (g! > 160 ? "y" : "r") : g! > 160 ? "g" : b! > 160 ? "b" : "?";
+      }).join("");
+      expect(seen).toBe(wanted);
+    }
+
+    // Existing behavior is unchanged unless requested; shape validation uses
+    // displayed dimensions only when the option is on.
+    const before = await readFile(movie);
+    await expect(stitchFramesToVideo({ ...size, frames: [paths[0]!, paths[4]!],
+      imageFormat: "jpeg", outputLocation: movie, force: true })).rejects.toThrow("frame 2: expected 64x48, got 48x64");
+    expect(await readFile(movie)).toEqual(before);
+    const concatenated = join(dir, "concatenated.jpg");
+    await writeFile(concatenated, Buffer.concat([landscape, landscape]));
+    await expect(stitchFramesToVideo({ ...size, imageFormat: "jpeg", frames: [paths[0]!, concatenated],
+      respectJpegOrientation: true, outputLocation: movie, force: true })).rejects.toThrow("Invalid stitch frame 2");
+    expect(await readFile(movie)).toEqual(before);
+    await expect(stitchFramesToVideo({ ...size, frames: [paths[0]!], respectJpegOrientation: true }))
+      .rejects.toThrow("requires JPEG input");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
