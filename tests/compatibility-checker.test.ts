@@ -763,6 +763,7 @@ test("checks media and asset usage after direct destructuring of scoped module l
       '}',
       'const { Audio: DefaultSound = () => null } = require("remotion");',
       'const noGuess = <DefaultSound playbackRate={0} />;',
+      'export {};', // Parse parenthesized top-level await in module context.
       'throw new Error("must not execute entry");',
     ].join("\n"));
     const expected = [
