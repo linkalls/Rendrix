@@ -125,3 +125,38 @@ test("track selection honors delayed audio timestamps without padding silent sam
     await expect(getSilentParts({ src, cancelSignal })).rejects.toThrow();
   } finally { await rm(dir, { force: true, recursive: true }); }
 }, 25_000);
+
+test("CLI scans only the selected MP4 chapter on the editing WAV clock", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-silence-chapter-"));
+  try {
+    const audio = join(dir, "narration.wav"), source = join(dir, "lesson.mp4");
+    const metadata = join(dir, "chapters.ffmeta"), chapterWav = join(dir, "chapter.wav");
+    await wav(audio, 3 * rate, i => (i >= .4 * rate && i < .8 * rate) ||
+      (i >= 1.3 * rate && i < 1.75 * rate) || (i >= 2.4 * rate && i < 2.8 * rate));
+    await writeFile(metadata, [";FFMETADATA1", ...[[0, 1100], [1100, 2190], [2190, 3000]].flatMap(
+      ([start, end], i) => ["[CHAPTER]", "TIMEBASE=1/1000", "START=" + start, "END=" + end, "title=Part " + (i + 1)]
+    )].join("\n") + "\n");
+    encode(["-f", "lavfi", "-i", "color=s=32x32:r=10:d=3", "-i", audio, "-f", "ffmetadata", "-i", metadata,
+      "-map", "0:v:0", "-map", "1:a:0", "-map_chapters", "2", "-c:v", "mpeg4", "-c:a", "aac", source]);
+    const bin = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const cli = (...args: string[]) => Bun.spawnSync([process.execPath, bin, ...args], {cwd: dir});
+    const before = await readFile(source);
+    const settings = {noiseThresholdInDecibels: -35, minDurationInSeconds: .3};
+    const scan = cli("silent-parts", source, "--chapter", "2", "--threshold-db", "-35", "--min-duration", ".3");
+    if (scan.exitCode !== 0) throw new Error(scan.stderr.toString());
+    const report = JSON.parse(scan.stdout.toString()) as SilentPartsResult;
+    expect(report).toEqual(await getSilentParts({src: source, chapter: 2, ...settings}));
+    expect(report.durationInSeconds).toBe(1.09);
+    // The source's earlier quiet region spans 0.5 s but only 0.2 s
+    // belongs to chapter 2, so it must not meet the 0.3 s minimum here.
+    check(report.silentParts, [[.65, 1.09]], .002);
+    expect(await readdir(dir)).not.toContain("chapter.wav");
+    const extracted = cli("extract-audio", source, "--chapter", "2", "--out", chapterWav);
+    if (extracted.exitCode !== 0) throw new Error(extracted.stderr.toString());
+    expect(report).toEqual(await getSilentParts({src: chapterWav, ...settings}));
+    await expect(getSilentParts({src: source, chapter: 4})).rejects.toThrow("no chapter 4");
+    await expect(getSilentParts({src: audio, chapter: 1})).rejects.toThrow(".mp4");
+    await expect(getSilentParts({src: source, chapter: 0})).rejects.toThrow("one-based");
+    expect((await readFile(source)).equals(before)).toBe(true);
+  } finally { await rm(dir, { force: true, recursive: true }); }
+}, 25_000);

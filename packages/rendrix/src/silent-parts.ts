@@ -1,3 +1,5 @@
+import { extname } from "node:path";
+import { inspectChapterAudioRange } from "./extract-audio";
 import { lstat } from "node:fs/promises";
 import { localAudioPath, runAudioCommand, textOutput } from "./audio-command";
 
@@ -9,11 +11,13 @@ export type GetSilentPartsOptions = {
   minDurationInSeconds?: number;
   /** Zero-based audio track, not the global stream number. */
   audioStreamIndex?: number;
+  /** Analyze only this one-based chapter of a compatible MP4, on a chapter-relative clock. */
+  chapter?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
   cancelSignal?: AbortSignal;
 };
-const keys = new Set(["src", "noiseThresholdInDecibels", "minDurationInSeconds", "audioStreamIndex", "timeoutMs", "signal", "cancelSignal"]);
+const keys = new Set(["src", "noiseThresholdInDecibels", "minDurationInSeconds", "audioStreamIndex", "chapter", "timeoutMs", "signal", "cancelSignal"]);
 const formats = "aac,aiff,flac,matroska,mov,mp3,mpegts,ogg,wav,webm";
 const maxParts = 100_000;
 
@@ -59,7 +63,7 @@ async function readSilence(output: ReadableStream<Uint8Array>, duration: number)
 export async function getSilentParts(options: GetSilentPartsOptions): Promise<SilentPartsResult> {
   for (const name of Object.keys(options)) if (!keys.has(name)) throw new Error(`Unsupported native getSilentParts option: ${name}`);
   const { src, noiseThresholdInDecibels = -20, minDurationInSeconds = 1, audioStreamIndex = 0,
-    timeoutMs = 120_000, cancelSignal } = options;
+    timeoutMs = 120_000, chapter, cancelSignal } = options;
   const source = localAudioPath(src, "src", "getSilentParts");
   if (!Number.isFinite(noiseThresholdInDecibels) || noiseThresholdInDecibels < -300 || noiseThresholdInDecibels >= 30) {
     throw new RangeError("noiseThresholdInDecibels must be finite, at least -300 and less than 30");
@@ -77,21 +81,39 @@ export async function getSilentParts(options: GetSilentPartsOptions): Promise<Si
   signal?.throwIfAborted();
   if (!(await lstat(source)).isFile()) throw new Error("Silence analysis requires a regular local file");
   const input = ["-protocol_whitelist", "file", "-format_whitelist", formats] as const;
-  const probe = await runAudioCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
-    "-v", "error", ...input, "-select_streams", `a:${audioStreamIndex}`,
-    "-show_entries", "stream=codec_type,sample_rate:format=duration", "-of", "json", source,
-  ], "silence source inspection", timeoutMs, signal, textOutput);
-  const media = JSON.parse(probe.stdout) as { streams?: { codec_type?: string; sample_rate?: string }[]; format?: { duration?: string } };
-  const stream = media.streams?.[0];
-  if (stream?.codec_type !== "audio") throw new Error(`No audio stream at index ${audioStreamIndex}`);
-  const rate = Number(stream.sample_rate), durationInSeconds = Number(media.format?.duration);
+  if (chapter !== undefined && (!Number.isSafeInteger(chapter) || chapter < 1 || chapter > 64)) {
+    throw new RangeError("getSilentParts chapter must be a one-based integer from 1 to 64");
+  }
+  if (chapter !== undefined && extname(source).toLowerCase() !== ".mp4") {
+    throw new Error("Chapter silence analysis requires a local .mp4 input");
+  }
+  const range = chapter === undefined ? undefined
+    : await inspectChapterAudioRange(source, audioStreamIndex, chapter, timeoutMs, signal, "Chapter silence analysis");
+  let rate: number, durationInSeconds: number;
+  if (range) {
+    rate = Number(range.track.sample_rate);
+    durationInSeconds = (range.end - range.start) / rate;
+  } else {
+    const probe = await runAudioCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
+      "-v", "error", ...input, "-select_streams", `a:${audioStreamIndex}`,
+      "-show_entries", "stream=codec_type,sample_rate:format=duration", "-of", "json", source,
+    ], "silence source inspection", timeoutMs, signal, textOutput);
+    const media = JSON.parse(probe.stdout) as { streams?: { codec_type?: string; sample_rate?: string }[]; format?: { duration?: string } };
+    const stream = media.streams?.[0];
+    if (stream?.codec_type !== "audio") throw new Error(`No audio stream at index ${audioStreamIndex}`);
+    rate = Number(stream.sample_rate);
+    durationInSeconds = Number(media.format?.duration);
+  }
   if (!Number.isSafeInteger(rate) || rate <= 0 || !Number.isFinite(durationInSeconds) || durationInSeconds <= 0) {
     throw new Error("Silence analysis requires a known sample rate and media duration");
   }
   const samples = Math.max(1, Math.min(1024, Math.floor(rate * minDurationInSeconds / 2)));
   // Small frames avoid collapsing multiple transitions into a single metadata
   // key. Disable padding: added end samples would create artificial silence.
-  const graph = `asetnsamples=n=${samples}:p=0,silencedetect=noise=${noiseThresholdInDecibels.toFixed(9)}dB:d=${minDurationInSeconds.toFixed(6)},ametadata=mode=print:file='pipe\\:1'`;
+  // Trim before detection so the minimum gap duration applies within this
+  // chapter, not to quiet samples outside it. Rebase onto the editing WAV clock.
+  const trim = range ? `atrim=start_sample=${range.start}:end_sample=${range.end},asetpts=N/SR/TB,` : "";
+  const graph = `${trim}asetnsamples=n=${samples}:p=0,silencedetect=noise=${noiseThresholdInDecibels.toFixed(9)}dB:d=${minDurationInSeconds.toFixed(6)},ametadata=mode=print:file='pipe\\:1'`;
   const scan = await runAudioCommand(process.env.RENDRIX_FFMPEG || "ffmpeg", [
     "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-abort_on", "empty_output_stream",
     ...input, "-i", source, "-map", `0:a:${audioStreamIndex}`, "-af", graph, "-f", "null", "-",

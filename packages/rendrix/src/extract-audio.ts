@@ -42,7 +42,9 @@ async function probe(path: string, options: { select?: number; verify?: boolean;
   return (JSON.parse(stdout) as { streams?: Track[] }).streams ?? [];
 }
 
-async function inspectChapter(source: string, index: number, chapter: number, timeoutMs: number, signal?: AbortSignal) {
+/** Shared sample-clock check for MP4 chapter audio operations. */
+export async function inspectChapterAudioRange(source: string, index: number, chapter: number,
+  timeoutMs: number, signal?: AbortSignal, operation = "Chapter extraction") {
   const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
   const inputArgs = ["-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-select_streams", `a:${index}`];
   const { stdout } = await run(ffprobe, [...inputArgs, "-show_entries",
@@ -57,12 +59,12 @@ async function inspectChapter(source: string, index: number, chapter: number, ti
       track.time_base !== `1/${rate}` || (track.channels !== 1 && track.channels !== 2) ||
       !isNarrationWavRate(rate) || !(duration > 0 && duration <= 43_200) ||
       !Number.isSafeInteger(samples) || samples <= 0 || Math.abs(samples - Math.round(duration * rate)) > Math.ceil(.002 * rate)) {
-    throw new Error("Chapter extraction requires a zero-start mono/stereo AAC-LC track spanning the MP4");
+    throw new Error(`${"${operation}"} requires a zero-start mono/stereo AAC-LC track spanning the MP4`);
   }
   const {start, end} = chapterSampleRange(report, chapter, rate, samples);
   await run(ffprobe, [...inputArgs, "-show_frames", "-show_entries", "frame=pts,nb_samples:frame_side_data=",
     "-of", "compact", source], "chapter audio clock verification", timeoutMs, signal,
-    stdout => checkAacClock(stdout, samples, "Chapter extraction"));
+    stdout => checkAacClock(stdout, samples, operation));
   return { start, end, track };
 }
 
@@ -144,7 +146,7 @@ export async function extractAudio(options: ExtractAudioOptions): Promise<void> 
   if (existing && !existing.isFile()) throw new Error("Audio output must be a regular file");
   if (existing && (input.dev === existing.dev && input.ino === existing.ino)) throw new Error("Audio output must differ from video source");
   if (existing && !force) throw new Error("Audio output already exists");
-  const range = chapter === undefined ? undefined : await inspectChapter(source, audioStreamIndex, chapter, timeoutMs, signal);
+  const range = chapter === undefined ? undefined : await inspectChapterAudioRange(source, audioStreamIndex, chapter, timeoutMs, signal);
   const track = range?.track ?? (await probe(source, { select: audioStreamIndex, timeoutMs, signal }))[0];
   if (track?.codec_type !== "audio" || !track.codec_name) throw new Error(`No audio stream at index ${audioStreamIndex}`);
   if (!range && !muxer.codecs.includes(track.codec_name)) {
