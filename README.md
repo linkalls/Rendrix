@@ -979,6 +979,7 @@ Your browser must support the file's codecs.
 
 To start a new review session paused at a known offset, run
 `bun run rendrix review-mp4 corrected.mp4 --start-time 12.437`.
+Use `rendrix review-mp4 corrected.mp4 --chapter 2` to open paused at the second embedded chapter and automatically prepare its Repeat section range. The flag loads chapters without `--embedded-chapters`; choose either `--chapter` or `--start-time`. The `withMp4Review` API accepts the one-based `initialChapter` option.
 Open the URL printed by the command. An offset past the duration is ignored.
 
 For a narration retake, search captions and click **Use range** next to a
