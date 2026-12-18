@@ -1,9 +1,12 @@
 import { constants } from "node:fs";
-import { link, lstat, mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { isNarrationWavCodec, isNarrationWavRate, narrationWavRates } from "./audio-command";
 import { waitForRenderOperation } from "./render-wait";
+import { loadRenderCaptions, type RenderCaptionTrack } from "./render-mp4-captions";
+import { addMp4CaptionTracksOnMovieClock } from "./set-mp4-chapters";
+import { mp4FileStatus, publishStagedMp4, sameFileRevision } from "./publish-mp4";
 import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, resolveMp4Chapters, verifyMp4Chapters, type Mp4Chapter, type ProbedMp4Chapter } from "./mp4-chapters";
 
 export type StitchFrame = string | Readonly<{ path: string; holdFrames: number }>;
@@ -29,6 +32,8 @@ export type StitchFramesOptions = {
   crf?: number;
   /** Optional premixed mono/stereo PCM16 or PCM24 WAV at 16, 22.05, 24, 32, 44.1, 48 or 96 kHz, starting at video time zero. */
   audioWav?: string;
+  /** Optional selectable SRT/WebVTT subtitles on the expanded output frame clock. */
+  captionTrack?: RenderCaptionTrack;
   outputLocation?: string | null;
   /** Overwrite the output only after a complete, verified encode. Default: false. */
   force?: boolean;
@@ -44,7 +49,7 @@ const maxBufferBytes = 256 * 1024 * 1024;
 const audioHz = 48_000;
 const keys = new Set([
   "frames", "chapters", "width", "height", "fps", "imageFormat", "codec", "pixelFormat",
-  "crf", "audioWav", "outputLocation", "force", "signal", "cancelSignal", "timeoutMs",
+  "crf", "audioWav", "captionTrack", "outputLocation", "force", "signal", "cancelSignal", "timeoutMs",
 ]);
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const vp8Keyframe = Buffer.from([0x9d, 0x01, 0x2a]);
@@ -356,6 +361,16 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     throw new Error("audioWav requires a local .wav path");
   const soundtrack = audioWav === undefined ? undefined : resolve(audioWav);
   const audioSamples = Math.round(frameCount * audioHz / fps);
+  const prior = out === null ? null : await mp4FileStatus(out);
+  if (prior && !force) throw new Error("Output already exists");
+  if (prior && !prior.isFile()) throw new Error("Output must be a regular file");
+  // Clip to a whole millisecond inside the movie so MOV text cannot extend it.
+  const captions = options.captionTrack === undefined ? undefined :
+    (await loadRenderCaptions({ out: out ?? "buffer.mp4", captionTrack: options.captionTrack, signal },
+      { fps, durationInFrames: frameCount }, "floor"))[0]!;
+  if (captions && prior?.dev === captions.sourceStatus.dev && prior.ino === captions.sourceStatus.ino) {
+    throw new Error("Stitched output must differ from the captions file");
+  }
   if (soundtrack !== undefined) await validateSoundtrack(soundtrack, timeoutMs, signal);
   const schedule = imageFormat === "png" ? heldFrameFilter(inputs, fps, frameCount) : undefined;
   const holdProfile = schedule ? await stableHoldInputs(inputs, signal) : undefined;
@@ -363,15 +378,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   const colorFilter = (imageFormat === "jpeg" ? "scale=out_range=tv"
     : "format=gbrap,premultiply=inplace=1:planes=7") + ",format=" + pixelFormat;
   const parent = out === null ? tmpdir() : dirname(out);
-  if (out !== null) {
-    const exists = await lstat(out).then(info => info, error => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
-    if (exists && !force) throw new Error("Output already exists");
-    if (exists && !exists.isFile()) throw new Error("Output must be a regular file");
-    await mkdir(parent, { recursive: true });
-  }
+  if (out !== null) await mkdir(parent, { recursive: true });
 
   // Stage next to the requested destination so the final rename/link is atomic.
   const dir = await mkdtemp(join(parent, ".rendrix-stitch-"));
@@ -467,18 +474,24 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
         throw new Error("Stitched MP4 audio does not match the requested timeline");
       }
     }
-    signal?.throwIfAborted();
-    if (out === null) {
-      if ((await stat(stage)).size > maxBufferBytes) throw new Error("Stitched MP4 exceeds the 256 MiB buffer limit; set outputLocation");
-      return await readFile(stage, { signal });
-    }
-    if (force) await rename(stage, out);
-    else {
-      try { await link(stage, out); } catch (cause) {
-        if ((cause as NodeJS.ErrnoException).code === "EEXIST") throw new Error("Output already exists", { cause });
-        throw cause;
+    let finished = stage;
+    if (captions) {
+      const captionsFile = join(dir, "captions.srt");
+      await writeFile(captionsFile, captions.srt, { flag: "wx", encoding: "utf8", signal });
+      finished = join(dir, "captioned.mp4");
+      await addMp4CaptionTracksOnMovieClock({ input: stage, outputLocation: finished,
+        tracks: [{ captionsFile, language: captions.language }], timeoutMs, signal },
+        soundtrack === undefined ? undefined : audioHz);
+      if (!sameFileRevision(captions.sourceStatus, await stat(captions.file, { bigint: true }).catch(() => null))) {
+        throw new Error("Caption file changed during stitching");
       }
     }
+    signal?.throwIfAborted();
+    if (out === null) {
+      if ((await stat(finished)).size > maxBufferBytes) throw new Error("Stitched MP4 exceeds the 256 MiB buffer limit; set outputLocation");
+      return await readFile(finished, { signal });
+    }
+    await publishStagedMp4(finished, out, prior, signal);
     return null;
   } finally {
     await rm(dir, { recursive: true, force: true });
