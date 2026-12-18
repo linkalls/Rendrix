@@ -257,7 +257,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     }
     return undefined;
   }
-  function remotionTimelineTag(tag: ts.JsxTagNameExpression): "Sequence" | "Series" | "Series.Sequence" | "Loop" | "TransitionSeries" | "TransitionSeries.Sequence" | undefined {
+  function remotionTimelineTag(tag: ts.JsxTagNameExpression): "Sequence" | "Series" | "Series.Sequence" | "Loop" | "Freeze" | "TransitionSeries" | "TransitionSeries.Sequence" | undefined {
     if (ts.isJsxNamespacedName(tag)) return undefined;
     if (ts.isPropertyAccessExpression(tag) && tag.name.text === "Sequence") {
       const parent = importedExport(tag.expression);
@@ -267,7 +267,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     const match = importedExport(tag);
     if (match?.module === "@remotion/transitions" && match.name === "TransitionSeries") return "TransitionSeries";
     if (match?.module !== "remotion") return undefined;
-    if (match.name === "Sequence" || match.name === "Series" || match.name === "Loop") return match.name;
+    if (match.name === "Sequence" || match.name === "Series" || match.name === "Loop" || match.name === "Freeze") return match.name;
     return undefined;
   }
   // Follow only same-file immutable aliases. Callers still check the resulting syntax.
@@ -353,7 +353,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
   function checkTimelineProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
     const attributes = node.attributes.properties;
     if (!attributes.some(attr => ts.isJsxAttribute(attr) && ts.isIdentifier(attr.name) &&
-        /^(playbackRate|premountFor|postmountFor|layout|loop|style|className|durationInFrames|times)$/.test(attr.name.text))) return;
+        /^(playbackRate|premountFor|postmountFor|layout|loop|style|className|durationInFrames|times|from|trimBefore|freeze|frame)$/.test(attr.name.text))) return;
     const component = remotionTimelineTag(node.tagName);
     if (!component) return;
     const effective = effectiveJsxProps(attributes);
@@ -406,6 +406,27 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
         } else if (value > 0) {
           add(attr.name, "remotion:" + component + "." + prop,
             "This browser mounting hint is ignored by native rendering; load required data in calculateMetadata and use explicit frame ranges for visibility.");
+        }
+      }
+      // Match the native Sequence/Freeze clocks without evaluating an expression
+      // or assuming an overwritten JSX prop reaches the component.
+      const frameRule = component === "Sequence"
+        ? prop === "from" ? "offset" : prop === "durationInFrames" ? "duration"
+          : prop === "trimBefore" || prop === "freeze" ? "nonnegative" : undefined
+        : component === "Freeze" && prop === "frame" ? "nonnegative" : undefined;
+      if (frameRule && !(frameRule === "duration" && explicitLoop)) {
+        const value = literalExpression(jsxValue(attr));
+        const frame = literalNumber(value);
+        const badType = !initializer || (value && (ts.isStringLiteralLike(value) ||
+          value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword ||
+          (value.kind === ts.SyntaxKind.NullKeyword && prop !== "durationInFrames" && prop !== "freeze")));
+        const badNumber = frame !== undefined && !(frameRule === "duration" && frame === Infinity) &&
+          (!Number.isSafeInteger(frame) || (frameRule === "duration" ? frame <= 0 : frameRule === "nonnegative" && frame < 0));
+        if (badType || badNumber) {
+          add(attr.name, module + component + "." + prop, frameRule === "duration"
+            ? "Use a positive whole-frame duration, or omit it for the remaining timeline."
+            : frameRule === "offset" ? "Use a whole-frame offset (negative offsets are allowed)."
+              : "Use a nonnegative whole frame.");
         }
       }
       if (component === "Loop" && (prop === "durationInFrames" || prop === "times") && invalidPositiveInteger(attr)) {
