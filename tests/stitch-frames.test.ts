@@ -684,3 +684,39 @@ test.skipIf(!ffmpegAvailable || process.platform === "win32")("long homogeneous 
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test.skipIf(!ffmpegAvailable || process.platform === "win32")("stitch keeps the previous MP4 if narration is resaved during export", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-stitch-soundtrack-revision-"));
+  try {
+    const frame = join(dir, "card.png"), manifest = join(dir, "cards.json"), output = join(dir, "lesson.mp4");
+    const audio = join(dir, "narration.wav"), replacement = join(dir, "edited.wav");
+    makeFrame(frame, "red");
+    await writeFile(manifest, JSON.stringify({ ...size, frames: [{ path: frame, holdFrames: 30 }] }));
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const args = [process.execPath, cli, "stitch-frames", manifest, "--out", output];
+    command(...args);
+    const previous = await readFile(output);
+    const shim = join(dir, "resave.sh");
+    // Run the real tool, then simulate saving a revised narration file using an atomic rename.
+    await writeFile(shim, '#!/bin/sh\nset -e\n"$STITCH_REAL_TOOL" "$@"\nif [ -f "$STITCH_EDIT" ]; then mv -f "$STITCH_EDIT" "$STITCH_AUDIO"; fi\n');
+    await chmod(shim, 0o700);
+    for (const [flag, real] of [["RENDRIX_FFPROBE", ffprobe], ["RENDRIX_FFMPEG", ffmpeg]] as const) {
+      for (const [file, freq] of [[audio, 440], [replacement, 880]] as const) {
+        command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=d=1:r=24000:f=" + freq,
+          "-c:a", "pcm_s16le", file);
+      }
+      const updated = await readFile(replacement);
+      expect((await readFile(audio)).length).toBe(updated.length);
+      const result = Bun.spawnSync([...args, "--audio-wav", audio, "--force"], { env: { ...process.env,
+        [flag]: shim, STITCH_REAL_TOOL: Bun.which(real)!, STITCH_EDIT: replacement, STITCH_AUDIO: audio,
+      } });
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain("Soundtrack changed during stitching");
+      expect((await readFile(audio)).equals(updated)).toBe(true);
+      expect((await readFile(output)).equals(previous)).toBe(true);
+      expect((await readdir(dir)).some(file => file.startsWith(".rendrix-stitch-"))).toBe(false);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
