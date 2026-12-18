@@ -6,9 +6,10 @@ import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PlayerProps } from "./preview-player";
 import { createPreviewController } from "./preview-controller";
-import { existingMp4PageBody, snapshotPageBody } from "./preview-snapshot-page";
+import { existingMp4PageBody, maxReviewWavMs, snapshotPageBody } from "./preview-snapshot-page";
 import { maxCaptionBytes, previewCaptionCues, readPreviewCaptions } from "./preview-captions";
 import { extractMp4Captions, listMp4CaptionTracks } from "./extract-mp4-captions";
+import { extractAudio } from "./extract-audio";
 import { extractMp4Chapters } from "./extract-mp4-chapters";
 import { writePlainWebVtt } from "./webvtt-text";
 import type { Subtitle } from "./timeline";
@@ -93,7 +94,7 @@ async function withLoopbackSite<T>(serve: PreviewRoute, use: (preview: PreviewSi
       const pathname = new URL(request.url).pathname;
       if (!pathname.startsWith(prefix)) return new Response(null, { status: 404 });
       const route = pathname.slice(prefix.length);
-      if (route.startsWith("source-frame/")) host.timeout(request, 0);
+      if (route.startsWith("source-frame/") || route === "section.wav") host.timeout(request, 0);
       return serve(route, request);
     },
   });
@@ -150,6 +151,16 @@ export type Mp4ReviewOptions = {
   initialChapter?: number;
   signal?: AbortSignal;
 };
+
+function reviewTimeRange(url: string) {
+  const params = new URL(url).searchParams;
+  const bound = (key: string) => {
+    const values = params.getAll(key);
+    return values.length === 1 && /^\d{1,12}$/u.test(values[0]!) ? Number(values[0]) : NaN;
+  };
+  const start = bound("startMs"), end = bound("endMs");
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && end > start ? { start, end } : null;
+}
 
 /** Review an already-rendered MP4 without starting the native engine. */
 export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: PreviewSite) => Promise<T>): Promise<T> {
@@ -222,8 +233,33 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
       now.mtimeNs === actual.mtimeNs && now.ctimeNs === actual.ctimeNs;
   }
   if (!await sameFile()) throw new Error("Review source changed before playback");
+  const reviewLifetime = new AbortController();
+  let audioJob: Promise<Response> | undefined;
+  async function downloadAudio(start: number, end: number, request: Request) {
+    const deadline = AbortSignal.timeout(30_000);
+    const jobSignal = AbortSignal.any([deadline, reviewLifetime.signal, request.signal, ...(signal ? [signal] : [])]);
+    let scratch: string | undefined;
+    try {
+      jobSignal.throwIfAborted();
+      if (!await sameFile()) return new Response(null, { status: 409 });
+      scratch = await mkdtemp(join(tmpdir(), "rendrix-review-wav-"));
+      const output = join(scratch, "section.wav");
+      await extractAudio({ videoSource: path, audioOutput: output, startMs: start, endMs: end, signal: jobSignal });
+      const bytes = await readFile(output, { signal: jobSignal });
+      if (!await sameFile()) return new Response(null, { status: 409 });
+      return new Response(bytes, { headers: {
+        "Content-Type": "audio/wav", "Content-Disposition": 'attachment; filename="retake.wav"',
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+      }});
+    } catch {
+      if (jobSignal.aborted) return new Response(null, { status: deadline.aborted ? 504 : 503 });
+      return new Response(null, { status: await sameFile() ? 422 : 409 });
+    } finally {
+      if (scratch) await rm(scratch, { recursive: true, force: true });
+    }
+  }
   return withLoopbackSite(async (route, request) => {
-    if (signal?.aborted) return new Response(null, { status: 503 });
+    if (signal?.aborted || reviewLifetime.signal.aborted) return new Response(null, { status: 503 });
     if (route === "" && request.method === "GET") {
       if ((loadChapters || initial) && !await sameFile()) return new Response(null, { status: 409 });
       return previewPage(body);
@@ -231,6 +267,15 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
     if (route === "preview.mp4" && (request.method === "GET" || request.method === "HEAD")) {
       if (!await sameFile()) return new Response(null, { status: 409 });
       return serveMp4(Bun.file(path), request);
+    }
+    if (route === "section.wav" && request.method === "GET") {
+      const range = reviewTimeRange(request.url);
+      if (!range || range.end - range.start > maxReviewWavMs || range.end > 43_200_000) {
+        return new Response(null, { status: 400 });
+      }
+      if (audioJob) return new Response(null, { status: 503 });
+      audioJob = downloadAudio(range.start, range.end, request).finally(() => { audioJob = undefined; });
+      return audioJob;
     }
     const vttHeaders = { "Content-Type": "text/vtt; charset=utf-8", "Cache-Control": "no-store" };
     if (fixed && route === "captions.vtt" && (request.method === "GET" || request.method === "HEAD")) {
@@ -243,15 +288,7 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
     }
     const match = initial && /^subtitle\/(0|[1-9][0-9]?)\.(vtt|json|srt)$/u.exec(route);
     const download = request.method === "GET" && ((fixed && route === "captions.srt") || (match && match[2] === "srt"));
-    const downloadRange = download ? (() => {
-      const params = new URL(request.url).searchParams;
-      const bound = (key: string) => {
-        const values = params.getAll(key);
-        return values.length === 1 && /^\d{1,12}$/u.test(values[0]!) ? Number(values[0]) : NaN;
-      };
-      const start = bound("startMs"), end = bound("endMs");
-      return Number.isSafeInteger(start) && Number.isSafeInteger(end) && end > start ? { start, end } : null;
-    })() : undefined;
+    const downloadRange = download ? reviewTimeRange(request.url) : undefined;
     if (downloadRange === null) return new Response(null, { status: 400 });
     const srtResponse = (cues: readonly Subtitle[], { start, end }: { start: number; end: number }) =>
       new Response(writeCutSrt(cropCaptionInterval(cues, start, end)), {headers: {
@@ -294,11 +331,16 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
       }
     }
     return new Response(null, { status: 404 });
-  }, site => {
-    if (initialChapter === undefined) return use(site);
-    const url = new URL(site.url);
-    url.searchParams.set("chapter", String(initialChapter));
-    return use({ ...site, url });
+  }, async site => {
+    try {
+      if (initialChapter === undefined) return await use(site);
+      const url = new URL(site.url);
+      url.searchParams.set("chapter", String(initialChapter));
+      return await use({ ...site, url });
+    } finally {
+      reviewLifetime.abort();
+      await audioJob?.catch(() => {});
+    }
   });
 }
 
