@@ -8,7 +8,7 @@ import { serializeSrt } from "./remotion-captions";
 
 export type Mp4CaptionTrack = { track: number; codec: string; language: string | null; isDefault: boolean };
 export type ListMp4CaptionTracksOptions = { input: string; timeoutMs?: number; signal?: AbortSignal };
-export type ExtractMp4CaptionsOptions = ListMp4CaptionTracksOptions & { track?: number; /** One-based embedded chapter, with rebased cue times. */ chapter?: number };
+export type ExtractMp4CaptionsOptions = ListMp4CaptionTracksOptions & { track?: number; /** Three-letter MP4 language tag, only if unique. */ language?: string; /** One-based embedded chapter, with rebased cue times. */ chapter?: number };
 export type ExtractedMp4Captions = { track: Mp4CaptionTrack; cues: Subtitle[]; srt: string };
 
 type ProbedTrack = { codec_name?: unknown; tags?: {language?: unknown}; disposition?: {default?: unknown} };
@@ -37,13 +37,17 @@ function boundedUtf8(limit: number) {
 
 async function probeCaptions(options: ExtractMp4CaptionsOptions, extract = false) {
   for (const key of Object.keys(options)) {
-    if (!keys.has(key) && !(extract && (key === "track" || key === "chapter"))) throw new Error("Unsupported MP4 caption option: " + key);
+    if (!keys.has(key) && !(extract && (key === "track" || key === "language" || key === "chapter"))) throw new Error("Unsupported MP4 caption option: " + key);
   }
   const input = localAudioPath(options.input, "input", "MP4 caption tools");
   if (extname(input).toLowerCase() !== ".mp4") throw new Error("Caption extraction requires a local MP4 input");
-  const { timeoutMs = 120_000, signal, track, chapter } = options;
+  const { timeoutMs = 120_000, signal, track, language, chapter } = options;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) throw new RangeError("Invalid caption timeoutMs");
   if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError("Invalid caption signal");
+  if (language !== undefined && (typeof language !== "string" || !/^[a-z]{3}$/i.test(language))) {
+    throw new Error("Caption language must be a three-letter MP4 tag, e.g. jpn or eng");
+  }
+  if (language !== undefined && track !== undefined) throw new Error("Choose either caption track or language, not both");
   if (track !== undefined && (!Number.isSafeInteger(track) || track < 0 || track >= maxTracks)) {
     throw new RangeError("Caption track must be a zero-based integer between 0 and 63");
   }
@@ -81,8 +85,15 @@ export async function listMp4CaptionTracks(options: ListMp4CaptionTracksOptions)
 export async function extractMp4Captions(options: ExtractMp4CaptionsOptions): Promise<ExtractedMp4Captions> {
   const { input, timeoutMs, signal, start, tracks, probe } = await probeCaptions(options, true);
   if (!tracks.length) throw new Error("MP4 has no selectable subtitle tracks");
-  if (options.track === undefined && tracks.length !== 1) throw new Error("MP4 has multiple subtitle tracks; select one by index");
-  const track = tracks[options.track ?? 0];
+  const language = options.language?.toLowerCase();
+  const matches = language === undefined ? undefined : tracks.filter(track => track.language === language);
+  if (matches && !matches.length) throw new Error("MP4 has no subtitle track tagged " + language + "; use --list to see available tracks");
+  if (matches && matches.length > 1) throw new Error("MP4 has multiple subtitle tracks tagged " + language +
+    " (" + matches.map(track => track.track).join(", ") + "); choose one by index with --track");
+  if (!matches && options.track === undefined && tracks.length !== 1) {
+    throw new Error("MP4 has multiple subtitle tracks; select one by index or language");
+  }
+  const track = matches?.[0] ?? tracks[options.track ?? 0];
   if (!track) throw new Error("MP4 has no subtitle track " + options.track);
   if (track.codec !== "mov_text") throw new Error("Caption extraction supports MP4 mov_text tracks, not " + track.codec);
   if (typeof start !== "string" || !/^0(?:\.0+)?$/u.test(start)) {

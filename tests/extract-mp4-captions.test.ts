@@ -48,6 +48,9 @@ test.skipIf(!ffmpegOK)("extracts all 514 Japanese cues at their exact times, cho
     expect(result(args(out, "--track", "2")).stderr.toString()).toContain("no subtitle track 2");
     expect(JSON.parse(run(args(out, "--track", "1", "--format", "json")))).toEqual({ track: tracks[1], cues });
     expect(parseSrt(run(args(out, "--track", "1")))).toEqual(cues);
+    expect(parseSrt(run(args(out, "--language", "jpn")))).toEqual(cues);
+    expect(JSON.parse(run(args(out, "--language", "ENG", "--format", "json"))).track).toEqual(tracks[0]);
+    expect(result(args(out, "--language", "fra")).stderr.toString()).toContain("no subtitle track tagged fra");
     expect(parseWebVtt(run(args(out, "--track", "1", "--format", "vtt")))).toEqual(cues);
     expect(run(args(out, "--track", "0", "--format", "vtt")))
       .toBe("WEBVTT\n\n00:00:02.513 --> 00:00:05.000\nAsuka &amp; Nara\n\n");
@@ -79,6 +82,9 @@ test("extract-captions rejects unsafe requests or cancellation before opening th
   expect(result(args(input,"--list","--format","json")).stderr.toString()).toContain("--list does not accept");
   expect(result(args(input,"--track","0","--track","1")).stderr.toString()).toContain("Pass --track only once");
   expect(result(args(input,"--format","ass")).stderr.toString()).toContain("must be srt, vtt or json");
+  expect(result(args(input,"--list","--language","jpn")).stderr.toString()).toContain("--list does not accept");
+  expect(result(args(input,"--track","0","--language","jpn")).stderr.toString()).toContain("cannot be combined");
+  expect(result(args(input,"--language","ja")).stderr.toString()).toContain("three-letter MP4 tag");
   expect(run(args("--help"))).toContain("Usage: rendrix extract-captions");
 });
 
@@ -114,3 +120,20 @@ test.skipIf(!ffmpegOK)("extracts one chapter with clipped and zero-based cue tim
     expect(await hash(video)).toBe(original);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
+
+test.skipIf(!ffmpegOK)("language selection rejects two matching tracks without guessing the default", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-caption-language-"));
+  try {
+    const v = join(dir, "two.mp4"), s = join(dir, "caption.srt");
+    await Bun.write(s, "1\n00:00:00,000 --> 00:00:00,500\n日本語\n");
+    run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=96x64:r=10:d=1",
+      "-i", s, "-map", "0:v", "-map", "1:s", "-map", "1:s", "-c:v", "libx264", "-threads:v", "1",
+      "-c:s", "mov_text", "-metadata:s:s:0", "language=jpn", "-metadata:s:s:1", "language=jpn",
+      "-disposition:s:0", "default", "-disposition:s:1", "0", v]);
+    const r = result(args(v, "--language", "jpn"));
+    expect(r.success).toBe(false);
+    expect(r.stdout.toString()).toBe("");
+    expect(r.stderr.toString()).toContain("multiple subtitle tracks tagged jpn (0, 1)");
+    expect(JSON.parse(run(args(v, "--track", "1", "--format", "json"))).track.track).toBe(1);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 12_000);
