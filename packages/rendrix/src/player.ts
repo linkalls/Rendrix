@@ -146,12 +146,14 @@ export type Mp4ReviewOptions = {
   embeddedCaptions?: boolean;
   /** Load editable zero-start MP4 chapter metadata with FFprobe. */
   embeddedChapters?: boolean;
+  /** Open paused at the start of this one-based embedded chapter and prepare its range. */
+  initialChapter?: number;
   signal?: AbortSignal;
 };
 
 /** Review an already-rendered MP4 without starting the native engine. */
 export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: PreviewSite) => Promise<T>): Promise<T> {
-  const { input, captionsFile, embeddedCaptionTrack, embeddedCaptions = false, embeddedChapters = false, signal } = options;
+  const { input, captionsFile, embeddedCaptionTrack, embeddedCaptions = false, embeddedChapters = false, initialChapter, signal } = options;
   signal?.throwIfAborted();
   if (typeof input !== "string" || input.includes("://") || input.includes("\0") ||
       input.startsWith("//") || input.startsWith("\\\\") || extname(input).toLowerCase() !== ".mp4") {
@@ -165,10 +167,19 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
   }
   if (typeof embeddedCaptions !== "boolean") throw new TypeError("Review embeddedCaptions must be a boolean");
   if (typeof embeddedChapters !== "boolean") throw new TypeError("Review embeddedChapters must be a boolean");
+  if (initialChapter !== undefined && (!Number.isSafeInteger(initialChapter) || initialChapter < 1 || initialChapter > 64)) {
+    throw new RangeError("Review initialChapter must be a one-based integer from 1 to 64");
+  }
+  const loadChapters = embeddedChapters || initialChapter !== undefined;
   const path = resolve(input);
   const actual = await lstat(path, { bigint: true });
   if (!actual.isFile() || actual.size === 0n || actual.size > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new Error("Review requires a nonempty regular MP4 file");
+  }
+  const chapters = loadChapters ? await extractMp4Chapters({ input: path, signal }) : [];
+  if (loadChapters && !chapters.length) throw new Error("Review MP4 has no embedded chapters");
+  if (initialChapter !== undefined && !chapters[initialChapter - 1]) {
+    throw new Error("Review MP4 has no chapter " + initialChapter);
   }
   async function extract(track: number) {
     const { cues } = await extractMp4Captions({ input: path, track, signal });
@@ -200,8 +211,6 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
   const cached = new Map<number, Awaited<ReturnType<typeof extract>>>();
   const pending = new Map<number, Promise<Awaited<ReturnType<typeof extract>>>>();
   if (initial) cached.set(initial.track, await extract(initial.track));
-  const chapters = embeddedChapters ? await extractMp4Chapters({ input: path, signal }) : [];
-  if (embeddedChapters && !chapters.length) throw new Error("Review MP4 has no embedded chapters");
   const body = existingMp4PageBody(fixed !== undefined, chapters, initial && {
     tracks: tracks.map(track => ({ value: track.track, label: (track.language ?? "Unknown language") + " (#" + track.track + ")" })),
     initial: initial.track,
@@ -216,7 +225,7 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
   return withLoopbackSite(async (route, request) => {
     if (signal?.aborted) return new Response(null, { status: 503 });
     if (route === "" && request.method === "GET") {
-      if ((embeddedChapters || initial) && !await sameFile()) return new Response(null, { status: 409 });
+      if ((loadChapters || initial) && !await sameFile()) return new Response(null, { status: 409 });
       return previewPage(body);
     }
     if (route === "preview.mp4" && (request.method === "GET" || request.method === "HEAD")) {
@@ -263,7 +272,12 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
       }
     }
     return new Response(null, { status: 404 });
-  }, use);
+  }, site => {
+    if (initialChapter === undefined) return use(site);
+    const url = new URL(site.url);
+    url.searchParams.set("chapter", String(initialChapter));
+    return use({ ...site, url });
+  });
 }
 
 async function previewSavePath(path: string | undefined, audio: boolean | undefined, signal?: AbortSignal) {
