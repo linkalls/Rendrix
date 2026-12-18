@@ -66,7 +66,7 @@ test.skipIf(!mediaAvailable)("replaces only one selectable subtitle, leaving the
   }
 }, 25_000);
 
-test.skipIf(!mediaAvailable)("remove-captions removes a selected track or all tracks and preserves the source and chapters", async () => {
+test.skipIf(!mediaAvailable)("MP4 CLI selects a default subtitle or removes tracks without changing other media", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-remove-caption-"));
   const file = (name: string) => join(dir, name);
   const original = file("original.mp4"), labeled = file("labeled.mp4");
@@ -86,6 +86,24 @@ test.skipIf(!mediaAvailable)("remove-captions removes a selected track or all tr
       return { captionsFile, language };
     })) });
     const originalBytes = await readFile(input);
+    const defaults = file("english-default.mp4");
+    const setDefault = (...args: string[]) =>
+      run(process.execPath, [cliPath, "set-default-caption", input, "--out", defaults, ...args]);
+    expect(JSON.parse(setDefault("--track", "1"))).toMatchObject({ defaultTrack: 1, chapterCount: 1 });
+    const before = inspect(input), after = inspect(defaults);
+    for (const track of before.streams.filter((t: { codec_type: string }) => t.codec_type === "subtitle").entries()) {
+      const [i, props] = track;
+      props.disposition.default = Number(i === 1);
+      const srt = (path: string) => run(ffmpeg, ["-v", "error", "-i", path, "-map", "0:s:" + i, "-f", "srt", "pipe:1"]);
+      expect(srt(defaults)).toBe(srt(input));
+    }
+    expect(after).toEqual(before);
+    const defaultBytes = await readFile(defaults);
+    expect(() => setDefault("--force", "--track", "3")).toThrow("does not exist");
+    expect(() => setDefault("--track", "0")).toThrow("already exists");
+    expect(await readFile(defaults)).toEqual(defaultBytes);
+    expect(JSON.parse(setDefault("--force", "--track", "0")).defaultTrack).toBe(0);
+    expect(inspect(defaults)).toEqual(inspect(input));
     const remove = (...args: string[]) => run(process.execPath, [cliPath, "remove-captions", input, "--out", output, ...args]);
     const languages = () => inspect(output).streams.filter((t: { codec_type: string }) => t.codec_type === "subtitle")
       .map((t: { tags: { language: string } }) => t.tags.language);

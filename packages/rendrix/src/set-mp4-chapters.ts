@@ -42,7 +42,9 @@ export type RemoveMp4CaptionsOptions = Mp4EditOptions & {
   /** Zero-based selectable mov_text track, or "all". */
   track: number | "all";
 };
+export type SetDefaultMp4CaptionOptions = Mp4EditOptions & { track: number };
 type Edit =
+  | { kind: "default-caption"; track: number }
   | { kind: "remove-captions"; track: number | "all" }
   | { kind: "chapters"; chapters: readonly TimedMp4Chapter[] }
   | { kind: "captions"; tracks: readonly CheckedCaptionInput[]; append: boolean; replaceTrack?: number };
@@ -122,6 +124,17 @@ export async function removeMp4Captions(options: RemoveMp4CaptionsOptions) {
   }
   const { captionCount: _captionCount, ...result } = await editMp4(options, { kind: "remove-captions", track });
   return result;
+}
+
+/** Change only the default subtitle disposition, keeping every track in place. */
+export async function setDefaultMp4Caption(options: SetDefaultMp4CaptionOptions) {
+  for (const key of Object.keys(options)) if (key !== "track" && (key === "chapters" || !optionKeys.has(key))) {
+    throw new Error("Unsupported setDefaultMp4Caption option: " + key);
+  }
+  const { track } = options;
+  if (!Number.isSafeInteger(track) || track < 0) throw new RangeError("Expected a zero-based subtitle track");
+  const { captionCount: _captionCount, ...result } = await editMp4(options, { kind: "default-caption", track });
+  return { ...result, defaultTrack: track };
 }
 
 /** Remux replacement chapters, verifying existing media and mov_text tracks before publishing. */
@@ -218,7 +231,8 @@ function srtText(cues: readonly Subtitle[]) {
 }
 
 async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: number) {
-  const operation = edit.kind === "chapters" ? "setMp4Chapters" : edit.kind === "captions" ? "addMp4Captions" : "removeMp4Captions";
+  const operation = edit.kind === "chapters" ? "setMp4Chapters" : edit.kind === "captions" ? "addMp4Captions" :
+    edit.kind === "default-caption" ? "setDefaultMp4Caption" : "removeMp4Captions";
   const input = localAudioPath(options.input, "input", operation);
   const outputLocation = localAudioPath(options.outputLocation, "outputLocation", operation);
   if (extname(input).toLowerCase() !== ".mp4" || extname(outputLocation).toLowerCase() !== ".mp4") {
@@ -269,6 +283,8 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
   if (typeof removing === "number" && !captions[removing]) {
     throw new Error("Subtitle track " + removing + " does not exist");
   }
+  const newDefault = edit.kind === "default-caption" ? edit.track : undefined;
+  if (newDefault !== undefined && !captions[newDefault]) throw new Error("Subtitle track " + newDefault + " does not exist");
   const kept = captions.flatMap((caption, i) => removing === "all" || removing === i ? [] : [{ caption, sourceIndex: i }]);
   const surviving = kept.flatMap((item, outputIndex) => item.sourceIndex === replacing ? [] : [{ ...item, outputIndex }]);
   const finalCaptionCount = surviving.length + inputs.length;
@@ -300,9 +316,12 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
   const isDefault = (caption: Track | undefined) => (caption?.disposition as { default?: number } | undefined)?.default === 1;
   const promoteFirst = typeof removing === "number" && isDefault(captions[removing]) &&
     surviving.length > 0 && !surviving.some(({ caption }) => isDefault(caption));
-  const expectedSurvivors = surviving.map(item => promoteFirst && item.outputIndex === 0
-    ? { ...item, caption: { ...item.caption, disposition: { ...item.caption.disposition as object, default: 1 } } }
-    : item);
+  const expectedSurvivors = surviving.map(item => {
+    const flag = newDefault !== undefined ? Number(item.outputIndex === newDefault)
+      : promoteFirst && item.outputIndex === 0 ? 1 : undefined;
+    return flag === undefined ? item
+      : { ...item, caption: { ...item.caption, disposition: { ...item.caption.disposition as object, default: flag } } };
+  });
   const captionDispositions = expectedSurvivors.flatMap(({ caption, outputIndex }) =>
     ["-disposition:s:" + outputIndex, disposition(caption)]);
   const fingerprints = (path: string, tracks: string[]) => Promise.all(tracks.map(async stream => (await run(prober, [
