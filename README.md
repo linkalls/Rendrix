@@ -878,6 +878,14 @@ For an existing MP4, add several subtitle languages together with
 `rendrix add-captions INPUT.mp4 --caption-manifest tracks.json --out OUTPUT.mp4`.
 See [the multi-track manifest](docs/integration-api.md#add-several-tracks-in-one-remux).
 
+To keep all embedded subtitles but change which one is marked default, run
+`bun run rendrix set-default-caption lesson.mp4 --track 1 --out english-default.mp4`.
+Use the zero-based track index from `extract-captions --list`. Track order,
+languages, cue packets and timing, video, audio, and chapter markers are verified
+unchanged. Only the chosen subtitle is marked default. Players can override the
+file's default with their own preferences. The API is `setDefaultMp4Caption()`
+from `rendrix/render`.
+
 ### MP4 navigation chapters
 
 ```sh
