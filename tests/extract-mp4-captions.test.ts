@@ -117,6 +117,22 @@ test.skipIf(!ffmpegOK)("extracts one chapter with clipped and zero-based cue tim
     expect(result(args(video, "--chapter", "6")).stderr.toString()).toContain("no chapter 6");
     expect(result(args(video, "--list", "--chapter", "1")).stderr.toString()).toContain("--list does not accept");
     await expect(extractMp4Captions({ input: video, chapter: 0 })).rejects.toThrow("one-based integer");
+    const retake = [
+      { startMs: 0, endMs: 199, text: "文化史 2\n注釈" },
+      { startMs: 498, endMs: 700, text: "文化史 3\n注釈" },
+    ];
+    expect(parseSrt(run(args(video, "--at", "1.100", "--until", "1.8")))).toEqual(retake);
+    expect(parseWebVtt(run(args(video, "--at", "1.1", "--until", "1.800", "--format", "vtt")))).toEqual(retake);
+    expect(JSON.parse(run(args(video, "--at", "1.1", "--until", "1.8", "--format", "json"))).cues).toEqual(retake);
+    expect((await extractMp4Captions({ input: video, startMs: 1299, endMs: 1598 })).srt).toBe("");
+    expect((await extractMp4Captions({ input: video, startMs: 2860, endMs: 3500 })).cues)
+      .toEqual([{ startMs: 0, endMs: 340, text: "文化史 5\n注釈" }]);
+    expect(result(args(video, "--at", "1.1")).stderr.toString()).toContain("both");
+    expect(result(args(video, "--at", "1.1001", "--until", "1.8")).stderr.toString()).toContain("three decimal");
+    expect(result(args(video, "--at", "1.1", "--until", "3.501")).stderr.toString()).toContain("MP4 duration");
+    expect(result(args(video, "--at", "1.8", "--until", "1.1")).stderr.toString()).toContain("after start");
+    expect(result(args(video, "--chapter", "1", "--at", "0", "--until", "1")).stderr.toString()).toContain("cannot be combined");
+    expect(result(args(video, "--list", "--at", "0", "--until", "1")).stderr.toString()).toContain("--list does not accept");
     expect(await hash(video)).toBe(original);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
