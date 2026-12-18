@@ -9,11 +9,13 @@ type AudioFile =
   | { audioWav: string; audioMp3?: never; audioM4a?: never }
   | { audioMp3: string; audioWav?: never; audioM4a?: never }
   | { audioM4a: string; audioWav?: never; audioMp3?: never };
-export type AudioReplacementEdit = AudioFile & {
-  atSeconds: number;
-  /** Replace through this exclusive media time, padding a shorter take with silence. */
-  endSeconds?: number;
-};
+export type AudioReplacementEdit = AudioFile & (
+  | { chapter?: never; atSeconds: number;
+      /** Replace through this exclusive media time, padding a shorter take with silence. */
+      endSeconds?: number }
+  /** Replace this one-based embedded chapter and pad any unused time with silence. */
+  | { chapter: number; atSeconds?: never; endSeconds?: never }
+);
 
 export type ReplaceAudioOptions = {
   videoSource: string;
@@ -34,7 +36,7 @@ export type ReplaceAudioOptions = {
 const audioKeys = ["audioWav", "audioMp3", "audioM4a"] as const;
 const requiredAudio = "exactly one of audioWav or audioMp3 or audioM4a";
 const allowed = new Set(["videoSource", ...audioKeys, "edits", "chapter", "outputLocation", "padShorter", "atSeconds", "endSeconds", "force", "timeoutMs", "signal"]);
-const editKeys = new Set(["atSeconds", "endSeconds", ...audioKeys]);
+const editKeys = new Set(["atSeconds", "endSeconds", "chapter", ...audioKeys]);
 const maxEdits = 16;
 const mp3Rates = [16000, 22050, 24000, 32000, 44100, 48000];
 const invalidWav = `Replacement audio must be mono/stereo PCM16 or PCM24 WAV at ${narrationWavRates}`;
@@ -54,6 +56,12 @@ function validateEnd(end: unknown, at: number | undefined) {
   }
 }
 
+function validateChapter(value: unknown): asserts value is number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 64) {
+    throw new RangeError("replaceAudio chapter must be a one-based integer from 1 to 64");
+  }
+}
+
 /** Also used by the CLI before resolving paths provided by a JSON manifest. */
 export function validateAudioEdits(value: unknown): asserts value is readonly AudioReplacementEdit[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > maxEdits) {
@@ -63,21 +71,28 @@ export function validateAudioEdits(value: unknown): asserts value is readonly Au
     if (!edit || typeof edit !== "object" || Array.isArray(edit) || Object.keys(edit).some(k => !editKeys.has(k)) ||
         audioKeys.filter(k => Object.hasOwn(edit, k)).length !== 1 ||
         audioKeys.some(k => Object.hasOwn(edit, k) && (typeof edit[k] !== "string" || !edit[k]))) {
-      throw new Error(`Audio edit ${i + 1} requires atSeconds and ${requiredAudio}`);
+      throw new Error(`Audio edit ${i + 1} requires atSeconds or chapter, and ${requiredAudio}`);
     }
-    validateStart(edit.atSeconds);
-    validateEnd(edit.endSeconds, edit.atSeconds);
+    if (edit.chapter !== undefined) {
+      validateChapter(edit.chapter);
+      if (edit.atSeconds !== undefined || edit.endSeconds !== undefined) {
+        throw new Error(`Audio edit ${i + 1} chapter cannot be combined with atSeconds or endSeconds`);
+      }
+    } else {
+      validateStart(edit.atSeconds);
+      validateEnd(edit.endSeconds, edit.atSeconds);
+    }
   }
 }
 
-function audioInput(entry: Partial<Record<typeof audioKeys[number], string>> & { atSeconds?: number; endSeconds?: number }) {
+function audioInput(entry: Partial<Record<typeof audioKeys[number], string>> & { chapter?: number; atSeconds?: number; endSeconds?: number }) {
   const keys = audioKeys.filter(k => entry[k] !== undefined);
   if (keys.length !== 1) throw new Error("replaceAudio requires " + requiredAudio);
   const key = keys[0]!;
   const format = key === "audioWav" ? "wav" : key === "audioMp3" ? "mp3" : "m4a";
   const path = localAudioPath(entry[key], key, "replaceAudio");
   if (extname(path).toLowerCase() !== "." + format) throw new Error("Replacement audio extension must match its format");
-  return { path, format, demuxer: format === "m4a" ? "mov" : format, atSeconds: entry.atSeconds, endSeconds: entry.endSeconds } as const;
+  return { path, format, demuxer: format === "m4a" ? "mov" : format, chapter: entry.chapter, atSeconds: entry.atSeconds, endSeconds: entry.endSeconds } as const;
 }
 
 const codecs = new Set(["h264", "hevc", "av1"]);
@@ -164,9 +179,7 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
   const video = localAudioPath(options.videoSource, "videoSource", "replaceAudio");
   const { force = false, padShorter = false, atSeconds, endSeconds, edits, chapter, timeoutMs = 120_000, signal } = options;
   if (chapter !== undefined) {
-    if (!Number.isInteger(chapter) || chapter < 1 || chapter > 64) {
-      throw new RangeError("replaceAudio chapter must be a one-based integer from 1 to 64");
-    }
+    validateChapter(chapter);
     if (edits !== undefined || atSeconds !== undefined || endSeconds !== undefined || options.padShorter !== undefined) {
       throw new Error("--chapter cannot be combined with --edits, --at, --until or --pad-shorter");
     }
@@ -266,11 +279,12 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
       !Number.isSafeInteger(samples) || samples <= 0 || Math.abs(samples - expectedSamples) > tolerance)) {
     throw new Error("Partial replacement requires one zero-start mono/stereo AAC-LC track spanning the MP4");
   }
-  const chapterRange = chapter === undefined ? undefined : chapterSampleRange(source, chapter, outputRate, samples);
-  const ordered = replacements.map(entry => ({ ...entry,
-    start: chapterRange?.start ?? Math.round((entry.atSeconds ?? 0) * outputRate),
-    end: chapterRange?.end ?? (entry.endSeconds === undefined ? undefined : Math.round(entry.endSeconds * outputRate)) }))
-    .sort((a, b) => a.start - b.start);
+  const ordered = replacements.map(entry => {
+    const range = entry.chapter === undefined ? undefined : chapterSampleRange(source, entry.chapter, outputRate, samples);
+    return { ...entry,
+      start: range?.start ?? Math.round((entry.atSeconds ?? 0) * outputRate),
+      end: range?.end ?? (entry.endSeconds === undefined ? undefined : Math.round(entry.endSeconds * outputRate)) };
+  }).sort((a, b) => a.start - b.start);
   if (partial && ordered.some(e => e.start >= samples)) throw new Error("An edit must start before the end of the audio track");
   if (ordered.some(e => e.end !== undefined && (e.end <= e.start || e.end > samples))) {
     throw new Error("An edit end must be inside the audio track and after its start at the source sample rate");

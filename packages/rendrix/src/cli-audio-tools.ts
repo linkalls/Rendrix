@@ -113,10 +113,10 @@ export async function replaceAudioCli(args: string[]) {
       if (bytes.length > limit) throw new Error("--edits JSON exceeds 64 KiB");
       const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
       validateAudioEdits(data);
-      const edits = data.map(({ atSeconds, endSeconds, audioWav, audioMp3, audioM4a }) => audioWav !== undefined
-        ? { atSeconds, endSeconds, audioWav: local(audioWav, "Audio edits", base) }
-        : audioMp3 !== undefined ? { atSeconds, endSeconds, audioMp3: local(audioMp3, "Audio edits", base) }
-        : { atSeconds, endSeconds, audioM4a: local(audioM4a!, "Audio edits", base) });
+      const edits = data.map(({ audioWav, audioMp3, audioM4a, ...target }) => audioWav !== undefined
+        ? { ...target, audioWav: local(audioWav, "Audio edits", base) }
+        : audioMp3 !== undefined ? { ...target, audioMp3: local(audioMp3, "Audio edits", base) }
+        : { ...target, audioM4a: local(audioM4a!, "Audio edits", base) });
       console.log(JSON.stringify(await replaceAudio({ ...common, edits })));
       return;
     }
