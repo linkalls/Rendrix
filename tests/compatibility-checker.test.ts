@@ -859,3 +859,50 @@ test("CLI preflights static Composition, Still and Folder declarations without e
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI catches literal crop errors on scoped Sequence and AnimatedImage without guessing dynamic props", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-crop-preflight-"));
+  try {
+    const path = join(dir, "crop.tsx");
+    await Bun.write(path, [
+      'import { Sequence as S, AnimatedImage as Image } from "remotion";',
+      'import * as R from "remotion";',
+      'const Sequence = S, bad = -.2, fifth = .2, clipping = { clipPath: "circle(50%)" };',
+      'throw new Error("the preflight must not execute this file");',
+      'export default ({ props, dynamic }) => <>',
+      '  <Sequence cropLeft={bad} cropBottom="0.5" />',
+      '  <R.AnimatedImage src="clip.gif" cropRight={1.1} />',
+      '  <Image src="clip.gif" cropTop cropBottom={null} />',
+      '  <S layout="none" cropRight={fifth} />',
+      '  <S cropLeft={fifth} style={{ clipPath: "circle(50%)" }} />',
+      '  <Image src="clip.gif" cropTop={0.7} style={{ ...props.style, ["clipPath"]: "circle(50%)" }} />',
+      '  <S layout="none" cropLeft={0} />',
+      '  <S cropLeft={0.6} cropRight={0.6} style={{ clipPath: "none" }} />',
+      '  <S cropRight={1.2} {...props} />',
+      '  <Image cropRight={dynamic} style={clipping} />',
+      '  <S cropLeft={fifth} style={{ clipPath: "circle(50%)", ...props.style }} />',
+      '  <S cropLeft={fifth} style={{ clipPath: "circle(50%)", [dynamic]: 0 }} />',
+      '  <S cropLeft={fifth} style={{ clipPath: "circle(50%)", clipPath: "none" }} />',
+      '  <S {...props} cropBottom={-1} />',
+      '  <S layout="none" {...props} cropRight={fifth} />',
+      '  <S cropLeft={fifth} style={{ clipPath: "circle(50%)", get clipPath() { return "none"; } }} />',
+      '  <S cropLeft={fifth} style={clipping} />',
+      '</>;',
+    ].join("\n"));
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", path],
+      { stdout: "pipe", stderr: "inherit" });
+    const report = await new Response(cli.stdout).json();
+    expect(await cli.exited).toBe(1);
+    expect(report.issues.map(({ line, api }: { line: number; api: string }) => [line, api])).toEqual([
+      [6, "remotion:Sequence.cropLeft"], [6, "remotion:Sequence.cropBottom"],
+      [7, "remotion:AnimatedImage.cropRight"], [8, "remotion:AnimatedImage.cropTop"],
+      [8, "remotion:AnimatedImage.cropBottom"], [9, "remotion:Sequence.cropRight"],
+      [10, "remotion:Sequence.cropLeft"], [11, "remotion:AnimatedImage.cropTop"], [19, "remotion:Sequence.cropBottom"],
+    ]);
+    expect(report.issues[0].column).toBe(13);
+    expect(report.issues[5].migration).toContain('layout="absolute-fill"');
+    expect(report.issues[6].migration).toContain("inline clipPath");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
