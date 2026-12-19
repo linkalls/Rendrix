@@ -11,7 +11,7 @@ import { readBatchCompositionCaptions } from "./render-mp4-captions";
 import { readChapterArray, readChapters } from "./cli-chapters";
 import { stitchFramesCli, stitchFramesUsage } from "./cli-stitch-frames";
 import { readAudioTracks } from "./cli-audio-tracks";
-import { addCaptionsCli, addCaptionsUsage, removeCaptionsCli, removeCaptionsUsage, defaultCaptionCli, defaultCaptionUsage, extractAudioCli, extractAudioUsage, extractCaptionsCli, extractCaptionsUsage, extractChaptersCli, extractChaptersUsage, readCaptionManifest, readPreviewCaptionManifest, replaceAudioCli, replaceAudioUsage, setChaptersCli, setChaptersUsage, silentPartsCli, silentPartsUsage } from "./cli-audio-tools";
+import { addCaptionsCli, addCaptionsUsage, removeCaptionsCli, removeCaptionsUsage, defaultAudioCli, defaultAudioUsage, defaultCaptionCli, defaultCaptionUsage, extractAudioCli, extractAudioUsage, extractCaptionsCli, extractCaptionsUsage, extractChaptersCli, extractChaptersUsage, readCaptionManifest, readPreviewCaptionManifest, replaceAudioCli, replaceAudioUsage, setChaptersCli, setChaptersUsage, silentPartsCli, silentPartsUsage } from "./cli-audio-tools";
 import { withCliArtifactDirectory } from "./cli-artifacts";
 import type { OnArtifact } from "./artifact";
 import { audioFormatForOutput, isProResPixelFormat, isGifOutput, isMkvOutput, isMovOutput, isMp4Output, isTsOutput, isWebmOutput, getCompositions, listCompositions, mergeBatchCompositionProps, planBatch, proResSettings, render, renderBatch, renderFrames, renderStill, renderStillWithDefaultOutput, renderWithDefaultOutput, resolveBatchCompositionProps, resolveBatchCompositionRanges, resolveBatchSourceChapters, resolveEngine, validateMediaImageFormat, type AvcChromaFormat, type Av1Preset, type ColorSpace, type Encoder, type ProResPixelFormat, type ProResProfile, type BatchCompositionRanges, type BatchCompositionChapters, type BatchCompositionProps, type BatchSkippedExport, type RenderBatchOptions, type RenderOptions, type RenderProgress, type StillFormat, type VideoAudioCodec, type X264Preset, type X265Preset } from "./render";
@@ -189,6 +189,7 @@ const usages = {
   "add-captions": addCaptionsUsage,
   "remove-captions": removeCaptionsUsage,
   "set-default-caption": defaultCaptionUsage,
+  "set-default-audio": defaultAudioUsage,
   "set-chapters": setChaptersUsage,
   "extract-chapters": extractChaptersUsage,
   "extract-captions": extractCaptionsUsage,
@@ -214,6 +215,7 @@ const commands = {
   "replace-audio": "Replace an MP4 soundtrack without re-encoding video",
   "add-captions": "Add selectable MP4 captions without re-encoding picture or audio",
   "set-default-caption": "Choose which embedded MP4 subtitle track is marked default",
+  "set-default-audio": "Choose which embedded MP4 audio track is marked default",
   "remove-captions": "Remove selectable MP4 captions without re-encoding picture or audio",
   "set-chapters": "Replace or remove MP4 chapters without re-encoding",
   "extract-captions": "List or extract an existing MP4 subtitle track",
@@ -551,6 +553,7 @@ async function main(args: string[]) {
   if (args[0] === "extract-audio") return extractAudioCli(args.slice(1));
   if (args[0] === "review-mp4") return reviewMp4Cli(args.slice(1));
   if (args[0] === "replace-audio") return replaceAudioCli(args.slice(1));
+  if (args[0] === "set-default-audio") return defaultAudioCli(args.slice(1));
   if (args[0] === "set-default-caption") return defaultCaptionCli(args.slice(1));
   if (args[0] === "remove-captions") return removeCaptionsCli(args.slice(1));
   if (args[0] === "add-captions") return addCaptionsCli(args.slice(1));
