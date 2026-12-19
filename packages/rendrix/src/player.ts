@@ -520,7 +520,7 @@ async function withPreviewSnapshot<T>(
       if (captionCues !== undefined && route === "caption-cues.json" && request.method === "GET") {
         return Response.json(captionCues, { headers: { "Cache-Control": "no-store" } });
       }
-      const subtitle = picker && /^subtitle\/(0|[1-9][0-9]?)\.(vtt|json)$/u.exec(route);
+      const subtitle = tracks && /^subtitle\/(0|[1-9][0-9]?)\.(vtt|json)$/u.exec(route);
       if (subtitle && (request.method === "GET" || (subtitle[2] === "vtt" && request.method === "HEAD"))) {
         const track = tracks?.[Number(subtitle[1])];
         if (!track) return new Response(null, { status: 404 });
@@ -570,15 +570,25 @@ async function withPreviewSnapshot<T>(
 
 type ComponentPlayerProps = Required<Pick<PlayerProps,
   "src" | "fps" | "durationInFrames" | "compositionWidth" | "compositionHeight">> &
-  Pick<PlayerProps, "captionTrack">;
+  Pick<PlayerProps, "captionTrack" | "captionTracks">;
+
+type ComponentCaptionSource = Readonly<{
+  file: string;
+  label?: string;
+  /** Browser language tag, e.g. ja or en-US. */
+  language?: string;
+  default?: boolean;
+}>;
 
 export type ComponentPreviewOptions<Props extends object> =
   Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "signal" | "timeoutMs" | "startFrame" | "endFrame" | "scale"> &
-  Omit<ComponentPlayerProps, "src" | "captionTrack"> & {
+  Omit<ComponentPlayerProps, "src" | "captionTrack" | "captionTracks"> & {
     component: ComponentType<Props>;
     inputProps: Props;
     /** Local UTF-8 SRT/WebVTT on the untrimmed composition clock. */
     captionsFile?: string;
+    /** Selectable local UTF-8 SRT/WebVTT files. Do not combine with captionsFile. */
+    captionsFiles?: readonly ComponentCaptionSource[];
   };
 
 /** Render a component on the Bun host and serve a synchronized video snapshot. */
@@ -588,7 +598,37 @@ export async function withComponentPreview<Props extends object, Result>(
     playerProps: ComponentPlayerProps;
   }) => Promise<Result>,
 ): Promise<Result> {
-  const { component, inputProps, fps, durationInFrames, compositionWidth, compositionHeight, captionsFile, ...renderOptions } = options;
+  const { component, inputProps, fps, durationInFrames, compositionWidth, compositionHeight, captionsFile, captionsFiles, ...renderOptions } = options;
+  let sources: ComponentCaptionSource[] | undefined;
+  let subtitleSources: { cues: Subtitle[]; label: string; key: string }[] | undefined;
+  if (captionsFiles !== undefined) {
+    if (captionsFile !== undefined) throw new Error("Component preview accepts captionsFile or captionsFiles, not both");
+    if (!Array.isArray(captionsFiles) || captionsFiles.length < 1 || captionsFiles.length > 16) {
+      throw new RangeError("Component preview requires 1–16 caption files");
+    }
+    sources = [...captionsFiles];
+    for (const [index, source] of sources.entries()) {
+      if (!source || typeof source.file !== "string" || !source.file ||
+          /^[\\/]{2}/u.test(source.file) || source.file.includes("\0") ||
+          (source.language !== undefined && (typeof source.language !== "string" || !source.language.trim())) ||
+          (source.label !== undefined && (typeof source.label !== "string" || !source.label.trim())) ||
+          (source.default !== undefined && typeof source.default !== "boolean")) {
+        throw new TypeError("Invalid component preview caption file: " + index);
+      }
+    }
+    if (sources.filter(source => source.default).length > 1) {
+      throw new Error("Component preview caption files allow only one default");
+    }
+    sources = sources.map(source => ({ ...source }));
+    subtitleSources = [];
+    for (const [index, source] of sources.entries()) {
+      subtitleSources.push({
+        cues: await readPreviewCaptions(source.file, renderOptions.signal),
+        label: source.label ?? source.language ?? "Captions " + (index + 1),
+        key: String(index),
+      });
+    }
+  }
   const cues = captionsFile === undefined ? undefined : await readPreviewCaptions(captionsFile, renderOptions.signal);
   const Scene = () => createElement(component, inputProps);
   const config = { fps, durationInFrames, width: compositionWidth, height: compositionHeight };
@@ -599,10 +639,16 @@ export async function withComponentPreview<Props extends object, Result>(
     ({ url }) => use({ url, playerProps: { src: new URL("preview.mp4", url).href, fps, durationInFrames: clipFrames,
       compositionWidth, compositionHeight,
       ...(cues === undefined ? {} : { captionTrack: { src: new URL("captions.vtt", url).href } }),
+      ...(sources === undefined ? {} : { captionTracks: sources.map(({ language, label, default: isDefault }, index) => ({
+        src: new URL(`subtitle/${index}.vtt`, url).href,
+        ...(language === undefined ? {} : { language }),
+        label: label ?? language ?? "Captions " + (index + 1),
+        ...(isDefault === undefined ? {} : { default: isDefault }),
+      })) }),
     } }),
     renderOptions.startFrame ?? 0,
     renderOptions.signal,
-    { cues },
+    { cues, subtitleSources, initialSubtitleTrack: Math.max(0, sources?.findIndex(source => source.default) ?? 0) },
   );
 }
 
