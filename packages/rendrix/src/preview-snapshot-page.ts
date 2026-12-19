@@ -295,6 +295,8 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     previewTimeControls() +
     '<p><button id="bookmark-time" type="button" disabled>Bookmark current time</button> ' +
     '<span id="bookmark-time-status" role="status"></span></p>' +
+    '<p><button id="mp4-download-still" type="button" disabled title="Pause on a decoded picture to save it without subtitle overlays">Download still (PNG)</button> ' +
+    '<span id="mp4-download-still-status" role="status"></span></p>' +
     '<form id="mp4-loop"><fieldset disabled><legend>Repeat a section</legend>' +
     '<p><label>Start (seconds) <input id="mp4-loop-start" type="number" min="0" step="0.001" required></label> ' +
     '<button id="mp4-mark-start" type="button">Mark current time as start</button></p>' +
@@ -326,6 +328,46 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   const unavailable = () => video.readyState < 1 || video.error !== null || !Number.isFinite(video.duration) || video.duration <= 0;
   const bookmark = document.querySelector("#bookmark-time");
   const bookmarkStatus = document.querySelector("#bookmark-time-status");
+  const stillButton = document.querySelector("#mp4-download-still");
+  const stillStatus = document.querySelector("#mp4-download-still-status");
+  let savingStill = false;
+  function stillAllowed() {
+    return !unavailable() && video.readyState >= 2 && video.paused && !video.seeking &&
+      video.videoWidth > 0 && video.videoHeight > 0 && video.videoWidth * video.videoHeight <= 16777216 &&
+      Number.isFinite(video.currentTime) && video.currentTime >= 0;
+  }
+  function updateStill() { stillButton.disabled = savingStill || !stillAllowed(); }
+  for (const event of ["loadeddata", "loadedmetadata", "canplay", "resize", "play", "pause", "seeking", "seeked", "ended", "emptied", "error"]) {
+    video.addEventListener(event, updateStill);
+  }
+  stillButton.addEventListener("click", async () => {
+    if (savingStill || !stillAllowed()) return;
+    const time = video.currentTime.toFixed(3);
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    savingStill = true;
+    updateStill();
+    stillStatus.textContent = "Preparing still…";
+    try {
+      const pixels = canvas.getContext("2d", { alpha: false });
+      if (!pixels) throw new Error("Canvas unavailable");
+      // Copy synchronously before awaiting the PNG encoder. Later seeks can't
+      // change what was drawn, and the media element is never moved or paused.
+      pixels.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const png = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+      if (!(png instanceof Blob) || png.type !== "image/png") throw new Error("PNG unavailable");
+      saveSectionBlob(png, "rendrix-review-" + time + "s.png");
+      stillStatus.textContent = "Still from " + time + " s ready.";
+    } catch {
+      stillStatus.textContent = "Could not save this decoded picture.";
+    } finally {
+      canvas.width = canvas.height = 0;
+      savingStill = false;
+      updateStill();
+    }
+  });
+  updateStill();
   let restoringBookmark = true;
   function restoreBookmark() {
     if (!restoringBookmark || unavailable()) return;
