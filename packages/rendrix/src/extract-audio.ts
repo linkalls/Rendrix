@@ -1,7 +1,9 @@
-import { link, lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { isNarrationWavRate, localAudioPath, runAudioCommand as run, textOutput } from "./audio-command";
 import { chapterSampleRange, checkAacClock } from "./chapter-audio-clock";
+import { readMp4PacketDigest } from "./mp4-packet-digest";
+import { mp4FileStatus, publishStagedMp4, sameFileRevision } from "./publish-mp4";
 import { chapterProbeEntries, type ProbedMp4Chapter } from "./mp4-chapters";
 
 export type ExtractAudioOptions = {
@@ -179,6 +181,16 @@ async function compareOpusPackets(source: string, stage: string, index: number, 
   ], "Opus decode verification", timeoutMs, signal, textOutput);
 }
 
+async function inspectAacM4a(path: string, index: number, timeoutMs: number, signal?: AbortSignal) {
+  const { stdout } = await run(process.env.RENDRIX_FFPROBE || "ffprobe", [
+    "-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-select_streams", "a:" + index,
+    "-show_data_hash", "sha256", "-show_entries",
+    "stream=codec_name,profile,extradata_hash,channel_layout,time_base,start_pts,duration_ts:stream_tags=language,handler_name",
+    "-of", "json", path,
+  ], "AAC track configuration inspection", timeoutMs, signal, textOutput);
+  return (JSON.parse(stdout) as { streams?: Array<Record<string, unknown>> }).streams?.[0];
+}
+
 /** Copy one local audio stream, or decode an explicitly selected MP4 chapter or interval to WAV. */
 export async function extractAudio(options: ExtractAudioOptions): Promise<void> {
   for (const key of Object.keys(options)) if (!keys.has(key)) throw new Error(`Unsupported native extractAudio option: ${key}`);
@@ -219,12 +231,9 @@ export async function extractAudio(options: ExtractAudioOptions): Promise<void> 
   if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError("Expected an AbortSignal");
   signal?.throwIfAborted();
   if (source === output) throw new Error("Audio output must differ from video source");
-  const input = await lstat(source);
-  if (!input.isFile()) throw new Error("Video source must be a regular local file");
-  const existing = await lstat(output).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
+  const input = await mp4FileStatus(source);
+  if (!input?.isFile()) throw new Error("Video source must be a regular local file");
+  const existing = await mp4FileStatus(output);
   if (existing && !existing.isFile()) throw new Error("Audio output must be a regular file");
   if (existing && (input.dev === existing.dev && input.ino === existing.ino)) throw new Error("Audio output must differ from video source");
   if (existing && !force) throw new Error("Audio output already exists");
@@ -238,6 +247,16 @@ export async function extractAudio(options: ExtractAudioOptions): Promise<void> 
   if (!range && !muxer.codecs.includes(track.codec_name)) {
     throw new Error(`Cannot copy ${track.codec_name} into ${extension} without transcoding`);
   }
+  const verifyAac = !range && track.codec_name === "aac" && extension === ".m4a" && extname(source).toLowerCase() === ".mp4";
+  const aacBefore = verifyAac ? await inspectAacM4a(source, audioStreamIndex, timeoutMs, signal) : undefined;
+  if (verifyAac && (!aacBefore?.extradata_hash || typeof aacBefore.start_pts !== "number" ||
+      typeof aacBefore.duration_ts !== "number" || aacBefore.duration_ts <= 0)) {
+    throw new Error("Cannot verify the MP4 AAC codec configuration and clock");
+  }
+  const sourceTags = aacBefore?.tags as { language?: string; handler_name?: string } | undefined;
+  const aacMetadata = [sourceTags?.language && "language=" + sourceTags.language,
+    sourceTags?.handler_name && "handler_name=" + sourceTags.handler_name]
+    .flatMap(tag => tag ? ["-metadata:s:a:0", tag] : []);
   const parent = dirname(output);
   await mkdir(parent, { recursive: true });
   signal?.throwIfAborted();
@@ -249,8 +268,10 @@ export async function extractAudio(options: ExtractAudioOptions): Promise<void> 
     // failure or publish this result without independently checking the audio.
     const { opusEof } = await run(process.env.RENDRIX_FFMPEG || "ffmpeg", [
       "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
-      ...(range ? ["-f", "mov"] : ["-format_whitelist", sourceDemuxers]), "-i", source, "-map", `0:a:${audioStreamIndex}`,
-      "-map_metadata", "-1", "-map_metadata:s:a", "-1", "-map_chapters", "-1",
+      ...(verifyAac ? ["-copyts"] : []),
+      ...(range || verifyAac ? ["-f", "mov"] : ["-format_whitelist", sourceDemuxers]), "-i", source, "-map", `0:a:${audioStreamIndex}`,
+      "-map_metadata", "-1",
+      "-map_metadata:s:a", "-1", "-map_chapters", "-1", ...aacMetadata,
       ...(range ? ["-af", `atrim=start_sample=${range.start}:end_sample=${range.end},asetpts=N/SR/TB`,
         "-c:a", "pcm_s24le", "-rf64", "auto"] : ["-c:a", "copy"]), "-f", muxer.format, staged,
     ], range ? "MP4 audio range decode" : "audio stream copy", timeoutMs, signal, textOutput, !range && track.codec_name === "opus");
@@ -263,9 +284,23 @@ export async function extractAudio(options: ExtractAudioOptions): Promise<void> 
       throw new Error("Audio output failed stream verification");
     }
     if (opusEof) await compareOpusPackets(source, staged, audioStreamIndex, Number(out.nb_read_packets), timeoutMs, signal);
+    if (verifyAac && aacBefore) {
+      const [aacAfter, before, after] = await Promise.all([
+        inspectAacM4a(staged, 0, timeoutMs, signal),
+        readMp4PacketDigest(source, "a:" + audioStreamIndex, timeoutMs, signal),
+        readMp4PacketDigest(staged, "a:0", timeoutMs, signal),
+      ]);
+      const keys = ["codec_name", "profile", "extradata_hash", "channel_layout", "time_base", "start_pts", "duration_ts"];
+      const outputTags = aacAfter?.tags as typeof sourceTags;
+      if (!aacAfter || keys.some(key => aacBefore[key] !== aacAfter[key]) ||
+          (sourceTags?.language ?? "und") !== (outputTags?.language ?? "und") ||
+          (sourceTags?.handler_name && sourceTags.handler_name !== outputTags?.handler_name) ||
+          !before.count || before.count !== after.count || before.count !== Number(out.nb_read_packets) ||
+          before.sha256 !== after.sha256) throw new Error("Audio output changed AAC packets, timing, or track metadata");
+    }
     signal?.throwIfAborted();
-    if (force) await rename(staged, output);
-    else await link(staged, output); // Publish without clobbering a concurrently created file.
+    if (!sameFileRevision(input, await mp4FileStatus(source))) throw new Error("Audio source changed during extraction");
+    await publishStagedMp4(staged, output, existing, signal);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractAudio as referenceExtractAudio } from "@remotion/renderer";
-import { extractAudio, makeCancelSignal } from "../packages/rendrix/src/render";
+import { addMp4Audio, extractAudio, makeCancelSignal } from "../packages/rendrix/src/render";
+import { listAudioTracks } from "../packages/rendrix/src/extract-audio";
 
 const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
 const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
@@ -52,7 +53,7 @@ test("extractAudio selects either AAC track without changing compressed packets"
     }
     expect(await readdir(dir)).not.toContain("never.m4a");
     const silentInput = join(dir, "silent.mp4");
-    run(ffmpeg, ["-i", videoSource, "-map", "0:v:0", "-c", "copy", silentInput]);
+    run(ffmpeg, ["-i", videoSource, "-map", "0:v:0", "-c:v", "libx264", "-threads:v", "1", silentInput]);
     const empty = command("silent.mp4", "--list");
     expect(empty.exitCode).toBe(0);
     expect(JSON.parse(empty.stdout.toString())).toEqual({ tracks: [] });
@@ -93,6 +94,15 @@ test("extractAudio selects either AAC track without changing compressed packets"
     expect(packets(audioOutput)).toEqual(first);
     await extractAudio({ videoSource, audioOutput, audioLanguage: "JPN", force: true });
     expect(packets(audioOutput)).toEqual(second);
+    expect((await listAudioTracks(audioOutput))[0]).toMatchObject({ language: "jpn", handlerName: "日本語ナレーション" });
+    const silent = join(dir, "silent.mp4"), reused = join(dir, "reused.mp4");
+    await addMp4Audio({ input: silent, audioFile: audioOutput, outputLocation: reused, language: "jpn", name: "日本語ナレーション" });
+    expect(packets(reused)).toEqual(second);
+    const timedPackets = (path: string, index: number) => run(ffprobe, ["-select_streams", "a:" + index,
+      "-show_packets", "-show_entries", "packet=pts,dts,duration:packet_side_data=side_data_type,skip_samples,discard_padding",
+      "-of", "compact", path]).toString();
+    expect(timedPackets(audioOutput, 0)).toBe(timedPackets(videoSource, 1));
+    expect(timedPackets(reused, 0)).toBe(timedPackets(videoSource, 1));
     const range = join(dir, "jpn-range.wav");
     await extractAudio({ videoSource, audioOutput: range, audioLanguage: "jpn", startMs: 100, endMs: 300 });
     expect(JSON.parse(run(ffprobe, ["-select_streams", "a", "-show_entries", "stream=sample_rate,duration_ts", "-of", "json", range]).toString()).streams)
@@ -174,6 +184,30 @@ test("absent audio, non-local paths and cancellation cannot create output", asyn
     await expect(extractAudio({ videoSource, audioOutput, cancelSignal })).rejects.toThrow();
     expect(await readdir(dir)).toEqual(["no-audio.mp4"]);
   } finally { await rm(dir, { force: true, recursive: true }); }
+}, 30_000);
+
+test.skipIf(process.platform === "win32")("a shortened AAC remux cannot replace an existing M4A even with force", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-extract-aac-guard-"));
+  const old = process.env.RENDRIX_FFMPEG, real = process.env.RENDRIX_TEST_REAL_FFMPEG;
+  try {
+    const videoSource = join(dir, "source.mp4"), audioOutput = join(dir, "keep.m4a"), shim = join(dir, "short-mux");
+    run(ffmpeg, ["-f", "lavfi", "-i", "color=c=blue:s=32x32:r=10:d=0.6",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.6",
+      "-c:v", "mpeg4", "-c:a", "aac", videoSource]);
+    await writeFile(audioOutput, "previous file");
+    await writeFile(shim, '#!/bin/sh\nexec "$RENDRIX_TEST_REAL_FFMPEG" -t 0.3 "$@"\n');
+    await chmod(shim, 0o700);
+    process.env.RENDRIX_TEST_REAL_FFMPEG = ffmpeg;
+    process.env.RENDRIX_FFMPEG = shim;
+    await expect(extractAudio({ videoSource, audioOutput, force: true })).rejects.toThrow("changed AAC packets");
+    expect((await readFile(audioOutput)).toString()).toBe("previous file");
+  } finally {
+    if (old === undefined) delete process.env.RENDRIX_FFMPEG;
+    else process.env.RENDRIX_FFMPEG = old;
+    if (real === undefined) delete process.env.RENDRIX_TEST_REAL_FFMPEG;
+    else process.env.RENDRIX_TEST_REAL_FFMPEG = real;
+    await rm(dir, { force: true, recursive: true });
+  }
 }, 30_000);
 
 test.skipIf(process.platform === "win32")("a spurious Opus diagnostic cannot publish a truncated copy", async () => {

@@ -890,6 +890,12 @@ For an existing MP4, add several subtitle languages together with
 `rendrix add-captions INPUT.mp4 --caption-manifest tracks.json --out OUTPUT.mp4`.
 See [the multi-track manifest](docs/integration-api.md#add-several-tracks-in-one-remux).
 
+To save an AAC track for reuse without decoding it, run
+`bun run rendrix extract-audio bilingual.mp4 --language jpn --out japanese.m4a`.
+For AAC from MP4 to M4A, Rendrix checks compressed packets, timing, encoder
+priming, and AAC configuration before writing the output. It also keeps the
+language and authored track name, without copying movie-level metadata.
+
 To add a separate spoken-language track to an existing MP4, use
 `bun run rendrix add-audio lesson.mp4 --audio-m4a japanese.m4a --language jpn --name "日本語" --out bilingual.mp4`.
 The M4A must contain one zero-start AAC-LC stream with exactly the same duration as
