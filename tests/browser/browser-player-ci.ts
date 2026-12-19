@@ -91,6 +91,10 @@ try {
         case "/": return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
         case "/snapshot": return new Response(snapshotPage, { headers: { "Content-Type": "text/html; charset=utf-8" } });
         case "/cut-snapshot": return new Response(cutSnapshot, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        case "/player-en.vtt": return new Response(
+          "WEBVTT\n\n00:00:00.025 --> 00:00:00.065\nHeian culture review\n",
+          { headers: { "Content-Type": "text/vtt; charset=utf-8" } },
+        );
         case "/player-ja.vtt": return new Response(
           "WEBVTT\n\n00:00:00.025 --> 00:00:00.065\n弘仁・貞観文化 &lt;復習&gt;\n",
           { headers: { "Content-Type": "text/vtt; charset=utf-8" } },
