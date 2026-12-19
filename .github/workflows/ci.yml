@@ -81,6 +81,19 @@ jobs:
         with:
           name: flac-duration-paired
           path: artifacts/flac-duration-paired.json
+      - name: Compare FLAC waveform reads with and without the FFprobe clock
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'bench/flac-waveform-')
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          bun benchmarks/flac-waveform-clock.ts | tee artifacts/flac-waveform-paired.json
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'pull_request' && startsWith(github.head_ref, 'bench/flac-waveform-')
+        with:
+          name: flac-waveform-paired
+          path: artifacts/flac-waveform-paired.json
       - name: Compare two-stop color interpolation with its parent and Remotion
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/bench/color-pair-')
         timeout-minutes: 4
