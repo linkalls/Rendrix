@@ -452,7 +452,7 @@ bun run rendrix extract-captions bilingual.mp4 --list
 bun run rendrix add-captions bilingual.mp4 --captions corrected.ja.srt --replace-track 0 --out corrected.mp4
 ```
 
-`--replace-track` uses the zero-based index printed by `extract-captions --list` (not the FFmpeg stream number). The replaced track keeps its slot and dispositions; its language is inherited unless you pass `--language`. Other tracks, chapters, video and audio are verified before publication. This replaces an entire selectable track; it does not change burned-in text. It takes one SRT/VTT file, not `--append` or a manifest. Programmatically, pass `replaceTrack` to `addMp4Captions`.
+`--replace-track` uses the zero-based index printed by `extract-captions --list` (not the FFmpeg stream number). The replaced track keeps its slot and dispositions; its language is inherited unless you pass `--language`. Other tracks, chapters, video and audio are verified before publication. This replaces an entire selectable track; it does not change burned-in text. It takes one SRT/VTT file, not `--append` or a manifest. Programmatically, pass `replaceTrack` to `addMp4Captions`. To select by the existing language instead, pass `--replace-language jpn` (API: `replaceLanguage: "jpn"`). Missing and duplicate tags are rejected, and a duplicate can be disambiguated by index. This is independent of `--language`, which optionally changes the replacement track's tag.
 If a caption file is consistently early or late, pass an integer offset in milliseconds:
 `--offset-ms=-250` advances the new track, and `--offset-ms=250` delays it.
 For a single SRT/VTT track only (API: `offsetMs`), the edit clips cues at the
