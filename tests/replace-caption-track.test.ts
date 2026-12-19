@@ -146,13 +146,23 @@ test.skipIf(!mediaAvailable)("MP4 CLI selects a default subtitle or removes trac
     const remove = (...args: string[]) => run(process.execPath, [cliPath, "remove-captions", input, "--out", output, ...args]);
     const languages = () => inspect(output).streams.filter((t: { codec_type: string }) => t.codec_type === "subtitle")
       .map((t: { tags: { language: string } }) => t.tags.language);
-    expect(JSON.parse(remove("--track", "1")).chapterCount).toBe(1);
+    expect(JSON.parse(remove("--language", "ENG")).chapterCount).toBe(1);
     expect(languages()).toEqual(["jpn", "fra"]);
     expect(run(ffmpeg, ["-v", "error", "-i", output, "-map", "0:s:1", "-f", "srt", "pipe:1"]))
       .toContain("00:00:00,230 --> 00:00:00,920\nFrançais");
     const committed = await readFile(output);
     expect(() => remove("--force", "--track", "3")).toThrow("does not exist");
     expect(() => remove("--force", "--track", "0", "--all")).toThrow("Usage:");
+    expect(() => remove("--force", "--language", "eng", "--track", "1")).toThrow("Usage:");
+    expect(() => remove("--force", "--language", "eng", "--all")).toThrow("Usage:");
+    expect(() => remove("--force", "--language", "eng", "--language", "fra")).toThrow("only once");
+    expect(() => remove("--force", "--language", "en-US")).toThrow("three-letter MP4 tag");
+    expect(() => remove("--force", "--language", "deu")).toThrow("No selectable subtitle track tagged deu");
+    const duplicate = file("duplicate.mp4");
+    await addMp4CaptionTracks({ input: labeled, outputLocation: duplicate, tracks: ["jpn.srt", "eng.srt"].map(name =>
+      ({ captionsFile: file(name), language: "jpn" })) });
+    expect(() => run(process.execPath, [cliPath, "remove-captions", duplicate, "--language", "jpn", "--out", output, "--force"]))
+      .toThrow("Multiple subtitle tracks tagged jpn (0, 1); choose one with --track");
     expect(await readFile(output)).toEqual(committed);
     remove("--force", "--track", "0");
     expect(languages()).toEqual(["eng", "fra"]);

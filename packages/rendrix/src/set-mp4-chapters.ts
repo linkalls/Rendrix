@@ -43,14 +43,14 @@ export type AddMp4CaptionTracksOptions = Mp4EditOptions & {
   append?: boolean;
 };
 type CheckedCaptionInput = { captionsFile: string; language: string; inheritLanguage: boolean };
-export type RemoveMp4CaptionsOptions = Mp4EditOptions & {
-  /** Zero-based selectable mov_text track, or "all". */
-  track: number | "all";
-};
+type RemoveCaptionSelector =
+  | { /** Zero-based selectable mov_text track, or "all". */ track: number | "all"; language?: never }
+  | { track?: never; /** Unique existing mov_text language tag. */ language: string };
+export type RemoveMp4CaptionsOptions = Mp4EditOptions & RemoveCaptionSelector;
 export type SetDefaultMp4CaptionOptions = Mp4EditOptions & { track: number };
 type Edit =
   | { kind: "default-caption"; track: number }
-  | { kind: "remove-captions"; track: number | "all" }
+  | ({ kind: "remove-captions" } & RemoveCaptionSelector)
   | { kind: "chapters"; chapters: readonly TimedMp4Chapter[] }
   | { kind: "captions"; tracks: readonly CheckedCaptionInput[]; append: boolean; replaceTrack?: number; replaceLanguage?: string; offsetMs?: number };
 export const maxCaptionTracks = 16;
@@ -120,14 +120,21 @@ function sameTrack(a: Track, b: Track) {
 
 /** Remove selectable text tracks without touching the encoded media or chapters. */
 export async function removeMp4Captions(options: RemoveMp4CaptionsOptions) {
-  const { track } = options;
-  for (const key of Object.keys(options)) if (key !== "track" && (key === "chapters" || !optionKeys.has(key))) {
+  const { track, language } = options;
+  for (const key of Object.keys(options)) if (key !== "track" && key !== "language" && (key === "chapters" || !optionKeys.has(key))) {
     throw new Error("Unsupported removeMp4Captions option: " + key);
   }
-  if (track !== "all" && (!Number.isSafeInteger(track) || track < 0)) {
+  if ((track === undefined) === (language === undefined)) {
+    throw new Error("Choose a subtitle track or a language, not both");
+  }
+  if (language !== undefined && (typeof language !== "string" || !/^[a-z]{3}$/iu.test(language))) {
+    throw new Error("language must be a three-letter MP4 tag, e.g. jpn or eng");
+  }
+  if (track !== undefined && track !== "all" && (!Number.isSafeInteger(track) || track < 0)) {
     throw new RangeError("Expected a zero-based subtitle track or all");
   }
-  const { captionCount: _captionCount, ...result } = await editMp4(options, { kind: "remove-captions", track });
+  const selector = track !== undefined ? { track } : { language: language!.toLowerCase() };
+  const { captionCount: _captionCount, ...result } = await editMp4(options, { kind: "remove-captions", ...selector });
   return result;
 }
 
@@ -290,7 +297,9 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
   ], "MP4 inspection", timeoutMs, signal, textOutput)).stdout);
   const source = await probe(input);
   let replacing = edit.kind === "captions" ? edit.replaceTrack : undefined;
-  const byLanguage = edit.kind === "captions" ? edit.replaceLanguage : undefined;
+  const byLanguage = edit.kind === "captions" ? edit.replaceLanguage
+    : edit.kind === "remove-captions" ? edit.language : undefined;
+  let removing = edit.kind === "remove-captions" ? edit.track : undefined;
   const { picture, audio, captions } = editTracks(source,
     edit.kind !== "captions" || edit.append || replacing !== undefined || byLanguage !== undefined);
   if (byLanguage !== undefined) {
@@ -299,14 +308,14 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
     if (!matches.length) throw new Error("No selectable subtitle track tagged " + byLanguage);
     if (matches.length > 1) {
       throw new Error("Multiple subtitle tracks tagged " + byLanguage + " (" + matches.join(", ") +
-        "); choose one with --replace-track");
+        "); choose one with " + (edit.kind === "remove-captions" ? "--track" : "--replace-track"));
     }
-    replacing = matches[0]!;
+    if (edit.kind === "remove-captions") removing = matches[0]!;
+    else replacing = matches[0]!;
   }
   const replaced = replacing === undefined ? undefined : captions[replacing];
   if (replacing !== undefined && !replaced) throw new Error("Subtitle track " + replacing + " does not exist");
   const newCaptionIndex = replacing ?? captions.length;
-  const removing = edit.kind === "remove-captions" ? edit.track : undefined;
   if (removing === "all" && !captions.length) throw new Error("No selectable subtitle tracks to remove");
   if (typeof removing === "number" && !captions[removing]) {
     throw new Error("Subtitle track " + removing + " does not exist");
