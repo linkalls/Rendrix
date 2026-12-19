@@ -1008,7 +1008,7 @@ the flags stay selected for manual copying.
 With subtitles available, **Download section subtitles (SRT)** saves the
 selected track for those marks. Crossing cues are clipped and the section
 starts at zero. It works with the subtitle overlay hidden and doesn't move
-playback or change the MP4. A range with no cues produces an empty SRT. **Download section audio (WAV)** uses the same marks to extract the first audio track as 24-bit PCM with sample-rounded boundaries. It requires FFmpeg/FFprobe and a continuous, zero-start mono/stereo AAC-LC track spanning the movie. The browser download is limited to two minutes per section and does not seek or change the MP4. Use `extract-audio` for longer sections or to select another track.
+playback or change the MP4. A range with no cues produces an empty SRT. **Download section audio (WAV)** uses the same marks to extract the selected audio track as 24-bit PCM (track 1 unless changed) with sample-rounded boundaries. It requires FFmpeg/FFprobe and a continuous, zero-start mono/stereo AAC-LC track spanning the movie. The browser download is limited to two minutes per section and does not seek or change the MP4. Use `extract-audio` for longer sections or other supported source formats.
 
 If captions are already embedded as selectable text (MP4 `mov_text`),
 open the track without exporting a separate file first:
