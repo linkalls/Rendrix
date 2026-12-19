@@ -128,7 +128,7 @@ test.skipIf(!mediaAvailable)("MP4 CLI selects a default subtitle or removes trac
     const defaults = file("english-default.mp4");
     const setDefault = (...args: string[]) =>
       run(process.execPath, [cliPath, "set-default-caption", input, "--out", defaults, ...args]);
-    expect(JSON.parse(setDefault("--track", "1"))).toMatchObject({ defaultTrack: 1, chapterCount: 1 });
+    expect(JSON.parse(setDefault("--language", "ENG"))).toMatchObject({ defaultTrack: 1, chapterCount: 1 });
     const before = inspect(input), after = inspect(defaults);
     for (const track of before.streams.filter((t: { codec_type: string }) => t.codec_type === "subtitle").entries()) {
       const [i, props] = track;
@@ -140,6 +140,16 @@ test.skipIf(!mediaAvailable)("MP4 CLI selects a default subtitle or removes trac
     const defaultBytes = await readFile(defaults);
     expect(() => setDefault("--force", "--track", "3")).toThrow("does not exist");
     expect(() => setDefault("--track", "0")).toThrow("already exists");
+    expect(() => setDefault("--force", "--language", "deu")).toThrow("No selectable subtitle track tagged deu");
+    expect(() => setDefault("--force", "--track", "1", "--language", "eng")).toThrow("Usage:");
+    expect(() => setDefault("--force", "--language", "eng", "--language", "fra")).toThrow("only once");
+    expect(() => setDefault("--force", "--language", "en-US")).toThrow("three-letter MP4 tag");
+    const duplicateDefaults = file("duplicate-defaults.mp4");
+    await addMp4CaptionTracks({ input: labeled, outputLocation: duplicateDefaults, tracks: [
+      { captionsFile: file("jpn.srt"), language: "jpn" }, { captionsFile: file("fra.srt"), language: "jpn" },
+    ] });
+    expect(() => run(process.execPath, [cliPath, "set-default-caption", duplicateDefaults, "--out", defaults,
+      "--force", "--language", "jpn"])).toThrow("Multiple subtitle tracks tagged jpn (0, 1); choose one with --track");
     expect(await readFile(defaults)).toEqual(defaultBytes);
     expect(JSON.parse(setDefault("--force", "--track", "0")).defaultTrack).toBe(0);
     expect(inspect(defaults)).toEqual(inspect(input));
