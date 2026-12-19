@@ -53,12 +53,12 @@ export interface PlayerRef {
   removeEventListener<K extends PlayerEvent>(name: K, listener: PlayerListener<K>): void;
 }
 
-/** One optional WebVTT sidecar on the MP4's local playback clock. */
+/** One WebVTT sidecar on the MP4's local playback clock. */
 export type PreviewCaptionTrack = Readonly<{
   src: string;
   label?: string;
   language?: string;
-  /** Ask the browser to show this track by default. Defaults to true. */
+  /** Ask the browser to show this track by default. A lone legacy captionTrack defaults to true. */
   default?: boolean;
 }>;
 
@@ -75,6 +75,8 @@ export type PlayerProps = {
   doubleClickToFullscreen?: boolean;
   /** Same-origin WebVTT sidecar; this does not modify the MP4. */
   captionTrack?: PreviewCaptionTrack;
+  /** Selectable WebVTT sidecars with at most one explicit default. Do not combine with captionTrack. */
+  captionTracks?: readonly PreviewCaptionTrack[];
   /** Enable the browser's fullscreen affordance and ref method. On by default. */
   allowFullscreen?: boolean;
   autoPlay?: boolean;
@@ -124,7 +126,7 @@ function isPlayerFullscreen(element: HTMLVideoElement | null, wrapper: HTMLDivEl
 
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
-  src, fps, durationInFrames, compositionWidth, compositionHeight, captionTrack,
+  src, fps, durationInFrames, compositionWidth, compositionHeight, captionTrack, captionTracks,
   controls = true, clickToPlay = false, doubleClickToFullscreen = false, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderPoster, showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
@@ -137,6 +139,15 @@ export function Player({
   if (!Number.isFinite(bufferStateDelayInMilliseconds) || bufferStateDelayInMilliseconds < 0 ||
     bufferStateDelayInMilliseconds > 2_147_483_647)
     throw new RangeError("Preview Player bufferStateDelayInMilliseconds must be between 0 and 2147483647");
+
+  if (captionTrack && captionTracks) throw new Error("Preview Player accepts captionTrack or captionTracks, not both");
+  const tracks = captionTracks ?? (captionTrack ? [captionTrack] : []);
+  if (captionTracks) {
+    if (new Set(captionTracks.map(track => track.src)).size !== captionTracks.length)
+      throw new Error("Preview Player captionTracks require distinct source URLs");
+    if (captionTracks.filter(track => track.default).length > 1)
+      throw new Error("Preview Player captionTracks allow only one default");
+  }
 
   const first = inFrame ?? 0;
   const last = outFrame ?? durationInFrames - 1;
@@ -636,8 +647,9 @@ export function Player({
       }
       notify("volumechange", element);
     }}>
-      {captionTrack && <track key={captionTrack.src} kind="captions" src={captionTrack.src}
-        srcLang={captionTrack.language} label={captionTrack.label ?? "Captions"} default={captionTrack.default ?? true} />}
+      {tracks.map(track => <track key={track.src} kind="captions" src={track.src}
+        srcLang={track.language} label={track.label ?? (captionTracks ? track.language : "Captions")}
+        default={track.default ?? !captionTracks} />)}
     </video>;
   const alert = mediaError && <div role="alert" style={{ width: compositionWidth, ...style }}>
     {errorFallback ? errorFallback({ error: mediaError }) : mediaError.message}
