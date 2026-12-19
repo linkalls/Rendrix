@@ -642,16 +642,18 @@ export function Player({
     </div>}
     {clickLayout && clickToPlay && !controls && !mediaError &&
       <button type="button" aria-label={posterPlayback.paused || posterPlayback.ended ? "Play preview" : "Pause preview"}
-        aria-keyshortcuts="ArrowLeft ArrowRight"
+        aria-keyshortcuts="ArrowLeft ArrowRight Home End"
         onClick={() => { void togglePlayback().catch(() => {}); }}
         onKeyDown={event => {
+          const { key } = event;
           const element = video.current;
           if (!element?.paused || element.readyState < HTMLMediaElement.HAVE_METADATA ||
               event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-              (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+              (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "Home" && key !== "End")) return;
           event.preventDefault();
           const current = frameAt(element);
-          const target = clampRange(current + (event.key === "ArrowRight" ? 1 : -1));
+          const target = key === "Home" ? first : key === "End" ? last
+            : clampRange(current + (key === "ArrowRight" ? 1 : -1));
           if (target !== current) {
             element.currentTime = mediaTimeForFrame(target, fps);
             syncPosterPlayback(element);
