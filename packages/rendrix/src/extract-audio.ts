@@ -75,9 +75,15 @@ export async function listAudioTracks(videoSource: string, timeoutMs = 120_000, 
 export async function selectAudioLanguage(source: string, language: string, timeoutMs: number,
   signal?: AbortSignal, demuxers = sourceDemuxers) {
   const streams = await probeAudioTracks(source, timeoutMs, signal, demuxers);
-  const matches = streams.flatMap(({ tags }, index) => tags?.language?.toLowerCase() === language ? [index] : []);
-  if (!matches.length) throw new Error(`No audio stream tagged with language ${language}`);
-  if (matches.length > 1) throw new Error(`Multiple audio streams tagged with language ${language}; select an audio stream index`);
+  return resolveAudioLanguageIndex(streams.map(track => track.tags?.language), language);
+}
+
+/** Identify one track using language tags from the caller's existing probe. */
+export function resolveAudioLanguageIndex(tags: readonly unknown[], language: string) {
+  const normalized = language.toLowerCase();
+  const matches = tags.flatMap((tag, index) => typeof tag === "string" && tag.toLowerCase() === normalized ? [index] : []);
+  if (!matches.length) throw new Error(`No audio stream tagged with language ${normalized}`);
+  if (matches.length > 1) throw new Error(`Multiple audio streams tagged with language ${normalized}; select an audio stream index`);
   if (matches[0]! > 1023) throw new RangeError("Matched audio index exceeds 1023");
   return matches[0]!;
 }
