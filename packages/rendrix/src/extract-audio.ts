@@ -42,9 +42,9 @@ type AudioTrackProbe = {
   disposition?: { default?: number };
 };
 
-async function probeAudioTracks(source: string, timeoutMs: number, signal?: AbortSignal) {
+async function probeAudioTracks(source: string, timeoutMs: number, signal?: AbortSignal, demuxers = sourceDemuxers) {
   const { stdout } = await run(process.env.RENDRIX_FFPROBE || "ffprobe", [
-    "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", sourceDemuxers,
+    "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", demuxers,
     "-select_streams", "a", "-show_entries",
     "stream=index,codec_name,sample_rate,channels:stream_tags=language,title:stream_disposition=default", "-of", "json", source,
   ], "source audio track inspection", timeoutMs, signal, textOutput);
@@ -71,8 +71,10 @@ export async function listAudioTracks(videoSource: string, timeoutMs = 120_000, 
   }));
 }
 
-async function selectAudioLanguage(source: string, language: string, timeoutMs: number, signal?: AbortSignal) {
-  const streams = await probeAudioTracks(source, timeoutMs, signal);
+/** Resolve a unique language tag to the audio-relative index used by FFmpeg. */
+export async function selectAudioLanguage(source: string, language: string, timeoutMs: number,
+  signal?: AbortSignal, demuxers = sourceDemuxers) {
+  const streams = await probeAudioTracks(source, timeoutMs, signal, demuxers);
   const matches = streams.flatMap(({ tags }, index) => tags?.language?.toLowerCase() === language ? [index] : []);
   if (!matches.length) throw new Error(`No audio stream tagged with language ${language}`);
   if (matches.length > 1) throw new Error(`Multiple audio streams tagged with language ${language}; select an audio stream index`);

@@ -111,11 +111,31 @@ test("track selection honors delayed audio timestamps without padding silent sam
     const sound = join(dir, "bursts.wav"), src = join(dir, "offset.mkv");
     await wav(sound, 76_800, burst);
     encode(["-f", "lavfi", "-i", "color=s=32x32:r=10:d=2.3", "-i", sound, "-itsoffset", "0.3", "-i", sound,
-      "-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0", "-c:v", "mpeg4", "-c:a", "pcm_s16le", src]);
+      "-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0", "-c:v", "mpeg4", "-c:a", "pcm_s16le",
+      "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn", src]);
     const first = await getSilentParts({ src, ...settings });
     const second = await getSilentParts({ src, ...settings, audioStreamIndex: 1 });
     check(first.silentParts, [[0, .2], [.6, .9], [1.2, 2.3]], .001);
     check(second.silentParts, [[.3, .5], [.9, 1.2], [1.5, 2.3]], .001);
+    expect(await getSilentParts({ src, ...settings, audioLanguage: "JPN" })).toEqual(second);
+    const bin = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const cli = (...args: string[]) => Bun.spawnSync([process.execPath, bin, "silent-parts", src, ...args], { cwd: dir });
+    const language = cli("--language", "jpn", "--threshold-db", "-35", "--min-duration", ".15");
+    if (language.exitCode !== 0) throw new Error(language.stderr.toString());
+    expect(JSON.parse(language.stdout.toString())).toEqual(second);
+    for (const [args, diagnostic] of [
+      [["--language", "fra"], "No audio stream tagged"],
+      [["--language", "jp"], "three-letter language tag"],
+      [["--language", "jpn", "--language", "eng"], "only once"],
+      [["--language", "jpn", "--audio-stream-index", "1"], "cannot be combined"],
+    ] as const) {
+      const result = cli(...args);
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr.toString()).toContain(diagnostic);
+    }
+    const duplicate = join(dir, "duplicate.mkv");
+    encode(["-i", src, "-map", "0", "-c", "copy", "-metadata:s:a:1", "language=eng", duplicate]);
+    await expect(getSilentParts({ src: duplicate, audioLanguage: "eng" })).rejects.toThrow("Multiple audio streams tagged");
     await expect(getSilentParts({ src, audioStreamIndex: 2 })).rejects.toThrow("No audio stream");
     await expect(getSilentParts({ src, noiseThresholdInDecibels: Infinity })).rejects.toThrow("noiseThreshold");
     await expect(getSilentParts({ src, minDurationInSeconds: 0 })).rejects.toThrow("minDuration");
@@ -137,12 +157,13 @@ test("CLI scans only the selected MP4 chapter on the editing WAV clock", async (
       ([start, end], i) => ["[CHAPTER]", "TIMEBASE=1/1000", "START=" + start, "END=" + end, "title=Part " + (i + 1)]
     )].join("\n") + "\n");
     encode(["-f", "lavfi", "-i", "color=s=32x32:r=10:d=3", "-i", audio, "-f", "ffmetadata", "-i", metadata,
-      "-map", "0:v:0", "-map", "1:a:0", "-map_chapters", "2", "-c:v", "mpeg4", "-c:a", "aac", source]);
+      "-map", "0:v:0", "-map", "1:a:0", "-map_chapters", "2", "-c:v", "mpeg4", "-c:a", "aac",
+      "-metadata:s:a:0", "language=jpn", source]);
     const bin = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
     const cli = (...args: string[]) => Bun.spawnSync([process.execPath, bin, ...args], {cwd: dir});
     const before = await readFile(source);
     const settings = {noiseThresholdInDecibels: -35, minDurationInSeconds: .3};
-    const scan = cli("silent-parts", source, "--chapter", "2", "--threshold-db", "-35", "--min-duration", ".3");
+    const scan = cli("silent-parts", source, "--chapter", "2", "--language", "jpn", "--threshold-db", "-35", "--min-duration", ".3");
     if (scan.exitCode !== 0) throw new Error(scan.stderr.toString());
     const report = JSON.parse(scan.stdout.toString()) as SilentPartsResult;
     expect(report).toEqual(await getSilentParts({src: source, chapter: 2, ...settings}));
