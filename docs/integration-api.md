@@ -768,6 +768,14 @@ bun run rendrix silent-parts narration.m4a --threshold-db -35 --min-duration 0.3
 
 The CLI returns `silentParts`, `audibleParts`, and `durationInSeconds` as JSON on stdout, without producing or modifying media files. It accepts optional `--audio-stream-index` or `--language jpn` (API: `audioLanguage: "jpn"`), and `--timeout-ms`. A missing or duplicate language tag fails rather than scanning the wrong track. The threshold is in dBFS and the minimum interval is in seconds.
 
+Use `silent-parts INPUT.mp4 --at 12.350 --until 14.100 --language jpn`
+(API: `startMs: 12350, endMs: 14100`) to scan just the same sample-aligned
+interval that `extract-audio` would export. Both endpoints are required, the
+end is excluded, and `--chapter` is mutually exclusive. Returned intervals are
+relative to the selected start, and the minimum silence duration applies
+inside that interval only. Timed analysis requires the same compatible
+zero-start AAC-LC MP4 as timed extraction; it does not create a WAV.
+
 ```ts
 import { getSilentParts } from "rendrix/render";
 

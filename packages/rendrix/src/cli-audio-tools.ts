@@ -19,7 +19,7 @@ export const addCaptionsUsage = "Usage: rendrix add-captions INPUT.mp4 (--captio
 export const removeCaptionsUsage = "Usage: rendrix remove-captions INPUT.mp4 (--track N | --language TAG | --all) --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const defaultCaptionUsage = "Usage: rendrix set-default-caption INPUT.mp4 (--track N | --language TAG) --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const setChaptersUsage = "Usage: rendrix set-chapters INPUT.mp4 --chapters CHAPTERS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
-export const silentPartsUsage = "Usage: rendrix silent-parts INPUT [--chapter N] [--threshold-db N] [--min-duration SECONDS] [--audio-stream-index N | --language TAG] [--timeout-ms N]";
+export const silentPartsUsage = "Usage: rendrix silent-parts INPUT [--chapter N | --at SEC --until SEC] [--threshold-db N] [--min-duration SECONDS] [--audio-stream-index N | --language TAG] [--timeout-ms N]";
 
 const sharedOptions = { "audio-stream-index": { type: "string" }, "timeout-ms": { type: "string" } } as const;
 const decimal = /^-?(?:\d+(?:\.\d*)?|\.\d+)$/u;
@@ -348,7 +348,7 @@ export async function silentPartsCli(args: string[]) {
     } else normalized.push(arg);
   }
   const { values, positionals, tokens } = parseArgs({ args: normalized, allowPositionals: true, strict: true, tokens: true,
-    options: { ...sharedOptions, language: { type: "string" }, chapter: { type: "string" }, "threshold-db": { type: "string" }, "min-duration": { type: "string" } } });
+    options: { ...sharedOptions, language: { type: "string" }, chapter: { type: "string" }, at: { type: "string" }, until: { type: "string" }, "threshold-db": { type: "string" }, "min-duration": { type: "string" } } });
   const src = checkInput(positionals, tokens, silentPartsUsage);
   const audioStreamIndex = numberFlag(values["audio-stream-index"], "--audio-stream-index", true);
   const audioLanguage = values.language;
@@ -358,7 +358,8 @@ export async function silentPartsCli(args: string[]) {
   const minDurationInSeconds = numberFlag(values["min-duration"], "--min-duration");
   await withCancellation("silent-parts", async signal => {
     const chapter = numberFlag(values.chapter, "--chapter", true);
-    const result = await getSilentParts({ src, audioStreamIndex, audioLanguage, timeoutMs, noiseThresholdInDecibels, minDurationInSeconds, chapter, signal });
+    const startMs = millisecondFlag(values.at, "--at"), endMs = millisecondFlag(values.until, "--until");
+    const result = await getSilentParts({ src, audioStreamIndex, audioLanguage, timeoutMs, noiseThresholdInDecibels, minDurationInSeconds, chapter, startMs, endMs, signal });
     console.log(JSON.stringify(result));
   });
 }

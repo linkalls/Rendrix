@@ -1,5 +1,5 @@
 import { extname } from "node:path";
-import { inspectChapterAudioRange, selectAudioLanguage } from "./extract-audio";
+import { inspectChapterAudioRange, inspectMp4AudioRange, selectAudioLanguage } from "./extract-audio";
 import { lstat } from "node:fs/promises";
 import { localAudioPath, runAudioCommand, textOutput } from "./audio-command";
 
@@ -15,11 +15,14 @@ export type GetSilentPartsOptions = {
   audioLanguage?: string;
   /** Analyze only this one-based chapter of a compatible MP4, on a chapter-relative clock. */
   chapter?: number;
+  /** Analyze a half-open MP4 interval on a range-relative clock. */
+  startMs?: number;
+  endMs?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
   cancelSignal?: AbortSignal;
 };
-const keys = new Set(["src", "noiseThresholdInDecibels", "minDurationInSeconds", "audioStreamIndex", "audioLanguage", "chapter", "timeoutMs", "signal", "cancelSignal"]);
+const keys = new Set(["src", "noiseThresholdInDecibels", "minDurationInSeconds", "audioStreamIndex", "audioLanguage", "chapter", "startMs", "endMs", "timeoutMs", "signal", "cancelSignal"]);
 const formats = "aac,aiff,flac,matroska,mov,mp3,mpegts,ogg,wav,webm";
 const maxParts = 100_000;
 
@@ -65,7 +68,7 @@ async function readSilence(output: ReadableStream<Uint8Array>, duration: number)
 export async function getSilentParts(options: GetSilentPartsOptions): Promise<SilentPartsResult> {
   for (const name of Object.keys(options)) if (!keys.has(name)) throw new Error(`Unsupported native getSilentParts option: ${name}`);
   const { src, noiseThresholdInDecibels = -20, minDurationInSeconds = 1, audioStreamIndex: requestedIndex, audioLanguage,
-    timeoutMs = 120_000, chapter, cancelSignal } = options;
+    timeoutMs = 120_000, chapter, startMs, endMs, cancelSignal } = options;
   const source = localAudioPath(src, "src", "getSilentParts");
   if (!Number.isFinite(noiseThresholdInDecibels) || noiseThresholdInDecibels < -300 || noiseThresholdInDecibels >= 30) {
     throw new RangeError("noiseThresholdInDecibels must be finite, at least -300 and less than 30");
@@ -90,13 +93,20 @@ export async function getSilentParts(options: GetSilentPartsOptions): Promise<Si
   if (chapter !== undefined && (!Number.isSafeInteger(chapter) || chapter < 1 || chapter > 64)) {
     throw new RangeError("getSilentParts chapter must be a one-based integer from 1 to 64");
   }
-  if (chapter !== undefined && extname(source).toLowerCase() !== ".mp4") {
-    throw new Error("Chapter silence analysis requires a local .mp4 input");
+  const timed = startMs !== undefined || endMs !== undefined;
+  if (timed && chapter !== undefined) throw new Error("Pass either chapter or startMs/endMs, not both");
+  if (timed && (startMs === undefined || endMs === undefined ||
+      !Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) || startMs < 0 || endMs <= startMs || endMs > 43_200_000)) {
+    throw new RangeError("getSilentParts requires both startMs and endMs as ordered nonnegative whole milliseconds, up to 12 hours");
+  }
+  if ((chapter !== undefined || timed) && extname(source).toLowerCase() !== ".mp4") {
+    throw new Error("Chapter or time range silence analysis requires a local .mp4 input");
   }
   const audioStreamIndex = audioLanguage === undefined ? requestedIndex ?? 0
     : await selectAudioLanguage(source, audioLanguage.toLowerCase(), timeoutMs, signal, formats);
-  const range = chapter === undefined ? undefined
-    : await inspectChapterAudioRange(source, audioStreamIndex, chapter, timeoutMs, signal, "Chapter silence analysis");
+  const range = chapter !== undefined ? await inspectChapterAudioRange(source, audioStreamIndex, chapter, timeoutMs, signal, "Chapter silence analysis")
+    : startMs !== undefined && endMs !== undefined ? await inspectMp4AudioRange(source, audioStreamIndex,
+      { startMs, endMs }, timeoutMs, signal, "Time range silence analysis") : undefined;
   let rate: number, durationInSeconds: number;
   if (range) {
     rate = Number(range.track.sample_rate);
@@ -118,8 +128,8 @@ export async function getSilentParts(options: GetSilentPartsOptions): Promise<Si
   const samples = Math.max(1, Math.min(1024, Math.floor(rate * minDurationInSeconds / 2)));
   // Small frames avoid collapsing multiple transitions into a single metadata
   // key. Disable padding: added end samples would create artificial silence.
-  // Trim before detection so the minimum gap duration applies within this
-  // chapter, not to quiet samples outside it. Rebase onto the editing WAV clock.
+  // Trim before detection so the minimum gap duration applies within the
+  // selected range, not to quiet samples outside it. Rebase onto the editing WAV clock.
   const trim = range ? `atrim=start_sample=${range.start}:end_sample=${range.end},asetpts=N/SR/TB,` : "";
   const graph = `${trim}asetnsamples=n=${samples}:p=0,silencedetect=noise=${noiseThresholdInDecibels.toFixed(9)}dB:d=${minDurationInSeconds.toFixed(6)},ametadata=mode=print:file='pipe\\:1'`;
   const scan = await runAudioCommand(process.env.RENDRIX_FFMPEG || "ffmpeg", [
