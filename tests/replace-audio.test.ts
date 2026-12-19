@@ -675,9 +675,24 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("mov_text")
       const options = { videoSource: input, audioWav: take, outputLocation: output, atSeconds: .5, endSeconds: 1 };
       await expect(replaceAudio(options)).rejects.toThrow("requires an explicit --audio-stream-index");
       await expect(replaceAudio({ ...options, audioStreamIndex: 2 })).rejects.toThrow("No audio stream at index 2");
+      await expect(replaceAudio({ ...options, audioLanguage: "ja" })).rejects.toThrow("three-letter");
+      await expect(replaceAudio({ ...options, audioLanguage: "fra" })).rejects.toThrow("No audio stream tagged");
+      await expect(replaceAudio({ ...options, audioLanguage: "jpn", audioStreamIndex: 1 })).rejects.toThrow("not both");
+      const duplicate = join(dir, "duplicate.mp4");
+      command([ffmpeg, "-v", "error", "-i", input, "-map", "0:v", "-map", "0:a", "-c", "copy",
+        "-metadata:s:a:0", "language=jpn", duplicate]);
+      await expect(replaceAudio({ ...options, videoSource: duplicate, audioLanguage: "jpn" })).rejects.toThrow("Multiple audio streams tagged");
+      const args = [process.execPath, cli, "replace-audio", input, "--audio-wav", take, "--at", "0.5", "--until", "1", "--out", output];
+      for (const [flags, error] of [
+        [["--language", "jpn", "--audio-stream-index", "1"], "cannot be combined"],
+        [["--language", "eng", "--language", "jpn"], "Pass --language only once"],
+      ] as const) {
+        const bad = Bun.spawnSync([...args, ...flags]);
+        expect(bad.exitCode).not.toBe(0);
+        expect(bad.stderr.toString()).toContain(error);
+      }
       expect(await Bun.file(output).exists()).toBe(false);
-      const result = JSON.parse(command([process.execPath, cli, "replace-audio", input, "--audio-wav", take,
-        "--at", "0.5", "--until", "1", "--audio-stream-index", "1", "--out", output]).toString());
+      const result = JSON.parse(command([...args, "--language", "JPN"]).toString());
       expect(result.audioSampleRate).toBe(44100);
       expect(result.audioStreamIndex).toBe(1);
       expect(result.replacedRange).toEqual({startSeconds: .5, endSeconds: 1});
@@ -705,6 +720,17 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("mov_text")
       expect(packetData(first, 1)).toEqual(packetData(input, 1));
       expect(packetData(first, 0)).not.toEqual(packetData(input, 0));
       expect(streamInfo(first)).toEqual(streamInfo(input));
+      const batch = join(dir, "一括.mp4"), chapterOut = join(dir, "章.mp4");
+      const fromBatch = await replaceAudio({ videoSource: input, outputLocation: batch, audioLanguage: "jpn",
+        edits: [{ audioWav: take, atSeconds: .5, endSeconds: 1 }] });
+      expect(fromBatch.audioStreamIndex).toBe(1);
+      expect(fromBatch.replacedRanges).toEqual([{startSeconds: .5, endSeconds: 1}]);
+      expect(packetData(batch, 0)).toEqual(packetData(input, 0));
+      const fromChapter = await replaceAudio({ videoSource: input, outputLocation: chapterOut, audioLanguage: "jpn", audioWav: take, chapter: 1 });
+      expect(fromChapter.audioStreamIndex).toBe(1);
+      expect(packetData(chapterOut, 0)).toEqual(packetData(input, 0));
+      await expect(replaceAudio({ videoSource: input, audioWav: take, outputLocation: output, audioLanguage: "jpn" }))
+        .rejects.toThrow("requires partial replacement");
       await expect(replaceAudio({ videoSource: input, audioWav: take, outputLocation: output, audioStreamIndex: 1 }))
         .rejects.toThrow("requires partial replacement");
       expect(await Bun.file(input).bytes()).toEqual(before);

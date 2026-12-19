@@ -840,7 +840,8 @@ Do not combine `--edits` with the top-level `--chapter`, `--at`, `--until`, a se
 
 
 For a partial edit of an MP4 with multiple audio tracks, explicitly pass the
-zero-based audio index from `extract-audio INPUT.mp4 --list`:
+zero-based audio index from `extract-audio INPUT.mp4 --list` or use a unique
+three-letter tag such as `--language jpn`:
 
 ```bash
 bun run rendrix replace-audio source.mp4 --audio-stream-index 1 --at 12.350 --until 14.100 --audio-wav phrase.wav --out corrected.mp4

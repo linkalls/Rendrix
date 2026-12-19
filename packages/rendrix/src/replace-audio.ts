@@ -2,6 +2,7 @@ import { lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { isNarrationWavCodec, isNarrationWavRate, localAudioPath, narrationWavRates, runAudioCommand as run, textOutput } from "./audio-command";
 import { mp4FileStatus, publishStagedMp4, sameFileRevision } from "./publish-mp4";
+import { resolveAudioLanguageIndex } from "./extract-audio";
 import { chapterSampleRange, checkAacClock } from "./chapter-audio-clock";
 import { chapterProbeEntries, isMp4ChapterTrack, type ProbedMp4Chapter } from "./mp4-chapters";
 
@@ -22,6 +23,8 @@ export type ReplaceAudioOptions = {
   outputLocation: string;
   /** Explicit zero-based audio-relative index for a partial replacement. */
   audioStreamIndex?: number;
+  /** Unique three-letter language tag for a partial replacement (case-insensitive). */
+  audioLanguage?: string;
   /** Replace an existing independent output, but never an input. */
   force?: boolean;
   timeoutMs?: number;
@@ -37,7 +40,7 @@ export type ReplaceAudioOptions = {
 
 const audioKeys = ["audioWav", "audioMp3", "audioM4a"] as const;
 const requiredAudio = "exactly one of audioWav or audioMp3 or audioM4a";
-const allowed = new Set(["videoSource", ...audioKeys, "edits", "chapter", "audioStreamIndex", "outputLocation", "padShorter", "atSeconds", "endSeconds", "force", "timeoutMs", "signal"]);
+const allowed = new Set(["videoSource", ...audioKeys, "edits", "chapter", "audioStreamIndex", "audioLanguage", "outputLocation", "padShorter", "atSeconds", "endSeconds", "force", "timeoutMs", "signal"]);
 const editKeys = new Set(["atSeconds", "endSeconds", "chapter", ...audioKeys]);
 const maxEdits = 16;
 const mp3Rates = [16000, 22050, 24000, 32000, 44100, 48000];
@@ -203,11 +206,16 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
   if (atSeconds !== undefined && padShorter) throw new Error("--at cannot be combined with --pad-shorter");
   const partial = edits !== undefined || atSeconds !== undefined || chapter !== undefined;
   const requestedIndex = options.audioStreamIndex;
+  const { audioLanguage } = options;
+  if (audioLanguage !== undefined && (typeof audioLanguage !== "string" || !/^[a-z]{3}$/iu.test(audioLanguage))) {
+    throw new TypeError("replaceAudio audioLanguage must be a three-letter language tag");
+  }
+  if (requestedIndex !== undefined && audioLanguage !== undefined) throw new Error("Pass either audioLanguage or audioStreamIndex, not both");
+  const explicitTrack = requestedIndex !== undefined || audioLanguage !== undefined;
   if (requestedIndex !== undefined && (!Number.isSafeInteger(requestedIndex) || requestedIndex < 0 || requestedIndex > 1023)) {
     throw new RangeError("replaceAudio audioStreamIndex must be an integer from 0 to 1023");
   }
-  if (requestedIndex !== undefined && !partial) throw new Error("Audio track selection requires partial replacement");
-  const index = requestedIndex ?? 0;
+  if (explicitTrack && !partial) throw new Error("Audio track selection requires partial replacement");
   const out = localAudioPath(options.outputLocation, "outputLocation", "replaceAudio");
   if (extname(video).toLowerCase() !== ".mp4" || extname(out).toLowerCase() !== ".mp4") {
     throw new Error("replaceAudio requires an MP4 source and an MP4 output");
@@ -248,10 +256,12 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
   const isMovText = (x: Record<string, unknown>) => x.codec_type === "subtitle" && x.codec_name === "mov_text";
   const captions = (source.streams ?? []).filter(isMovText);
   const audios = (source.streams ?? []).filter(x => x.codec_type === "audio");
-  if (audios.length > 1 && requestedIndex === undefined) {
-    throw new Error("Multiple audio tracks: partial replacement requires an explicit --audio-stream-index");
+  if (audios.length > 1 && !explicitTrack) {
+    throw new Error("Multiple audio tracks: partial replacement requires an explicit --audio-stream-index or --language");
   }
-  if (requestedIndex !== undefined && !audios[index]) throw new Error(`No audio stream at index ${index}`);
+  const index = audioLanguage === undefined ? requestedIndex ?? 0
+    : resolveAudioLanguageIndex(audios.map(track => (track.tags as { language?: unknown } | undefined)?.language), audioLanguage);
+  if (explicitTrack && !audios[index]) throw new Error(`No audio stream at index ${index}`);
   const otherAudioIndices = audios.flatMap((_, i) => i === index ? [] : [i]);
   if (before.length !== 1 || !picture || !codecs.has(String(picture.codec_name)) ||
       (picture.disposition as { attached_pic?: number } | undefined)?.attached_pic === 1 ||
@@ -403,7 +413,7 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
       audioCodec = ["-c:a", "copy"];
     }
     const streamsToMap = audios.length ? audios.map((_, i) => i === index ? audioSelector : `0:a:${i}`) : [audioSelector];
-    const explicitAudioMetadata = requestedIndex === undefined ? [] : audios.flatMap((track, i) => [
+    const explicitAudioMetadata = !explicitTrack ? [] : audios.flatMap((track, i) => [
       `-map_metadata:s:a:${i}`, `0:s:a:${i}`, `-disposition:a:${i}`,
       Object.entries(track.disposition ?? {}).filter(([, enabled]) => enabled === 1)
         .map(([name]) => name).join("+") || "0",
@@ -448,7 +458,7 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
         JSON.stringify(s.tags ?? {}) !== JSON.stringify(t.tags ?? {}) ||
         JSON.stringify(s.disposition ?? {}) !== JSON.stringify(t.disposition ?? {});
     })) throw new Error("Replacement MP4 changed a subtitle track or its metadata");
-    if (requestedIndex !== undefined) {
+    if (explicitTrack) {
       const audioIdentity = ["codec_name", "codec_tag_string", "time_base", "start_time", "duration_ts",
         "extradata_hash", "channels", "sample_rate"];
       for (const [i, originalAudio] of audios.entries()) {
@@ -473,7 +483,7 @@ export async function replaceAudio(options: ReplaceAudioOptions): Promise<Replac
     const replacedRanges = ranges.map(({ start, end }) => ({ startSeconds: start / outputRate, endSeconds: end / outputRate }));
     return { outputLocation: out, videoPackets: actual[0]!.count, durationSeconds: duration,
       audioSampleRate: outputRate, audioChannels: outputChannels, chapterCount: result.chapters?.length ?? 0,
-      ...(requestedIndex === undefined ? {} : { audioStreamIndex: index }),
+      ...(explicitTrack ? { audioStreamIndex: index } : {}),
       ...(edits !== undefined ? { replacedRanges } : partial ? { replacedRange: replacedRanges[0]! } : {}) };
   } finally {
     await rm(dir, { recursive: true, force: true });
