@@ -739,6 +739,11 @@ AAC-LC track spanning the MP4. The range uses the same boundaries as
 chapter. The original MP4 is not changed. The same no-overwrite default applies,
 and the CLI adds the chapter number to its JSON result.
 
+For partial edits of a multitrack MP4, pass `audioStreamIndex` (CLI
+`--audio-stream-index`), the zero-based audio-relative index. This selector
+applies to the entire request, including chapter or manifest edits. Other audio
+tracks are copied and verified; whole-track replacement does not accept this selector.
+
 ### Export a retake interval for editing
 
 ```sh
