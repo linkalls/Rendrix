@@ -589,7 +589,7 @@ export type BatchPlannedExport = BatchExport & Readonly<{
   dimensions: Readonly<{ width: number; height: number }> | null;
   status: "ready" | "exists";
   /** Explicit encoder controls resolved by the batch; not a measured output bitrate. */
-  encoding?: Readonly<{ targetVideoBitrateBps?: number; x264Preset?: X264Preset }>;
+  encoding?: Readonly<{ targetVideoBitrateBps?: number; x264Preset?: X264Preset; targetAudioBitrateBps?: number }>;
   /** Present only after an existing MP4 passes a packet and metadata check. */
   verification?: "mp4-packets" | "mp4-decoded";
   /** Present only when sound was explicitly disabled for the batch. */
@@ -617,7 +617,7 @@ export type BatchCompositionProps = Readonly<{ id: string; props: InputProps }>;
 export type BatchCompositionChapters = Readonly<{ id: string; chapters: readonly Mp4Chapter[] }>;
 
 export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
-  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted" | "enforceAudioTrack" | "reuseStaticFrames" | "crf" | "videoBitrate" | "x264Preset" | "av1Preset" | "sampleRate"> & RangeOptions & {
+  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted" | "enforceAudioTrack" | "reuseStaticFrames" | "crf" | "videoBitrate" | "x264Preset" | "av1Preset" | "sampleRate" | "audioBitrate"> & RangeOptions & {
   input: string;
   outDir: string;
   /** Shared time limit for batch preparation and all exports, before cleanup. */
@@ -945,7 +945,7 @@ async function prepareBatch<T>(
         encoder: compositionEncoder(selectedCodec, out), fonts: options.fonts, overwrite: false, signal,
         scale: options.scale, configOverrides, timeoutMs: options.timeoutMs, muted, enforceAudioTrack, reuseStaticFrames: options.reuseStaticFrames,
         crf: options.crf, videoBitrate: options.videoBitrate, x264Preset: options.x264Preset,
-        av1Preset: options.av1Preset, sampleRate: options.sampleRate, ...selection,
+        av1Preset: options.av1Preset, sampleRate: options.sampleRate, audioBitrate: options.audioBitrate, ...selection,
         onProgress: onCompositionProgress && (progress => onCompositionProgress(id, progress)) };
       const config = exportConfig(scene.config, request.configOverrides);
       let windows;
@@ -996,11 +996,12 @@ async function prepareBatch<T>(
           else request.audioTracks = [{ path: narration.wav, startFrame }];
         }
         const output = resolveSceneRenderOptions(request, scene);
-        const target = resolveRenderEncoding(output).videoBitrate;
-        if (target !== undefined || output.x264Preset !== undefined) {
+        const { videoBitrate, audioBitrate } = resolveRenderEncoding(output);
+        if (videoBitrate !== undefined || audioBitrate !== undefined || output.x264Preset !== undefined) {
           encoding = {
-            ...(target === undefined ? {} : { targetVideoBitrateBps: target }),
+            ...(videoBitrate === undefined ? {} : { targetVideoBitrateBps: videoBitrate }),
             ...(output.x264Preset === undefined ? {} : { x264Preset: output.x264Preset }),
+            ...(audioBitrate === undefined ? {} : { targetAudioBitrateBps: audioBitrate }),
           };
         }
         ({ dimensions, sampleRate: resolvedSampleRate } = validateResolvedRenderOutput(output, scene, config));

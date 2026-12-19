@@ -20,9 +20,9 @@ async function run(...args: string[]) {
   const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   return { out, err, code };
 }
-function probe(file: string) {
+function probe(file: string, includeBitRate = false) {
   const info = Bun.spawnSync([ffprobe, "-v", "error",
-    "-show_entries", "stream=codec_name,codec_type,width,height,nb_frames,pix_fmt:format=duration", "-of", "json", file]);
+    "-show_entries", `stream=codec_name,codec_type,width,height,nb_frames,pix_fmt${includeBitRate ? ",bit_rate" : ""}:format=duration`, "-of", "json", file]);
   if (!info.success) throw new Error(info.stderr.toString());
   return JSON.parse(info.stdout.toString());
 }
@@ -570,6 +570,49 @@ test.skipIf(!nativeAvailable)("batch bitrate and x264 preset reach a real MP4 an
     expect(refuses.err).toMatch(/revision/iu);
     expect(Buffer.from(await Bun.file(out).arrayBuffer())).toEqual(bytes);
   }
+}), 30_000);
+
+test("batch audio bitrate preflights mixed formats before rendering", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch");
+  await Bun.write(entry, fixture());
+  const args = [entry, "--out-dir", outDir, "--engine", join(dir, "no-engine"), "--composition", "First"];
+  for (const [message, ...flags] of [
+    ["Batch output for Second: --audio-bitrate requires compressed audio", "--composition", "Second", "--audio-bitrate", "64k"],
+    ["requires compressed audio", "--audio-bitrate", "64k", "--muted"],
+    ["requires 8k to 512k", "--audio-bitrate", "513k"],
+    ["MP3 requires a standard", "--codec", "mp3", "--audio-bitrate", "65k"],
+  ]) {
+    const result = await run(...args, ...flags);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(message!);
+  }
+  const plan = await run(...args, "--audio-bitrate", "0.064M", "--dry-run");
+  if (plan.code) throw new Error(plan.err);
+  expect(JSON.parse(plan.out).plan[0].encoding).toEqual({targetAudioBitrateBps: 64_000});
+  await expect(stat(outDir)).rejects.toMatchObject({code: "ENOENT"});
+}));
+
+test.skipIf(!nativeAvailable)("batch audio bitrate reaches an actual MP3 and is stamped in revisioned MP4s", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx");
+  await Bun.write(entry, fixture());
+  const args = [entry, "--renderer", "cpu", "--composition", "First"];
+  const mp3 = await run(...args, "--out-dir", join(dir,"mp3"), "--codec", "mp3", "--audio-bitrate", "64k");
+  if (mp3.code) throw new Error(mp3.err);
+  const [{out: sound}] = JSON.parse(mp3.out).outputs;
+  expect(probe(sound, true).streams[0]).toMatchObject({codec_name: "mp3", bit_rate: "64000"});
+  const mp4Args = [...args, "--out-dir", join(dir, "mp4"), "--revision", "Sound-v1", "--enforce-audio-track"];
+  const mp4 = await run(...mp4Args, "--audio-bitrate", "64k");
+  if (mp4.code) throw new Error(mp4.err);
+  const [{out: video}] = JSON.parse(mp4.out).outputs;
+  expect(probe(video).streams.map((stream: {codec_name: string}) => stream.codec_name)).toEqual(["h264", "aac"]);
+  const same = await run(...mp4Args, "--skip-existing", "--verify-existing", "--audio-bitrate", "64000");
+  if (same.code) throw new Error(same.err);
+  expect(JSON.parse(same.out).skipped[0].verification).toBe("mp4-packets");
+  const before = Buffer.from(await Bun.file(video).arrayBuffer());
+  const different = await run(...mp4Args, "--skip-existing", "--verify-existing", "--audio-bitrate", "96k");
+  expect(different.code).toBe(1);
+  expect(different.err).toMatch(/revision/iu);
+  expect(Buffer.from(await Bun.file(video).arrayBuffer())).toEqual(before);
 }), 30_000);
 
 test.skipIf(!nativeAvailable)("batch encodes H.264 4:4:4 with odd dimensions and respects explicit 4:2:0 on resume", () => workspace(async dir => {
