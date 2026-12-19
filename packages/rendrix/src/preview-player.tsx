@@ -34,6 +34,8 @@ export interface PlayerRef {
   toggle(): Promise<void>;
   seekTo(frame: number): void;
   getCurrentFrame(): number;
+  /** The mounted layout wrapper, or the video itself in bare mode. */
+  getContainerNode(): HTMLElement | null;
   /** Fitted composition size relative to the authored dimensions, in CSS pixels. */
   getScale(): number;
   isPlaying(): boolean;
@@ -67,7 +69,7 @@ export type PlayerProps = {
   compositionWidth?: number;
   compositionHeight?: number;
   controls?: boolean;
-  /** Enable a focusable play target with paused arrow-key frame stepping. Opt in on mount with controls={false}. */
+  /** Enable a focusable play target with paused frame shortcuts. Opt in on mount with controls={false}. */
   clickToPlay?: boolean;
   /** Same-origin WebVTT sidecar; this does not modify the MP4. */
   captionTrack?: PreviewCaptionTrack;
@@ -155,6 +157,7 @@ export function Player({
     return { muted: initiallyMuted, volume: initialVolume, volumeKey: initialVolume === undefined ? volumePersistenceKey : undefined };
   });
   const video = useRef<HTMLVideoElement>(null);
+  const container = useRef<HTMLDivElement>(null);
   const [posterLayout] = useState(() => typeof renderPoster === "function");
   // Keep the same video node if the author hides the target later. Adding
   // a wrapping box to an already-mounted player would reload playback.
@@ -474,6 +477,7 @@ export function Player({
     },
     getScale: () => scale.current,
     getCurrentFrame: () => frameAt(video.current),
+    getContainerNode: () => container.current ?? video.current,
     isPlaying: () => wantsPlayback(video.current),
     isBuffering: () => buffering.current && wantsPlayback(video.current),
     mute: () => { if (video.current) video.current.muted = true; },
@@ -635,7 +639,7 @@ export function Player({
     : !posterPlayback.seeking && (playedSource !== src ? showPosterWhenUnplayed
       : posterPlayback.ended && !moveToBeginningWhenEnded ? showPosterWhenEnded
       : posterPlayback.paused && showPosterWhenPaused));
-  return <><div style={{ display: "inline-block", position: "relative", maxWidth: "100%", verticalAlign: "top" }}>
+  return <><div ref={container} style={{ display: "inline-block", position: "relative", maxWidth: "100%", verticalAlign: "top" }}>
     {picture}
     {showPoster && posterSize && renderPoster && <div style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
       {renderPoster({ ...posterSize, isBuffering })}
