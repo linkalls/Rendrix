@@ -16,7 +16,7 @@ export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPU
 export const extractChaptersUsage = "Usage: rendrix extract-chapters INPUT.mp4 [--timeout-ms N]";
 export const extractCaptionsUsage = "Usage: rendrix extract-captions INPUT.mp4 [--list | [--track N | --language TAG] [--chapter N | --at SECONDS --until SECONDS] [--format srt|vtt|json]] [--timeout-ms N]";
 export const addCaptionsUsage = "Usage: rendrix add-captions INPUT.mp4 (--captions FILE.srt|FILE.vtt [--language jpn] [--offset-ms=N] | --caption-manifest TRACKS.json) --out OUTPUT.mp4 [--append | --replace-track N | --replace-language TAG] [--timeout-ms N] [--force]";
-export const removeCaptionsUsage = "Usage: rendrix remove-captions INPUT.mp4 (--track N | --all) --out OUTPUT.mp4 [--timeout-ms N] [--force]";
+export const removeCaptionsUsage = "Usage: rendrix remove-captions INPUT.mp4 (--track N | --language TAG | --all) --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const defaultCaptionUsage = "Usage: rendrix set-default-caption INPUT.mp4 --track N --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const setChaptersUsage = "Usage: rendrix set-chapters INPUT.mp4 --chapters CHAPTERS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const silentPartsUsage = "Usage: rendrix silent-parts INPUT [--chapter N] [--threshold-db N] [--min-duration SECONDS] [--audio-stream-index N] [--timeout-ms N]";
@@ -283,17 +283,20 @@ export async function addCaptionsCli(args: string[]) {
 
 export async function removeCaptionsCli(args: string[]) {
   const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
-    options: { track: { type: "string" }, all: { type: "boolean" }, out: { type: "string" },
+    options: { track: { type: "string" }, language: { type: "string", multiple: true }, all: { type: "boolean" }, out: { type: "string" },
       "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
   const input = checkInput(positionals, tokens, removeCaptionsUsage, "Caption commands");
-  if (values.out === undefined || Boolean(values.all) === (values.track !== undefined)) {
+  const languages = values.language ?? [];
+  if (languages.length > 1) throw new Error("Pass --language only once");
+  if (values.out === undefined || Number(Boolean(values.all)) + Number(values.track !== undefined) + languages.length !== 1) {
     throw new Error(removeCaptionsUsage);
   }
-  const track = values.all ? "all" : numberFlag(values.track, "--track", true)!;
+  const selector = languages[0] !== undefined ? { language: languages[0] }
+    : { track: values.all ? "all" as const : numberFlag(values.track, "--track", true)! };
   const outputLocation = local(values.out, "Caption commands");
   const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
   await withCancellation("remove-captions", async signal => {
-    console.log(JSON.stringify(await removeMp4Captions({ input, outputLocation, track, timeoutMs, force: values.force, signal })));
+    console.log(JSON.stringify(await removeMp4Captions({ input, outputLocation, ...selector, timeoutMs, force: values.force, signal })));
   });
 }
 

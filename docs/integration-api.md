@@ -466,10 +466,11 @@ Remove one selectable track or all selectable tracks without touching the source
 ```sh
 bun run rendrix extract-captions bilingual.mp4 --list
 bun run rendrix remove-captions bilingual.mp4 --track 1 --out one-language.mp4
+bun run rendrix remove-captions bilingual.mp4 --language eng --out without-english.mp4
 bun run rendrix remove-captions bilingual.mp4 --all --out no-subtitles.mp4
 ```
 
-Use exactly one of `--track N` (zero-based) and `--all`. If the only default subtitle is removed, the first remaining subtitle becomes the default. Other subtitles keep their text, timing, language and remaining flags. Picture, audio and chapter markers are verified unchanged before publication. The same local zero-start MP4 constraints apply. Burned-in text cannot be removed. An existing separate output requires `--force`. In the Bun API use `removeMp4Captions({input, outputLocation, track: 1})` or `track: "all"` from `rendrix/render`.
+Use exactly one of `--track N` (zero-based), `--language TAG` (one existing three-letter MP4 tag), or `--all`. Missing or duplicate language tags are rejected; use an index to disambiguate. If the only default subtitle is removed, the first remaining subtitle becomes the default. Other subtitles keep their text, timing, language and remaining flags. Picture, audio and chapter markers are verified unchanged before publication. The same local zero-start MP4 constraints apply. Burned-in text cannot be removed. An existing separate output requires `--force`. In the Bun API use `removeMp4Captions({input, outputLocation, track: 1})` `language: "eng"`, or `track: "all"` from `rendrix/render`.
 
 
 Pass `append: true` in the API. Each invocation adds one track, up to 16 total.
