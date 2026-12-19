@@ -896,6 +896,26 @@ void (async () => {
   await untilMedia(() => clickVideo.paused && clickButton.getAttribute("aria-label") === "Play preview",
     "the focused button did not pause on a real Space key");
   good(edges.join(",") === "play,pause", "each input changes playback once through the shared player events");
+  const stepVideoKey = (key, modifiers = {}) => clickButton.dispatchEvent(
+    new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...modifiers }),
+  );
+  clickPlayer.seekTo(1);
+  await checkDecoded(1, 1, "paused frame stepping starts on the decoded green frame");
+  good(clickButton.getAttribute("aria-keyshortcuts") === "ArrowLeft ArrowRight" && !stepVideoKey("ArrowRight"),
+    "the focused button advertises and consumes the unmodified frame shortcut");
+  await checkDecoded(2, 2, "ArrowRight advances to the decoded blue frame");
+  good(stepVideoKey("ArrowLeft", { ctrlKey: true }) && clickPlayer.getCurrentFrame() === 2,
+    "modified arrow keys are left to the browser");
+  good(!stepVideoKey("ArrowLeft"), "ArrowLeft is consumed while paused");
+  await checkDecoded(1, 1, "ArrowLeft returns to the decoded green frame");
+  renderMedia({ ...clickable, inFrame: 1, outFrame: 2 }, "clickable");
+  good(!stepVideoKey("ArrowLeft") && clickPlayer.getCurrentFrame() === 1 && clickVideo.paused,
+    "arrow stepping cannot cross the playback in-point or start playback");
+  good(!stepVideoKey("ArrowRight"), "step to the playback out-point");
+  await checkDecoded(2, 2, "arrow stepping reaches the final frame in the selected range");
+  good(!stepVideoKey("ArrowRight") && clickPlayer.getCurrentFrame() === 2 && clickVideo.paused,
+    "arrow stepping cannot cross the out-point or start playback");
+  renderMedia(clickable, "clickable");
   const retainedTime = clickVideo.currentTime;
   renderMedia({ ...clickable, clickToPlay: false }, "clickable");
   good(!mediaHost.querySelector("button") && mediaHost.querySelector("video") === clickVideo,
