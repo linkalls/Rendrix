@@ -759,7 +759,7 @@ same flags work with `extract-captions` and `replace-audio`.
 bun run rendrix silent-parts narration.m4a --threshold-db -35 --min-duration 0.3
 ```
 
-The CLI returns `silentParts`, `audibleParts`, and `durationInSeconds` as JSON on stdout, without producing or modifying media files. It accepts optional `--audio-stream-index` and `--timeout-ms`. The threshold is in dBFS and the minimum interval is in seconds.
+The CLI returns `silentParts`, `audibleParts`, and `durationInSeconds` as JSON on stdout, without producing or modifying media files. It accepts optional `--audio-stream-index` or `--language jpn` (API: `audioLanguage: "jpn"`), and `--timeout-ms`. A missing or duplicate language tag fails rather than scanning the wrong track. The threshold is in dBFS and the minimum interval is in seconds.
 
 ```ts
 import { getSilentParts } from "rendrix/render";
