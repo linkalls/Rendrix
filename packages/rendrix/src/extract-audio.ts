@@ -9,6 +9,8 @@ export type ExtractAudioOptions = {
   audioOutput: string;
   /** Select a zero-based audio track, not a container stream index. */
   audioStreamIndex?: number;
+  /** Select the only audio track with this three-letter language tag. */
+  audioLanguage?: string;
   /** Decode this one-based MP4 chapter to 24-bit PCM WAV instead of stream-copying. */
   chapter?: number;
   /** Decode a half-open interval on the MP4 clock to 24-bit PCM WAV. */
@@ -21,7 +23,7 @@ export type ExtractAudioOptions = {
   cancelSignal?: AbortSignal;
 };
 
-const keys = new Set(["videoSource", "audioOutput", "audioStreamIndex", "chapter", "startMs", "endMs", "force", "timeoutMs", "signal", "cancelSignal"]);
+const keys = new Set(["videoSource", "audioOutput", "audioStreamIndex", "audioLanguage", "chapter", "startMs", "endMs", "force", "timeoutMs", "signal", "cancelSignal"]);
 const sourceDemuxers = "mov,matroska,webm,mpegts";
 const outputFormats = new Map<string, { format: string; codecs: readonly string[] }>([
   [".m4a", { format: "ipod", codecs: ["aac", "alac"] }],
@@ -33,6 +35,19 @@ const outputFormats = new Map<string, { format: string; codecs: readonly string[
   [".wav", { format: "wav", codecs: ["pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le"] }],
 ]);
 type Track = { codec_type?: string; codec_name?: string; sample_rate?: string; channels?: number; nb_read_packets?: string; profile?: string; start_time?: string; time_base?: string; duration_ts?: number };
+
+async function selectAudioLanguage(source: string, language: string, timeoutMs: number, signal?: AbortSignal) {
+  const { stdout } = await run(process.env.RENDRIX_FFPROBE || "ffprobe", [
+    "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", sourceDemuxers,
+    "-select_streams", "a", "-show_entries", "stream_tags=language", "-of", "json", source,
+  ], "source audio language inspection", timeoutMs, signal, textOutput);
+  const { streams = [] } = JSON.parse(stdout) as { streams?: { tags?: { language?: string } }[] };
+  const matches = streams.flatMap(({ tags }, index) => tags?.language?.toLowerCase() === language ? [index] : []);
+  if (!matches.length) throw new Error(`No audio stream tagged with language ${language}`);
+  if (matches.length > 1) throw new Error(`Multiple audio streams tagged with language ${language}; select an audio stream index`);
+  if (matches[0]! > 1023) throw new RangeError("Matched audio index exceeds 1023");
+  return matches[0]!;
+}
 
 async function probe(path: string, options: { select?: number; verify?: boolean; timeoutMs: number; signal?: AbortSignal }) {
   const { select, verify, timeoutMs, signal } = options;
@@ -127,7 +142,7 @@ async function compareOpusPackets(source: string, stage: string, index: number, 
 /** Copy one local audio stream, or decode an explicitly selected MP4 chapter or interval to WAV. */
 export async function extractAudio(options: ExtractAudioOptions): Promise<void> {
   for (const key of Object.keys(options)) if (!keys.has(key)) throw new Error(`Unsupported native extractAudio option: ${key}`);
-  const { videoSource, audioOutput, audioStreamIndex = 0, chapter, startMs, endMs, force = false, timeoutMs = 120_000, cancelSignal } = options;
+  const { videoSource, audioOutput, audioStreamIndex: requestedIndex, audioLanguage, chapter, startMs, endMs, force = false, timeoutMs = 120_000, cancelSignal } = options;
   const source = localAudioPath(videoSource, "videoSource", "extractAudio");
   const output = localAudioPath(audioOutput, "audioOutput", "extractAudio");
   const extension = extname(output).toLowerCase();
@@ -150,7 +165,11 @@ export async function extractAudio(options: ExtractAudioOptions): Promise<void> 
   }
   const muxer = outputFormats.get(extension);
   if (!muxer) throw new Error("extractAudio output must be .m4a, .aac, .mp3, .opus, .ogg, .flac, or .wav");
-  if (!Number.isSafeInteger(audioStreamIndex) || audioStreamIndex < 0 || audioStreamIndex > 1023) {
+  if (audioLanguage !== undefined && (typeof audioLanguage !== "string" || !/^[a-z]{3}$/iu.test(audioLanguage))) {
+    throw new TypeError("extractAudio audioLanguage must be a three-letter language tag");
+  }
+  if (audioLanguage !== undefined && requestedIndex !== undefined) throw new Error("Pass either audioLanguage or audioStreamIndex, not both");
+  if (requestedIndex !== undefined && (!Number.isSafeInteger(requestedIndex) || requestedIndex < 0 || requestedIndex > 1023)) {
     throw new RangeError("extractAudio audioStreamIndex must be an integer from 0 to 1023");
   }
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) throw new RangeError("Invalid extractAudio timeoutMs");
@@ -169,6 +188,8 @@ export async function extractAudio(options: ExtractAudioOptions): Promise<void> 
   if (existing && !existing.isFile()) throw new Error("Audio output must be a regular file");
   if (existing && (input.dev === existing.dev && input.ino === existing.ino)) throw new Error("Audio output must differ from video source");
   if (existing && !force) throw new Error("Audio output already exists");
+  const audioStreamIndex = audioLanguage === undefined ? requestedIndex ?? 0
+    : await selectAudioLanguage(source, audioLanguage.toLowerCase(), timeoutMs, signal);
   const range = chapter !== undefined ? await inspectChapterAudioRange(source, audioStreamIndex, chapter, timeoutMs, signal) :
     startMs !== undefined && endMs !== undefined ? await inspectMp4AudioRange(source, audioStreamIndex,
       { startMs, endMs }, timeoutMs, signal, "Time range extraction") : undefined;

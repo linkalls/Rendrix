@@ -699,7 +699,10 @@ in one step.
 
 ```sh
 bun run rendrix extract-audio interview.mp4 --out narration.m4a --audio-stream-index 1
+bun run rendrix extract-audio interview.mp4 --out narration-ja.m4a --language jpn
 ```
+
+Use `--language TAG` (API: `audioLanguage`) to select one tagged audio track instead of a zero-based audio index. Tags are matched case-insensitively as three letters. Missing or duplicate tags fail rather than choosing a track silently.
 
 The CLI accepts local relative paths, defaults to the first audio track (index 0), and prints the completed output path and track index as JSON on stdout. Use `--force` to replace an existing output or `--timeout-ms` to bound each copy or probe.
 
