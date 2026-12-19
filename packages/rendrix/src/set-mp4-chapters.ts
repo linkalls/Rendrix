@@ -5,6 +5,7 @@ import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, mp4ChapterDura
   type ProbedMp4Chapter, type TimedMp4Chapter } from "./mp4-chapters";
 
 import { readCaptionFile } from "./preview-captions";
+import { readMp4PacketDigest } from "./mp4-packet-digest";
 import { mp4FileStatus, publishStagedMp4, sameFileRevision } from "./publish-mp4";
 import { parseSrt, type Subtitle } from "./timeline";
 import { cropCaptionInterval } from "./retime-captions";
@@ -73,32 +74,6 @@ const pictureCodecs = new Set(["h264", "hevc", "av1"]);
 const streamFields = "codec_type,codec_name,profile,codec_tag_string,time_base,start_time,duration_ts," +
   "width,height,sample_aspect_ratio,color_space,color_range,color_transfer,color_primaries," +
   "sample_rate,channels,channel_layout,extradata_hash";
-
-async function packetDigest(stdout: ReadableStream<Uint8Array>) {
-  const digest = new Bun.CryptoHasher("sha256"), dec = new TextDecoder();
-  let pending = "", count = 0;
-  const add = (line: string) => {
-    const row = line.replace(/\r$/u, "");
-    if (row.length > 4096 ||
-        !/(?:^|\|)pts=-?\d+(?:\||$)/u.test(row) ||
-        !/(?:^|\|)dts=-?\d+(?:\||$)/u.test(row) ||
-        !/(?:^|\|)data_hash=SHA256:[a-f\d]{64}(?:\||$)/iu.test(row)) {
-      throw new Error("Unexpected MP4 packet fingerprint");
-    }
-    // Include AAC priming/padding as well as compressed bytes and packet clocks.
-    digest.update(row + "\n");
-    count++;
-  };
-  for await (const chunk of stdout) {
-    const rows = (pending + dec.decode(chunk, { stream: true })).split("\n");
-    pending = rows.pop()!;
-    if (pending.length > 4096) throw new Error("MP4 packet fingerprint exceeds 4096 characters");
-    for (const row of rows) add(row);
-  }
-  pending += dec.decode();
-  if (pending) add(pending);
-  return { count, sha256: digest.digest("hex") };
-}
 
 function editTracks(meta: Probe, allowCaptions: boolean) {
   const streams = meta.streams ?? [];
@@ -476,12 +451,8 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
   });
   const captionDispositions = expectedSurvivors.flatMap(({ caption, outputIndex }) =>
     ["-disposition:s:" + outputIndex, disposition(caption)]);
-  const fingerprints = (path: string, tracks: string[]) => Promise.all(tracks.map(async stream => (await run(prober, [
-    "-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-select_streams", stream,
-    "-show_packets", "-show_data_hash", "sha256",
-    "-show_entries", "packet=pts,dts,duration,data_hash:packet_side_data=side_data_type,skip_samples,discard_padding",
-    "-of", "compact=p=0:nk=0", path,
-  ], "MP4 packet verification", timeoutMs, signal, packetDigest)).stdout));
+  const fingerprints = (path: string, tracks: string[]) =>
+    Promise.all(tracks.map(stream => readMp4PacketDigest(path, stream, timeoutMs, signal)));
   const before = await fingerprints(input, [...mediaSelectors, ...surviving.map(({ sourceIndex }) => "s:" + sourceIndex)]);
   if (before.some(value => !value.count)) throw new Error("MP4 contains an empty media track");
   const altBefore = edit.kind === "add-audio" ? (await fingerprints(edit.audioFile, ["a:0"]))[0] : undefined;
