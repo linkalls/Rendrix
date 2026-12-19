@@ -7,7 +7,13 @@ import { chapterProbeEntries, mp4ChapterDurationMs } from "./mp4-chapters";
 import { serializeSrt } from "./remotion-captions";
 import { cropCaptionInterval } from "./retime-captions";
 
-export type Mp4CaptionTrack = { track: number; codec: string; language: string | null; isDefault: boolean };
+export type Mp4CaptionTrack = {
+  track: number; codec: string; language: string | null; isDefault: boolean;
+  /** MP4 track label, distinct from its language tag. */
+  handlerName?: string;
+  /** Present only when the MP4 declares a forced subtitle track. */
+  isForced?: true;
+};
 export type ListMp4CaptionTracksOptions = { input: string; timeoutMs?: number; signal?: AbortSignal };
 export type ExtractMp4CaptionsOptions = ListMp4CaptionTracksOptions & {
   track?: number;
@@ -21,7 +27,7 @@ export type ExtractMp4CaptionsOptions = ListMp4CaptionTracksOptions & {
 };
 export type ExtractedMp4Captions = { track: Mp4CaptionTrack; cues: Subtitle[]; srt: string };
 
-type ProbedTrack = { codec_name?: unknown; tags?: {language?: unknown}; disposition?: {default?: unknown} };
+type ProbedTrack = { codec_name?: unknown; tags?: {language?: unknown; handler_name?: unknown}; disposition?: {default?: unknown; forced?: unknown} };
 type Probe = Parameters<typeof chapterManifestFromProbe>[0] & { streams?: ProbedTrack[] };
 const maxTracks = 64;
 const maxCues = 10_000;
@@ -75,7 +81,7 @@ async function probeCaptions(options: ExtractMp4CaptionsOptions, extract = false
   }
   signal?.throwIfAborted();
   if (!(await lstat(input)).isFile()) throw new Error("MP4 source must be a regular file");
-  const subtitleEntries = "stream=codec_name:stream_tags=language:stream_disposition=default";
+  const subtitleEntries = "stream=codec_name:stream_tags=language,handler_name:stream_disposition=default,forced";
   const entries = "format=start_time" + (timed || chapter !== undefined ? ",duration" : "") +
     ":" + subtitleEntries + (chapter !== undefined ? ":" + chapterProbeEntries : "");
   const { stdout } = await runAudioCommand(process.env.RENDRIX_FFPROBE || "ffprobe", [
@@ -90,6 +96,8 @@ async function probeCaptions(options: ExtractMp4CaptionsOptions, extract = false
     track, codec: typeof x.codec_name === "string" ? x.codec_name : "unknown",
     language: typeof x.tags?.language === "string" && /^[a-z]{3}$/u.test(x.tags.language) ? x.tags.language : null,
     isDefault: x.disposition?.default === 1,
+    ...((typeof x.tags?.handler_name === "string" && x.tags.handler_name) ? { handlerName: x.tags.handler_name } : {}),
+    ...(x.disposition?.forced === 1 ? { isForced: true as const } : {}),
   }));
   signal?.throwIfAborted();
   return { input, timeoutMs, signal, start: probe.format?.start_time, tracks, probe };

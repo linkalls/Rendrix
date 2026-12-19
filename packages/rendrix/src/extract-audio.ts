@@ -38,7 +38,7 @@ type Track = { codec_type?: string; codec_name?: string; sample_rate?: string; c
 
 type AudioTrackProbe = {
   index: number; codec_name?: string; sample_rate?: string; channels?: number;
-  tags?: { language?: string; title?: string };
+  tags?: { language?: string; title?: string; handler_name?: string };
   disposition?: { default?: number };
 };
 
@@ -46,7 +46,7 @@ async function probeAudioTracks(source: string, timeoutMs: number, signal?: Abor
   const { stdout } = await run(process.env.RENDRIX_FFPROBE || "ffprobe", [
     "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", demuxers,
     "-select_streams", "a", "-show_entries",
-    "stream=index,codec_name,sample_rate,channels:stream_tags=language,title:stream_disposition=default", "-of", "json", source,
+    "stream=index,codec_name,sample_rate,channels:stream_tags=language,title,handler_name:stream_disposition=default", "-of", "json", source,
   ], "source audio track inspection", timeoutMs, signal, textOutput);
   return (JSON.parse(stdout) as { streams?: AudioTrackProbe[] }).streams ?? [];
 }
@@ -67,6 +67,7 @@ export async function listAudioTracks(videoSource: string, timeoutMs = 120_000, 
     channels: track.channels ?? null,
     language: track.tags?.language ?? null,
     title: track.tags?.title ?? null,
+    handlerName: track.tags?.handler_name ?? null,
     isDefault: track.disposition?.default === 1,
   }));
 }

@@ -584,7 +584,7 @@ bun run rendrix extract-captions lesson.mp4 --track 0 > narration.srt
 bun run rendrix extract-captions lesson.mp4 --track 0 --format json
 ```
 
-`--list` prints track indices, codecs, language tags and the default flag. The index counts subtitle streams (zero-based), not all streams. If there is more than one subtitle stream, pass `--track N` explicitly, even if one is marked default. With a single supported track, omit it. A captionless MP4 lists no tracks. JSON extraction returns `{ track, cues }` with millisecond starts and ends. SRT and JSON go to stdout; if redirecting, use a file other than the source MP4.
+`--list` prints track indices, codecs, language tags and the default flag, plus `handlerName` and `isForced: true` when authored. The index counts subtitle streams (zero-based), not all streams. If there is more than one subtitle stream, pass `--track N` explicitly, even if one is marked default. With a single supported track, omit it. A captionless MP4 lists no tracks. JSON extraction returns `{ track, cues }` with millisecond starts and ends. SRT and JSON go to stdout; if redirecting, use a file other than the source MP4.
 
 Requires a zero-start local MP4 and a selectable text track stored as `mov_text` (the format written by `add-captions`). Extracts up to 10,000 cues or 2 MiB of SRT without touching the MP4 or decoding its picture or sound. Burned-in and bitmap subtitles cannot be extracted this way. SRT conversion does not preserve arbitrary placement or styling. Import `listMp4CaptionTracks({input})` and `extractMp4Captions({input, track})` from `rendrix/render` for the same behavior with absolute paths.
 
@@ -761,6 +761,11 @@ included, the end is excluded, and ranges outside the track are rejected.
 The 24-bit WAV preserves the selected track's sample rate and channel count.
 The Bun API uses whole-millisecond `startMs` and `endMs` for this mode. The
 same flags work with `extract-captions` and `replace-audio`.
+
+`extract-audio INPUT --list` also reports `handlerName`, the container's
+track label when available. The audio index distinguishes tracks even when
+they share a language tag. The listing includes the container's default flag;
+without an explicit selector, extraction still uses audio index 0.
 
 ## Find silent intervals
 

@@ -28,7 +28,8 @@ test("extractAudio selects either AAC track without changing compressed packets"
       "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.6",
       "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000:duration=0.6",
       "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "mpeg4", "-c:a", "aac",
-      "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn", videoSource]);
+      "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn",
+      "-metadata:s:a:0", "handler_name=English Narration", "-metadata:s:a:1", "handler_name=日本語ナレーション", videoSource]);
     const first = packets(videoSource, 0);
     const second = packets(videoSource, 1);
     expect(first.length).toBeGreaterThan(0);
@@ -41,8 +42,8 @@ test("extractAudio selects either AAC track without changing compressed packets"
     const listing = command("二重音声 clip.mp4", "--list");
     if (listing.exitCode) throw new Error(listing.stderr.toString());
     expect(JSON.parse(listing.stdout.toString())).toEqual({ tracks: [
-      { audioStreamIndex: 0, containerStreamIndex: 1, codec: "aac", sampleRateHz: 44100, channels: 1, language: "eng", title: null, isDefault: true },
-      { audioStreamIndex: 1, containerStreamIndex: 2, codec: "aac", sampleRateHz: 48000, channels: 1, language: "jpn", title: null, isDefault: false },
+      { audioStreamIndex: 0, containerStreamIndex: 1, codec: "aac", sampleRateHz: 44100, channels: 1, language: "eng", title: null, handlerName: "English Narration", isDefault: true },
+      { audioStreamIndex: 1, containerStreamIndex: 2, codec: "aac", sampleRateHz: 48000, channels: 1, language: "jpn", title: null, handlerName: "日本語ナレーション", isDefault: false },
     ] });
     for (const extra of [["--out", "never.m4a"], ["--language", "jpn"], ["--at", "0"], ["--force"]]) {
       const mixed = command("二重音声 clip.mp4", "--list", ...extra);
@@ -83,6 +84,10 @@ test("extractAudio selects either AAC track without changing compressed packets"
     }
     const dup = join(dir, "duplicate.mp4");
     run(ffmpeg, ["-i", videoSource, "-map", "0", "-c", "copy", "-metadata:s:a:1", "language=eng", dup]);
+    expect(JSON.parse(command("duplicate.mp4", "--list").stdout.toString()).tracks).toMatchObject([
+      { audioStreamIndex: 0, language: "eng", handlerName: "English Narration" },
+      { audioStreamIndex: 1, language: "eng", handlerName: "日本語ナレーション" },
+    ]);
     await expect(extractAudio({ videoSource: dup, audioOutput, audioLanguage: "eng", force: true }))
       .rejects.toThrow("Multiple audio streams tagged");
     expect(packets(audioOutput)).toEqual(first);

@@ -86,9 +86,10 @@ test.skipIf(!/\blibx264\b/u.test(encoders))("CLI adds timed Japanese subtitles a
     expect(JSON.parse(run([process.execPath, cli, "add-captions", output, "--captions", english,
       "--language", "eng", "--append", "--out", bilingual])))
       .toMatchObject({ chapterCount: 2, captionCount: 2, durationSeconds: 2, videoPackets: 51 });
-    expect(await listMp4CaptionTracks({ input: bilingual })).toEqual([
-      jp, { track: 1, codec: "mov_text", language: "eng", isDefault: false },
-    ]);
+    const bilingualTracks = await listMp4CaptionTracks({ input: bilingual });
+    expect(bilingualTracks).toHaveLength(2);
+    expect(bilingualTracks[0]).toEqual(jp);
+    expect(bilingualTracks[1]).toMatchObject({ track: 1, codec: "mov_text", language: "eng", isDefault: false });
     for (const stream of ["v:0", "a:0", "s:0"]) expect(packets(bilingual, stream)).toBe(packets(output, stream));
     expect(inspect(bilingual).chapters).toEqual(source.chapters);
     expect(inspect(bilingual).format).toEqual(source.format);
@@ -126,7 +127,8 @@ test.skipIf(!/\blibx264\b/u.test(encoders))("caption manifest writes ordered tra
     await Bun.write(list, JSON.stringify([jaTrack, enTrack]));
     const runArgs = [process.execPath, cli, "add-captions", input, "--caption-manifest", list, "--out", multi];
     expect(JSON.parse(run(runArgs))).toMatchObject({ tracksAdded: 2, captionCount: 2, chapterCount: 2, videoPackets: 40 });
-    expect(await listMp4CaptionTracks({ input: multi })).toEqual([
+    expect((await listMp4CaptionTracks({ input: multi })).map(({ track, codec, language, isDefault }) =>
+      ({ track, codec, language, isDefault }))).toEqual([
       { track: 0, codec: "mov_text", language: "jpn", isDefault: true },
       { track: 1, codec: "mov_text", language: "eng", isDefault: false },
     ]);

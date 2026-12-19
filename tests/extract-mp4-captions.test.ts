@@ -36,11 +36,12 @@ test.skipIf(!ffmpegOK)("extracts all 514 Japanese cues at their exact times, cho
     run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=96x64:r=10:d=25",
       "-i", en, "-i", ja, "-map", "0:v", "-map", "1:s", "-map", "2:s", "-c:v", "libx264", "-threads:v", "1",
       "-c:s", "mov_text", "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=jpn",
-      "-disposition:s:0", "0", "-disposition:s:1", "default", out]);
+      "-metadata:s:s:0", "handler_name=English Full", "-metadata:s:s:1", "handler_name=日本語・補足",
+      "-disposition:s:0", "0", "-disposition:s:1", "default+forced", out]);
     const original = await hash(out);
     const tracks = [
-      {track:0,codec:"mov_text",language:"eng",isDefault:false},
-      {track:1,codec:"mov_text",language:"jpn",isDefault:true},
+      {track:0,codec:"mov_text",language:"eng",isDefault:false,handlerName:"English Full"},
+      {track:1,codec:"mov_text",language:"jpn",isDefault:true,handlerName:"日本語・補足",isForced:true as const},
     ];
     expect(await listMp4CaptionTracks({ input: out })).toEqual(tracks);
     expect(JSON.parse(run(args(out, "--list")))).toEqual({ tracks });
@@ -145,7 +146,12 @@ test.skipIf(!ffmpegOK)("language selection rejects two matching tracks without g
     run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=96x64:r=10:d=1",
       "-i", s, "-map", "0:v", "-map", "1:s", "-map", "1:s", "-c:v", "libx264", "-threads:v", "1",
       "-c:s", "mov_text", "-metadata:s:s:0", "language=jpn", "-metadata:s:s:1", "language=jpn",
+      "-metadata:s:s:0", "handler_name=全文", "-metadata:s:s:1", "handler_name=要点だけ",
       "-disposition:s:0", "default", "-disposition:s:1", "0", v]);
+    expect(JSON.parse(run(args(v, "--list"))).tracks).toMatchObject([
+      { track: 0, language: "jpn", handlerName: "全文", isDefault: true },
+      { track: 1, language: "jpn", handlerName: "要点だけ", isDefault: false },
+    ]);
     const r = result(args(v, "--language", "jpn"));
     expect(r.success).toBe(false);
     expect(r.stdout.toString()).toBe("");
