@@ -890,6 +890,13 @@ For an existing MP4, add several subtitle languages together with
 `rendrix add-captions INPUT.mp4 --caption-manifest tracks.json --out OUTPUT.mp4`.
 See [the multi-track manifest](docs/integration-api.md#add-several-tracks-in-one-remux).
 
+To add a separate spoken-language track to an existing MP4, use
+`bun run rendrix add-audio lesson.mp4 --audio-m4a japanese.m4a --language jpn --name "日本語" --out bilingual.mp4`.
+The M4A must contain one zero-start AAC-LC stream with exactly the same duration as
+the video. This copies packets without re-encoding, trimming, or padding, verifies
+existing media and chapters, and keeps the current default audio (if present).
+The original files are not changed. The API is `addMp4Audio()` from `rendrix/render`.
+
 To keep all embedded subtitles but change which one is marked default, run
 `bun run rendrix set-default-caption lesson.mp4 --track 1 --out english-default.mp4`.
 For the default **audio** language instead, use
