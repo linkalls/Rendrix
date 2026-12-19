@@ -892,6 +892,9 @@ See [the multi-track manifest](docs/integration-api.md#add-several-tracks-in-one
 
 To keep all embedded subtitles but change which one is marked default, run
 `bun run rendrix set-default-caption lesson.mp4 --track 1 --out english-default.mp4`.
+For the default **audio** language instead, use
+`bun run rendrix set-default-audio lesson.mp4 --language jpn --out japanese-first.mp4`.
+This keeps the other audio, subtitles and chapters without re-encoding.
 Use the zero-based track index from `extract-captions --list`. Track order,
 languages, cue packets and timing, video, audio, and chapter markers are verified
 unchanged. Only the chosen subtitle is marked default. Players can override the

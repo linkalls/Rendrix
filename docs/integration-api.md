@@ -508,6 +508,8 @@ absolute local paths.
 
 `bun run rendrix set-default-caption lesson.mp4 --language eng --out english-first.mp4` marks the uniquely tagged English subtitle as default without changing the original, cue text, or other media. Use `--track N` if there are duplicate language tags; absent or ambiguous tags are errors. This setting is a hint to players, not burned-in text. The Bun API accepts `setDefaultMp4Caption({ input, outputLocation, language: "eng" })` and returns the resolved zero-based `defaultTrack`.
 
+`bun run rendrix set-default-audio lesson.mp4 --language jpn --out japanese-first.mp4` sets the default **audio** track on a compatible local MP4. Use a three-letter language tag that occurs once or `--track N` (zero-based among audio tracks). The Bun API is `setDefaultMp4Audio({input, outputLocation, language: "jpn"})` and returns `defaultTrack`. Original encoded packets, timing, other disposition flags, captions and chapters are verified before publishing the output. Players may override this container default.
+
 ## Selectable subtitles with `render` and `renderMedia()`
 
 For an MP4 export of a local Remotion-style entry, Rendrix accepts

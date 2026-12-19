@@ -3,7 +3,7 @@ import { chmod, link, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addMp4Captions, extractMp4Captions, extractMp4Chapters, removeMp4Captions, setDefaultMp4Caption, setMp4Chapters } from "rendrix/render";
+import { addMp4Captions, extractMp4Captions, extractMp4Chapters, removeMp4Captions, setDefaultMp4Audio, setDefaultMp4Caption, setMp4Chapters } from "rendrix/render";
 import { mp4FileStatus, publishStagedMp4 } from "../packages/rendrix/src/publish-mp4";
 import { chapterManifestFromProbe } from "../packages/rendrix/src/extract-mp4-chapters";
 
@@ -104,6 +104,22 @@ test.skipIf(!has("libx264") || !has("mov_text"))("chapter and caption edits pres
       expect(auditAudio(output)).toEqual(audio);
       expect(["v:0", "a:0", "a:1"].map(stream => packets(output, stream))).toEqual(packetData);
     }
+    const alt = path("english-default.mp4"), reset = path("japanese-default.mp4");
+    expect(JSON.parse(run([process.execPath, cli, "set-default-audio", defaulted, "--language", "ENG", "--out", alt])
+      .toString())).toMatchObject({ defaultTrack: 0, chapterCount: 2 });
+    expect(await extractMp4Chapters({ input: alt })).toEqual(want);
+    expect(auditAudio(alt)).toEqual(audio.map((track: { disposition: object }, i: number) =>
+      ({ ...track, disposition: { ...track.disposition, default: Number(i === 0) } })));
+    const tracks = ["v:0", "a:0", "a:1", "s:0", "s:1"];
+    expect(tracks.map(stream => packets(alt, stream))).toEqual(tracks.map(stream => packets(defaulted, stream)));
+    const auditSubtitles = (file: string) => run([ffprobe, "-v", "error", "-select_streams", "s",
+      "-show_entries", "stream_tags=language,handler_name:stream_disposition", "-of", "json", file]).toString();
+    expect(auditSubtitles(alt)).toBe(auditSubtitles(defaulted));
+    expect((await setDefaultMp4Audio({ input: alt, outputLocation: reset, track: 1 })).defaultTrack).toBe(1);
+    expect(auditAudio(reset)).toEqual(audio);
+    await expect(setDefaultMp4Audio({ input: alt, outputLocation: reset, track: 2, force: true })).rejects.toThrow("does not exist");
+    await expect(setDefaultMp4Audio({ input: alt, outputLocation: reset, language: "fra", force: true })).rejects.toThrow("No audio track");
+    expect(auditAudio(reset)).toEqual(audio);
     expect(await Bun.file(source).bytes()).toEqual(original);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);

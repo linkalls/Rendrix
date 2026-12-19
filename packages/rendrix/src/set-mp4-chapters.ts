@@ -47,12 +47,13 @@ type RemoveCaptionSelector =
   | { /** Zero-based selectable mov_text track, or "all". */ track: number | "all"; language?: never }
   | { track?: never; /** Unique existing mov_text language tag. */ language: string };
 export type RemoveMp4CaptionsOptions = Mp4EditOptions & RemoveCaptionSelector;
-type DefaultCaptionSelector =
+type DefaultTrackSelector =
   | { track: number; language?: never }
   | { track?: never; language: string };
-export type SetDefaultMp4CaptionOptions = Mp4EditOptions & DefaultCaptionSelector;
+export type SetDefaultMp4CaptionOptions = Mp4EditOptions & DefaultTrackSelector;
+export type SetDefaultMp4AudioOptions = Mp4EditOptions & DefaultTrackSelector;
 type Edit =
-  | ({ kind: "default-caption" } & DefaultCaptionSelector)
+  | ({ kind: "default-caption" | "default-audio" } & DefaultTrackSelector)
   | ({ kind: "remove-captions" } & RemoveCaptionSelector)
   | { kind: "chapters"; chapters: readonly TimedMp4Chapter[] }
   | { kind: "captions"; tracks: readonly CheckedCaptionInput[]; append: boolean; replaceTrack?: number; replaceLanguage?: string; offsetMs?: number };
@@ -143,18 +144,29 @@ export async function removeMp4Captions(options: RemoveMp4CaptionsOptions) {
 }
 
 /** Change only the default subtitle disposition, keeping every track in place. */
-export async function setDefaultMp4Caption(options: SetDefaultMp4CaptionOptions) {
+export function setDefaultMp4Caption(options: SetDefaultMp4CaptionOptions) {
+  return setDefaultMp4Track(options, "default-caption");
+}
+
+/** Change only the default audio disposition, keeping every track in place. */
+export function setDefaultMp4Audio(options: SetDefaultMp4AudioOptions) {
+  return setDefaultMp4Track(options, "default-audio");
+}
+
+async function setDefaultMp4Track(options: Mp4EditOptions & DefaultTrackSelector, kind: "default-caption" | "default-audio") {
+  const medium = kind === "default-audio" ? "audio" : "subtitle";
+  const operation = kind === "default-audio" ? "setDefaultMp4Audio" : "setDefaultMp4Caption";
   for (const key of Object.keys(options)) if (key !== "track" && key !== "language" && (key === "chapters" || !optionKeys.has(key))) {
-    throw new Error("Unsupported setDefaultMp4Caption option: " + key);
+    throw new Error("Unsupported " + operation + " option: " + key);
   }
   const { track, language } = options;
-  if ((track === undefined) === (language === undefined)) throw new Error("Choose a subtitle track or a language, not both");
-  if (track !== undefined && (!Number.isSafeInteger(track) || track < 0)) throw new RangeError("Expected a zero-based subtitle track");
+  if ((track === undefined) === (language === undefined)) throw new Error("Choose a " + medium + " track or a language, not both");
+  if (track !== undefined && (!Number.isSafeInteger(track) || track < 0)) throw new RangeError("Expected a zero-based " + medium + " track");
   if (language !== undefined && (typeof language !== "string" || !/^[a-z]{3}$/iu.test(language))) {
     throw new Error("language must be a three-letter MP4 tag, e.g. jpn or eng");
   }
   const selector = track !== undefined ? { track } : { language: language!.toLowerCase() };
-  const { captionCount: _captionCount, defaultTrack, ...result } = await editMp4(options, { kind: "default-caption", ...selector });
+  const { captionCount: _captionCount, defaultTrack, ...result } = await editMp4(options, { kind, ...selector });
   return { ...result, defaultTrack: defaultTrack! };
 }
 
@@ -264,7 +276,7 @@ function srtText(cues: readonly Subtitle[]) {
 
 async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: number) {
   const operation = edit.kind === "chapters" ? "setMp4Chapters" : edit.kind === "captions" ? "addMp4Captions" :
-    edit.kind === "default-caption" ? "setDefaultMp4Caption" : "removeMp4Captions";
+    edit.kind === "default-caption" ? "setDefaultMp4Caption" : edit.kind === "default-audio" ? "setDefaultMp4Audio" : "removeMp4Captions";
   const input = localAudioPath(options.input, "input", operation);
   const outputLocation = localAudioPath(options.outputLocation, "outputLocation", operation);
   if (extname(input).toLowerCase() !== ".mp4" || extname(outputLocation).toLowerCase() !== ".mp4") {
@@ -324,6 +336,21 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
     else if (edit.kind === "default-caption") newDefault = matches[0]!;
     else replacing = matches[0]!;
   }
+  let defaultAudio: number | undefined;
+  if (edit.kind === "default-audio") {
+    if (edit.track !== undefined) defaultAudio = edit.track;
+    else {
+      const matches = audios.flatMap((audio, index) =>
+        (audio.tags as { language?: string } | undefined)?.language === edit.language ? [index] : []);
+      if (!matches.length) throw new Error("No audio track tagged " + edit.language);
+      if (matches.length > 1) throw new Error("Multiple audio tracks tagged " + edit.language + " (" +
+        matches.join(", ") + "); choose one with --track");
+      defaultAudio = matches[0]!;
+    }
+    if (!audios[defaultAudio]) throw new Error("Audio track " + defaultAudio + " does not exist");
+  }
+  const expectedAudios = defaultAudio === undefined ? audios : audios.map((audio, i) =>
+    ({ ...audio, disposition: { ...audio.disposition as object, default: Number(i === defaultAudio) } }));
   const replaced = replacing === undefined ? undefined : captions[replacing];
   if (replacing !== undefined && !replaced) throw new Error("Subtitle track " + replacing + " does not exist");
   const newCaptionIndex = replacing ?? captions.length;
@@ -408,7 +435,7 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
       ...(replaced ? [] : sidecars.flatMap((_, i) => ["-map", (i + 1) + ":s:0"])),
       "-map_metadata", "0", "-map_chapters", edit.kind !== "chapters" ? "0" : chapters.length ? "1" : "-1",
       "-c", "copy",
-      ...audios.flatMap((track, i) => ["-disposition:a:" + i, disposition(track)]),
+      ...expectedAudios.flatMap((track, i) => ["-disposition:a:" + i, disposition(track)]),
       ...captionDispositions,
       // mov_text extradata already contains the author's tx3g extensions; don't append a second bitrate box.
       ...(captions.length ? ["-write_btrt", "0"] : []),
@@ -423,7 +450,7 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
     ], "MP4 " + edit.kind + " remux", timeoutMs, signal, textOutput);
     const result = await probe(staged), patched = editTracks(result, true);
     if (!sameTrack(picture, patched.picture) || audios.length !== patched.audios.length ||
-        audios.some((audio, i) => !sameTrack(audio, patched.audios[i]!)) || result.format?.duration !== source.format?.duration) {
+        expectedAudios.some((audio, i) => !sameTrack(audio, patched.audios[i]!)) || result.format?.duration !== source.format?.duration) {
       throw new Error("MP4 remux changed a media track or its duration");
     }
     if (edit.kind === "chapters") {
@@ -474,7 +501,7 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
     await publishStagedMp4(staged, outputLocation, existing, signal);
     return { outputLocation, chapterCount: result.chapters?.length ?? 0, captionCount: newCaptions.reduce((total, track) => total + track.cues.length, 0), durationSeconds,
       videoPackets: before[0]!.count, audioPackets: before.slice(1, mediaSelectors.length).reduce((count, packet) => count + packet.count, 0),
-      ...(newDefault === undefined ? {} : { defaultTrack: newDefault }) };
+      ...((defaultAudio ?? newDefault) === undefined ? {} : { defaultTrack: defaultAudio ?? newDefault }) };
   } finally {
     await rm(work, { recursive: true, force: true });
   }
