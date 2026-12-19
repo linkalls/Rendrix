@@ -307,14 +307,14 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     '<button id="mp4-loop-clear" type="button" disabled>Stop repeating</button> ' +
     '<button id="mp4-copy-retake" type="button" disabled>Copy retake times</button> ' +
     '<button id="mp4-bookmark-range" type="button" disabled>Bookmark section</button>' +
-    (audioTracks && audioTracks.length > 1 ? ' <label>Audio track for WAV <select id="mp4-wav-track">' +
+    (audioTracks && audioTracks.length > 1 ? ' <label>Audio track for WAV and retakes <select id="mp4-wav-track">' +
       audioTracks.map(({value, label}) => `<option value="${value}">${optionText(label)}</option>`).join("") + '</select></label>' : '') +
     ' <button id="mp4-download-retake-audio" type="button" disabled title="AAC-LC track, up to two minutes">Download section audio (WAV)</button> ' +
     '<span id="mp4-retake-audio-status" role="status"></span>' +
     (hasCaptions || subtitleTracks ? ' <button id="mp4-download-retake-captions" type="button" disabled>Download section subtitles (SRT)</button> ' +
       '<span id="mp4-retake-caption-status" role="status"></span>' : '') +
     '</p>' +
-    '<p><input id="mp4-retake-value" type="text" size="30" readonly hidden aria-label="Audio replacement time flags"> ' +
+    '<p><input id="mp4-retake-value" type="text" size="52" style="max-width:100%;box-sizing:border-box" readonly hidden aria-label="Audio replacement flags"> ' +
     '<span id="mp4-retake-status" role="status"></span></p>' +
     '<p id="mp4-loop-status" role="status">Choose at least 0.25 seconds on the original MP4 clock.</p></fieldset></form>' +
     chapterPicker(chapters.map(({ startMs, title }) => ({ value: startMs, label: title })), "mp4-use-chapter") +
@@ -481,7 +481,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
       !insideMedia(startField.valueAsNumber, endField.valueAsNumber);
     retake.disabled = copyingRetake || rangeBookmark.disabled;
     if (downloadCaptions) downloadCaptions.disabled = downloadingCaptions || rangeBookmark.disabled;
-    if (audioTrack) audioTrack.disabled = downloadingAudio;
+    if (audioTrack) audioTrack.disabled = downloadingAudio || copyingRetake;
     downloadAudio.disabled = ${audioTracks?.length === 0} || downloadingAudio || rangeBookmark.disabled ||
       Math.round(endField.valueAsNumber * 1000) - Math.round(startField.valueAsNumber * 1000) > maxAudioMs;
   }
@@ -601,9 +601,11 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
       refreshRetake();
     }
   });
+  if (audioTrack) audioTrack.addEventListener("change", rangeChanged);
   retake.addEventListener("click", async () => {
     if (retake.disabled || !insideMedia(startField.valueAsNumber, endField.valueAsNumber)) return;
-    const flags = "--at " + startField.valueAsNumber.toFixed(3) + " --until " + endField.valueAsNumber.toFixed(3);
+    const flags = "--at " + startField.valueAsNumber.toFixed(3) + " --until " + endField.valueAsNumber.toFixed(3) +
+      (audioTrack ? " --audio-stream-index " + audioTrack.value : "");
     const revision = rangeRevision;
     retakeValue.value = flags;
     retakeValue.hidden = false;
@@ -611,12 +613,12 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     refreshRetake();
     try {
       await navigator.clipboard.writeText(flags);
-      if (revision === rangeRevision) retakeStatus.textContent = "Copied replace-audio time flags.";
+      if (revision === rangeRevision) retakeStatus.textContent = "Copied replace-audio flags.";
     } catch {
       if (revision !== rangeRevision) return;
       retakeValue.focus();
       retakeValue.select();
-      retakeStatus.textContent = "Copy the selected time flags manually.";
+      retakeStatus.textContent = "Copy the selected flags manually.";
     } finally {
       copyingRetake = false;
       refreshRetake();
