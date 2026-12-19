@@ -588,6 +588,8 @@ export type BatchPlannedExport = BatchExport & Readonly<{
   durationSeconds: number;
   dimensions: Readonly<{ width: number; height: number }> | null;
   status: "ready" | "exists";
+  /** Explicit encoder controls resolved by the batch; not a measured output bitrate. */
+  encoding?: Readonly<{ targetVideoBitrateBps?: number; x264Preset?: X264Preset }>;
   /** Present only after an existing MP4 passes a packet and metadata check. */
   verification?: "mp4-packets" | "mp4-decoded";
   /** Present only when sound was explicitly disabled for the batch. */
@@ -615,7 +617,7 @@ export type BatchCompositionProps = Readonly<{ id: string; props: InputProps }>;
 export type BatchCompositionChapters = Readonly<{ id: string; chapters: readonly Mp4Chapter[] }>;
 
 export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
-  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted" | "enforceAudioTrack" | "reuseStaticFrames" | "crf" | "av1Preset" | "sampleRate"> & RangeOptions & {
+  "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted" | "enforceAudioTrack" | "reuseStaticFrames" | "crf" | "videoBitrate" | "x264Preset" | "av1Preset" | "sampleRate"> & RangeOptions & {
   input: string;
   outDir: string;
   /** Shared time limit for batch preparation and all exports, before cleanup. */
@@ -942,7 +944,8 @@ async function prepareBatch<T>(
       let request: RenderOptions = { input, out, composition: id, renderer, engine: options.engine,
         encoder: compositionEncoder(selectedCodec, out), fonts: options.fonts, overwrite: false, signal,
         scale: options.scale, configOverrides, timeoutMs: options.timeoutMs, muted, enforceAudioTrack, reuseStaticFrames: options.reuseStaticFrames,
-        crf: options.crf, av1Preset: options.av1Preset, sampleRate: options.sampleRate, ...selection,
+        crf: options.crf, videoBitrate: options.videoBitrate, x264Preset: options.x264Preset,
+        av1Preset: options.av1Preset, sampleRate: options.sampleRate, ...selection,
         onProgress: onCompositionProgress && (progress => onCompositionProgress(id, progress)) };
       const config = exportConfig(scene.config, request.configOverrides);
       let windows;
@@ -957,6 +960,7 @@ async function prepareBatch<T>(
       const audioOnly = audioFormatForOutput(out) !== undefined;
       if (audioOnly && muted) throw new Error("Batch --muted cannot export audio-only composition " + id + "; select video compositions or use a video codec");
       let dimensions, mp4PixelFormat: string | undefined, resolvedSampleRate: number | undefined;
+      let encoding: BatchPlannedExport["encoding"];
       let chapters: readonly Mp4Chapter[] | undefined;
       let preparedCaptions: PreparedRenderCaptionTrack[] | undefined;
       let narration: PreparedBatchNarration | undefined;
@@ -992,7 +996,13 @@ async function prepareBatch<T>(
           else request.audioTracks = [{ path: narration.wav, startFrame }];
         }
         const output = resolveSceneRenderOptions(request, scene);
-        resolveRenderEncoding(output);
+        const target = resolveRenderEncoding(output).videoBitrate;
+        if (target !== undefined || output.x264Preset !== undefined) {
+          encoding = {
+            ...(target === undefined ? {} : { targetVideoBitrateBps: target }),
+            ...(output.x264Preset === undefined ? {} : { x264Preset: output.x264Preset }),
+          };
+        }
         ({ dimensions, sampleRate: resolvedSampleRate } = validateResolvedRenderOutput(output, scene, config));
         if (isMp4Output(out)) {
           mp4PixelFormat = output.av1PixelFormat ?? output.hevcPixelFormat ?? output.avcChromaFormat ?? "yuv420p";
@@ -1004,11 +1014,15 @@ async function prepareBatch<T>(
       const frames = windows.reduce((total, range) => total + range.endFrame - range.startFrame, 0);
       const sourceRanges = windows.map(({ startFrame, endFrame }) => ({ startFrame, endFrameExclusive: endFrame }));
       const result = { id, out, codec: selectedCodec, frames } as const;
+      // Keep previous stamps for jobs without the new delivery controls.
+      // Use the normalized target so e.g. 192k and 0.192M resume the same job.
+      const stampFields = encoding === undefined ? [revision, id, sourceRanges] : [revision, id, sourceRanges, encoding];
       // No project text, paths, or unresolved input props are written to the file.
       const revisionTag = revision === undefined ? undefined : "rendrix-batch-v1:" +
-        new Bun.CryptoHasher("sha256").update(JSON.stringify([revision, id, sourceRanges])).digest("hex");
+        new Bun.CryptoHasher("sha256").update(JSON.stringify(stampFields)).digest("hex");
       jobs.push({ result, request, scene, revisionTag, mp4PixelFormat, audioSampleRate: resolvedSampleRate ?? 48_000, preparedCaptions, narration, planned: { ...result, fps: config.fps,
         durationSeconds: frames / config.fps, dimensions, status: existing ? "exists" : "ready",
+        ...(encoding === undefined ? {} : { encoding }),
         ...(chapters === undefined ? {} : { chapters }),
         ...(narration === undefined ? {} : { narration: narration.plan }),
         ...(preparedCaptions === undefined ? {} : { captions: preparedCaptions.map(({ language, cueCount }) => ({ language, cueCount })) }),

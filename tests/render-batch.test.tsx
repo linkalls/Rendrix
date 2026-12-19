@@ -520,6 +520,11 @@ test("batch CLI quality and pixel overrides are preflighted for every selected o
     ["Batch output for First:", "--pixel-format", "yuv420p10le"],
     ["--crf requires a nonnegative integer", "--crf", ""],
     ["--crf requires an integer from 0 to 51", "--crf", "63"],
+    ["Batch output for Second: --video-bitrate requires", "--composition", "Second", "--video-bitrate", "1M"],
+    ["--video-bitrate cannot be combined with --crf", "--video-bitrate", "500k", "--crf", "18"],
+    ["--video-bitrate requires 64k to 200M", "--video-bitrate", "1k"],
+    ["--x264-preset requires a standard x264 preset", "--x264-preset", "unknown"],
+    ["H.265 does not accept an x264 preset", "--codec", "h265", "--x264-preset", "fast"],
     ["--av1-preset requires AV1", "--av1-preset", "draft"],
     ["--av1-preset requires quality, balanced or draft", "--codec", "av1", "--av1-preset", "unknown"],
     ["only once", "--pixel-format", "yuv420p", "--pixel-format", "yuv444p"],
@@ -532,8 +537,40 @@ test("batch CLI quality and pixel overrides are preflighted for every selected o
   const av1 = await run(...args, "--codec", "av1", "--pixel-format", "yuv420p10le", "--crf", "63", "--av1-preset", "draft", "--dry-run");
   if (av1.code) throw new Error(av1.err);
   expect(JSON.parse(av1.out).plan[0]).toMatchObject({ codec: "av1", status: "ready" });
+  const delivery = await run(...args, "--video-bitrate", "0.192M", "--x264-preset", "ultrafast", "--dry-run");
+  if (delivery.code) throw new Error(delivery.err);
+  expect(JSON.parse(delivery.out).plan[0].encoding).toEqual({
+    targetVideoBitrateBps: 192_000, x264Preset: "ultrafast",
+  });
   await expect(stat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
 }));
+
+test.skipIf(!nativeAvailable)("batch bitrate and x264 preset reach a real MP4 and guard a revisioned resume", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch");
+  await Bun.write(entry, fixture());
+  const args = [entry, "--out-dir", outDir, "--renderer", "cpu", "--composition", "First",
+    "--muted", "--revision", "Delivery-v1"];
+  const options = ["--video-bitrate", "192k", "--x264-preset", "ultrafast"];
+  const result = await run(...args, ...options);
+  if (result.code) throw new Error(result.err);
+  const [{out}] = JSON.parse(result.out).outputs;
+  expect(probe(out).streams[0]).toMatchObject({codec_name: "h264", nb_frames: "3"});
+  const bytes = Buffer.from(await Bun.file(out).arrayBuffer());
+  const encoderOptions = bytes.toString("latin1");
+  expect(encoderOptions).toContain("rc=abr");
+  expect(encoderOptions).toContain("bitrate=192");
+  expect(encoderOptions).toContain("cabac=0");
+  const equivalent = await run(...args, "--skip-existing", "--verify-existing", "--video-bitrate", "0.192M", "--x264-preset", "ultrafast");
+  if (equivalent.code) throw new Error(equivalent.err);
+  expect(JSON.parse(equivalent.out).skipped[0].verification).toBe("mp4-packets");
+  for (const change of [["--video-bitrate", "200k", "--x264-preset", "ultrafast"],
+    ["--video-bitrate", "192k", "--x264-preset", "medium"], []]) {
+    const refuses = await run(...args, "--skip-existing", "--verify-existing", ...change);
+    expect(refuses.code).toBe(1);
+    expect(refuses.err).toMatch(/revision/iu);
+    expect(Buffer.from(await Bun.file(out).arrayBuffer())).toEqual(bytes);
+  }
+}), 30_000);
 
 test.skipIf(!nativeAvailable)("batch encodes H.264 4:4:4 with odd dimensions and respects explicit 4:2:0 on resume", () => workspace(async dir => {
   const entry = join(dir, "entry.tsx"), outDir = join(dir, "batch"), output = join(outDir, "First.mp4");
