@@ -71,6 +71,8 @@ export type PlayerProps = {
   controls?: boolean;
   /** Enable a focusable play target with paused frame shortcuts. Opt in on mount with controls={false}. */
   clickToPlay?: boolean;
+  /** Desktop double-click fullscreen for the custom click-to-play surface. Off by default. */
+  doubleClickToFullscreen?: boolean;
   /** Same-origin WebVTT sidecar; this does not modify the MP4. */
   captionTrack?: PreviewCaptionTrack;
   /** Enable the browser's fullscreen affordance and ref method. On by default. */
@@ -113,17 +115,17 @@ export type PlayerProps = {
 const mediaTimeForFrame = (frame: number, fps: number) =>
   frame === 0 ? 0 : frame / fps + Math.min(1e-6, 0.25 / fps);
 
-function isVideoFullscreen(element: HTMLVideoElement | null) {
+function isPlayerFullscreen(element: HTMLVideoElement | null, wrapper: HTMLDivElement | null) {
   if (!element) return false;
   // For a player inside a shadow root, the document may report the host.
   const root = element.getRootNode() as Document | ShadowRoot;
-  return root.fullscreenElement === element;
+  return root.fullscreenElement === element || (wrapper !== null && root.fullscreenElement === wrapper);
 }
 
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight, captionTrack,
-  controls = true, clickToPlay = false, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
+  controls = true, clickToPlay = false, doubleClickToFullscreen = false, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderPoster, showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
   showPosterWhenBuffering = false, bufferStateDelayInMilliseconds = 0, style, ref,
@@ -163,6 +165,14 @@ export function Player({
   // a wrapping box to an already-mounted player would reload playback.
   const [clickLayout] = useState(() => clickToPlay && !controls);
   const layeredLayout = posterLayout || clickLayout;
+  const pendingClick = useRef<number | null>(null);
+  const cancelPendingClick = () => {
+    if (pendingClick.current === null) return;
+    window.clearTimeout(pendingClick.current);
+    pendingClick.current = null;
+  };
+  useLayoutEffect(() => cancelPendingClick,
+    [allowFullscreen, clickToPlay, controls, doubleClickToFullscreen, first, last, fps, src]);
   const [posterSize, setPosterSize] = useState<{ width: number; height: number } | null>(null);
   const [playedSource, setPlayedSource] = useState<string | null>(null);
   const [posterWait, setPosterWait] = useState<{ src: string; since: number } | null>(null);
@@ -339,9 +349,9 @@ export function Player({
     const element = video.current;
     if (!element) return;
     const document = element.ownerDocument;
-    fullscreenState.current = isVideoFullscreen(element);
+    fullscreenState.current = isPlayerFullscreen(element, container.current);
     const onFullscreenChange = () => {
-      const isFullscreen = isVideoFullscreen(element);
+      const isFullscreen = isPlayerFullscreen(element, container.current);
       if (fullscreenState.current === isFullscreen) return;
       fullscreenState.current = isFullscreen;
       events.dispatchEvent(new CustomEvent("fullscreenchange", {
@@ -488,18 +498,18 @@ export function Player({
       if (!Number.isFinite(volume) || volume < 0 || volume > 1) throw new RangeError("Player volume must be between 0 and 1");
       if (video.current) video.current.volume = volume;
     },
-    isFullscreen: () => isVideoFullscreen(video.current),
+    isFullscreen: () => isPlayerFullscreen(video.current, container.current),
     async requestFullscreen() {
       if (!allowFullscreen) throw new Error("Preview Player fullscreen is disabled");
       const element = video.current;
       if (!element?.requestFullscreen || !element.ownerDocument.fullscreenEnabled)
         throw new Error("Preview Player fullscreen is unavailable in this browser or document");
-      if (!isVideoFullscreen(element)) await element.requestFullscreen();
+      if (!isPlayerFullscreen(element, container.current)) await element.requestFullscreen();
     },
     async exitFullscreen() {
       const element = video.current;
       // Never exit fullscreen belonging to another player or the host page.
-      if (element && isVideoFullscreen(element)) await element.ownerDocument.exitFullscreen();
+      if (element && isPlayerFullscreen(element, container.current)) await element.ownerDocument.exitFullscreen();
     },
     addEventListener: (name, listener) => events.addEventListener(name, listener as EventListener),
     removeEventListener: (name, listener) => events.removeEventListener(name, listener as EventListener),
@@ -536,7 +546,7 @@ export function Player({
       failedSource.current = result;
       setFailure(result);
       setBuffering(element, false);
-      if (isVideoFullscreen(element)) void element.ownerDocument.exitFullscreen().catch(() => {});
+      if (isPlayerFullscreen(element, container.current)) void element.ownerDocument.exitFullscreen().catch(() => {});
       events.dispatchEvent(new CustomEvent("error", { detail: { ...eventDetail(element), error } }));
     }}
     onPlay={event => {
@@ -647,7 +657,32 @@ export function Player({
     {clickLayout && clickToPlay && !controls && !mediaError &&
       <button type="button" aria-label={posterPlayback.paused || posterPlayback.ended ? "Play preview" : "Pause preview"}
         aria-keyshortcuts="ArrowLeft ArrowRight Home End"
-        onClick={() => { void togglePlayback().catch(() => {}); }}
+        onClick={event => {
+          const wrapper = container.current;
+          const element = video.current;
+          const pointer = event.nativeEvent as PointerEvent;
+          const toggle = () => { void togglePlayback().catch(() => {}); };
+          const hasPendingClick = pendingClick.current !== null;
+          cancelPendingClick();
+          if (!doubleClickToFullscreen || !allowFullscreen || !wrapper?.requestFullscreen ||
+              !element || !wrapper.ownerDocument.fullscreenEnabled || event.detail === 0 ||
+              pointer.pointerType !== "mouse") {
+            toggle();
+            return;
+          }
+          if (event.detail >= 2 && hasPendingClick) {
+            // Enter synchronously in the trusted click so browser activation is preserved.
+            // Keep the target visible in fullscreen, allowing a second double-click to exit.
+            const action = isPlayerFullscreen(element, wrapper) ? wrapper.ownerDocument.exitFullscreen()
+              : wrapper.requestFullscreen();
+            void action.catch(() => {});
+            return;
+          }
+          pendingClick.current = window.setTimeout(() => {
+            pendingClick.current = null;
+            if (video.current === element && !element.error) toggle();
+          }, 200);
+        }}
         onKeyDown={event => {
           const { key } = event;
           const element = video.current;

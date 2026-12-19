@@ -45,6 +45,8 @@ try {
   const fullscreenReady = Promise.withResolvers<void>();
   const controlsReady = Promise.withResolvers<void>();
   const spaceReady = Promise.withResolvers<void>();
+  const enterPreviewFullscreen = Promise.withResolvers<void>();
+  const exitPreviewFullscreen = Promise.withResolvers<void>();
   // Hold the actual HTTP response until the browser has observed a pending play.
   const gates = new Map(["ready", "paused", "replaced", "failed", "quickbuffer", "slowbuffer", "cancelbuffer"].map(
     name => [name, Promise.withResolvers<void>()],
@@ -105,6 +107,11 @@ try {
           if (request.method !== "POST") return new Response(null, { status: 405 });
           (path === "/click-control-ready" ? controlsReady : spaceReady).resolve();
           return new Response(null, { status: 204 });
+        case "/enter-preview-fullscreen":
+        case "/exit-preview-fullscreen":
+          if (request.method !== "POST") return new Response(null, { status: 405 });
+          (path === "/enter-preview-fullscreen" ? enterPreviewFullscreen : exitPreviewFullscreen).resolve();
+          return new Response(null, { status: 204 });
         case "/phase":
           if (request.method !== "POST") return new Response(null, { status: 405 });
           lastPhase = await request.text();
@@ -143,6 +150,8 @@ try {
         whenReady(fullscreenReady.promise, () => runFullscreenGesture(profile, server.url.href)),
         whenReady(controlsReady.promise, () => runPreviewGesture(profile, server.url.href, "click")),
         whenReady(spaceReady.promise, () => runPreviewGesture(profile, server.url.href, "space")),
+        whenReady(enterPreviewFullscreen.promise, () => runPreviewGesture(profile, server.url.href, "double")),
+        whenReady(exitPreviewFullscreen.promise, () => runPreviewGesture(profile, server.url.href, "double")),
       ]);
       if (status !== 0 || !stdout.includes('data-result="PASS"')) {
         const outcome = stdout.match(/<output[^>]*>(.*?)<\/output>/s)?.[1] ??
@@ -207,7 +216,7 @@ function runFullscreenGesture(profile: string, pageUrl: string) {
   });
 }
 
-function runPreviewGesture(profile: string, pageUrl: string, kind: "click" | "space") {
+function runPreviewGesture(profile: string, pageUrl: string, kind: "click" | "space" | "double") {
   return withCdp(profile, pageUrl, async send => {
     if (kind === "space") {
       const key = { key: " ", code: "Space", windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 };
@@ -225,8 +234,10 @@ function runPreviewGesture(profile: string, pageUrl: string, kind: "click" | "sp
       returnByValue: true,
     });
     const position = result?.result?.value as { x: number; y: number };
-    for (const type of ["mousePressed", "mouseReleased"]) {
-      await send("Input.dispatchMouseEvent", { ...position, type, button: "left", clickCount: 1 });
+    for (let clickCount = 1; clickCount <= (kind === "double" ? 2 : 1); clickCount++) {
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await send("Input.dispatchMouseEvent", { ...position, type, button: "left", clickCount });
+      }
     }
   });
 }
