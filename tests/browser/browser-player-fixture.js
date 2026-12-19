@@ -901,7 +901,7 @@ void (async () => {
   );
   clickPlayer.seekTo(1);
   await checkDecoded(1, 1, "paused frame stepping starts on the decoded green frame");
-  good(clickButton.getAttribute("aria-keyshortcuts") === "ArrowLeft ArrowRight" && !stepVideoKey("ArrowRight"),
+  good(clickButton.getAttribute("aria-keyshortcuts") === "ArrowLeft ArrowRight Home End" && !stepVideoKey("ArrowRight"),
     "the focused button advertises and consumes the unmodified frame shortcut");
   await checkDecoded(2, 2, "ArrowRight advances to the decoded blue frame");
   good(stepVideoKey("ArrowLeft", { ctrlKey: true }) && clickPlayer.getCurrentFrame() === 2,
@@ -915,6 +915,13 @@ void (async () => {
   await checkDecoded(2, 2, "arrow stepping reaches the final frame in the selected range");
   good(!stepVideoKey("ArrowRight") && clickPlayer.getCurrentFrame() === 2 && clickVideo.paused,
     "arrow stepping cannot cross the out-point or start playback");
+  good(stepVideoKey("Home", { shiftKey: true }) && clickPlayer.getCurrentFrame() === 2,
+    "modified Home remains native");
+  good(!stepVideoKey("Home"), "Home jumps to the playback in-point");
+  await checkDecoded(1, 1, "Home paints the selected first frame");
+  good(!stepVideoKey("End"), "End jumps to the playback out-point");
+  await checkDecoded(2, 2, "End paints the selected last frame");
+  good(clickVideo.paused, "range shortcuts do not start playback");
   renderMedia(clickable, "clickable");
   const retainedTime = clickVideo.currentTime;
   renderMedia({ ...clickable, clickToPlay: false }, "clickable");
