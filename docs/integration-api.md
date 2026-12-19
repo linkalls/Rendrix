@@ -126,6 +126,17 @@ bun run rendrix render-batch src/index.tsx --remotion-entry --out-dir out/review
 bun run rendrix render-batch src/lesson.tsx --out-dir out/av1 --codec av1 --pixel-format yuv420p10le --crf 32 --av1-preset draft
 ```
 
+Use `--artifacts-dir out/sidecars` (API: `artifactsDir`) to save frame
+`<Artifact>` files. Choose a new directory with an existing parent, separate
+from `--out-dir`. Each video gets its own subdirectory named after its output
+filename, such as `out/sidecars/Asuka.mp4/`, so compositions can emit the same
+artifact filename. Dry-run shows the planned locations without creating them;
+jobs that emit nothing leave no sidecar directory. Audio-only jobs are rejected
+before rendering. An interrupted batch keeps completed videos and their
+sidecars. Resume with a **new** artifacts directory and `--skip-existing` to
+continue missing videos; existing videos are neither re-rendered nor checked
+for missing sidecars.
+
 For an editing pipeline that expects an audio stream in every video, add
 `--enforce-audio-track` (API: `enforceAudioTrack: true`). Silent compositions
 receive silence in the output codec's audio format; authored and supplemental

@@ -1,4 +1,4 @@
-import { mkdir, open, realpath, rmdir, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, realpath, rmdir, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { OnArtifact } from "./artifact";
 
@@ -22,13 +22,12 @@ function includes(root: string, path: string) {
   return child !== ".." && !child.startsWith(".." + sep) && !isAbsolute(child);
 }
 
-export async function withCliArtifactDirectory<T>(
-  directory: string | undefined,
-  outputs: { files: readonly (string | undefined)[]; folders?: readonly (string | undefined)[] },
-  render: (onArtifact: OnArtifact | undefined) => Promise<T>,
-): Promise<T> {
-  if (directory === undefined) return render(undefined);
-  if (!directory.trim()) throw new Error("--artifacts-dir requires a new directory path");
+type ArtifactOutputs = { files: readonly (string | undefined)[]; folders?: readonly (string | undefined)[] };
+
+export async function resolveCliArtifactDirectory(directory: string, outputs: ArtifactOutputs): Promise<string> {
+  if (typeof directory !== "string" || !directory.trim() || directory.includes("://") || directory.includes("\0")) {
+    throw new Error("--artifacts-dir requires a new local directory path");
+  }
   const target = resolve(directory);
   const root = join(await realpath(dirname(target)), basename(target));
   for (const [kind, paths] of [["file", outputs.files], ["folder", outputs.folders ?? []]] as const) {
@@ -42,13 +41,48 @@ export async function withCliArtifactDirectory<T>(
       }
     }
   }
+  return root;
+}
+
+function alreadyExists(directory: string) {
+  return new Error(`--artifacts-dir already exists: ${directory}; use a new directory`);
+}
+
+export async function assertNewCliArtifactDirectory(root: string) {
+  if (await lstat(root).catch(error => { if (!errno(error, "ENOENT")) throw error; })) throw alreadyExists(root);
+}
+
+async function createCliArtifactDirectory(root: string) {
   try {
     await mkdir(root, { mode: 0o700 });
   } catch (error) {
-    if (errno(error, "EEXIST")) throw new Error(`--artifacts-dir already exists: ${directory}; use a new directory`);
+    if (errno(error, "EEXIST")) throw alreadyExists(root);
     throw error;
   }
+}
 
+export async function withBatchCliArtifactRoot<T>(root: string | undefined, run: () => Promise<T>): Promise<T> {
+  if (root === undefined) return run();
+  await createCliArtifactDirectory(root);
+  try {
+    return await run();
+  } finally {
+    // Keep completed composition directories on a partial batch failure.
+    // The parent itself is dispensable when no job produced any files.
+    await rmdir(root).catch(error => {
+      if (!errno(error, "ENOENT", "ENOTEMPTY", "EEXIST")) throw error;
+    });
+  }
+}
+
+export async function withCliArtifactDirectory<T>(
+  directory: string | undefined,
+  outputs: ArtifactOutputs,
+  render: (onArtifact: OnArtifact | undefined) => Promise<T>,
+): Promise<T> {
+  if (directory === undefined) return render(undefined);
+  const root = await resolveCliArtifactDirectory(directory, outputs);
+  await createCliArtifactDirectory(root);
   const directories = new Set([root]);
   const files: string[] = [];
   let pending = Promise.resolve();
