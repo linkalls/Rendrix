@@ -3,7 +3,7 @@ import { chmod, link, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addMp4Captions, extractMp4Captions, extractMp4Chapters, removeMp4Captions, setDefaultMp4Audio, setDefaultMp4Caption, setMp4Chapters } from "rendrix/render";
+import { addMp4Audio, addMp4Captions, extractMp4Captions, extractMp4Chapters, removeMp4Captions, setDefaultMp4Audio, setDefaultMp4Caption, setMp4Chapters } from "rendrix/render";
 import { mp4FileStatus, publishStagedMp4 } from "../packages/rendrix/src/publish-mp4";
 import { chapterManifestFromProbe } from "../packages/rendrix/src/extract-mp4-chapters";
 
@@ -304,3 +304,49 @@ test.skipIf(process.platform === "win32" || !has("libx264"))(
       console.log("MP4 edits rejected a changed source, caption sidecar, and destination without publishing a staged file");
     } finally { await rm(dir, { recursive: true, force: true }); }
   }, 30_000);
+
+test.skipIf(!has("libx264") || !has("mov_text") || !has("aac"))("add-audio CLI appends named AAC without changing existing packets, defaults, or chapters", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-add-audio-"));
+  try {
+    const path = (name: string) => join(dir, name);
+    const original = path("source.mp4"), source = path("chaptered.mp4"), output = path("bilingual.mp4");
+    const caption = path("en.srt"), take = path("日本語.m4a"), short = path("short.m4a"), refused = path("refused.mp4");
+    await Bun.write(caption, "1\n00:00:00,125 --> 00:00:01,375\nSelectable caption\n");
+    run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x64:r=20:d=2",
+      "-f", "lavfi", "-i", "sine=f=440:r=48000:d=2", "-i", caption, "-map", "0:v", "-map", "1:a", "-map", "2:s",
+      "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-c:s", "mov_text",
+      "-metadata:s:a:0", "language=eng", "-metadata:s:a:0", "handler_name=English", "-disposition:a:0", "default",
+      "-disposition:s:0", "forced+default", original]);
+    const chapters = [{ startMs: 0, title: "Intro" }, { startMs: 900, title: "Lesson" }];
+    await setMp4Chapters({ input: original, outputLocation: source, chapters });
+    for (const [file, duration] of [[take, "2"], [short, "1.99"]] as const) {
+      run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=880:r=44100:d=" + duration, "-c:a", "aac", file]);
+    }
+    const before = await Bun.file(source).bytes(), takeBefore = await Bun.file(take).bytes();
+    const made = JSON.parse(run([process.execPath, cli, "add-audio", source, "--audio-m4a", take,
+      "--language", "jpn", "--name", "日本語 <解説>", "--out", output]).toString());
+    expect(made.addedTrack).toBe(1);
+    for (const stream of ["v:0", "a:0", "s:0"]) expect(packets(output, stream)).toBe(packets(source, stream));
+    expect(packets(output, "a:1")).toBe(packets(take, "a:0"));
+    expect(await extractMp4Chapters({ input: output })).toEqual(chapters);
+    const streams = JSON.parse(run([ffprobe, "-v", "error", "-select_streams", "a",
+      "-show_entries", "stream_tags=language,handler_name:stream_disposition=default", "-of", "json", output]).toString()).streams;
+    expect(streams).toEqual([
+      { disposition: { default: 1 }, tags: { language: "eng", handler_name: "English" } },
+      { disposition: { default: 0 }, tags: { language: "jpn", handler_name: "日本語 <解説>" } },
+    ]);
+    await expect(addMp4Audio({ input: source, audioFile: short, outputLocation: refused })).rejects.toThrow("exact video duration");
+    expect(await Bun.file(refused).exists()).toBe(false);
+    const alias = path("alias.mp4");
+    await link(take, alias);
+    await expect(addMp4Audio({ input: source, audioFile: take, outputLocation: alias, force: true })).rejects.toThrow("differ from the M4A input");
+    expect(await Bun.file(source).bytes()).toEqual(before);
+    expect(await Bun.file(take).bytes()).toEqual(takeBefore);
+
+    const silent = path("silent.mp4"), first = path("first.mp4");
+    run([ffmpeg, "-v", "error", "-i", source, "-map", "0:v:0", "-map_chapters", "-1", "-c", "copy", silent]);
+    expect((await addMp4Audio({ input: silent, audioFile: take, outputLocation: first })).addedTrack).toBe(0);
+    expect(packets(first, "v:0")).toBe(packets(silent, "v:0"));
+    expect(packets(first, "a:0")).toBe(packets(take, "a:0"));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
