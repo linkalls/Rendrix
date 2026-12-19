@@ -105,7 +105,7 @@ export async function inspectChapterAudioRange(source: string, index: number, ch
   return inspectMp4AudioRange(source, index, { chapter }, timeoutMs, signal, operation);
 }
 
-async function inspectMp4AudioRange(source: string, index: number,
+export async function inspectMp4AudioRange(source: string, index: number,
   selection: { chapter: number } | { startMs: number; endMs: number },
   timeoutMs: number, signal: AbortSignal | undefined, operation: string) {
   const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
