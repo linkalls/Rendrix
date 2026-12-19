@@ -453,6 +453,13 @@ bun run rendrix add-captions bilingual.mp4 --captions corrected.ja.srt --replace
 ```
 
 `--replace-track` uses the zero-based index printed by `extract-captions --list` (not the FFmpeg stream number). The replaced track keeps its slot and dispositions; its language is inherited unless you pass `--language`. Other tracks, chapters, video and audio are verified before publication. This replaces an entire selectable track; it does not change burned-in text. It takes one SRT/VTT file, not `--append` or a manifest. Programmatically, pass `replaceTrack` to `addMp4Captions`.
+If a caption file is consistently early or late, pass an integer offset in milliseconds:
+`--offset-ms=-250` advances the new track, and `--offset-ms=250` delays it.
+For a single SRT/VTT track only (API: `offsetMs`), the edit clips cues at the
+start and end of the MP4 and discards those entirely outside; if none remain,
+it fails without changing the output. Without an offset, the previous strict
+bounds still apply. Picture, sound, chapter markers, and other subtitles are
+unchanged.
 
 Remove one selectable track or all selectable tracks without touching the source:
 
