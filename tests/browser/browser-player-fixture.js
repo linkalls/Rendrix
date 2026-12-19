@@ -561,6 +561,30 @@ void (async () => {
     "removing the optional sidecar does not remount the video");
   await checkDecoded(2, 2, "removing the track preserves the decoded frame");
 
+  await phase("React MP4 selectable Japanese and English WebVTT");
+  const englishTrack = {src: "/player-en.vtt", language: "en", label: "English"};
+  renderMedia({initialFrame: 1, captionTracks: [englishTrack, {...trackProps, default: true}]}, "sidecar");
+  const [english, japanese] = captionVideo.querySelectorAll("track");
+  good(mediaHost.querySelector("video") === captionVideo && captionVideo.textTracks.length === 2 &&
+    english.label === "English" && english.srclang === "en" && !english.default && japanese.default,
+    "multiple tracks preserve the video and expose distinct language names with a single default");
+  mediaRef.current.seekTo(1);
+  await checkDecoded(1, 1, "the multi-track player shows the same green frame");
+  await waitFor(() => japanese.readyState === 2 && japanese.track.mode === "showing" &&
+    japanese.track.activeCues?.length === 1, "browser selects the explicit Japanese default");
+  japanese.track.mode = "disabled";
+  english.track.mode = "showing";
+  await waitFor(() => english.readyState === 2 && english.track.activeCues?.length === 1,
+    "browser loads the independently selectable English sidecar");
+  good(english.track.activeCues[0].text === "Heian culture review" &&
+    english.track.activeCues[0].startTime === 0.025 && !japanese.track.activeCues?.length &&
+    captionVideo.paused && mediaRef.current.getCurrentFrame() === 1,
+    "switching the native track changes the cue text, not playback or the picture");
+  renderMedia({initialFrame: 1, captionTracks: [englishTrack]}, "sidecar");
+  good(captionVideo.textTracks.length === 1 && captionVideo.querySelector("track") === english &&
+    english.track.mode === "showing", "removing the Japanese sidecar preserves the selected English node");
+  await checkDecoded(1, 1, "changing the sidecar list preserves the decoded frame");
+
   await phase("React MP4 progress: paused seek");
   renderMedia({inFrame: 1, outFrame: 80, initiallyMuted: true}, "media-events");
   await checkDecoded(1, 1, "event test decodes the start of the MP4 range");
