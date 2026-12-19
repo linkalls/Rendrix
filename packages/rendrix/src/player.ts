@@ -26,6 +26,13 @@ export type PreviewPlayer = ReturnType<typeof createPreviewController<Uint8Array
   readonly fps: number;
 };
 
+// Keep generic muxer labels out of the menu. The page escapes all label text.
+function reviewTrackLabel(value: string | null | undefined): string {
+  const label = value?.trim();
+  return label && !/^(?:SoundHandler|SubtitleHandler|TextHandler)$/iu.test(label)
+    ? " · " + Array.from(label).slice(0, 100).join("") : "";
+}
+
 /**
  * Run a host-side scrubber inside one native preview session. The handle closes
  * when the callback finishes. This is not a browser Player or a playback clock.
@@ -247,12 +254,16 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
   const audioTracks = await listAudioTracks(path, 2_000, signal).then(
     tracks => tracks.filter(track => track.audioStreamIndex <= 1023), () => undefined);
   const body = existingMp4PageBody(fixed !== undefined, chapters, initial && {
-    tracks: tracks.map(track => ({ value: track.track, label: (track.language ?? "Unknown language") + " (#" + track.track + ")" })),
+    tracks: tracks.map(track => ({
+      value: track.track,
+      label: (track.language ?? "Unknown language") + " (#" + track.track + ")" +
+        reviewTrackLabel(track.handlerName) + (track.isForced ? " (forced)" : ""),
+    })),
     initial: initial.track,
   }, audioTracks?.map(track => ({
     value: track.audioStreamIndex,
     label: `Track ${track.audioStreamIndex + 1} · ${track.language ?? "Unknown language"}` +
-      (track.title ? ` · ${track.title}` : "") + (track.isDefault ? " (default)" : ""),
+      reviewTrackLabel(track.title || track.handlerName) + (track.isDefault ? " (default)" : ""),
   })));
   signal?.throwIfAborted();
   async function sameFile() {

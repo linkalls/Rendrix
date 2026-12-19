@@ -1078,7 +1078,7 @@ bun run rendrix review-mp4 corrected.mp4 --embedded-captions --caption-language 
 ```
 
 A three-letter language tag selects the matching embedded text track without
-knowing its position; omit `--embedded-captions` to lock review to that track.
+knowing its position; omit `--embedded-captions` to lock review to that track. The preview shows authored track names in the subtitle and audio export menus, and marks forced subtitles.
 Missing or duplicate tags are reported instead of silently falling back. For
 duplicates, use the zero-based `--caption-track N` instead.
 

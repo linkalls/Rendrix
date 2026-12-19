@@ -633,7 +633,7 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
         picker.value = "0";
         picker.dispatchEvent(new Event("change"));
         return [initial, options, video.paused, video.seeking, Math.round(video.currentTime * 1000), video.playbackRate];
-      })()`), ["1", ["eng (#0)", "jpn (#1)"], true, false, 437, .5]);
+      })()`), ["1", ["eng (#0) · English <full>", "jpn (#1) · 日本語 & 補足 (forced)"], true, false, 437, .5]);
       await until(async () => await evaluate(`(() => {
         const track = document.querySelector("video track").track;
         return track.mode === "showing" && track.activeCues?.[0]?.text === "English subtitle" &&
@@ -1282,7 +1282,9 @@ try {
     "-i", mp4, "-i", en, "-i", ja, "-f", "ffmetadata", "-i", chapterMetadata,
     "-map", "0:v", "-map", "0:a", "-map", "1:s", "-map", "2:s", "-map_chapters", "3",
     "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text", "-metadata:s:s:0", "language=eng",
-    "-metadata:s:s:1", "language=jpn", "-movflags", "+faststart", embedded],
+    "-metadata:s:s:1", "language=jpn", "-metadata:s:s:0", "handler_name=English <full>",
+    "-metadata:s:s:1", "handler_name=日本語 & 補足", "-disposition:s:1", "forced",
+    "-movflags", "+faststart", embedded],
     { stderr: "inherit" }).exitCode, 0);
   const embeddedBytes = await Bun.file(embedded).bytes();
   const reviewProcess = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "review-mp4", embedded, "--embedded-captions", "--caption-track", "1", "--embedded-chapters", "--start-time", "0.437"],
