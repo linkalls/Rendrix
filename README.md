@@ -1056,8 +1056,13 @@ to choose a different starting track. Other text tracks load when selected.
 Do not mix this picker with `--captions FILE`.
 
 ```sh
-bun run rendrix review-mp4 corrected.mp4 --embedded-captions --caption-track 1
+bun run rendrix review-mp4 corrected.mp4 --embedded-captions --caption-language jpn
 ```
+
+A three-letter language tag selects the matching embedded text track without
+knowing its position; omit `--embedded-captions` to lock review to that track.
+Missing or duplicate tags are reported instead of silently falling back. For
+duplicates, use the zero-based `--caption-track N` instead.
 
 To navigate chapters already in the MP4, add `--embedded-chapters`.
 It only requires FFprobe and can be combined with either caption option:

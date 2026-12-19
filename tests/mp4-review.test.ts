@@ -85,6 +85,14 @@ test("MP4 review rejects conflicting or invalid caption-track flags before readi
     expect(result.stderr.toString()).toContain("zero-based integer");
   }
   expect(run("--caption-track", "0", "--caption-track", "1").stderr.toString()).toContain("Usage:");
+  for (const tag of ["", "ja", "ja-JP", "j1n", " eng"]) {
+    const result = run("--caption-language=" + tag);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("three-letter MP4 tag");
+  }
+  expect(run("--caption-language", "jpn", "--caption-language", "eng").stderr.toString()).toContain("Usage:");
+  expect(run("--caption-track", "0", "--caption-language", "jpn").stderr.toString()).toContain("not both");
+  expect(run("--captions", "a.srt", "--caption-language", "jpn").stderr.toString()).toContain("not both");
   expect(run("--caption-track", "0", "--captions", "a.srt").stderr.toString()).toContain("not both");
   expect(run("--embedded-captions", "--captions", "a.srt").stderr.toString()).toContain("not both");
   expect(run("--embedded-captions", "--embedded-captions").stderr.toString()).toContain("Usage:");
@@ -117,6 +125,43 @@ test.skipIf(!canEmbed)("MP4 review serves fixed or selectable embedded subtitles
       "-c:v", "copy", "-c:s", "mov_text", "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=jpn",
       "-disposition:s:0", "0", "-disposition:s:1", "default", input);
     const original = await Bun.file(input).bytes();
+    const ambiguous = join(dir, "ambiguous.mp4");
+    encode("-i", input, "-map", "0", "-c", "copy", "-metadata:s:s:0", "language=jpn", ambiguous);
+    for (const embeddedCaptions of [false, true]) {
+      await expect(withMp4Review({ input: ambiguous, embeddedCaptionLanguage: "jpn", embeddedCaptions }, async () => {}))
+        .rejects.toThrow("multiple mov_text subtitle tracks tagged jpn (0, 1)");
+      await expect(withMp4Review({ input, embeddedCaptionLanguage: "deu", embeddedCaptions }, async () => {}))
+        .rejects.toThrow("no selectable mov_text subtitle track tagged deu");
+    }
+    await withMp4Review({ input, embeddedCaptionLanguage: "JPN" }, async ({ url }) => {
+      expect(await (await fetch(new URL("caption-cues.json", url))).json()).toEqual([
+        { startMs: 437, endMs: 690, text: "推古朝と飛鳥文化" },
+      ]);
+      expect((await fetch(new URL("subtitle/1.json", url))).status).toBe(404);
+    });
+    const child = Bun.spawn([process.execPath, cli, "review-mp4", input, "--embedded-captions",
+      "--caption-language", "eng"], { stdout: "pipe", stderr: "inherit" });
+    const stdout = child.stdout.getReader();
+    try {
+      const decoder = new TextDecoder();
+      let line = "";
+      while (!line.includes("\n")) {
+        const chunk = await stdout.read();
+        if (chunk.done) throw new Error("Review CLI exited before publishing its URL");
+        line += decoder.decode(chunk.value, { stream: true });
+      }
+      const url = new URL(line.split("\n", 1)[0]!);
+      const html = await (await fetch(url)).text();
+      expect(html).toContain('<option value="0" selected>eng (#0)</option>');
+      expect(html).toContain('<option value="1">jpn (#1)</option>');
+      expect(await (await fetch(new URL("subtitle/0.json", url))).json()).toEqual([
+        { startMs: 109, endMs: 490, text: "Different caption" },
+      ]);
+    } finally {
+      child.kill();
+      await stdout.cancel();
+      await child.exited;
+    }
     await expect(withMp4Review({ input: silent, embeddedCaptionTrack: 0 }, async () => {})).rejects.toThrow("no selectable subtitle tracks");
     await expect(withMp4Review({ input, embeddedCaptionTrack: 2 }, async () => {})).rejects.toThrow("no subtitle track 2");
     await expect(withMp4Review({ input: silent, embeddedCaptions: true }, async () => {})).rejects.toThrow("no selectable mov_text");

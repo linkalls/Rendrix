@@ -143,6 +143,8 @@ export type Mp4ReviewOptions = {
   captionsFile?: string;
   /** Zero-based mov_text track to display, or the initial track with embeddedCaptions. */
   embeddedCaptionTrack?: number;
+  /** Unique three-letter language tag among selectable mov_text tracks. */
+  embeddedCaptionLanguage?: string;
   /** Enable in-page selection of local mov_text tracks (FFmpeg and FFprobe). */
   embeddedCaptions?: boolean;
   /** Load editable zero-start MP4 chapter metadata with FFprobe. */
@@ -164,14 +166,22 @@ function reviewTimeRange(url: string) {
 
 /** Review an already-rendered MP4 without starting the native engine. */
 export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: PreviewSite) => Promise<T>): Promise<T> {
-  const { input, captionsFile, embeddedCaptionTrack, embeddedCaptions = false, embeddedChapters = false, initialChapter, signal } = options;
+  const { input, captionsFile, embeddedCaptionTrack, embeddedCaptionLanguage,
+    embeddedCaptions = false, embeddedChapters = false, initialChapter, signal } = options;
   signal?.throwIfAborted();
   if (typeof input !== "string" || input.includes("://") || input.includes("\0") ||
       input.startsWith("//") || input.startsWith("\\\\") || extname(input).toLowerCase() !== ".mp4") {
     throw new Error("Review requires a local MP4 path");
   }
-  if (captionsFile !== undefined && embeddedCaptionTrack !== undefined) {
-    throw new Error("Review accepts either --captions or --caption-track, not both");
+  if (embeddedCaptionLanguage !== undefined && (typeof embeddedCaptionLanguage !== "string" ||
+      !/^[a-z]{3}$/iu.test(embeddedCaptionLanguage))) {
+    throw new Error("--caption-language must be a three-letter MP4 tag, e.g. jpn or eng");
+  }
+  if (embeddedCaptionLanguage !== undefined && embeddedCaptionTrack !== undefined) {
+    throw new Error("Review accepts either --caption-track or --caption-language, not both");
+  }
+  if (captionsFile !== undefined && (embeddedCaptionTrack !== undefined || embeddedCaptionLanguage !== undefined)) {
+    throw new Error("Review accepts either --captions or an embedded subtitle selector, not both");
   }
   if (captionsFile !== undefined && embeddedCaptions) {
     throw new Error("Review accepts either --captions or --embedded-captions, not both");
@@ -202,17 +212,28 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
     }
     return { cues, vtt };
   }
-  const tracks = embeddedCaptions ? (await listMp4CaptionTracks({ input: path, signal }))
-    .filter(track => track.codec === "mov_text") : [];
+  const tracks = embeddedCaptions || embeddedCaptionLanguage !== undefined
+    ? (await listMp4CaptionTracks({ input: path, signal })).filter(track => track.codec === "mov_text") : [];
+  const language = embeddedCaptionLanguage?.toLowerCase();
+  let selectedTrack = embeddedCaptionTrack;
+  if (language !== undefined) {
+    const matches = tracks.filter(track => track.language === language);
+    if (!matches.length) throw new Error("MP4 has no selectable mov_text subtitle track tagged " + language);
+    if (matches.length > 1) {
+      throw new Error("MP4 has multiple mov_text subtitle tracks tagged " + language +
+        " (" + matches.map(track => track.track).join(", ") + "); choose one with --caption-track");
+    }
+    selectedTrack = matches[0]!.track;
+  }
   const initial = embeddedCaptions
-    ? (embeddedCaptionTrack === undefined ? tracks.find(track => track.isDefault) ?? tracks[0]
-      : tracks.find(track => track.track === embeddedCaptionTrack))
+    ? (selectedTrack === undefined ? tracks.find(track => track.isDefault) ?? tracks[0]
+      : tracks.find(track => track.track === selectedTrack))
     : undefined;
   if (embeddedCaptions && !initial) {
-    throw new Error(embeddedCaptionTrack === undefined ? "MP4 has no selectable mov_text subtitle tracks"
-      : "MP4 has no selectable mov_text subtitle track " + embeddedCaptionTrack);
+    throw new Error(selectedTrack === undefined ? "MP4 has no selectable mov_text subtitle tracks"
+      : "MP4 has no selectable mov_text subtitle track " + selectedTrack);
   }
-  const fixed = embeddedCaptionTrack !== undefined && !embeddedCaptions ? await extract(embeddedCaptionTrack)
+  const fixed = selectedTrack !== undefined && !embeddedCaptions ? await extract(selectedTrack)
     : captionsFile === undefined ? undefined : await readPreviewCaptions(captionsFile, signal).then(cues => {
       cues.sort((a, b) => a.startMs - b.startMs);
       return { cues, vtt: writePlainWebVtt(cues) };
@@ -279,11 +300,11 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
     }
     const vttHeaders = { "Content-Type": "text/vtt; charset=utf-8", "Cache-Control": "no-store" };
     if (fixed && route === "captions.vtt" && (request.method === "GET" || request.method === "HEAD")) {
-      if (embeddedCaptionTrack !== undefined && !await sameFile()) return new Response(null, { status: 409 });
+      if (selectedTrack !== undefined && !await sameFile()) return new Response(null, { status: 409 });
       return new Response(request.method === "HEAD" ? null : fixed.vtt, { headers: vttHeaders });
     }
     if (fixed && route === "caption-cues.json" && request.method === "GET") {
-      if (embeddedCaptionTrack !== undefined && !await sameFile()) return new Response(null, { status: 409 });
+      if (selectedTrack !== undefined && !await sameFile()) return new Response(null, { status: 409 });
       return Response.json(fixed.cues, { headers: { "Cache-Control": "no-store" } });
     }
     const match = initial && /^subtitle\/(0|[1-9][0-9]?)\.(vtt|json|srt)$/u.exec(route);
