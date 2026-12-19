@@ -27,7 +27,8 @@ test("extractAudio selects either AAC track without changing compressed packets"
     run(ffmpeg, ["-f", "lavfi", "-i", "color=c=red:s=32x32:r=10:d=0.6",
       "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.6",
       "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000:duration=0.6",
-      "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "mpeg4", "-c:a", "aac", videoSource]);
+      "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "mpeg4", "-c:a", "aac",
+      "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn", videoSource]);
     const first = packets(videoSource, 0);
     const second = packets(videoSource, 1);
     expect(first.length).toBeGreaterThan(0);
@@ -46,6 +47,33 @@ test("extractAudio selects either AAC track without changing compressed packets"
     if (wrote.exitCode) throw new Error(wrote.stderr.toString());
     expect(JSON.parse(wrote.stdout.toString())).toEqual({ out: audioOutput, audioStreamIndex: 1 });
     expect(packets(audioOutput)).toEqual(second);
+    const languageFlags = ["二重音声 clip.mp4", "--out", "音声 output.M4A", "--force", "--language"];
+    const byLanguage = command(...languageFlags, "ENG");
+    if (byLanguage.exitCode) throw new Error(byLanguage.stderr.toString());
+    expect(JSON.parse(byLanguage.stdout.toString())).toEqual({ out: audioOutput, audioLanguage: "eng" });
+    expect(packets(audioOutput)).toEqual(first);
+    for (const [args, error] of [
+      [["zzz"], "No audio stream tagged"],
+      [["en"], "three-letter language"],
+      [["eng", "--language", "jpn"], "only once"],
+      [["eng", "--audio-stream-index", "0"], "cannot be combined"],
+    ] as const) {
+      const result = command(...languageFlags, ...args);
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr.toString()).toContain(error);
+      expect(packets(audioOutput)).toEqual(first);
+    }
+    const dup = join(dir, "duplicate.mp4");
+    run(ffmpeg, ["-i", videoSource, "-map", "0", "-c", "copy", "-metadata:s:a:1", "language=eng", dup]);
+    await expect(extractAudio({ videoSource: dup, audioOutput, audioLanguage: "eng", force: true }))
+      .rejects.toThrow("Multiple audio streams tagged");
+    expect(packets(audioOutput)).toEqual(first);
+    await extractAudio({ videoSource, audioOutput, audioLanguage: "JPN", force: true });
+    expect(packets(audioOutput)).toEqual(second);
+    const range = join(dir, "jpn-range.wav");
+    await extractAudio({ videoSource, audioOutput: range, audioLanguage: "jpn", startMs: 100, endMs: 300 });
+    expect(JSON.parse(run(ffprobe, ["-select_streams", "a", "-show_entries", "stream=sample_rate,duration_ts", "-of", "json", range]).toString()).streams)
+      .toEqual([{ sample_rate: "48000", duration_ts: 9600 }]);
     const invalid = command(...flags, "--audio-stream-index", "0");
     expect(invalid.exitCode).not.toBe(0);
     expect(invalid.stderr.toString()).toContain("only once");
