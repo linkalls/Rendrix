@@ -452,7 +452,13 @@ frame duration, frame numbers or audio. **Save displayed PNG** saves the
 scaled image. The scaled width and height must be whole pixels from 1 to
 8192, and the default H.264 preview requires even dimensions. The Bun host
 can also pass `scale` to `withComponentPreview`; the Player keeps the authored
-display size.
+display size. To supply selectable caption languages for the same component
+snapshot, pass `captionsFiles: [{ file: "./ja.srt", language: "ja", label: "日本語",
+default: true }, { file: "./en.vtt", language: "en", label: "English" }]` and
+spread the returned `playerProps` into the React Player. Use 1–16 local UTF-8
+SRT/WebVTT files with at most one default. All tracks are clipped and rebased
+to the same MP4 range, served only during the callback, and not embedded in
+the video. The single `captionsFile` option still works on its own.
 
 Use `--audio-tracks ./soundtrack.json` instead of `--audio-wav` to add
 up to 2,048 external audio cues without changing the composition, with at most
