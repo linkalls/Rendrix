@@ -1012,7 +1012,10 @@ opens paused at the start and restores the marks, even for cues too short to
 repeat. This is a local bookmark for the same running review session; the MP4
 is not changed. **Bookmark current time** replaces it with a point bookmark.
 Choose **Repeat section** to listen, or **Copy retake times** to paste the
-`--at … --until …` flags into `replace-audio`. A cue shorter than 0.25 s
+`--at … --until …` flags into `replace-audio`. For multiple audio tracks, the
+audio selector applies to both the WAV and the copied retake flags, which
+include the zero-based `--audio-stream-index`. It does not select the
+video playback track. A cue shorter than 0.25 s
 can still be copied but cannot loop. If the browser blocks clipboard access,
 the flags stay selected for manual copying.
 

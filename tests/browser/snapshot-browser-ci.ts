@@ -410,6 +410,7 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
     })()`);
     await until(async () => await evaluate("Boolean(document.querySelector('#caption-search input:not(:disabled)'))")
       ? true : null, "Existing MP4 captions did not load");
+    const trackFlag = await evaluate('Boolean(document.querySelector("#mp4-wav-track"))') ? " --audio-stream-index 0" : "";
     if (!chapter) assert.equal(await evaluate('document.querySelector("#mp4-use-chapter")'), null);
     if (chapter) {
       assert.deepEqual(await evaluate(`(() => {
@@ -428,7 +429,7 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
             Math.round(video.currentTime * 1000) / 1000, video.paused, video.seeking, video.playbackRate];
         })()`), [index === 0 ? "0.000" : (chapter.startMs / 1000).toFixed(3), end.toFixed(3), initialTime, true, false, .5]);
         await evaluate('document.querySelector("#mp4-copy-retake").click()');
-        const flags = "--at " + (index === 0 ? "0.000" : (chapter.startMs / 1000).toFixed(3)) + " --until " + end.toFixed(3);
+        const flags = "--at " + (index === 0 ? "0.000" : (chapter.startMs / 1000).toFixed(3)) + " --until " + end.toFixed(3) + trackFlag;
         await until(async () => await evaluate("window.reviewCopied === " + JSON.stringify(flags))
           ? true : null, "Chapter retake times were not copied");
       }
@@ -505,7 +506,7 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
       copy.click();
       return [a.value, b.value, copy.disabled, video.paused, Math.round(video.currentTime * 1000)];
     })()`), ["0.437", "0.690", true, true, 437]);
-    await until(async () => await evaluate('window.reviewCopied === "--at 0.437 --until 0.690"') ? true : null,
+    await until(async () => await evaluate('window.reviewCopied === ' + JSON.stringify("--at 0.437 --until 0.690" + trackFlag)) ? true : null,
       "Caption selection should copy the exact replace-audio flags");
     await evaluate(`(() => {
       const b = document.querySelector("#mp4-loop-end");
@@ -516,7 +517,7 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
     })()`);
     await until(async () => await evaluate(`(() => {
       const field = document.querySelector("#mp4-retake-value");
-      return !field.hidden && document.activeElement === field && field.value === "--at 0.437 --until 0.450" &&
+      return !field.hidden && document.activeElement === field && field.value === ${JSON.stringify("--at 0.437 --until 0.450" + trackFlag)} &&
         field.selectionStart === 0 && field.selectionEnd === field.value.length;
     })()`) ? true : null, "Clipboard denial should leave short valid time flags selected for manual copying");
     const downloads = profile + "-retake";
@@ -581,6 +582,19 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
     }
     assert.equal(downloaded, "1\n00:00:00,000 --> 00:00:00,013\n" + expected + "\n\n");
     if (!chapter) {
+      assert.equal(await evaluate(`(() => {
+        const track = document.querySelector("#mp4-wav-track");
+        const field = document.querySelector("#mp4-retake-value");
+        track.value = "1";
+        track.dispatchEvent(new Event("change"));
+        const cleared = field.hidden && field.value === "" &&
+          document.querySelector("#mp4-retake-status").textContent === "";
+        navigator.clipboard.writeText = async value => { window.reviewCopied = value; };
+        document.querySelector("#mp4-copy-retake").click();
+        return cleared;
+      })()`), true, "Changing audio tracks must clear previously shown retake flags");
+      await until(async () => await evaluate('window.reviewCopied === "--at 0.437 --until 0.450 --audio-stream-index 1"')
+        ? true : null, "The Japanese WAV track index should also be selected for replacement");
       assert.deepEqual(await evaluate(`(() => {
         const video = document.querySelector("video");
         const button = document.querySelector("#mp4-download-retake-audio");
