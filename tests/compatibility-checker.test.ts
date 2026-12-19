@@ -34,6 +34,7 @@ test("compatibility checker scans source without executing it and emits migratio
       ["scene.tsx", 6, "@remotion/preload"],
       ["scene.tsx", 8, "<canvas>"],
       ["scene.tsx", 9, "getContext:webgl2"],
+      ["scene.tsx", 9, "document.createElement:canvas"],
       ["scene.tsx", 10, "remotion/internal"],
     ]);
     expect(report.issues[0]?.migration).toContain("calculateMetadata");
@@ -984,6 +985,41 @@ test("migration CLI checks immutable dynamic module names without executing the 
       [6, "remotion:delayRender"],
       [7, "remotion:continueRender"],
     ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("preflight catches browser canvas creation before a context is requested", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-canvas-creation-"));
+  try {
+    const file = join(root, "scene.ts");
+    await Bun.write(file, [
+      'const shape = "OffscreenCanvas";',
+      'new OffscreenCanvas(64, 64);',
+      'new (self[shape])(64, 64);',
+      'document.createElement("canvas");',
+      'const tag = "CANVAS"; globalThis.document["createElement"](tag);',
+      'document.createElement("div");',
+      'function mock(document: any, OffscreenCanvas: any, self: any) {',
+      '  document.createElement("canvas"); new OffscreenCanvas(1, 1); new self.OffscreenCanvas(1, 1);',
+      '}',
+      'const unrelated = { OffscreenCanvas: class {} }; new unrelated.OffscreenCanvas();',
+      'import Renderer = require("three/webgpu");',
+      'throw new Error("preflight must not execute the source");',
+    ].join("\n"));
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", file],
+      { stdout: "pipe", stderr: "inherit" });
+    const report = await new Response(cli.stdout).json();
+    expect(await cli.exited).toBe(1);
+    expect(report.issues.map(({ line, api }: { line: number; api: string }) => [line, api])).toEqual([
+      [2, "new OffscreenCanvas"],
+      [3, "new OffscreenCanvas"],
+      [4, "document.createElement:canvas"],
+      [5, "document.createElement:canvas"],
+      [11, "three/webgpu"],
+    ]);
+    expect(report.issues[0].migration).toContain("pre-render");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

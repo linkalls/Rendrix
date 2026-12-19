@@ -7,6 +7,7 @@ import { seriesItemSpan } from "./sequence-clock";
 const browser3dEntries = new Set(["@remotion/three", "@react-three/fiber", "three/webgpu"]);
 const browser3dRenderers = new Set(["WebGLRenderer", "WebGPURenderer"]);
 const browser3dMigration = "Native export does not run a browser 3D renderer. Pre-render the 3D scene to local frames or video, or replace it with native CSS/SVG.";
+const canvasMigration = "Render with native CSS/SVG or pre-render the canvas output as images or video.";
 const canvasContexts = new Set(["2d", "webgl", "webgl2", "experimental-webgl", "webgpu", "bitmaprenderer"]);
 
 const transitions = new Set(["fade", "slide", "wipe", "none", "iris", "clock-wipe"]);
@@ -643,11 +644,36 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       }
     }
   }
+  function browserGlobalName(input: ts.Expression, expected: string): boolean {
+    while (ts.isParenthesizedExpression(input)) input = input.expression;
+    if (ts.isIdentifier(input)) return input.text === expected && getDeclarations(input).length === 0;
+    if (!ts.isPropertyAccessExpression(input) && !ts.isElementAccessExpression(input)) return false;
+    const member = ts.isPropertyAccessExpression(input) ? input.name.text : sourceLiteral(input.argumentExpression)?.text;
+    if (member !== expected) return false;
+    let base: ts.Expression = input.expression;
+    while (ts.isParenthesizedExpression(base)) base = base.expression;
+    return ts.isIdentifier(base) && /^(globalThis|window|self)$/.test(base.text) && getDeclarations(base).length === 0;
+  }
+  function checkCanvasCreation(node: ts.Node) {
+    if (ts.isNewExpression(node) && browserGlobalName(node.expression, "OffscreenCanvas")) {
+      add(node.expression, "new OffscreenCanvas", canvasMigration);
+    }
+    if (!ts.isCallExpression(node)) return;
+    let callee: ts.Expression = node.expression;
+    while (ts.isParenthesizedExpression(callee)) callee = callee.expression;
+    if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
+    const method = ts.isPropertyAccessExpression(callee) ? callee.name.text : sourceLiteral(callee.argumentExpression)?.text;
+    if (method === "createElement" && sourceLiteral(node.arguments[0])?.text.toLowerCase() === "canvas" &&
+        browserGlobalName(callee.expression, "document")) {
+      add(callee, "document.createElement:canvas", canvasMigration);
+    }
+  }
   function visit(node: ts.Node) {
+    checkCanvasCreation(node);
     if (ts.isImportEqualsDeclaration(node)) {
       const specifier = externalImportAssignment(node);
       if (specifier) {
-        checkImport(specifier.text, specifier, []);
+        checkImport(specifier.text, specifier, [], true);
         onLiteralImport?.(specifier.text, specifier);
       }
       return;
@@ -725,8 +751,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       const argument = node.arguments[0]!;
       const context = method === "getContext" ? sourceLiteral(argument) : undefined;
       if (context && canvasContexts.has(context.text)) {
-        add(argument, "getContext:" + context.text,
-          "Render with native CSS/SVG or pre-render the canvas output as images or video.");
+        add(argument, "getContext:" + context.text, canvasMigration);
       }
     } else if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ts.isIdentifier(node.tagName) &&
       /^(canvas|iframe|video|audio)$/.test(node.tagName.text)) {
