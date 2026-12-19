@@ -9,7 +9,7 @@ import { createPreviewController } from "./preview-controller";
 import { existingMp4PageBody, maxReviewWavMs, snapshotPageBody } from "./preview-snapshot-page";
 import { maxCaptionBytes, previewCaptionCues, readPreviewCaptions } from "./preview-captions";
 import { extractMp4Captions, listMp4CaptionTracks } from "./extract-mp4-captions";
-import { extractAudio } from "./extract-audio";
+import { extractAudio, listAudioTracks } from "./extract-audio";
 import { extractMp4Chapters } from "./extract-mp4-chapters";
 import { writePlainWebVtt } from "./webvtt-text";
 import type { Subtitle } from "./timeline";
@@ -243,10 +243,17 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
   const cached = new Map<number, Awaited<ReturnType<typeof extract>>>();
   const pending = new Map<number, Promise<Awaited<ReturnType<typeof extract>>>>();
   if (initial) cached.set(initial.track, await extract(initial.track));
+  // Track discovery is optional: FFprobe must not become a prerequisite to playback.
+  const audioTracks = await listAudioTracks(path, 2_000, signal).then(
+    tracks => tracks.filter(track => track.audioStreamIndex <= 1023), () => undefined);
   const body = existingMp4PageBody(fixed !== undefined, chapters, initial && {
     tracks: tracks.map(track => ({ value: track.track, label: (track.language ?? "Unknown language") + " (#" + track.track + ")" })),
     initial: initial.track,
-  });
+  }, audioTracks?.map(track => ({
+    value: track.audioStreamIndex,
+    label: `Track ${track.audioStreamIndex + 1} · ${track.language ?? "Unknown language"}` +
+      (track.title ? ` · ${track.title}` : "") + (track.isDefault ? " (default)" : ""),
+  })));
   signal?.throwIfAborted();
   async function sameFile() {
     const now = await lstat(path, { bigint: true }).catch(() => null);
@@ -256,7 +263,7 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
   if (!await sameFile()) throw new Error("Review source changed before playback");
   const reviewLifetime = new AbortController();
   let audioJob: Promise<Response> | undefined;
-  async function downloadAudio(start: number, end: number, request: Request) {
+  async function downloadAudio(start: number, end: number, audioStreamIndex: number, request: Request) {
     const deadline = AbortSignal.timeout(30_000);
     const jobSignal = AbortSignal.any([deadline, reviewLifetime.signal, request.signal, ...(signal ? [signal] : [])]);
     let scratch: string | undefined;
@@ -265,7 +272,7 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
       if (!await sameFile()) return new Response(null, { status: 409 });
       scratch = await mkdtemp(join(tmpdir(), "rendrix-review-wav-"));
       const output = join(scratch, "section.wav");
-      await extractAudio({ videoSource: path, audioOutput: output, startMs: start, endMs: end, signal: jobSignal });
+      await extractAudio({ videoSource: path, audioOutput: output, audioStreamIndex, startMs: start, endMs: end, signal: jobSignal });
       const bytes = await readFile(output, { signal: jobSignal });
       if (!await sameFile()) return new Response(null, { status: 409 });
       return new Response(bytes, { headers: {
@@ -294,8 +301,17 @@ export async function withMp4Review<T>(options: Mp4ReviewOptions, use: (site: Pr
       if (!range || range.end - range.start > maxReviewWavMs || range.end > 43_200_000) {
         return new Response(null, { status: 400 });
       }
+      const selected = new URL(request.url).searchParams.getAll("audioTrack");
+      if (selected.length > 1 || (selected.length === 1 && !/^(0|[1-9][0-9]{0,3})$/u.test(selected[0]!))) {
+        return new Response(null, { status: 400 });
+      }
+      const index = Number(selected[0] ?? "0");
+      if (index > 1023) return new Response(null, { status: 400 });
+      if (audioTracks ? !audioTracks.some(track => track.audioStreamIndex === index) : index !== 0) {
+        return new Response(null, { status: 404 });
+      }
       if (audioJob) return new Response(null, { status: 503 });
-      audioJob = downloadAudio(range.start, range.end, request).finally(() => { audioJob = undefined; });
+      audioJob = downloadAudio(range.start, range.end, index, request).finally(() => { audioJob = undefined; });
       return audioJob;
     }
     const vttHeaders = { "Content-Type": "text/vtt; charset=utf-8", "Cache-Control": "no-store" };

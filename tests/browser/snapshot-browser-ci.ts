@@ -584,6 +584,9 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
       assert.deepEqual(await evaluate(`(() => {
         const video = document.querySelector("video");
         const button = document.querySelector("#mp4-download-retake-audio");
+        const track = document.querySelector("#mp4-wav-track");
+        if (track.options[1].textContent !== "Track 2 · jpn") throw new Error("Missing Japanese audio track");
+        track.value = "1";
         const enabled = !button.disabled;
         button.click();
         return [enabled, video.paused, Math.round(video.currentTime * 1000), video.playbackRate];
@@ -600,7 +603,7 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
         "-show_entries", "stream=codec_name,sample_rate,duration_ts", "-of", "json", wav]);
       assert.equal(audio.exitCode, 0);
       assert.deepEqual(JSON.parse(audio.stdout.toString()).streams,
-        [{ codec_name: "pcm_s24le", sample_rate: "48000", duration_ts: 624 }]);
+        [{ codec_name: "pcm_s24le", sample_rate: "44100", duration_ts: 573 }]);
     }
     await evaluate('document.querySelector("#caption-visible").click()');
     console.log("PASS: saved MP4 loaded a cue range and copied exact replace-audio flags, with a selectable fallback");
@@ -1238,8 +1241,10 @@ try {
   console.log("PASS: Chrome refresh restores the selected caption file even after two same-language tracks are reordered");
   const mp4 = join(dir, "既存.mp4"), reviewText = join(dir, "レビュー字幕.srt");
   assert.equal(Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error",
-    "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=1.4", "-i", tone, "-t", "1.4",
-    "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-movflags", "+faststart", mp4],
+    "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=1.4", "-i", tone,
+    "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=44100:duration=1.4", "-t", "1.4",
+    "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac",
+    "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn", "-movflags", "+faststart", mp4],
     { stderr: "inherit" }).exitCode, 0);
   await Bun.write(reviewText, ["1", "00:00:00,437 --> 00:00:00,690", "推古朝 <確認>", ""].join("\n"));
   const original = await Bun.file(mp4).bytes();

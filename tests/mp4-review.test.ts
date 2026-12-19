@@ -254,19 +254,26 @@ test.skipIf(!canEmbed)("MP4 review exposes embedded chapter titles only on reque
 }, 30_000);
 
 test.skipIf(!Bun.spawnSync([ffprobe, "-version"]).success || !/\baac\b/u.test(encoders.stdout.toString()))(
-  "MP4 review downloads the exact first-track section WAV and refuses invalid or stale requests", async () => {
+  "MP4 review downloads the exact selected-track section WAV and refuses invalid or stale requests", async () => {
     const dir = await mkdtemp(join(tmpdir(), "rendrix-review-audio-"));
     try {
-      const input = join(dir, "読み上げ.mp4"), expected = join(dir, "expected.wav");
+      const input = join(dir, "読み上げ.mp4"), expected = join(dir, "expected.wav"), second = join(dir, "second.wav");
       const made = Bun.spawnSync([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=32x32:r=10:d=1.4",
         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=1.4",
         "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000:duration=1.4",
-        "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "mpeg4", "-c:a", "aac", input]);
+        "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "mpeg4", "-c:a", "aac",
+        "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn", input]);
       if (!made.success) throw new Error(made.stderr.toString());
       const before = await Bun.file(input).bytes();
       const reference = Bun.spawnSync([process.execPath, cli, "extract-audio", input, "--at", "0.437", "--until", "0.450", "--out", expected]);
       if (!reference.success) throw new Error(reference.stderr.toString());
+      const secondReference = Bun.spawnSync([process.execPath, cli, "extract-audio", input,
+        "--language", "jpn", "--at", "0.437", "--until", "0.450", "--out", second]);
+      if (!secondReference.success) throw new Error(secondReference.stderr.toString());
       await withMp4Review({ input }, async ({ url }) => {
+        const page = await (await fetch(url)).text();
+        expect(page).toContain('id="mp4-wav-track"');
+        expect(page).toContain('<option value="1">Track 2 · jpn</option>');
         const section = new URL("section.wav?startMs=437&endMs=450", url);
         expect((await fetch(section, { method: "HEAD" })).status).toBe(404);
         for (const suffix of ["", "?startMs=0&endMs=120001", "?startMs=5&endMs=5", "?startMs=2&startMs=3&endMs=8",
@@ -280,6 +287,12 @@ test.skipIf(!Bun.spawnSync([ffprobe, "-version"]).success || !/\baac\b/u.test(en
         expect(result.headers.get("Content-Disposition")).toBe('attachment; filename="retake.wav"');
         expect(result.headers.get("Cache-Control")).toBe("no-store");
         expect(new Uint8Array(await result.arrayBuffer())).toEqual(await Bun.file(expected).bytes());
+        const choose = (suffix: string) => fetch(section.href + "&audioTrack=" + suffix);
+        const japanese = await choose("1");
+        expect(japanese.status).toBe(200);
+        expect(new Uint8Array(await japanese.arrayBuffer())).toEqual(await Bun.file(second).bytes());
+        expect((await choose("2")).status).toBe(404);
+        for (const invalid of ["", "01", "-1", "1024", "0&audioTrack=1"]) expect((await choose(invalid)).status).toBe(400);
         expect(await Bun.file(input).bytes()).toEqual(before);
         await Bun.write(input, before.slice(0, 20));
         expect((await fetch(section)).status).toBe(409);

@@ -285,7 +285,8 @@ function subtitlePicker(picker: ReviewCaptionTracks | undefined) {
 
 export const maxReviewWavMs = 120_000;
 
-export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly TimedMp4Chapter[] = [], subtitleTracks?: ReviewCaptionTracks) {
+export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly TimedMp4Chapter[] = [], subtitleTracks?: ReviewCaptionTracks,
+  audioTracks?: readonly { value: number; label: string }[]) {
   return '<h1>Review an existing MP4</h1>' +
     '<p>Playback uses the original file. No render or re-encode.</p>' +
     '<video controls playsinline preload="metadata" src="./preview.mp4" style="max-width:100%">' +
@@ -306,7 +307,9 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     '<button id="mp4-loop-clear" type="button" disabled>Stop repeating</button> ' +
     '<button id="mp4-copy-retake" type="button" disabled>Copy retake times</button> ' +
     '<button id="mp4-bookmark-range" type="button" disabled>Bookmark section</button>' +
-    ' <button id="mp4-download-retake-audio" type="button" disabled title="First AAC-LC track, up to two minutes">Download section audio (WAV)</button> ' +
+    (audioTracks && audioTracks.length > 1 ? ' <label>Audio track for WAV <select id="mp4-wav-track">' +
+      audioTracks.map(({value, label}) => `<option value="${value}">${optionText(label)}</option>`).join("") + '</select></label>' : '') +
+    ' <button id="mp4-download-retake-audio" type="button" disabled title="AAC-LC track, up to two minutes">Download section audio (WAV)</button> ' +
     '<span id="mp4-retake-audio-status" role="status"></span>' +
     (hasCaptions || subtitleTracks ? ' <button id="mp4-download-retake-captions" type="button" disabled>Download section subtitles (SRT)</button> ' +
       '<span id="mp4-retake-caption-status" role="status"></span>' : '') +
@@ -426,6 +429,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
   const downloadCaptions = document.querySelector("#mp4-download-retake-captions");
   const captionDownloadStatus = document.querySelector("#mp4-retake-caption-status");
   const downloadAudio = document.querySelector("#mp4-download-retake-audio");
+  const audioTrack = document.querySelector("#mp4-wav-track");
   const audioDownloadStatus = document.querySelector("#mp4-retake-audio-status");
   let downloadingCaptions = false, downloadingAudio = false;
   const maxAudioMs = ${maxReviewWavMs};
@@ -477,7 +481,8 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
       !insideMedia(startField.valueAsNumber, endField.valueAsNumber);
     retake.disabled = copyingRetake || rangeBookmark.disabled;
     if (downloadCaptions) downloadCaptions.disabled = downloadingCaptions || rangeBookmark.disabled;
-    downloadAudio.disabled = downloadingAudio || rangeBookmark.disabled ||
+    if (audioTrack) audioTrack.disabled = downloadingAudio;
+    downloadAudio.disabled = ${audioTracks?.length === 0} || downloadingAudio || rangeBookmark.disabled ||
       Math.round(endField.valueAsNumber * 1000) - Math.round(startField.valueAsNumber * 1000) > maxAudioMs;
   }
   function rangeChanged() {
@@ -540,6 +545,7 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
     const url = new URL("./section.wav", location.href);
     url.searchParams.set("startMs", String(Math.round(start * 1000)));
     url.searchParams.set("endMs", String(Math.round(end * 1000)));
+    if (audioTrack) url.searchParams.set("audioTrack", audioTrack.value);
     downloadingAudio = true;
     refreshRetake();
     audioDownloadStatus.textContent = "Preparing section audio…";
@@ -547,8 +553,9 @@ export function existingMp4PageBody(hasCaptions: boolean, chapters: readonly Tim
       const response = await fetch(url, { cache: "no-store" });
       if (!response.ok) {
         const messages = {
+          404: "The selected audio track was not found.",
           409: "The source MP4 changed. Restart the review before downloading.",
-          422: "Could not extract audio. Check FFmpeg and that the first track is continuous, zero-start mono/stereo AAC-LC.",
+          422: "Could not extract audio. Check FFmpeg and that the selected track is continuous, zero-start mono/stereo AAC-LC.",
           503: "Audio extraction is busy or the review is closing.",
           504: "Audio extraction timed out. Use extract-audio on the command line.",
         };
