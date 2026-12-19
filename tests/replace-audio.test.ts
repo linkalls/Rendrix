@@ -655,3 +655,60 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame
     }
   }, 60_000,
 );
+
+test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("mov_text"))(
+  "replace-audio patches explicit Japanese track and preserves the original English packets, video, subtitle and chapters", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rendrix-multiaudio-retake-"));
+    try {
+      const input = join(dir, "日英.mp4"), output = join(dir, "修正.mp4"), first = join(dir, "英修正.mp4"), take = join(dir, "修正.wav");
+      const captions = join(dir, "字幕.srt"), chapters = join(dir, "chapters.txt");
+      await Bun.write(captions, "1\n00:00:00,220 --> 00:00:01,800\n日本語\n");
+      await Bun.write(chapters, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=説明\n");
+      command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x64:r=20:d=2",
+        "-f", "lavfi", "-i", "sine=f=440:r=48000:d=2", "-f", "lavfi", "-i", "sine=f=660:r=44100:d=2",
+        "-i", captions, "-f", "ffmetadata", "-i", chapters, "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s",
+        "-map_chapters", "4", "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-c:s", "mov_text",
+        "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn",
+        "-disposition:a:0", "0", "-disposition:a:1", "default", input]);
+      command([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=f=880:r=44100:d=0.2", "-c:a", "pcm_s24le", take]);
+      const before = await Bun.file(input).bytes();
+      const options = { videoSource: input, audioWav: take, outputLocation: output, atSeconds: .5, endSeconds: 1 };
+      await expect(replaceAudio(options)).rejects.toThrow("requires an explicit --audio-stream-index");
+      await expect(replaceAudio({ ...options, audioStreamIndex: 2 })).rejects.toThrow("No audio stream at index 2");
+      expect(await Bun.file(output).exists()).toBe(false);
+      const result = JSON.parse(command([process.execPath, cli, "replace-audio", input, "--audio-wav", take,
+        "--at", "0.5", "--until", "1", "--audio-stream-index", "1", "--out", output]).toString());
+      expect(result.audioSampleRate).toBe(44100);
+      expect(result.audioStreamIndex).toBe(1);
+      expect(result.replacedRange).toEqual({startSeconds: .5, endSeconds: 1});
+      const packetData = (path: string, track: number) => command([ffprobe, "-v", "error",
+        "-select_streams", `a:${track}`, "-show_packets", "-show_data_hash", "sha256",
+        "-show_entries", "packet=pts,dts,duration,data_hash", "-of", "csv=p=0", path]).toString();
+      expect(packetData(output, 0)).toEqual(packetData(input, 0));
+      expect(packetData(output, 1)).not.toEqual(packetData(input, 1));
+      expect(videoPackets(output)).toEqual(videoPackets(input));
+      expect(subtitlePackets(output, 0)).toEqual(subtitlePackets(input, 0));
+      expect(await extractMp4Chapters({ input: output })).toEqual(await extractMp4Chapters({ input }));
+      const streamInfo = (path: string) => JSON.parse(command([ffprobe, "-v", "error", "-select_streams", "a",
+        "-show_entries", "stream=sample_rate,duration_ts:stream_tags=language:stream_disposition=default",
+        "-of", "json", path]).toString());
+      expect(streamInfo(output)).toEqual(streamInfo(input));
+      const peak = (at: string) => {
+        const pcm = command([ffmpeg, "-v", "error", "-ss", at, "-i", output, "-map", "0:a:1", "-t", "0.10",
+          "-f", "s16le", "pipe:1"]);
+        return Math.max(...Array.from({length: pcm.length / 2}, (_, i) => Math.abs(pcm.readInt16LE(i * 2))));
+      };
+      expect(peak("0.55")).toBeGreaterThan(2000);
+      expect(peak("0.83")).toBeLessThan(50);
+      expect(peak("1.15")).toBeGreaterThan(2000);
+      await replaceAudio({ videoSource: input, audioWav: take, outputLocation: first, atSeconds: .51, audioStreamIndex: 0 });
+      expect(packetData(first, 1)).toEqual(packetData(input, 1));
+      expect(packetData(first, 0)).not.toEqual(packetData(input, 0));
+      expect(streamInfo(first)).toEqual(streamInfo(input));
+      await expect(replaceAudio({ videoSource: input, audioWav: take, outputLocation: output, audioStreamIndex: 1 }))
+        .rejects.toThrow("requires partial replacement");
+      expect(await Bun.file(input).bytes()).toEqual(before);
+    } finally {
+      await rm(dir, {recursive: true, force: true});
+    }
+  }, 30_000);

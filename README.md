@@ -767,8 +767,7 @@ mode rejects a longer recording; it does not shift the original cue times.
 For whole-track replacement, the AAC retains the recording's sample rate and channel count.
 Rendrix verifies that the original video, selectable `mov_text`
 subtitle tracks, and chapter markers survive unchanged before publishing.
-This supports zero-start H.264, HEVC, or AV1 MP4s with at most one existing
-audio track. Other extra media streams are not supported.
+Whole-track replacement supports zero-start H.264, HEVC, or AV1 MP4s with at most one existing audio track. Other extra media streams are not supported.
 It never writes over either input. The Bun API is `replaceAudio()` from `rendrix/render`; for a single replacement, pass exactly one of `audioWav`, `audioMp3` or `audioM4a`.
 
 To fix one phrase without shifting the rest of a video, supply a start time
@@ -839,6 +838,18 @@ The command reports the actual times in `replacedRanges` in playback
 order. Use `edits` with absolute audio paths in the Bun API.
 Do not combine `--edits` with the top-level `--chapter`, `--at`, `--until`, a separate audio file or `--pad-shorter`. The full padded interval counts for overlap validation.
 
+
+For a partial edit of an MP4 with multiple audio tracks, explicitly pass the
+zero-based audio index from `extract-audio INPUT.mp4 --list`:
+
+```bash
+bun run rendrix replace-audio source.mp4 --audio-stream-index 1 --at 12.350 --until 14.100 --audio-wav phrase.wav --out corrected.mp4
+```
+
+The selected audio track must meet the same AAC-LC clock requirements as a
+single-track partial edit. Other tracks are copied and checked for unchanged
+packet data, timing, and metadata before publication. Whole-soundtrack
+replacement still accepts at most one source audio track.
 
 For `replace-audio`, `set-chapters` and `add-captions`, an output
 created after editing starts is not replaced, even with `--force`.
