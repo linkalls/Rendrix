@@ -503,6 +503,11 @@ track does not leave a partially captioned output. The command reports
 `addMp4CaptionTracks({ input, outputLocation, tracks, append })` with
 absolute local paths.
 
+
+### Select the default subtitle by language
+
+`bun run rendrix set-default-caption lesson.mp4 --language eng --out english-first.mp4` marks the uniquely tagged English subtitle as default without changing the original, cue text, or other media. Use `--track N` if there are duplicate language tags; absent or ambiguous tags are errors. This setting is a hint to players, not burned-in text. The Bun API accepts `setDefaultMp4Caption({ input, outputLocation, language: "eng" })` and returns the resolved zero-based `defaultTrack`.
+
 ## Selectable subtitles with `render` and `renderMedia()`
 
 For an MP4 export of a local Remotion-style entry, Rendrix accepts
