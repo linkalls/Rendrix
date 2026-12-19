@@ -57,6 +57,7 @@ type Edit =
   | { kind: "chapters"; chapters: readonly TimedMp4Chapter[] }
   | { kind: "captions"; tracks: readonly CheckedCaptionInput[]; append: boolean; replaceTrack?: number; replaceLanguage?: string; offsetMs?: number };
 export const maxCaptionTracks = 16;
+const maxEditAudioTracks = 16;
 type Track = Record<string, unknown>;
 type Probe = {
   format?: { start_time?: string; duration?: string };
@@ -100,18 +101,18 @@ function editTracks(meta: Probe, allowCaptions: boolean) {
   const videos = streams.filter(t => t.codec_type === "video");
   const audios = streams.filter(t => t.codec_type === "audio");
   const captions = streams.filter(t => t.codec_type === "subtitle");
-  const picture = videos[0], audio = audios[0];
+  const picture = videos[0];
   if (videos.length !== 1 || !picture || !pictureCodecs.has(String(picture.codec_name)) ||
       (picture.disposition as { attached_pic?: number } | undefined)?.attached_pic === 1 ||
       Number(picture.start_time) !== 0 || Number(meta.format?.start_time) !== 0 ||
-      audios.length > 1 || (audio && (audio.codec_name !== "aac" || Number(audio.start_time) !== 0)) ||
+      audios.length > maxEditAudioTracks || audios.some(audio => audio.codec_name !== "aac" || Number(audio.start_time) !== 0) ||
       streams.some(t => t.codec_type !== "video" && t.codec_type !== "audio" &&
         !(allowCaptions && t.codec_type === "subtitle" && t.codec_name === "mov_text") &&
         !(meta.chapters?.length && isMp4ChapterTrack(t)))) {
-    throw new Error("Expected a zero-start MP4 with one H.264, HEVC or AV1 video, optional AAC audio, " +
+    throw new Error("Expected a zero-start MP4 with one H.264, HEVC or AV1 video, up to " + maxEditAudioTracks + " AAC audio tracks, " +
       (allowCaptions ? "optional mov_text subtitles and " : "") + "no other media tracks");
   }
-  return { picture, audio, captions };
+  return { picture, audios, captions };
 }
 
 function sameTrack(a: Track, b: Track) {
@@ -309,7 +310,7 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
     : edit.kind === "remove-captions" || edit.kind === "default-caption" ? edit.language : undefined;
   let removing = edit.kind === "remove-captions" ? edit.track : undefined;
   let newDefault = edit.kind === "default-caption" ? edit.track : undefined;
-  const { picture, audio, captions } = editTracks(source,
+  const { picture, audios, captions } = editTracks(source,
     edit.kind !== "captions" || edit.append || replacing !== undefined || byLanguage !== undefined);
   if (byLanguage !== undefined) {
     const matches = captions.flatMap((caption, index) =>
@@ -359,9 +360,9 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
   if (!Number.isSafeInteger(timescale) || timescale < 1 || timescale > 2_147_483_647) {
     throw new Error("Unsupported video time base");
   }
-  const mediaSelectors = ["v:0", ...(audio ? ["a:0"] : [])];
+  const mediaSelectors = ["v:0", ...audios.map((_, i) => "a:" + i)];
   // Without explicit dispositions ffmpeg can mark the first track default when none is authored.
-  const disposition = (caption: Track) => Object.entries(caption.disposition ?? {})
+  const disposition = (track: Track) => Object.entries(track.disposition ?? {})
     .filter(([, enabled]) => enabled === 1).map(([name]) => name).join("+") || "0";
   // The MP4 muxer enables a remaining alternate subtitle when all are disabled.
   // Define that case explicitly when deleting the only default.
@@ -402,11 +403,12 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
       "-protocol_whitelist", "file", "-f", "mov", "-i", input,
       ...(chapters.length ? ["-protocol_whitelist", "file", "-f", "ffmetadata", "-i", ffmeta] : []),
       ...sidecars.flatMap(path => ["-protocol_whitelist", "file", "-f", "srt", "-i", path]),
-      "-map", "0:v:0", ...(audio ? ["-map", "0:a:0"] : []),
+      ...mediaSelectors.flatMap(selector => ["-map", "0:" + selector]),
       ...kept.flatMap(({ sourceIndex }) => ["-map", sourceIndex === replacing ? "1:s:0" : "0:s:" + sourceIndex]),
       ...(replaced ? [] : sidecars.flatMap((_, i) => ["-map", (i + 1) + ":s:0"])),
       "-map_metadata", "0", "-map_chapters", edit.kind !== "chapters" ? "0" : chapters.length ? "1" : "-1",
       "-c", "copy",
+      ...audios.flatMap((track, i) => ["-disposition:a:" + i, disposition(track)]),
       ...captionDispositions,
       // mov_text extradata already contains the author's tx3g extensions; don't append a second bitrate box.
       ...(captions.length ? ["-write_btrt", "0"] : []),
@@ -420,8 +422,8 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
       "-movflags", "+faststart", "-f", "mp4", staged,
     ], "MP4 " + edit.kind + " remux", timeoutMs, signal, textOutput);
     const result = await probe(staged), patched = editTracks(result, true);
-    if (!sameTrack(picture, patched.picture) || Boolean(audio) !== Boolean(patched.audio) ||
-        (audio && !sameTrack(audio, patched.audio!)) || result.format?.duration !== source.format?.duration) {
+    if (!sameTrack(picture, patched.picture) || audios.length !== patched.audios.length ||
+        audios.some((audio, i) => !sameTrack(audio, patched.audios[i]!)) || result.format?.duration !== source.format?.duration) {
       throw new Error("MP4 remux changed a media track or its duration");
     }
     if (edit.kind === "chapters") {
@@ -471,7 +473,7 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
     }
     await publishStagedMp4(staged, outputLocation, existing, signal);
     return { outputLocation, chapterCount: result.chapters?.length ?? 0, captionCount: newCaptions.reduce((total, track) => total + track.cues.length, 0), durationSeconds,
-      videoPackets: before[0]!.count, audioPackets: before[1]?.count ?? 0,
+      videoPackets: before[0]!.count, audioPackets: before.slice(1, mediaSelectors.length).reduce((count, packet) => count + packet.count, 0),
       ...(newDefault === undefined ? {} : { defaultTrack: newDefault }) };
   } finally {
     await rm(work, { recursive: true, force: true });

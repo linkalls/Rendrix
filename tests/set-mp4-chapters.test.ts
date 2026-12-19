@@ -3,7 +3,7 @@ import { chmod, link, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { extractMp4Captions, extractMp4Chapters, setMp4Chapters } from "rendrix/render";
+import { addMp4Captions, extractMp4Captions, extractMp4Chapters, removeMp4Captions, setDefaultMp4Caption, setMp4Chapters } from "rendrix/render";
 import { mp4FileStatus, publishStagedMp4 } from "../packages/rendrix/src/publish-mp4";
 import { chapterManifestFromProbe } from "../packages/rendrix/src/extract-mp4-chapters";
 
@@ -68,6 +68,45 @@ test.skipIf(!has("libx264") || !has("mov_text"))("set-chapters CLI preserves sel
     expect(await Bun.file(input).bytes()).toEqual(sourceBytes);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 20_000);
+
+test.skipIf(!has("libx264") || !has("mov_text"))("chapter and caption edits preserve two independently tagged AAC tracks", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-chapters-multiaudio-"));
+  try {
+    const path = (name: string) => join(dir, name);
+    const source = path("source.mp4"), metadata = path("chapters.json"), subtitle = path("en.srt");
+    const chaptered = path("chaptered.mp4"), withCaption = path("captioned.mp4");
+    const appended = path("appended.mp4"), defaulted = path("defaulted.mp4"), removed = path("removed.mp4");
+    await Bun.write(subtitle, "1\n00:00:00,125 --> 00:00:01,375\nListen in either language\n");
+    run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x64:r=20:d=2",
+      "-f", "lavfi", "-i", "sine=f=440:r=48000:d=2", "-f", "lavfi", "-i", "sine=f=660:r=44100:d=2",
+      "-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0", "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac",
+      "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn",
+      "-metadata:s:a:0", "handler_name=English narration", "-metadata:s:a:1", "handler_name=Japanese narration",
+      "-disposition:a:0", "0", "-disposition:a:1", "default", source]);
+    const original = await Bun.file(source).bytes();
+    const want = [{ startMs: 0, title: "本編" }, { startMs: 715, title: "振り返り" }];
+    await Bun.write(metadata, JSON.stringify(want));
+    const result = JSON.parse(run([process.execPath, cli, "set-chapters", source, "--chapters", metadata, "--out", chaptered]).toString());
+    const packetData = ["v:0", "a:0", "a:1"].map(stream => packets(source, stream));
+    expect(result.audioPackets).toBe(packetData.slice(1).reduce((total, track) => total + track.trim().split("\n").length, 0));
+    const auditAudio = (file: string) => JSON.parse(run([ffprobe, "-v", "error", "-select_streams", "a", "-show_entries",
+      "stream=sample_rate,time_base,duration_ts:stream_tags=language,handler_name:stream_disposition=default",
+      "-of", "json", file]).toString()).streams;
+    const audio = auditAudio(source);
+    expect(audio.map((track: { tags: {language: string}; disposition: {default: number} }) =>
+      [track.tags.language, track.disposition.default])).toEqual([["eng", 0], ["jpn", 1]]);
+    await addMp4Captions({ input: chaptered, outputLocation: withCaption, captionsFile: subtitle, language: "eng" });
+    await addMp4Captions({ input: withCaption, outputLocation: appended, captionsFile: subtitle, language: "jpn", append: true });
+    await setDefaultMp4Caption({ input: appended, outputLocation: defaulted, language: "jpn" });
+    await removeMp4Captions({ input: defaulted, outputLocation: removed, language: "eng" });
+    for (const output of [chaptered, withCaption, appended, defaulted, removed]) {
+      expect(await extractMp4Chapters({ input: output })).toEqual(want);
+      expect(auditAudio(output)).toEqual(audio);
+      expect(["v:0", "a:0", "a:1"].map(stream => packets(output, stream))).toEqual(packetData);
+    }
+    expect(await Bun.file(source).bytes()).toEqual(original);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
 
 test.skipIf(!has("libx264"))("set-chapters CLI replaces VFR MP4 chapters while preserving video and AAC priming", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-chapter-edit-"));
