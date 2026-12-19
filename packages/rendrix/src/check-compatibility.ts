@@ -4,6 +4,11 @@ import ts from "typescript";
 import { createRemotionStaticFile, readRemotionAssetMap, remotionPublicDirectory } from "./remotion-assets";
 import { seriesItemSpan } from "./sequence-clock";
 
+const browser3dEntries = new Set(["@remotion/three", "@react-three/fiber", "three/webgpu"]);
+const browser3dRenderers = new Set(["WebGLRenderer", "WebGPURenderer"]);
+const browser3dMigration = "Native export does not run a browser 3D renderer. Pre-render the 3D scene to local frames or video, or replace it with native CSS/SVG.";
+const canvasContexts = new Set(["2d", "webgl", "webgl2", "experimental-webgl", "webgpu", "bitmaprenderer"]);
+
 const transitions = new Set(["fade", "slide", "wipe", "none", "iris", "clock-wipe"]);
 const exportsByModule = new Map<string, Set<string>>([
   ["remotion", new Set(["AbsoluteFill", "AnimatedImage", "Artifact", "Audio", "Composition", "Easing", "Folder", "Freeze", "Html5Audio", "Html5Video", "Img",
@@ -79,6 +84,18 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     issues.push({ file: name, line: line + 1, column: character + 1, api, migration });
   }
   function checkImport(module: string, node: ts.Node, names: readonly string[]) {
+    if (browser3dEntries.has(module)) {
+      // One diagnostic at the import, not another for every namespace/read site.
+      if (ts.isStringLiteralLike(node) && node.text === module) add(node, module, browser3dMigration);
+      return;
+    }
+    if (module === "three") {
+      // Three.js math and scene data do not by themselves need a browser.
+      for (const symbol of names) {
+        if (browser3dRenderers.has(symbol)) add(node, module + ":" + symbol, browser3dMigration);
+      }
+      return;
+    }
     const available = exportsByModule.get(module);
     if (available) {
       for (const symbol of names) {
@@ -134,15 +151,16 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     const specifier = node.moduleReference.expression;
     return specifier && ts.isStringLiteralLike(specifier) ? specifier : undefined;
   }
+  const tracksNamespace = (module: string) => module === "three" || exportsByModule.has(module);
   const namespaceImports = new Map<ts.NamespaceImport | ts.ImportEqualsDeclaration, string>();
   for (const statement of file.statements) {
     if (ts.isImportEqualsDeclaration(statement)) {
       const specifier = externalImportAssignment(statement);
-      if (specifier && exportsByModule.has(specifier.text)) namespaceImports.set(statement, specifier.text);
+      if (specifier && tracksNamespace(specifier.text)) namespaceImports.set(statement, specifier.text);
       continue;
     }
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteralLike(statement.moduleSpecifier) ||
-        !exportsByModule.has(statement.moduleSpecifier.text) || statement.importClause?.isTypeOnly) continue;
+        !tracksNamespace(statement.moduleSpecifier.text) || statement.importClause?.isTypeOnly) continue;
     const binding = statement.importClause?.namedBindings;
     if (binding && ts.isNamespaceImport(binding)) namespaceImports.set(binding, statement.moduleSpecifier.text);
   }
@@ -157,7 +175,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
         value = value.expression;
       }
       if (ts.isCallExpression(value) && value.arguments.length && ts.isStringLiteralLike(value.arguments[0]) &&
-          exportsByModule.has(value.arguments[0].text) &&
+          tracksNamespace(value.arguments[0].text) &&
           (value.expression.kind === ts.SyntaxKind.ImportKeyword ? awaited :
             ts.isIdentifier(value.expression) && value.expression.text === "require")) {
         literalBindings.set(node, value);
@@ -696,11 +714,17 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       isModuleLoader(node)) {
       checkImport(node.arguments[0].text, node.arguments[0], directImportNames(node));
       onLiteralImport?.(node.arguments[0].text, node.arguments[0]);
-    } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
-        node.expression.name.text === "getContext" && node.arguments.length &&
-        ts.isStringLiteralLike(node.arguments[0]) && /^(2d|webgl2?|experimental-webgl|webgpu)$/.test(node.arguments[0].text)) {
-      add(node.arguments[0], "getContext:" + node.arguments[0].text,
-        "Render with native CSS/SVG or pre-render the canvas output as images or video.");
+    } else if (ts.isCallExpression(node) && node.arguments.length) {
+      const callee = node.expression;
+      const method = ts.isPropertyAccessExpression(callee) ? callee.name.text :
+        ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression)
+          ? callee.argumentExpression.text : undefined;
+      const argument = node.arguments[0]!;
+      const context = method === "getContext" ? sourceLiteral(argument) : undefined;
+      if (context && canvasContexts.has(context.text)) {
+        add(argument, "getContext:" + context.text,
+          "Render with native CSS/SVG or pre-render the canvas output as images or video.");
+      }
     } else if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ts.isIdentifier(node.tagName) &&
       /^(canvas|iframe|video|audio)$/.test(node.tagName.text)) {
       add(node.tagName, "<" + node.tagName.text + ">",
