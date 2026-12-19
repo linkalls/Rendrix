@@ -522,6 +522,45 @@ async function checkMp4Review(url: string, profile: string, query = "推古朝 �
     const downloads = profile + "-retake";
     await mkdir(downloads, { recursive: true });
     await cdp("Page.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+    if (!chapter) {
+      const captured = await evaluate<{ width: number; height: number; rgb: number[] }>(`(() => {
+        const v = document.querySelector("video");
+        const button = document.querySelector("#mp4-download-still");
+        if (button.disabled || !v.paused || v.seeking) throw new Error("Paused still was not ready");
+        const canvas = document.createElement("canvas");
+        canvas.width = v.videoWidth;
+        canvas.height = v.videoHeight;
+        const c = canvas.getContext("2d", { alpha: false });
+        c.drawImage(v, 0, 0);
+        const rgba = c.getImageData(0, 0, canvas.width, canvas.height).data;
+        const rgb = Array.from(rgba).filter((_, i) => i % 4 !== 3);
+        button.click();
+        if (!v.paused || v.seeking || Math.round(v.currentTime * 1000) !== 437 || v.playbackRate !== .5) {
+          throw new Error("Saving the still altered playback");
+        }
+        return { width: canvas.width, height: canvas.height, rgb };
+      })()`, true);
+      assert.deepEqual([captured.width, captured.height], [64, 64]);
+      const png = join(downloads, "rendrix-review-0.437s.png");
+      const pngBytes = await until(async () =>
+        (await readdir(downloads)).includes("rendrix-review-0.437s.png") ? await readFile(png) : null,
+        "The paused picture was not downloaded");
+      assert.equal(pngBytes.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+      const decoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg", "-v", "error", "-i", png,
+        "-frames:v", "1", "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { stderr: "pipe" });
+      assert.equal(decoded.exitCode, 0, decoded.stderr.toString());
+      assert.equal(decoded.stdout.compare(Buffer.from(captured.rgb)), 0, "Downloaded PNG differs from paused media pixels");
+      assert.equal(await evaluate('document.querySelector("#mp4-download-still-status").textContent'), "Still from 0.437 s ready.");
+      await evaluate('document.querySelector("video").play().then(() => null)', true);
+      await until(async () => await evaluate('document.querySelector("#mp4-download-still").disabled') ? true : null,
+        "Still must be disabled during playback");
+      await evaluate(`(() => { const v = document.querySelector("video"); v.pause(); v.currentTime = .437; })()`);
+      await until(async () => await evaluate(`(() => {
+        const v = document.querySelector("video");
+        return v.paused && !v.seeking && !document.querySelector("#mp4-download-still").disabled;
+      })()`) ? true : null, "Still did not re-enable after the seek settled");
+      console.log("PASS: saved MP4 review downloads a pixel-verified PNG without seeking or including overlay text");
+    }
     assert.deepEqual(await evaluate(`(() => {
       const video = document.querySelector("video");
       const visible = document.querySelector("#caption-visible");

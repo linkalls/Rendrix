@@ -1551,3 +1551,21 @@ test.skipIf(!nativeAvailable)("batch frame artifacts survive a later failed vide
   if (skipped.code) throw new Error(skipped.err);
   await expect(stat(unused)).rejects.toMatchObject({code: "ENOENT"});
 }), 30_000);
+
+test.skipIf(!nativeAvailable)("batch artifact staging never overwrites a destination created mid-render", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "videos"), artifactsDir = join(dir, "sidecars");
+  const destination = join(outDir, "One.mp4");
+  await Bun.write(entry, batchArtifactFixture());
+  let competed = false;
+  await expect(renderBatch({ input: entry, outDir, artifactsDir, compositionIds: ["One"], renderer: "cpu",
+    onCompositionProgress: (_, progress) => {
+      if (progress.completedFrames !== 1 || competed) return;
+      competed = true;
+      writeFileSync(destination, "other job's file", { flag: "wx" });
+    },
+  })).rejects.toThrow("Batch stopped at One");
+  expect(competed).toBe(true);
+  expect(await Bun.file(destination).text()).toBe("other job's file");
+  expect(await readdir(outDir)).toEqual(["One.mp4"]);
+  await expect(stat(artifactsDir)).rejects.toMatchObject({ code: "ENOENT" });
+}), 30_000);

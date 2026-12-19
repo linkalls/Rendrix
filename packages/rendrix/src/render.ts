@@ -778,9 +778,13 @@ export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]>
           }
           await job.narration?.ensureUnchanged();
           signal?.throwIfAborted();
-          await withCliArtifactDirectory(job.planned.artifactsDir, { files: [result.out] }, onArtifact =>
-            renderInput({ ...request, signal, onArtifact }, input, module, performance.now(), undefined,
-              undefined, scene, stopFinalizing, job.preparedCaptions, job.revisionTag));
+          await withCliArtifactDirectory(job.planned.artifactsDir, { files: [result.out] }, async onArtifact => {
+            const renderJob = (mediaStage?: string) =>
+              renderInput({ ...request, signal, onArtifact }, input, module, performance.now(), undefined,
+                undefined, scene, stopFinalizing, job.preparedCaptions, job.revisionTag, mediaStage);
+            if (!onArtifact) return renderJob();
+            await publishBatchArtifactVideo(result.out, stopFinalizing, renderJob);
+          });
           completed[index] = result;
           options.onCompositionComplete?.(result);
         } catch (cause) {
@@ -809,6 +813,31 @@ export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]>
     }
     return outputs;
   });
+}
+
+async function publishBatchArtifactVideo(out: string, signal: AbortSignal | undefined,
+  render: (staged: string) => Promise<unknown>) {
+  signal?.throwIfAborted();
+  const parent = dirname(out);
+  await mkdir(parent, { recursive: true });
+  const dir = await mkdtemp(join(parent, ".rendrix-batch-artifact-"));
+  const staged = join(dir, "video" + extname(out));
+  const cleanup = () => rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 75 });
+  try {
+    // Only the destination is shared with the rest of the batch. If the
+    // callback fails while FFmpeg is closing a Windows handle, all engine
+    // partials still belong to this directory. Never scan for or unlink
+    // any other job's output or partials.
+    await render(staged);
+    signal?.throwIfAborted();
+    await link(staged, out);
+  } catch (error) {
+    try { await cleanup(); } catch (failure) {
+      throw new AggregateError([error, failure], "Batch artifact render and media cleanup failed: " + String(error));
+    }
+    throw error;
+  }
+  await cleanup();
 }
 
 async function findBatchOutput(out: string, allowExisting: boolean, requireData: boolean) {
@@ -2231,7 +2260,7 @@ function validateResolvedRenderOutput(options: RenderOptions, scene: ResolvedSce
 
 async function renderInput(requested: RenderOptions, input: string, module: InputModule, started: number, encoding?: RenderEncoding,
   proResFallback?: ProResProfile, resolvedScene?: ResolvedScene, batchDeadline?: AbortSignal,
-  preparedCaptions?: readonly PreparedRenderCaptionTrack[], batchRevisionTag?: string) {
+  preparedCaptions?: readonly PreparedRenderCaptionTrack[], batchRevisionTag?: string, batchMediaStage?: string) {
   const scene = resolvedScene ?? await selectRenderScene(requested, module);
   const { Component, config: authored, props } = scene;
   const options = resolveSceneRenderOptions(requested, scene);
@@ -2259,7 +2288,7 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
     : packSourceMp4Chapters(options.sourceChapters, config.durationInFrames, multiRanges ?? [{ startFrame, endFrame }]);
   if (chapters.length && !isMp4Output(options.out)) throw new Error("Chapters require MP4 video output");
   const captioned = options.captionTrack === undefined && options.captionTracks === undefined
-    ? undefined : await prepareMp4CaptionRender(options, {
+    ? undefined : await prepareMp4CaptionRender(batchMediaStage === undefined ? options : { ...options, out: batchMediaStage }, {
       fps: config.fps, durationInFrames: config.durationInFrames,
       ...(multiRanges ? { frameRanges: multiRanges } : { startFrame, endFrame }),
     }, preparedCaptions);
@@ -2331,7 +2360,7 @@ async function renderInput(requested: RenderOptions, input: string, module: Inpu
       });
       return { ...rendered, out, ...subtitles, end_to_end_ms: performance.now() - started };
     }
-    const result = await renderNative();
+    const result = await renderNative(batchMediaStage);
     await pipeline?.close();
     return result;
   } catch (error) {
