@@ -12,7 +12,7 @@ export { extractAudio, type ExtractAudioOptions } from "./extract-audio";
 export { getSilentParts, type GetSilentPartsOptions, type SilentPart, type SilentPartsResult } from "./silent-parts";
 export { combineChunks, type CombineChunksOptions } from "./combine-chunks";
 import { ArtifactThumbnail, type ArtifactProps, type EmittedArtifact, type OnArtifact } from "./artifact";
-import { withCliArtifactDirectory } from "./cli-artifacts";
+import { assertNewCliArtifactDirectory, resolveCliArtifactDirectory, withBatchCliArtifactRoot, withCliArtifactDirectory } from "./cli-artifacts";
 import { inspectBatchNarration, readBatchNarrationManifest, type BatchCompositionNarration, type BatchNarrationPlan, type PreparedBatchNarration } from "./batch-narration";
 export type { BatchCompositionNarration, BatchNarrationPlan } from "./batch-narration";
 import { verifyBatchMp4 } from "./verify-batch-mp4";
@@ -30,7 +30,7 @@ import { makePreviewReplyReader } from "./preview-reply-reader.ts";
 import { launchPreviewTransport } from "./preview-transport.ts";
 import { link, lstat, mkdir, mkdtemp, opendir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { resolve, dirname, extname, isAbsolute, join, sep } from "node:path";
+import { basename, resolve, dirname, extname, isAbsolute, join, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
 import { withRemotionRoot } from "./remotion-entry";
@@ -588,6 +588,8 @@ export type BatchPlannedExport = BatchExport & Readonly<{
   durationSeconds: number;
   dimensions: Readonly<{ width: number; height: number }> | null;
   status: "ready" | "exists";
+  /** Planned location for video frame artifacts; exists only if files were emitted. */
+  artifactsDir?: string;
   /** Explicit encoder controls resolved by the batch; not a measured output bitrate. */
   encoding?: Readonly<{ targetVideoBitrateBps?: number; x264Preset?: X264Preset; targetAudioBitrateBps?: number }>;
   /** Present only after an existing MP4 passes a packet and metadata check. */
@@ -620,6 +622,8 @@ export type RenderBatchOptions = CompositionEntryOptions & Pick<RenderOptions,
   "renderer" | "engine" | "fonts" | "timeoutMs" | "configOverrides" | "scale" | "muted" | "enforceAudioTrack" | "reuseStaticFrames" | "crf" | "videoBitrate" | "x264Preset" | "av1Preset" | "sampleRate" | "audioBitrate"> & RangeOptions & {
   input: string;
   outDir: string;
+  /** New directory, separate from outDir, with a subdirectory per video filename. */
+  artifactsDir?: string;
   /** Shared time limit for batch preparation and all exports, before cleanup. */
   totalTimeoutMs?: number;
   /** Opt in to two independent native CPU exports. Default 1. */
@@ -763,6 +767,9 @@ export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]>
             if (job.verifiedFile !== undefined && (!existing || batchFileIdentity(existing) !== job.verifiedFile)) {
               throw new Error("Verified MP4 changed during the batch; rerun verification: " + result.out);
             }
+            if (!existing && options.artifactsDir !== undefined) {
+              throw new Error("Output disappeared after batch artifact planning; rerun the batch: " + result.out);
+            }
             if (existing) {
               options.onCompositionSkipped?.({ id, out: result.out,
                 ...(job.planned.verification === undefined ? {} : { verification: job.planned.verification }) });
@@ -771,8 +778,9 @@ export function renderBatch(options: RenderBatchOptions): Promise<BatchExport[]>
           }
           await job.narration?.ensureUnchanged();
           signal?.throwIfAborted();
-          await renderInput(signal === request.signal ? request : { ...request, signal }, input, module,
-            performance.now(), undefined, undefined, scene, stopFinalizing, job.preparedCaptions, job.revisionTag);
+          await withCliArtifactDirectory(job.planned.artifactsDir, { files: [result.out] }, onArtifact =>
+            renderInput({ ...request, signal, onArtifact }, input, module, performance.now(), undefined,
+              undefined, scene, stopFinalizing, job.preparedCaptions, job.revisionTag));
           completed[index] = result;
           options.onCompositionComplete?.(result);
         } catch (cause) {
@@ -883,6 +891,9 @@ async function prepareBatch<T>(
     throw new TypeError("Batch progress, completion and skip handlers must be functions");
   }
   const input = inputPath(entry), outDir = resolve(options.outDir);
+  const artifactsRoot = options.artifactsDir === undefined ? undefined :
+    await resolveCliArtifactDirectory(options.artifactsDir, { files: [], folders: [outDir] });
+  if (artifactsRoot !== undefined) await assertNewCliArtifactDirectory(artifactsRoot);
   const selection = compositionIds?.slice();
   const configOverrides = { ...options.configOverrides };
   const rangeOptions = { startFrame: options.startFrame, endFrame: options.endFrame, frames: options.frames,
@@ -933,6 +944,9 @@ async function prepareBatch<T>(
       const scene = sceneFromRootEntry(await resolveEntry(catalog.get(id)!, true, wrapperProps, signal, metadataTimeoutMs));
       const selectedCodec = codec ?? scene.defaultCodec ?? "h264";
       const out = await defaultDestination(outDir, scene, exportSuffix[selectedCodec]);
+      if (artifactsRoot !== undefined && audioFormatForOutput(out)) {
+        throw new Error("Batch --artifacts-dir requires video output: " + id);
+      }
       if (revision !== undefined && !isMp4Output(out)) throw new Error("Batch revision requires MP4 output: " + id);
       const nameKey = out.normalize("NFC").toLowerCase();
       if (outputs.has(nameKey)) throw new Error("Duplicate batch output filename: " + out);
@@ -1023,6 +1037,7 @@ async function prepareBatch<T>(
         new Bun.CryptoHasher("sha256").update(JSON.stringify(stampFields)).digest("hex");
       jobs.push({ result, request, scene, revisionTag, mp4PixelFormat, audioSampleRate: resolvedSampleRate ?? 48_000, preparedCaptions, narration, planned: { ...result, fps: config.fps,
         durationSeconds: frames / config.fps, dimensions, status: existing ? "exists" : "ready",
+        ...(artifactsRoot === undefined || (existing && skipExisting) ? {} : { artifactsDir: join(artifactsRoot, basename(out)) }),
         ...(encoding === undefined ? {} : { encoding }),
         ...(chapters === undefined ? {} : { chapters }),
         ...(narration === undefined ? {} : { narration: narration.plan }),
@@ -1061,7 +1076,8 @@ async function prepareBatch<T>(
       }
     }
     signal?.throwIfAborted();
-    return use(jobs, input, module, deadline);
+    return withBatchCliArtifactRoot(dryRun || jobs.every(job => !job.planned.artifactsDir) ? undefined : artifactsRoot,
+      () => use(jobs, input, module, deadline));
   };
   if (options.remotionEntry) return withRemotionRoot(input, root => run({ root }), { ...options, isRendering: true });
   requireNativeEntryOptions(options);

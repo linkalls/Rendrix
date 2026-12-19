@@ -1477,3 +1477,77 @@ test.skipIf(!nativeAvailable)("batch enforce audio produces synchronized silence
   expect(await Bun.file(silent.out).bytes()).toEqual(shortBytes);
 
 }), 30_000);
+
+function batchArtifactFixture() {
+  return `
+    import { Artifact, Composition, useCurrentFrame } from "rendrix";
+    const Scene = ({name, fail}) => {
+      const frame = useCurrentFrame();
+      return <div style={{background:"red", width:64, height:64}}>
+        {frame === 0 && name && <Artifact filename="lesson/note.txt" content={name + " 日本語"} />}
+        {frame === 1 && fail && <Artifact filename="lesson" content="collides with a directory" />}
+      </div>;
+    };
+    const timing = {width:64,height:64,durationInFrames:2,fps:10};
+    export const root = () => <>
+      <Composition id="One" {...timing} component={Scene} defaultProps={{name:"第一章"}} />
+      <Composition id="Two" {...timing} component={Scene} defaultProps={{name:"第二章"}} />
+      <Composition id="Empty" {...timing} component={Scene} />
+    </>;
+  `;
+}
+
+test("batch artifact dry run checks paths and media kinds without creating files", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "videos"), artifacts = join(dir, "sidecars");
+  await Bun.write(entry, batchArtifactFixture());
+  const args = [entry, "--out-dir", outDir, "--dry-run", "--engine", join(dir, "no-engine")];
+  const plan = await run(...args, "--artifacts-dir", artifacts);
+  if (plan.code) throw new Error(plan.err);
+  expect(JSON.parse(plan.out).plan.map(({artifactsDir}: {artifactsDir: string}) => artifactsDir))
+    .toEqual(["One.mp4","Two.mp4","Empty.mp4"].map(name => join(artifacts, name)));
+  await expect(stat(outDir)).rejects.toMatchObject({code: "ENOENT"});
+  await expect(stat(artifacts)).rejects.toMatchObject({code: "ENOENT"});
+  await mkdir(artifacts);
+  const cases = [
+    [artifacts, "already exists"],
+    [outDir, "must not overlap"],
+    [dir, "must not overlap"],
+    [join(outDir, "nested"), "ENOENT"],
+    [join(dir, "new-sidecars"), "requires video output: One", "--codec", "wav"],
+  ];
+  for (const [root, message, ...flags] of cases) {
+    const check = await run(...args, "--artifacts-dir", root!, ...flags);
+    expect(check.code).toBe(1);
+    expect(check.err).toContain(message!);
+  }
+  expect(await readdir(artifacts)).toEqual([]);
+}));
+
+test.skipIf(!nativeAvailable)("batch frame artifacts survive a later failed video and resume into a new directory", () => workspace(async dir => {
+  const entry = join(dir, "entry.tsx"), outDir = join(dir, "videos"), first = join(dir, "first-sidecars"), next = join(dir, "next-sidecars");
+  const props = join(dir, "fail.json");
+  await Bun.write(entry, batchArtifactFixture());
+  await Bun.write(props, JSON.stringify([{id:"Two",props:{fail:true}}]));
+  const args = [entry, "--out-dir", outDir, "--renderer", "cpu"];
+  const failed = await run(...args, "--artifacts-dir", first, "--props-manifest", props);
+  expect(failed.code).toBe(1);
+  expect(failed.err).toContain("Batch stopped at Two; finished: One");
+  const movie = join(outDir, "One.mp4");
+  expect(probe(movie).streams[0]).toMatchObject({codec_name: "h264", nb_frames: "2"});
+  const bytes = Buffer.from(await Bun.file(movie).arrayBuffer());
+  expect(await Bun.file(join(first, "One.mp4", "lesson", "note.txt")).text()).toBe("第一章 日本語");
+  expect(await readdir(first)).toEqual(["One.mp4"]);
+  expect(await readdir(outDir)).toEqual(["One.mp4"]);
+
+  const resumed = await run(...args, "--artifacts-dir", next, "--skip-existing", "--verify-existing");
+  if (resumed.code) throw new Error(resumed.err);
+  expect(JSON.parse(resumed.out).skipped[0]).toMatchObject({id:"One",verification:"mp4-packets"});
+  expect(await Bun.file(join(next, "Two.mp4", "lesson", "note.txt")).text()).toBe("第二章 日本語");
+  expect(await readdir(next)).toEqual(["Two.mp4"]);
+  expect(Buffer.from(await Bun.file(movie).arrayBuffer())).toEqual(bytes);
+  expect(await Bun.file(join(first, "One.mp4", "lesson", "note.txt")).text()).toBe("第一章 日本語");
+  const unused = join(dir, "unused-sidecars");
+  const skipped = await run(...args, "--artifacts-dir", unused, "--skip-existing", "--verify-existing");
+  if (skipped.code) throw new Error(skipped.err);
+  await expect(stat(unused)).rejects.toMatchObject({code: "ENOENT"});
+}), 30_000);
