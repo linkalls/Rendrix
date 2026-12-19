@@ -43,10 +43,11 @@ export type AddMp4CaptionTracksOptions = Mp4EditOptions & {
   append?: boolean;
 };
 type CheckedCaptionInput = { captionsFile: string; language: string; inheritLanguage: boolean };
-type RemoveCaptionSelector =
+type RemoveTrackSelector =
   | { /** Zero-based selectable mov_text track, or "all". */ track: number | "all"; language?: never }
   | { track?: never; /** Unique existing mov_text language tag. */ language: string };
-export type RemoveMp4CaptionsOptions = Mp4EditOptions & RemoveCaptionSelector;
+export type RemoveMp4CaptionsOptions = Mp4EditOptions & RemoveTrackSelector;
+export type RemoveMp4AudioOptions = Mp4EditOptions & RemoveTrackSelector;
 type DefaultTrackSelector =
   | { track: number; language?: never }
   | { track?: never; language: string };
@@ -56,7 +57,7 @@ export type AddMp4AudioOptions = Mp4EditOptions & { audioFile: string; language?
 type Edit =
   | { kind: "add-audio"; audioFile: string; language: string; name?: string }
   | ({ kind: "default-caption" | "default-audio" } & DefaultTrackSelector)
-  | ({ kind: "remove-captions" } & RemoveCaptionSelector)
+  | ({ kind: "remove-captions" | "remove-audio" } & RemoveTrackSelector)
   | { kind: "chapters"; chapters: readonly TimedMp4Chapter[] }
   | { kind: "captions"; tracks: readonly CheckedCaptionInput[]; append: boolean; replaceTrack?: number; replaceLanguage?: string; offsetMs?: number };
 export const maxCaptionTracks = 16;
@@ -126,22 +127,33 @@ function sameTrack(a: Track, b: Track) {
 }
 
 /** Remove selectable text tracks without touching the encoded media or chapters. */
-export async function removeMp4Captions(options: RemoveMp4CaptionsOptions) {
+export function removeMp4Captions(options: RemoveMp4CaptionsOptions) {
+  return removeMp4Tracks(options, "remove-captions");
+}
+
+/** Remove AAC tracks from a copy while keeping video, captions and chapters. */
+export function removeMp4Audio(options: RemoveMp4AudioOptions) {
+  return removeMp4Tracks(options, "remove-audio");
+}
+
+async function removeMp4Tracks(options: Mp4EditOptions & RemoveTrackSelector, kind: "remove-captions" | "remove-audio") {
+  const operation = kind === "remove-audio" ? "removeMp4Audio" : "removeMp4Captions";
+  const medium = kind === "remove-audio" ? "audio" : "subtitle";
   const { track, language } = options;
   for (const key of Object.keys(options)) if (key !== "track" && key !== "language" && (key === "chapters" || !optionKeys.has(key))) {
-    throw new Error("Unsupported removeMp4Captions option: " + key);
+    throw new Error("Unsupported " + operation + " option: " + key);
   }
   if ((track === undefined) === (language === undefined)) {
-    throw new Error("Choose a subtitle track or a language, not both");
+    throw new Error("Choose an explicit " + medium + " track or a language, not both");
   }
   if (language !== undefined && (typeof language !== "string" || !/^[a-z]{3}$/iu.test(language))) {
     throw new Error("language must be a three-letter MP4 tag, e.g. jpn or eng");
   }
   if (track !== undefined && track !== "all" && (!Number.isSafeInteger(track) || track < 0)) {
-    throw new RangeError("Expected a zero-based subtitle track or all");
+    throw new RangeError("Expected a zero-based " + medium + " track or all");
   }
   const selector = track !== undefined ? { track } : { language: language!.toLowerCase() };
-  const { captionCount: _captionCount, ...result } = await editMp4(options, { kind: "remove-captions", ...selector });
+  const { captionCount: _captionCount, ...result } = await editMp4(options, { kind, ...selector });
   return result;
 }
 
@@ -305,7 +317,8 @@ function srtText(cues: readonly Subtitle[]) {
 
 async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: number) {
   const operation = edit.kind === "chapters" ? "setMp4Chapters" : edit.kind === "captions" ? "addMp4Captions" :
-    edit.kind === "add-audio" ? "addMp4Audio" : edit.kind === "default-caption" ? "setDefaultMp4Caption" : edit.kind === "default-audio" ? "setDefaultMp4Audio" : "removeMp4Captions";
+    edit.kind === "add-audio" ? "addMp4Audio" : edit.kind === "default-caption" ? "setDefaultMp4Caption" : edit.kind === "default-audio" ? "setDefaultMp4Audio" :
+      edit.kind === "remove-audio" ? "removeMp4Audio" : "removeMp4Captions";
   const input = localAudioPath(options.input, "input", operation);
   const outputLocation = localAudioPath(options.outputLocation, "outputLocation", operation);
   if (extname(input).toLowerCase() !== ".mp4" || extname(outputLocation).toLowerCase() !== ".mp4") {
@@ -384,21 +397,33 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
     else if (edit.kind === "default-caption") newDefault = matches[0]!;
     else replacing = matches[0]!;
   }
-  let defaultAudio: number | undefined;
-  if (edit.kind === "default-audio") {
-    if (edit.track !== undefined) defaultAudio = edit.track;
-    else {
+  let defaultAudio: number | undefined, removingAudio: number | "all" | undefined;
+  if (edit.kind === "default-audio" || edit.kind === "remove-audio") {
+    let selected = edit.track;
+    if (selected === undefined) {
       const matches = audios.flatMap((audio, index) =>
         (audio.tags as { language?: string } | undefined)?.language === edit.language ? [index] : []);
       if (!matches.length) throw new Error("No audio track tagged " + edit.language);
       if (matches.length > 1) throw new Error("Multiple audio tracks tagged " + edit.language + " (" +
         matches.join(", ") + "); choose one with --track");
-      defaultAudio = matches[0]!;
+      selected = matches[0]!;
     }
-    if (!audios[defaultAudio]) throw new Error("Audio track " + defaultAudio + " does not exist");
+    if (selected === "all" && !audios.length) throw new Error("No audio tracks to remove");
+    if (typeof selected === "number" && !audios[selected]) throw new Error("Audio track " + selected + " does not exist");
+    if (edit.kind === "remove-audio") removingAudio = selected;
+    else if (typeof selected === "number") defaultAudio = selected;
   }
-  const expectedAudios = defaultAudio === undefined ? audios : audios.map((audio, i) =>
-    ({ ...audio, disposition: { ...audio.disposition as object, default: Number(i === defaultAudio) } }));
+  const keptAudio = audios.flatMap((track, sourceIndex) =>
+    removingAudio === "all" || removingAudio === sourceIndex ? [] : [{ track, sourceIndex }]);
+  const isDefault = (track: Track | undefined) =>
+    (track?.disposition as { default?: number } | undefined)?.default === 1;
+  const promoteFirstAudio = typeof removingAudio === "number" && isDefault(audios[removingAudio]) &&
+    !keptAudio.some(({ track }) => isDefault(track));
+  const expectedAudios = keptAudio.map(({ track, sourceIndex }, i) => {
+    const flag = defaultAudio !== undefined ? Number(sourceIndex === defaultAudio)
+      : promoteFirstAudio && i === 0 ? 1 : undefined;
+    return flag === undefined ? track : { ...track, disposition: { ...track.disposition as object, default: flag } };
+  });
   const replaced = replacing === undefined ? undefined : captions[replacing];
   if (replacing !== undefined && !replaced) throw new Error("Subtitle track " + replacing + " does not exist");
   const newCaptionIndex = replacing ?? captions.length;
@@ -435,13 +460,12 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
   if (!Number.isSafeInteger(timescale) || timescale < 1 || timescale > 2_147_483_647) {
     throw new Error("Unsupported video time base");
   }
-  const mediaSelectors = ["v:0", ...audios.map((_, i) => "a:" + i)];
+  const mediaSelectors = ["v:0", ...keptAudio.map(({ sourceIndex }) => "a:" + sourceIndex)];
   // Without explicit dispositions ffmpeg can mark the first track default when none is authored.
   const disposition = (track: Track) => Object.entries(track.disposition ?? {})
     .filter(([, enabled]) => enabled === 1).map(([name]) => name).join("+") || "0";
   // The MP4 muxer enables a remaining alternate subtitle when all are disabled.
   // Define that case explicitly when deleting the only default.
-  const isDefault = (caption: Track | undefined) => (caption?.disposition as { default?: number } | undefined)?.default === 1;
   const promoteFirst = typeof removing === "number" && isDefault(captions[removing]) &&
     surviving.length > 0 && !surviving.some(({ caption }) => isDefault(caption));
   const expectedSurvivors = surviving.map(item => {
@@ -506,7 +530,7 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
       "-movflags", "+faststart", "-f", "mp4", staged,
     ], "MP4 " + edit.kind + " remux", timeoutMs, signal, textOutput);
     const result = await probe(staged), patched = editTracks(result, true);
-    if (!sameTrack(picture, patched.picture) || audios.length + Number(!!alternate) !== patched.audios.length ||
+    if (!sameTrack(picture, patched.picture) || keptAudio.length + Number(!!alternate) !== patched.audios.length ||
         expectedAudios.some((audio, i) => !sameTrack(audio, patched.audios[i]!)) || result.format?.duration !== source.format?.duration) {
       throw new Error("MP4 remux changed a media track or its duration");
     }
@@ -556,7 +580,7 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
         }
       }
     }
-    const after = await fingerprints(staged, [...mediaSelectors, ...surviving.map(({ outputIndex }) => "s:" + outputIndex)]);
+    const after = await fingerprints(staged, ["v:0", ...keptAudio.map((_, i) => "a:" + i), ...surviving.map(({ outputIndex }) => "s:" + outputIndex)]);
     if (before.some((packet, i) => packet.count !== after[i]?.count || packet.sha256 !== after[i]?.sha256)) {
       throw new Error("MP4 remux changed media packets, timing, or padding");
     }
@@ -575,6 +599,7 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
     return { outputLocation, chapterCount: result.chapters?.length ?? 0, captionCount: newCaptions.reduce((total, track) => total + track.cues.length, 0), durationSeconds,
       videoPackets: before[0]!.count, audioPackets: before.slice(1, mediaSelectors.length).reduce((count, packet) => count + packet.count, 0),
       ...(alternate ? { addedTrack: audios.length } : {}),
+      ...(removingAudio !== undefined ? { removedTracks: audios.length - keptAudio.length } : {}),
       ...((defaultAudio ?? newDefault) === undefined ? {} : { defaultTrack: defaultAudio ?? newDefault }) };
   } finally {
     await rm(work, { recursive: true, force: true });

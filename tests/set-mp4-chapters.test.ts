@@ -3,7 +3,7 @@ import { chmod, link, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addMp4Audio, addMp4Captions, extractMp4Captions, extractMp4Chapters, removeMp4Captions, setDefaultMp4Audio, setDefaultMp4Caption, setMp4Chapters } from "rendrix/render";
+import { addMp4Audio, addMp4Captions, extractMp4Captions, extractMp4Chapters, removeMp4Audio, removeMp4Captions, setDefaultMp4Audio, setDefaultMp4Caption, setMp4Chapters } from "rendrix/render";
 import { mp4FileStatus, publishStagedMp4 } from "../packages/rendrix/src/publish-mp4";
 import { chapterManifestFromProbe } from "../packages/rendrix/src/extract-mp4-chapters";
 
@@ -305,7 +305,7 @@ test.skipIf(process.platform === "win32" || !has("libx264"))(
     } finally { await rm(dir, { recursive: true, force: true }); }
   }, 30_000);
 
-test.skipIf(!has("libx264") || !has("mov_text") || !has("aac"))("add-audio CLI appends named AAC without changing existing packets, defaults, or chapters", async () => {
+test.skipIf(!has("libx264") || !has("mov_text") || !has("aac"))("audio append and removal preserve kept packets, defaults, and chapters", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-add-audio-"));
   try {
     const path = (name: string) => join(dir, name);
@@ -342,6 +342,32 @@ test.skipIf(!has("libx264") || !has("mov_text") || !has("aac"))("add-audio CLI a
     await expect(addMp4Audio({ input: source, audioFile: take, outputLocation: alias, force: true })).rejects.toThrow("differ from the M4A input");
     expect(await Bun.file(source).bytes()).toEqual(before);
     expect(await Bun.file(take).bytes()).toEqual(takeBefore);
+
+    const japanese = path("japanese.mp4"), quiet = path("quiet.mp4");
+    const dropped = JSON.parse(run([process.execPath, cli, "remove-audio", output, "--language", "ENG",
+      "--out", japanese]).toString());
+    expect(dropped.removedTracks).toBe(1);
+    expect(packets(japanese, "a:0")).toBe(packets(take, "a:0"));
+    const promoted = JSON.parse(run([ffprobe, "-v", "error", "-select_streams", "a",
+      "-show_entries", "stream_tags=language,handler_name:stream_disposition=default", "-of", "json", japanese]).toString()).streams;
+    expect(promoted).toEqual([{ disposition: { default: 1 }, tags: { language: "jpn", handler_name: "日本語 <解説>" } }]);
+    const muted = JSON.parse(run([process.execPath, cli, "remove-audio", output, "--all", "--out", quiet]).toString());
+    expect(muted.removedTracks).toBe(2);
+    expect(packets(quiet, "a:0")).toBe("");
+    for (const edited of [japanese, quiet]) {
+      for (const stream of ["v:0", "s:0"]) expect(packets(edited, stream)).toBe(packets(source, stream));
+      expect(await extractMp4Chapters({ input: edited })).toEqual(chapters);
+      expect(inspect(edited).format.duration).toBe(inspect(source).format.duration);
+    }
+    const sameLang = path("same-language.mp4"), keptDefault = path("kept-default.mp4");
+    await addMp4Audio({ input: source, audioFile: take, outputLocation: sameLang, language: "eng" });
+    const sameLangBefore = await Bun.file(sameLang).bytes();
+    await expect(removeMp4Audio({ input: sameLang, language: "eng", outputLocation: refused })).rejects.toThrow("Multiple audio tracks tagged eng");
+    expect(await Bun.file(refused).exists()).toBe(false);
+    await expect(removeMp4Audio({ input: sameLang, track: 1, outputLocation: sameLang, force: true })).rejects.toThrow("output must differ");
+    await removeMp4Audio({ input: sameLang, track: 1, outputLocation: keptDefault });
+    expect(packets(keptDefault, "a:0")).toBe(packets(source, "a:0"));
+    expect(await Bun.file(sameLang).bytes()).toEqual(sameLangBefore);
 
     const silent = path("silent.mp4"), first = path("first.mp4");
     run([ffmpeg, "-v", "error", "-i", source, "-map", "0:v:0", "-map_chapters", "-1", "-c", "copy", silent]);

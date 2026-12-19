@@ -897,6 +897,13 @@ the video. This copies packets without re-encoding, trimming, or padding, verifi
 existing media and chapters, and keeps the current default audio (if present).
 The original files are not changed. The API is `addMp4Audio()` from `rendrix/render`.
 
+To drop an alternate soundtrack, use
+`bun run rendrix remove-audio bilingual.mp4 --language eng --out japanese-only.mp4`.
+Use `--track N` when language tags are duplicated, or `--all` for a silent copy.
+Removing the only default promotes the first remaining audio track. The command
+verifies that the picture, kept audio, subtitles, chapters and duration survived
+unchanged. It never overwrites the source. The API is `removeMp4Audio()`.
+
 To keep all embedded subtitles but change which one is marked default, run
 `bun run rendrix set-default-caption lesson.mp4 --track 1 --out english-default.mp4`.
 For the default **audio** language instead, use

@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { replaceAudio, validateAudioEdits } from "./replace-audio";
 import { extractAudio, listAudioTracks } from "./extract-audio";
 import { getSilentParts } from "./silent-parts";
-import { addMp4Audio, addMp4Captions, addMp4CaptionTracks, removeMp4Captions, setDefaultMp4Audio, setDefaultMp4Caption, setMp4Chapters, validateMp4CaptionTracks, type TimedMp4Chapter } from "./set-mp4-chapters";
+import { addMp4Audio, addMp4Captions, addMp4CaptionTracks, removeMp4Audio, removeMp4Captions, setDefaultMp4Audio, setDefaultMp4Caption, setMp4Chapters, validateMp4CaptionTracks, type TimedMp4Chapter } from "./set-mp4-chapters";
 import { readChapterArray } from "./cli-chapters";
 import { extractMp4Captions, listMp4CaptionTracks } from "./extract-mp4-captions";
 import { writePlainWebVtt } from "./webvtt-text";
@@ -17,6 +17,7 @@ export const extractChaptersUsage = "Usage: rendrix extract-chapters INPUT.mp4 [
 export const extractCaptionsUsage = "Usage: rendrix extract-captions INPUT.mp4 [--list | [--track N | --language TAG] [--chapter N | --at SECONDS --until SECONDS] [--format srt|vtt|json]] [--timeout-ms N]";
 export const addAudioUsage = "Usage: rendrix add-audio INPUT.mp4 --audio-m4a TRACK.m4a --out OUTPUT.mp4 [--language jpn] [--name NAME] [--timeout-ms N] [--force]";
 export const addCaptionsUsage = "Usage: rendrix add-captions INPUT.mp4 (--captions FILE.srt|FILE.vtt [--language jpn] [--offset-ms=N] | --caption-manifest TRACKS.json) --out OUTPUT.mp4 [--append | --replace-track N | --replace-language TAG] [--timeout-ms N] [--force]";
+export const removeAudioUsage = "Usage: rendrix remove-audio INPUT.mp4 (--track N | --language TAG | --all) --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const removeCaptionsUsage = "Usage: rendrix remove-captions INPUT.mp4 (--track N | --language TAG | --all) --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const defaultCaptionUsage = "Usage: rendrix set-default-caption INPUT.mp4 (--track N | --language TAG) --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const defaultAudioUsage = "Usage: rendrix set-default-audio INPUT.mp4 (--track N | --language TAG) --out OUTPUT.mp4 [--timeout-ms N] [--force]";
@@ -302,22 +303,28 @@ export async function addCaptionsCli(args: string[]) {
   });
 }
 
-export async function removeCaptionsCli(args: string[]) {
+export function removeCaptionsCli(args: string[]) { return removeTrackCli(args, "captions"); }
+export function removeAudioCli(args: string[]) { return removeTrackCli(args, "audio"); }
+
+async function removeTrackCli(args: string[], kind: "captions" | "audio") {
+  const usage = kind === "audio" ? removeAudioUsage : removeCaptionsUsage;
+  const remove = kind === "audio" ? removeMp4Audio : removeMp4Captions;
+  const operation = "remove-" + kind;
   const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
     options: { track: { type: "string" }, language: { type: "string", multiple: true }, all: { type: "boolean" }, out: { type: "string" },
       "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
-  const input = checkInput(positionals, tokens, removeCaptionsUsage, "Caption commands");
+  const input = checkInput(positionals, tokens, usage, operation);
   const languages = values.language ?? [];
   if (languages.length > 1) throw new Error("Pass --language only once");
   if (values.out === undefined || Number(Boolean(values.all)) + Number(values.track !== undefined) + languages.length !== 1) {
-    throw new Error(removeCaptionsUsage);
+    throw new Error(usage);
   }
   const selector = languages[0] !== undefined ? { language: languages[0] }
     : { track: values.all ? "all" as const : numberFlag(values.track, "--track", true)! };
-  const outputLocation = local(values.out, "Caption commands");
+  const outputLocation = local(values.out, operation);
   const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
-  await withCancellation("remove-captions", async signal => {
-    console.log(JSON.stringify(await removeMp4Captions({ input, outputLocation, ...selector, timeoutMs, force: values.force, signal })));
+  await withCancellation(operation, async signal => {
+    console.log(JSON.stringify(await remove({ input, outputLocation, ...selector, timeoutMs, force: values.force, signal })));
   });
 }
 
