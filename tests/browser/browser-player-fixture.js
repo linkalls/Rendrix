@@ -939,6 +939,21 @@ void (async () => {
   good(mediaHost.querySelector("button") && mediaHost.querySelector("video") === clickVideo &&
     clickVideo.currentTime === retainedTime, "re-enabling the target retains the same media element and frame");
   good(mediaRef.current.getContainerNode() === clickContainer, "the container is stable across control changes");
+  await phase("double-click fullscreen preserves frame and playback");
+  const doubleClickProps = { ...clickable, doubleClickToFullscreen: true };
+  renderMedia(doubleClickProps, "clickable");
+  const fullscreenEdges = [];
+  clickPlayer.addEventListener("fullscreenchange", event => fullscreenEdges.push(event.detail.isFullscreen));
+  await fetch("/enter-preview-fullscreen", { method: "POST" });
+  await untilMedia(() => clickPlayer.isFullscreen() && fullscreenEdges.length === 1, "double click did not enter fullscreen");
+  good(document.fullscreenElement === clickContainer && clickVideo.paused,
+    "fullscreen contains the existing picture and control without playing");
+  await fetch("/exit-preview-fullscreen", { method: "POST" });
+  await untilMedia(() => !clickPlayer.isFullscreen() && fullscreenEdges.length === 2, "double click did not exit fullscreen");
+  await new Promise(resolve => setTimeout(resolve, 240));
+  good(fullscreenEdges.join(",") === "true,false" && edges.join(",") === "play,pause" &&
+    clickVideo.paused && clickVideo.currentTime === retainedTime,
+    "neither double click triggers playback or changes the media clock");
   flushSync(() => mediaRoot.unmount());
   good(clickPlayer.getContainerNode() === null, "a retained ref does not expose an unmounted node");
   mediaHost.remove();
