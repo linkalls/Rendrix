@@ -61,6 +61,30 @@ test.skipIf(!mediaAvailable)("replaces only one selectable subtitle, leaving the
     expect(stream(output, 0)).toBe(stream(input, 0));
     expect(stream(output, 1)).toContain("修正版の字幕");
     expect(inspect(output).streams.filter((track: { codec_type: string }) => track.codec_type === "subtitle")[1]?.tags?.language).toBe("fra");
+    const shifted = file("offset.mp4"), late = file("late.mp4");
+    const sourceBytes = await readFile(input);
+    const signature = (path: string, specifier: string) => run(ffprobe, ["-v", "error", "-select_streams", specifier,
+      "-show_packets", "-show_data_hash", "sha256", "-show_entries", "packet=pts,dts,duration,data_hash", "-of", "csv=p=0", path]);
+    await writeFile(captionsFile, "1\n00:00:00,005 --> 00:00:00,100\nOmit at start\n\n" +
+      "2\n00:00:00,230 --> 00:00:00,920\n調整後\n\n" +
+      "3\n00:00:01,820 --> 00:00:01,990\n末尾\n");
+    const shift = (dst: string, ...extra: string[]) => run(process.execPath,
+      [cliPath, "add-captions", input, "--out", dst, "--captions", captionsFile, "--replace-track", "0", ...extra]);
+    shift(shifted, "--offset-ms", "-300");
+    expect(stream(shifted, 0)).not.toContain("Omit at start");
+    expect(stream(shifted, 0)).toContain("00:00:00,000 --> 00:00:00,620\n調整後");
+    shift(late, "--offset-ms=+100");
+    expect(stream(late, 0)).toContain("00:00:01,920 --> 00:00:02,000\n末尾");
+    for (const dst of [shifted, late]) {
+      expect(inspect(dst)).toEqual(inspect(input));
+      for (const specifier of ["v:0", "a:0", "s:1"]) expect(signature(dst, specifier)).toBe(signature(input, specifier));
+    }
+    const beforeShifted = await readFile(shifted);
+    expect(() => shift(shifted, "--offset-ms=3000", "--force")).toThrow("leaves no cues");
+    expect(() => shift(shifted, "--offset-ms=1.5", "--force")).toThrow("requires integer milliseconds");
+    expect(() => shift(shifted, "--offset-ms=86400001", "--force")).toThrow("Caption offsetMs must be an integer");
+    expect(await readFile(shifted)).toEqual(beforeShifted);
+    expect(await readFile(input)).toEqual(sourceBytes);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

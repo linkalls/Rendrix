@@ -7,6 +7,7 @@ import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, mp4ChapterDura
 import { readCaptionFile } from "./preview-captions";
 import { mp4FileStatus, publishStagedMp4, sameFileRevision } from "./publish-mp4";
 import { parseSrt, type Subtitle } from "./timeline";
+import { cropCaptionInterval } from "./retime-captions";
 
 export type { TimedMp4Chapter } from "./mp4-chapters";
 type Mp4EditOptions = {
@@ -32,6 +33,8 @@ export type AddMp4CaptionsOptions = Mp4EditOptions & Mp4CaptionInput & {
   append?: boolean;
   /** Replace the zero-based mov_text track in place in the stream order. */
   replaceTrack?: number;
+  /** Delay (positive) or advance (negative) the new subtitles in integer milliseconds. */
+  offsetMs?: number;
 };
 export type AddMp4CaptionTracksOptions = Mp4EditOptions & {
   tracks: readonly Mp4CaptionInput[];
@@ -47,7 +50,7 @@ type Edit =
   | { kind: "default-caption"; track: number }
   | { kind: "remove-captions"; track: number | "all" }
   | { kind: "chapters"; chapters: readonly TimedMp4Chapter[] }
-  | { kind: "captions"; tracks: readonly CheckedCaptionInput[]; append: boolean; replaceTrack?: number };
+  | { kind: "captions"; tracks: readonly CheckedCaptionInput[]; append: boolean; replaceTrack?: number; offsetMs?: number };
 export const maxCaptionTracks = 16;
 type Track = Record<string, unknown>;
 type Probe = {
@@ -170,18 +173,21 @@ export function validateMp4CaptionTracks(value: unknown): asserts value is reado
 /** Add one selectable text track, without re-encoding the picture or sound. */
 export async function addMp4Captions(options: AddMp4CaptionsOptions) {
   for (const key of Object.keys(options)) {
-    if (key === "chapters" || !(optionKeys.has(key) || ["captionsFile", "language", "append", "replaceTrack"].includes(key))) {
+    if (key === "chapters" || !(optionKeys.has(key) || ["captionsFile", "language", "append", "replaceTrack", "offsetMs"].includes(key))) {
       throw new Error("Unsupported addMp4Captions option: " + key);
     }
   }
-  const { append = false, replaceTrack } = options;
+  const { append = false, replaceTrack, offsetMs } = options;
+  if (offsetMs !== undefined && (!Number.isSafeInteger(offsetMs) || Math.abs(offsetMs) > 86_400_000)) {
+    throw new RangeError("Caption offsetMs must be an integer from -86400000 to 86400000");
+  }
   if (replaceTrack !== undefined && (!Number.isSafeInteger(replaceTrack) || replaceTrack < 0 || replaceTrack >= maxCaptionTracks)) {
     throw new RangeError("replaceTrack must be a zero-based subtitle index from 0 to 15");
   }
   if (append && replaceTrack !== undefined) throw new Error("Cannot append and replace a subtitle track together");
   if (typeof append !== "boolean") throw new TypeError("Invalid addMp4Captions append option");
   const track = checkedCaptionInput(options, "addMp4Captions");
-  return editMp4(options, { kind: "captions", tracks: [track], append, replaceTrack });
+  return editMp4(options, { kind: "captions", tracks: [track], append, replaceTrack, offsetMs });
 }
 
 /** Add several selectable tracks in one verified remux, in this order. */
@@ -299,8 +305,14 @@ async function editMp4(options: Mp4EditOptions, edit: Edit, movieTimescale?: num
     const inherited = (replaced?.tags as { language?: string } | undefined)?.language;
     const language = track.inheritLanguage && inherited && /^[a-z]{3}$/u.test(inherited)
       ? inherited : track.language;
-    newCaptions.push({ ...track, language,
-      cues: normalizedCaptions(await readCaptionFile(track.captionsFile, signal, "MP4 captions"), durationMs) });
+    const cues = await readCaptionFile(track.captionsFile, signal, "MP4 captions");
+    const offset = edit.kind === "captions" ? edit.offsetMs ?? 0 : 0;
+    const shifted = offset === 0 ? normalizedCaptions(cues, durationMs) :
+      cropCaptionInterval(normalizedCaptions(cues, Infinity).map(cue => ({
+        ...cue, startMs: cue.startMs + offset, endMs: cue.endMs + offset,
+      })), 0, durationMs);
+    if (offset !== 0 && shifted.length === 0) throw new Error("Caption offset leaves no cues within the MP4");
+    newCaptions.push({ ...track, language, cues: shifted });
   }
   const encoder = process.env.RENDRIX_FFMPEG || "ffmpeg";
   const timescale = Number(/^1\/(\d+)$/u.exec(String(picture.time_base))?.[1]);
