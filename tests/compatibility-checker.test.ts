@@ -51,6 +51,56 @@ test("compatibility checker scans source without executing it and emits migratio
   }
 });
 
+
+test("migration CLI flags browser 3D entry points without rejecting Three.js math", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-browser-3d-"));
+  try {
+    const scene = join(root, "scene.tsx");
+    const clean = join(root, "geometry.ts");
+    await Bun.write(scene, [
+      'import { ThreeCanvas } from "@remotion/three";',
+      'import * as fiber from "@react-three/fiber";',
+      'import type { ThreeEvent } from "@react-three/fiber";',
+      'import { Vector3, WebGLRenderer as Renderer } from "three";',
+      'import * as THREE from "three";',
+      'void THREE.Vector3; void THREE["WebGLRenderer"];',
+      'function shadow(THREE: any) { return THREE.WebGLRenderer; }',
+      'void fiber.Canvas;',
+      'const gpu = await import("three/webgpu");',
+      'const kind = "webgpu";',
+      'canvas?.["getContext"]?.(kind);',
+      'canvas.getContext("bitmaprenderer");',
+      'let unknown = "webgl"; canvas.getContext(unknown);',
+      'throw new Error("do not execute the scene");',
+    ].join("\n"));
+    await Bun.write(clean, 'import { Vector3, Color } from "three";\n' +
+      'import type { WebGLRenderer } from "three";\n' +
+      'import type * as F from "@react-three/fiber";\n');
+    const run = (file: string) => Bun.spawn(
+      [process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", file],
+      { stdout: "pipe", stderr: "inherit" },
+    );
+    const cli = run(scene);
+    const report = await new Response(cli.stdout).json();
+    expect(await cli.exited).toBe(1);
+    expect(report.issues.map(({ line, api }: { line: number; api: string }) => [line, api])).toEqual([
+      [1, "@remotion/three"],
+      [2, "@react-three/fiber"],
+      [4, "three:WebGLRenderer"],
+      [6, "three:WebGLRenderer"],
+      [9, "three/webgpu"],
+      [11, "getContext:webgpu"],
+      [12, "getContext:bitmaprenderer"],
+    ]);
+    expect(report.issues[0].migration).toContain("Pre-render");
+    const geometry = run(clean);
+    expect(await new Response(geometry.stdout).json()).toEqual({ scannedFiles: 1, issues: [] });
+    expect(await geometry.exited).toBe(0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("checker detects directly extracted dynamic and CommonJS exports without executing them", async () => {
   const root = await mkdtemp(join(tmpdir(), "rendrix-compat-dynamic-"));
   try {
