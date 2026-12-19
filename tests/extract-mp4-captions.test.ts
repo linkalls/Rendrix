@@ -41,7 +41,7 @@ test.skipIf(!ffmpegOK)("extracts all 514 Japanese cues at their exact times, cho
     const original = await hash(out);
     const tracks = [
       {track:0,codec:"mov_text",language:"eng",isDefault:false,handlerName:"English Full"},
-      {track:1,codec:"mov_text",language:"jpn",isDefault:true,handlerName:"日本語・補足",isForced:true},
+      {track:1,codec:"mov_text",language:"jpn",isDefault:true,handlerName:"日本語・補足",isForced:true as const},
     ];
     expect(await listMp4CaptionTracks({ input: out })).toEqual(tracks);
     expect(JSON.parse(run(args(out, "--list")))).toEqual({ tracks });
