@@ -57,10 +57,25 @@ test.skipIf(!mediaAvailable)("replaces only one selectable subtitle, leaving the
       .rejects.toThrow("Cannot append and replace");
     const cliPath = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
     run(process.execPath, [cliPath, "add-captions", input, "--out", output, "--captions", captionsFile,
-      "--replace-track", "1", "--language", "fra", "--force"]);
+      "--replace-language", "ENG", "--language", "fra", "--force"]);
     expect(stream(output, 0)).toBe(stream(input, 0));
     expect(stream(output, 1)).toContain("修正版の字幕");
     expect(inspect(output).streams.filter((track: { codec_type: string }) => track.codec_type === "subtitle")[1]?.tags?.language).toBe("fra");
+    const updated = await readFile(output);
+    const duplicate = file("duplicate.mp4");
+    await addMp4CaptionTracks({ input: labeled, outputLocation: duplicate, tracks: [
+      { captionsFile: file("jpn.srt"), language: "jpn" },
+      { captionsFile: await subtitle("jpn-alt.srt", "別の日本語字幕"), language: "jpn" },
+    ] });
+    const retag = (src: string, ...args: string[]) => run(process.execPath,
+      [cliPath, "add-captions", src, "--out", output, "--captions", captionsFile, "--force", ...args]);
+    expect(() => retag(duplicate, "--replace-language", "jpn")).toThrow("Multiple subtitle tracks tagged jpn (0, 1)");
+    expect(() => retag(input, "--replace-language", "deu")).toThrow("No selectable subtitle track tagged deu");
+    expect(() => retag(input, "--replace-language", "ja-JP")).toThrow("three-letter MP4 tag");
+    expect(() => retag(input, "--replace-language", "eng", "--replace-track", "1")).toThrow("not both");
+    expect(() => retag(input, "--replace-language", "eng", "--append")).toThrow("cannot be combined");
+    expect(() => retag(input, "--replace-language", "eng", "--replace-language", "jpn")).toThrow("only once");
+    expect(await readFile(output)).toEqual(updated);
     const shifted = file("offset.mp4"), late = file("late.mp4");
     const sourceBytes = await readFile(input);
     const signature = (path: string, specifier: string) => run(ffprobe, ["-v", "error", "-select_streams", specifier,
@@ -69,7 +84,7 @@ test.skipIf(!mediaAvailable)("replaces only one selectable subtitle, leaving the
       "2\n00:00:00,230 --> 00:00:00,920\n調整後\n\n" +
       "3\n00:00:01,820 --> 00:00:01,990\n末尾\n");
     const shift = (dst: string, ...extra: string[]) => run(process.execPath,
-      [cliPath, "add-captions", input, "--out", dst, "--captions", captionsFile, "--replace-track", "0", ...extra]);
+      [cliPath, "add-captions", input, "--out", dst, "--captions", captionsFile, "--replace-language", "jpn", ...extra]);
     shift(shifted, "--offset-ms", "-300");
     expect(stream(shifted, 0)).not.toContain("Omit at start");
     expect(stream(shifted, 0)).toContain("00:00:00,000 --> 00:00:00,620\n調整後");

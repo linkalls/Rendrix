@@ -15,7 +15,7 @@ export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 (--audi
 export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--chapter N | --at SECONDS --until SECONDS] [--audio-stream-index N] [--timeout-ms N] [--force]";
 export const extractChaptersUsage = "Usage: rendrix extract-chapters INPUT.mp4 [--timeout-ms N]";
 export const extractCaptionsUsage = "Usage: rendrix extract-captions INPUT.mp4 [--list | [--track N | --language TAG] [--chapter N | --at SECONDS --until SECONDS] [--format srt|vtt|json]] [--timeout-ms N]";
-export const addCaptionsUsage = "Usage: rendrix add-captions INPUT.mp4 (--captions FILE.srt|FILE.vtt [--language jpn] [--offset-ms=N] | --caption-manifest TRACKS.json) --out OUTPUT.mp4 [--append | --replace-track N] [--timeout-ms N] [--force]";
+export const addCaptionsUsage = "Usage: rendrix add-captions INPUT.mp4 (--captions FILE.srt|FILE.vtt [--language jpn] [--offset-ms=N] | --caption-manifest TRACKS.json) --out OUTPUT.mp4 [--append | --replace-track N | --replace-language TAG] [--timeout-ms N] [--force]";
 export const removeCaptionsUsage = "Usage: rendrix remove-captions INPUT.mp4 (--track N | --all) --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const defaultCaptionUsage = "Usage: rendrix set-default-caption INPUT.mp4 --track N --out OUTPUT.mp4 [--timeout-ms N] [--force]";
 export const setChaptersUsage = "Usage: rendrix set-chapters INPUT.mp4 --chapters CHAPTERS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
@@ -250,7 +250,7 @@ export async function addCaptionsCli(args: string[]) {
   }
   const { values, positionals, tokens } = parseArgs({ args: normalized, allowPositionals: true, strict: true, tokens: true,
     options: { captions: { type: "string" }, "caption-manifest": { type: "string" }, out: { type: "string" },
-      language: { type: "string" }, "offset-ms": { type: "string" }, append: { type: "boolean" }, "replace-track": { type: "string" }, "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
+      language: { type: "string" }, "offset-ms": { type: "string" }, append: { type: "boolean" }, "replace-track": { type: "string" }, "replace-language": { type: "string", multiple: true }, "timeout-ms": { type: "string" }, force: { type: "boolean" } } });
   const input = checkInput(positionals, tokens, addCaptionsUsage, "Caption commands");
   const single = values.captions, list = values["caption-manifest"];
   if (values.out === undefined || (single === undefined && list === undefined)) throw new Error(addCaptionsUsage);
@@ -261,8 +261,11 @@ export async function addCaptionsCli(args: string[]) {
   if (offset !== undefined && !/^[+-]?\d+$/u.test(offset)) throw new Error("--offset-ms requires integer milliseconds");
   const offsetMs = offset === undefined ? undefined : Number(offset);
   const replaceTrack = numberFlag(values["replace-track"], "--replace-track", true);
-  if (replaceTrack !== undefined && (values.append || list !== undefined)) {
-    throw new Error("--replace-track requires one --captions file and cannot be combined with --append");
+  const replacementLanguages = values["replace-language"] ?? [];
+  if (replacementLanguages.length > 1) throw new Error("Pass --replace-language only once");
+  const replaceLanguage = replacementLanguages[0];
+  if ((replaceTrack !== undefined || replaceLanguage !== undefined) && (values.append || list !== undefined)) {
+    throw new Error("A subtitle replacement requires one --captions file and cannot be combined with --append");
   }
   const outputLocation = local(values.out, "Caption commands");
   const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
@@ -274,7 +277,7 @@ export async function addCaptionsCli(args: string[]) {
       return;
     }
     console.log(JSON.stringify(await addMp4Captions({ ...common,
-      captionsFile: local(single!, "Caption commands"), language: values.language, replaceTrack, offsetMs })));
+      captionsFile: local(single!, "Caption commands"), language: values.language, replaceTrack, replaceLanguage, offsetMs })));
   });
 }
 
