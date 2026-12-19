@@ -67,7 +67,7 @@ export type PlayerProps = {
   compositionWidth?: number;
   compositionHeight?: number;
   controls?: boolean;
-  /** Enable a keyboard-accessible play target over the picture. Opt in on mount with controls={false}. */
+  /** Enable a focusable play target with paused arrow-key frame stepping. Opt in on mount with controls={false}. */
   clickToPlay?: boolean;
   /** Same-origin WebVTT sidecar; this does not modify the MP4. */
   captionTrack?: PreviewCaptionTrack;
@@ -642,7 +642,21 @@ export function Player({
     </div>}
     {clickLayout && clickToPlay && !controls && !mediaError &&
       <button type="button" aria-label={posterPlayback.paused || posterPlayback.ended ? "Play preview" : "Pause preview"}
+        aria-keyshortcuts="ArrowLeft ArrowRight"
         onClick={() => { void togglePlayback().catch(() => {}); }}
+        onKeyDown={event => {
+          const element = video.current;
+          if (!element?.paused || element.readyState < HTMLMediaElement.HAVE_METADATA ||
+              event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+              (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+          event.preventDefault();
+          const current = frameAt(element);
+          const target = clampRange(current + (event.key === "ArrowRight" ? 1 : -1));
+          if (target !== current) {
+            element.currentTime = mediaTimeForFrame(target, fps);
+            syncPosterPlayback(element);
+          }
+        }}
         style={{ position: "absolute", inset: 0, width: "100%", height: "100%", background: "transparent",
           border: 0, padding: 0, outlineOffset: -3, cursor: "pointer", touchAction: "manipulation" }} />}
   </div>{alert}</>;
