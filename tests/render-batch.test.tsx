@@ -20,9 +20,9 @@ async function run(...args: string[]) {
   const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   return { out, err, code };
 }
-function probe(file: string) {
+function probe(file: string, includeBitRate = false) {
   const info = Bun.spawnSync([ffprobe, "-v", "error",
-    "-show_entries", "stream=codec_name,codec_type,width,height,nb_frames,pix_fmt,bit_rate:format=duration", "-of", "json", file]);
+    "-show_entries", `stream=codec_name,codec_type,width,height,nb_frames,pix_fmt${includeBitRate ? ",bit_rate" : ""}:format=duration`, "-of", "json", file]);
   if (!info.success) throw new Error(info.stderr.toString());
   return JSON.parse(info.stdout.toString());
 }
@@ -599,7 +599,7 @@ test.skipIf(!nativeAvailable)("batch audio bitrate reaches an actual MP3 and is 
   const mp3 = await run(...args, "--out-dir", join(dir,"mp3"), "--codec", "mp3", "--audio-bitrate", "64k");
   if (mp3.code) throw new Error(mp3.err);
   const [{out: sound}] = JSON.parse(mp3.out).outputs;
-  expect(probe(sound).streams[0]).toMatchObject({codec_name: "mp3", bit_rate: "64000"});
+  expect(probe(sound, true).streams[0]).toMatchObject({codec_name: "mp3", bit_rate: "64000"});
   const mp4Args = [...args, "--out-dir", join(dir, "mp4"), "--revision", "Sound-v1", "--enforce-audio-track"];
   const mp4 = await run(...mp4Args, "--audio-bitrate", "64k");
   if (mp4.code) throw new Error(mp4.err);
