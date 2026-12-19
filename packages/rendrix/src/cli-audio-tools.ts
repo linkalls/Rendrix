@@ -2,7 +2,7 @@ import { lstat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { replaceAudio, validateAudioEdits } from "./replace-audio";
-import { extractAudio } from "./extract-audio";
+import { extractAudio, listAudioTracks } from "./extract-audio";
 import { getSilentParts } from "./silent-parts";
 import { addMp4Captions, addMp4CaptionTracks, removeMp4Captions, setDefaultMp4Caption, setMp4Chapters, validateMp4CaptionTracks, type TimedMp4Chapter } from "./set-mp4-chapters";
 import { readChapterArray } from "./cli-chapters";
@@ -12,7 +12,7 @@ import { extractMp4Chapters } from "./extract-mp4-chapters";
 import { readBatchCompositionCaptions } from "./render-mp4-captions";
 
 export const replaceAudioUsage = "Usage: rendrix replace-audio INPUT.mp4 (--audio-wav REPLACEMENT.wav | --audio-mp3 REPLACEMENT.mp3 | --audio-m4a REPLACEMENT.m4a) --out OUTPUT.mp4 [--pad-shorter | --at SECONDS [--until SECONDS] | --chapter N] [--timeout-ms N] [--force]\n       rendrix replace-audio INPUT.mp4 --edits EDITS.json --out OUTPUT.mp4 [--timeout-ms N] [--force]";
-export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--chapter N | --at SECONDS --until SECONDS] [--audio-stream-index N | --language TAG] [--timeout-ms N] [--force]";
+export const extractAudioUsage = "Usage: rendrix extract-audio INPUT --out OUTPUT [--chapter N | --at SECONDS --until SECONDS] [--audio-stream-index N | --language TAG] [--timeout-ms N] [--force]\n       rendrix extract-audio INPUT --list [--timeout-ms N]";
 export const extractChaptersUsage = "Usage: rendrix extract-chapters INPUT.mp4 [--timeout-ms N]";
 export const extractCaptionsUsage = "Usage: rendrix extract-captions INPUT.mp4 [--list | [--track N | --language TAG] [--chapter N | --at SECONDS --until SECONDS] [--format srt|vtt|json]] [--timeout-ms N]";
 export const addCaptionsUsage = "Usage: rendrix add-captions INPUT.mp4 (--captions FILE.srt|FILE.vtt [--language jpn] [--offset-ms=N] | --caption-manifest TRACKS.json) --out OUTPUT.mp4 [--append | --replace-track N | --replace-language TAG] [--timeout-ms N] [--force]";
@@ -74,8 +74,19 @@ async function withCancellation(label: string, run: (signal: AbortSignal) => Pro
 
 export async function extractAudioCli(args: string[]) {
   const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
-    options: { ...sharedOptions, language: { type: "string", multiple: true }, chapter: { type: "string" }, at: { type: "string" }, until: { type: "string" }, out: { type: "string" }, force: { type: "boolean" } } });
+    options: { ...sharedOptions, list: { type: "boolean" }, language: { type: "string", multiple: true }, chapter: { type: "string" }, at: { type: "string" }, until: { type: "string" }, out: { type: "string" }, force: { type: "boolean" } } });
   const videoSource = checkInput(positionals, tokens, extractAudioUsage);
+  const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
+  if (values.list) {
+    if (values.out !== undefined || values["audio-stream-index"] !== undefined || values.language !== undefined ||
+        values.chapter !== undefined || values.at !== undefined || values.until !== undefined || values.force !== undefined) {
+      throw new Error("--list accepts only the input path and --timeout-ms");
+    }
+    await withCancellation("extract-audio --list", async signal => {
+      console.log(JSON.stringify({ tracks: await listAudioTracks(videoSource, timeoutMs, signal) }));
+    });
+    return;
+  }
   if (values.out === undefined) throw new Error(extractAudioUsage);
   const audioOutput = local(values.out);
   const audioStreamIndex = numberFlag(values["audio-stream-index"], "--audio-stream-index", true);
@@ -83,7 +94,6 @@ export async function extractAudioCli(args: string[]) {
   if (languages.length > 1) throw new Error("Pass --language only once");
   const audioLanguage = languages[0]?.toLowerCase();
   if (audioStreamIndex !== undefined && audioLanguage !== undefined) throw new Error("--audio-stream-index and --language cannot be combined");
-  const timeoutMs = numberFlag(values["timeout-ms"], "--timeout-ms", true);
   const chapter = numberFlag(values.chapter, "--chapter", true);
   const startMs = millisecondFlag(values.at, "--at"), endMs = millisecondFlag(values.until, "--until");
   await withCancellation("extract-audio", async signal => {

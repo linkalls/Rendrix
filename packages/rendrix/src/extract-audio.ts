@@ -36,12 +36,43 @@ const outputFormats = new Map<string, { format: string; codecs: readonly string[
 ]);
 type Track = { codec_type?: string; codec_name?: string; sample_rate?: string; channels?: number; nb_read_packets?: string; profile?: string; start_time?: string; time_base?: string; duration_ts?: number };
 
-async function selectAudioLanguage(source: string, language: string, timeoutMs: number, signal?: AbortSignal) {
+type AudioTrackProbe = {
+  index: number; codec_name?: string; sample_rate?: string; channels?: number;
+  tags?: { language?: string; title?: string };
+  disposition?: { default?: number };
+};
+
+async function probeAudioTracks(source: string, timeoutMs: number, signal?: AbortSignal) {
   const { stdout } = await run(process.env.RENDRIX_FFPROBE || "ffprobe", [
     "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", sourceDemuxers,
-    "-select_streams", "a", "-show_entries", "stream_tags=language", "-of", "json", source,
-  ], "source audio language inspection", timeoutMs, signal, textOutput);
-  const { streams = [] } = JSON.parse(stdout) as { streams?: { tags?: { language?: string } }[] };
+    "-select_streams", "a", "-show_entries",
+    "stream=index,codec_name,sample_rate,channels:stream_tags=language,title:stream_disposition=default", "-of", "json", source,
+  ], "source audio track inspection", timeoutMs, signal, textOutput);
+  return (JSON.parse(stdout) as { streams?: AudioTrackProbe[] }).streams ?? [];
+}
+
+/** Inspect local audio tracks without extracting audio or modifying the source. */
+export async function listAudioTracks(videoSource: string, timeoutMs = 120_000, signal?: AbortSignal) {
+  const source = localAudioPath(videoSource, "videoSource", "listAudioTracks");
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
+    throw new RangeError("Invalid listAudioTracks timeoutMs");
+  }
+  signal?.throwIfAborted();
+  if (!(await lstat(source)).isFile()) throw new Error("Video source must be a regular local file");
+  return (await probeAudioTracks(source, timeoutMs, signal)).map((track, audioStreamIndex) => ({
+    audioStreamIndex,
+    containerStreamIndex: track.index,
+    codec: track.codec_name ?? null,
+    sampleRateHz: Number(track.sample_rate) || null,
+    channels: track.channels ?? null,
+    language: track.tags?.language ?? null,
+    title: track.tags?.title ?? null,
+    isDefault: track.disposition?.default === 1,
+  }));
+}
+
+async function selectAudioLanguage(source: string, language: string, timeoutMs: number, signal?: AbortSignal) {
+  const streams = await probeAudioTracks(source, timeoutMs, signal);
   const matches = streams.flatMap(({ tags }, index) => tags?.language?.toLowerCase() === language ? [index] : []);
   if (!matches.length) throw new Error(`No audio stream tagged with language ${language}`);
   if (matches.length > 1) throw new Error(`Multiple audio streams tagged with language ${language}; select an audio stream index`);
