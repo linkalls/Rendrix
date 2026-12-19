@@ -83,10 +83,10 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
     issues.push({ file: name, line: line + 1, column: character + 1, api, migration });
   }
-  function checkImport(module: string, node: ts.Node, names: readonly string[]) {
+  function checkImport(module: string, node: ts.Node, names: readonly string[], moduleSite = false) {
     if (browser3dEntries.has(module)) {
       // One diagnostic at the import, not another for every namespace/read site.
-      if (ts.isStringLiteralLike(node) && node.text === module) add(node, module, browser3dMigration);
+      if (moduleSite) add(node, module, browser3dMigration);
       return;
     }
     if (module === "three") {
@@ -174,24 +174,15 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
         if (ts.isAwaitExpression(value)) awaited = true;
         value = value.expression;
       }
-      if (ts.isCallExpression(value) && value.arguments.length && ts.isStringLiteralLike(value.arguments[0]) &&
-          tracksNamespace(value.arguments[0].text) &&
+      if (ts.isCallExpression(value) &&
           (value.expression.kind === ts.SyntaxKind.ImportKeyword ? awaited :
             ts.isIdentifier(value.expression) && value.expression.text === "require")) {
-        literalBindings.set(node, value);
+        const specifier = sourceLiteral(value.arguments[0]);
+        if (specifier && tracksNamespace(specifier.text)) literalBindings.set(node, value);
       }
     }
     ts.forEachChild(node, collectLiteralBindings);
   }
-  collectLiteralBindings(file);
-  const assignedModules = Array.from(namespaceImports.values());
-  const mayUseScopedMedia = literalBindings.size > 0 || assignedModules.some(module => jsxMediaByModule.has(module)) || file.statements.some(statement =>
-    ts.isImportDeclaration(statement) && ts.isStringLiteralLike(statement.moduleSpecifier) &&
-    jsxMediaByModule.has(statement.moduleSpecifier.text));
-
-  const mayUseSourceFunctions = assignedModules.some(module => sourceFunctionsByModule.has(module)) || file.statements.some(statement =>
-    ts.isImportDeclaration(statement) && ts.isStringLiteralLike(statement.moduleSpecifier) &&
-    sourceFunctionsByModule.has(statement.moduleSpecifier.text));
   let bindingChecker: ts.TypeChecker | undefined;
   function getDeclarations(expression: ts.Identifier): readonly ts.Declaration[] {
     if (!bindingChecker) {
@@ -214,8 +205,8 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
   }
   function literalModuleForBinding(declaration: ts.VariableDeclaration) {
     const loader = literalBindings.get(declaration);
-    const specifier = loader?.arguments[0];
-    return loader && specifier && ts.isStringLiteralLike(specifier) && isModuleLoader(loader) ? specifier.text : undefined;
+    const specifier = sourceLiteral(loader?.arguments[0]);
+    return loader && specifier && isModuleLoader(loader) ? specifier.text : undefined;
   }
   function namespaceModule(expression: ts.Expression) {
     if (!namespaceImports.size && !literalBindings.size) return undefined;
@@ -308,6 +299,15 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     const value = literalExpression(input);
     return value && ts.isStringLiteralLike(value) ? value : undefined;
   }
+  collectLiteralBindings(file);
+  const assignedModules = Array.from(namespaceImports.values());
+  const mayUseScopedMedia = literalBindings.size > 0 || assignedModules.some(module => jsxMediaByModule.has(module)) || file.statements.some(statement =>
+    ts.isImportDeclaration(statement) && ts.isStringLiteralLike(statement.moduleSpecifier) &&
+    jsxMediaByModule.has(statement.moduleSpecifier.text));
+
+  const mayUseSourceFunctions = assignedModules.some(module => sourceFunctionsByModule.has(module)) || file.statements.some(statement =>
+    ts.isImportDeclaration(statement) && ts.isStringLiteralLike(statement.moduleSpecifier) &&
+    sourceFunctionsByModule.has(statement.moduleSpecifier.text));
   // Fold only bounded, string-only expressions. Do not inspect properties,
   // execute calls, coerce other types, or follow mutable/cross-file bindings.
   function assetSource(input: ts.Expression | undefined): string | undefined {
@@ -709,11 +709,14 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
           if (!names.length && node.exportClause.elements.length) return;
         }
       }
-      checkImport(node.moduleSpecifier.text, node.moduleSpecifier, names);
-    } else if (ts.isCallExpression(node) && node.arguments.length && ts.isStringLiteralLike(node.arguments[0]) &&
-      isModuleLoader(node)) {
-      checkImport(node.arguments[0].text, node.arguments[0], directImportNames(node));
-      onLiteralImport?.(node.arguments[0].text, node.arguments[0]);
+      checkImport(node.moduleSpecifier.text, node.moduleSpecifier, names, true);
+    } else if (ts.isCallExpression(node) && node.arguments.length && isModuleLoader(node)) {
+      const argument = node.arguments[0]!;
+      const specifier = sourceLiteral(argument);
+      if (specifier) {
+        checkImport(specifier.text, argument, directImportNames(node), true);
+        onLiteralImport?.(specifier.text, argument);
+      }
     } else if (ts.isCallExpression(node) && node.arguments.length) {
       const callee = node.expression;
       const method = ts.isPropertyAccessExpression(callee) ? callee.name.text :
@@ -729,15 +732,6 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       /^(canvas|iframe|video|audio)$/.test(node.tagName.text)) {
       add(node.tagName, "<" + node.tagName.text + ">",
         "Use native VideoClip, AudioClip, native CSS/SVG or pre-rendered images.");
-    }
-    if (onLiteralImport && ts.isCallExpression(node) && node.arguments.length && isModuleLoader(node)) {
-      const argument = node.arguments[0]!;
-      // Literal calls above already report at the argument. Resolve immutable aliases
-      // for local reachability only; this does not certify dynamic imports for export.
-      if (!ts.isStringLiteralLike(argument)) {
-        const specifier = sourceLiteral(argument);
-        if (specifier) onLiteralImport(specifier.text, argument);
-      }
     }
     ts.forEachChild(node, visit);
   }

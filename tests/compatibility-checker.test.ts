@@ -956,3 +956,35 @@ test("CLI catches literal crop errors on scoped Sequence and AnimatedImage witho
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("migration CLI checks immutable dynamic module names without executing the entry", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-module-alias-"));
+  try {
+    const entry = join(root, "scene.ts");
+    await Bun.write(entry, [
+      'const gpu = "three/webgpu"; const alias = gpu;',
+      'void import(alias);',
+      'const three = "three"; const THREE = await import(three);',
+      'void THREE.Vector3; void THREE["WebGLRenderer"];',
+      'const remotion = "remotion";',
+      'const { delayRender: wait } = require(remotion);',
+      'const R = require(remotion); void R.continueRender;',
+      'let mutable = gpu; void import(mutable);',
+      'function shadow(alias: string) { return import(alias); }',
+      'function local(require: any) { return require(gpu); }',
+      'throw new Error("must not execute");',
+    ].join("\n"));
+    const cli = Bun.spawn([process.execPath, "packages/rendrix/src/cli.ts", "check-compatibility", entry],
+      { stdout: "pipe", stderr: "inherit" });
+    const report = await new Response(cli.stdout).json();
+    expect(await cli.exited).toBe(1);
+    expect(report.issues.map(({ line, api }: { line: number; api: string }) => [line, api])).toEqual([
+      [2, "three/webgpu"],
+      [4, "three:WebGLRenderer"],
+      [6, "remotion:delayRender"],
+      [7, "remotion:continueRender"],
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
