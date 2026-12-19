@@ -874,6 +874,8 @@ void (async () => {
   const basicCustom = { controls: false, muted: true, compositionWidth: 96, compositionHeight: 64 };
   renderMedia(basicCustom, "hidden-controls");
   good(mediaHost.querySelector("button") === null, "hiding native controls alone does not enable the custom target");
+  good(mediaRef.current.getContainerNode() === mediaHost.querySelector("video"),
+    "bare preview exposes its existing video as the container");
   const clickable = { ...basicCustom, clickToPlay: true, initialFrame: 1, playbackRate: 0.25 };
   renderMedia(clickable, "clickable");
   mediaHost.id = "clickable-player";
@@ -881,6 +883,9 @@ void (async () => {
   const clickPlayer = mediaRef.current;
   const clickVideo = mediaHost.querySelector("video");
   const clickButton = mediaHost.querySelector("button");
+  const clickContainer = clickPlayer.getContainerNode();
+  good(clickContainer instanceof HTMLDivElement && clickContainer.contains(clickVideo) &&
+    clickContainer.contains(clickButton), "layered preview exposes the wrapper containing both video and controls");
   const edges = [];
   clickPlayer.addEventListener("play", () => edges.push("play"));
   clickPlayer.addEventListener("pause", () => edges.push("pause"));
@@ -933,7 +938,9 @@ void (async () => {
   renderMedia(clickable, "clickable");
   good(mediaHost.querySelector("button") && mediaHost.querySelector("video") === clickVideo &&
     clickVideo.currentTime === retainedTime, "re-enabling the target retains the same media element and frame");
+  good(mediaRef.current.getContainerNode() === clickContainer, "the container is stable across control changes");
   flushSync(() => mediaRoot.unmount());
+  good(clickPlayer.getContainerNode() === null, "a retained ref does not expose an unmounted node");
   mediaHost.remove();
 
   await phase("independent trimmed snapshot");
