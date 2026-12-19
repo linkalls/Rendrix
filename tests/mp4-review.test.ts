@@ -126,7 +126,19 @@ test.skipIf(!canEmbed)("MP4 review serves fixed or selectable embedded subtitles
       "-disposition:s:0", "0", "-disposition:s:1", "default", input);
     const original = await Bun.file(input).bytes();
     const ambiguous = join(dir, "ambiguous.mp4");
-    encode("-i", input, "-map", "0", "-c", "copy", "-metadata:s:s:0", "language=jpn", ambiguous);
+    encode("-i", input, "-map", "0", "-c", "copy", "-metadata:s:s:0", "language=jpn",
+      "-metadata:s:s:0", "handler_name=全文 <em> & 補足",
+      "-metadata:s:s:1", "handler_name=要点だけ", "-disposition:s:1", "default+forced", ambiguous);
+    const beforeNamedReview = await Bun.file(ambiguous).bytes();
+    await withMp4Review({ input: ambiguous, embeddedCaptions: true }, async ({ url }) => {
+      const html = await (await fetch(url)).text();
+      expect(html).toContain('<option value="0">jpn (#0) · 全文 &lt;em&gt; &amp; 補足</option>');
+      expect(html).toContain('<option value="1" selected>jpn (#1) · 要点だけ (forced)</option>');
+      expect(await (await fetch(new URL("subtitle/1.json", url))).json()).toEqual([
+        { startMs: 437, endMs: 690, text: "推古朝と飛鳥文化" },
+      ]);
+    });
+    expect(await Bun.file(ambiguous).bytes()).toEqual(beforeNamedReview);
     for (const embeddedCaptions of [false, true]) {
       await expect(withMp4Review({ input: ambiguous, embeddedCaptionLanguage: "jpn", embeddedCaptions }, async () => {}))
         .rejects.toThrow("multiple mov_text subtitle tracks tagged jpn (0, 1)");
@@ -262,7 +274,8 @@ test.skipIf(!Bun.spawnSync([ffprobe, "-version"]).success || !/\baac\b/u.test(en
         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=1.4",
         "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000:duration=1.4",
         "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "mpeg4", "-c:a", "aac",
-        "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn", input]);
+        "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn",
+        "-metadata:s:a:1", "handler_name=日本語 & 副音声", input]);
       if (!made.success) throw new Error(made.stderr.toString());
       const before = await Bun.file(input).bytes();
       const reference = Bun.spawnSync([process.execPath, cli, "extract-audio", input, "--at", "0.437", "--until", "0.450", "--out", expected]);
@@ -273,7 +286,7 @@ test.skipIf(!Bun.spawnSync([ffprobe, "-version"]).success || !/\baac\b/u.test(en
       await withMp4Review({ input }, async ({ url }) => {
         const page = await (await fetch(url)).text();
         expect(page).toContain('id="mp4-wav-track"');
-        expect(page).toContain('<option value="1">Track 2 · jpn</option>');
+        expect(page).toContain('<option value="1">Track 2 · jpn · 日本語 &amp; 副音声</option>');
         const section = new URL("section.wav?startMs=437&endMs=450", url);
         expect((await fetch(section, { method: "HEAD" })).status).toBe(404);
         for (const suffix of ["", "?startMs=0&endMs=120001", "?startMs=5&endMs=5", "?startMs=2&startMs=3&endMs=8",
