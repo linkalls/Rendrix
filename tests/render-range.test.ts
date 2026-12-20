@@ -379,14 +379,15 @@ test.skipIf(!engine)("CLI narration manifest retains source audio at the packed 
   }
 }, 30_000);
 
-test.skipIf(!engine)("CLI chapter manifest packs retained source chapters into the native MP4", async () => {
+test.skipIf(!engine)("CLI combines saved cuts, props, narration, captions and chapters into one verified MP4", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-chapter-manifest-"));
   try {
     const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
     const entry = join(dir, "entry.jsx");
     await Bun.write(entry, `import { Composition, registerRoot } from "remotion";
-      const Scene = () => <div style={{width:64,height:64,background:"black"}}/>;
-      registerRoot(() => <Composition id="Clip" component={Scene} width={64} height={64} fps={10} durationInFrames={6}/>);`);
+      const Scene = ({tone}) => <div style={{width:"100%",height:"100%",background:tone}}/>;
+      registerRoot(() => <Composition id="Clip" component={Scene} width={64} height={64} fps={10} durationInFrames={6}
+        defaultProps={{tone:"red",width:64}} calculateMetadata={({props})=>({width:props.width})}/>);`);
     const cuts = join(dir, "cuts.json");
     await Bun.write(cuts, JSON.stringify([{ id: "Clip", ranges: [{ startFrame: 0, endFrame: 1 }, { startFrame: 4, endFrame: 5 }] }]));
     const chapters = join(dir, "chapters.json");
@@ -396,11 +397,54 @@ test.skipIf(!engine)("CLI chapter manifest packs retained source chapters into t
     ]));
     const run = (file: string, ...args: string[]) => Bun.spawnSync([process.execPath, cli, "render", entry,
       "--out", join(dir, file), "--engine", engine!, "--renderer", "cpu", "--remotion-entry", ...args]);
-    const result = run("out.mp4", "Clip", "--cuts", cuts, "--chapter-manifest", chapters);
+    const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+    const wav = Bun.spawnSync([ffmpeg,"-v","error","-f","lavfi","-i",
+      "sine=frequency=1000:sample_rate=48000:duration=0.2","-c:a","pcm_s16le",join(dir,"voice.wav")]);
+    if (wav.exitCode !== 0) throw new Error(wav.stderr.toString());
+    const narration = join(dir,"narration.json");
+    await Bun.write(narration, JSON.stringify([{id:"Clip",wav:"voice.wav",startFrame:4}]));
+    const props = join(dir,"props.json");
+    await Bun.write(props, JSON.stringify([{id:"Clip",props:{tone:"blue",width:80}}]));
+    const captions = join(dir,"tracks.json");
+    await Bun.write(captions, JSON.stringify([{captionsFile:"ja.srt",language:"jpn"},{captionsFile:"en.srt",language:"eng"}]));
+    for (const [file, removed, retained] of [["ja.srt","削除","残る"],["en.srt","discarded","retained"]]) {
+      await Bun.write(join(dir,file), "1\n00:00:00,200 --> 00:00:00,300\n"+removed+
+        "\n\n2\n00:00:00,400 --> 00:00:00,500\n"+retained+"\n");
+    }
+    const result = run("out.mp4", "Clip", "--cuts", cuts, "--chapter-manifest", chapters,
+      "--props-manifest",props,"--narration-manifest",narration,"--caption-manifest",captions);
     if (result.exitCode !== 0) throw new Error(result.stderr.toString());
-    const probe = Bun.spawnSync([Bun.which("ffprobe")!, "-v", "error", "-show_chapters", "-of", "json", join(dir, "out.mp4")]);
+    const decode = (...args:string[]) => {
+      const stream = Bun.spawnSync([ffmpeg,"-v","error","-i",join(dir,"out.mp4"),...args,"pipe:1"]);
+      if(stream.exitCode!==0) throw new Error(stream.stderr.toString());
+      return stream.stdout;
+    };
+    const first = decode("-map","0:v:0","-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","-threads","1");
+    expect(first.length).toBe(80*64*3);
+    expect(first[0]).toBeLessThan(30);
+    expect(first[2]).toBeGreaterThan(210);
+    const audio = decode("-map","0:a:0","-c:a","pcm_s16le","-ac","1","-ar","48000","-f","s16le");
+    const pcm = new DataView(audio.buffer,audio.byteOffset,audio.byteLength);
+    expect(pcm.byteLength).toBeGreaterThanOrEqual(18000);
+    const peak = (start:number,end:number) => {
+      let value=0;
+      for(let i=start;i<end;i++) value=Math.max(value,Math.abs(pcm.getInt16(i*2,true)));
+      return value;
+    };
+    expect(peak(960,3840)).toBeLessThan(100);
+    expect(peak(5760,8640)).toBeGreaterThan(1000);
+    for(const [track,removed,retained] of [["0:s:0","削除","残る"],["0:s:1","discarded","retained"]]){
+      const text = decode("-map",track,"-c:s","srt","-f","srt").toString();
+      expect(text).toContain("00:00:00,100 --> 00:00:00,200");
+      expect(text).toContain(retained);
+      expect(text).not.toContain(removed);
+    }
+    const probe = Bun.spawnSync([Bun.which("ffprobe")!, "-v", "error", "-show_chapters", "-show_streams", "-of", "json", join(dir, "out.mp4")]);
     if (probe.exitCode !== 0) throw new Error(probe.stderr.toString());
-    expect(JSON.parse(probe.stdout.toString()).chapters.map((chapter: { start_time: string; end_time: string; tags: { title: string } }) =>
+    const metadata = JSON.parse(probe.stdout.toString());
+    expect(metadata.streams.filter((stream:{codec_type:string})=>stream.codec_type==="subtitle")
+      .map((stream:{tags:{language:string}})=>stream.tags.language)).toEqual(["jpn","eng"]);
+    expect(metadata.chapters.map((chapter: { start_time: string; end_time: string; tags: { title: string } }) =>
       [Number(chapter.start_time), Number(chapter.end_time), chapter.tags.title])).toEqual([
       [0, 0.1, "Opening"], [0.1, 0.2, "Ending"],
     ]);
