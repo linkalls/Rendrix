@@ -323,6 +323,14 @@ can call `playerRef.current?.seekTo(chapter.startFrame)` without translating
 back to the source clock. A chapter already active at the start of a retained
 range keeps its title; chapters present only in omitted footage disappear.
 
+Use the optional `onStart` and `onProgress` callbacks to show progress while
+building the native preview. `completedFrames` and `totalFrames` count the
+retained frames, while `compositionFrame` is the original source frame.
+The last progress event is not a ready-to-play signal: the preview callback
+runs only after verification and any requested MP4 save. An AbortSignal can
+cancel the build. Omit progress callbacks when not needed to keep the native
+renderer's default pipelined path available.
+
 Set `initialSourceFrame` to open both preview players paused at a specific\nzero-based composition frame. With cuts, returned `playerProps.initialFrame`\nis mapped to the packed MP4 clock. A frame outside the retained ranges is\nrejected before rendering. This does not change the saved video.\n\nUse `sourceNarration: { id: "Lesson", wav: "./voice.wav", startFrame: 120 }`
 to place a local PCM narration WAV at frame 120 of the original composition.
 Omit `startFrame` to start at frame zero. Preview cuts keep only the matching
