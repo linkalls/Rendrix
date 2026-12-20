@@ -86,7 +86,7 @@ test("scoped Solid registers without requiring a canvas backend", async () => {
   expect((await listCompositions(input, { remotionEntry }))[0]).toMatchObject({ id: "Layers", durationInFrames: 4 });
 });
 
-test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Solid draws timed and hidden native layers and rejects canvas effects", async () => {
+test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Solid draws timed, hidden and edge-cropped native layers", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-solid-"));
   try {
     const input = fixture("solid-layers");
@@ -106,6 +106,10 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Solid draws timed and hidden na
       expect(pixel(3, 4)).toEqual([255, 0, 0, 255]);
       expect(pixel(26, 17)).toEqual([0, 0, 0, 0]);
       expect(pixel(28, 3)).toEqual(frame === 2 ? [0, 255, 0, 255] : [0, 0, 0, 0]);
+      const clear = [0, 0, 0, 0], yellow = [255, 255, 0, 255];
+      expect(pixel(25, 10)).toEqual(frame === 0 ? yellow : clear);
+      expect(pixel(29, 10)).toEqual(frame === 2 ? clear : yellow);
+      for (const [x, y] of [[31, 10], [29, 7], [29, 14]]) expect(pixel(x, y)).toEqual(clear);
       if (frame === 1 || frame === 2) {
         const [red, green, blue, alpha] = pixel(15, 10);
         expect([green, alpha]).toEqual([0, 255]);
@@ -120,6 +124,12 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Solid draws timed and hidden na
       "--remotion-entry", "--renderer", "cpu", "--props", '{"effects":true}']);
     expect(effects.code).not.toBe(0);
     expect(effects.stderr).toContain("Solid canvas effects");
+    for (const [invalidCrop, message] of [["ratio", "Solid crop ratios"], ["style", "Solid crop cannot be combined"]]) {
+      const invalid = await runCli(["still", input, "Layers", rejected, "--frame", "1",
+        "--remotion-entry", "--renderer", "cpu", "--props", JSON.stringify({ invalidCrop })]);
+      expect(invalid.code).not.toBe(0);
+      expect(invalid.stderr).toContain(message);
+    }
     expect(await Bun.file(rejected).exists()).toBe(false);
   } finally {
     await rm(dir, { recursive: true, force: true });
