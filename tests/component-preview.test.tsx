@@ -225,15 +225,17 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player packs disjoint CPU fr
     await withComponentPreview({
       input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu",
       compositionWidth: 32, compositionHeight: 32, fps: 25, durationInFrames: 4,
-      frameRanges: [{ startFrame: 3 }, { startFrame: 0, endFrame: 1 }], saveMp4: saved,
+      frameRanges: [{ startFrame: 3 }, { startFrame: 0, endFrame: 1 }], saveMp4: saved, initialSourceFrame: 3,
       captionsFiles: [{ file: ja, language: "ja" }, { file: en, language: "en" }],
       sourceChapters: [{ startFrame: 0, title: "導入" }, { startFrame: 1, title: "省略章" },
         { startFrame: 2, title: "まとめ" }],
     }, async ({ url, playerProps, chapters }) => {
       expect(playerProps.durationInFrames).toBe(2);
+      expect(playerProps.initialFrame).toBe(1);
       expect(chapters).toEqual([{ startFrame: 0, title: "導入" }, { startFrame: 1, title: "まとめ" }]);
       const page = await fetch(url).then(response => response.text());
       expect(page).toContain("まとめ");
+      expect(page).toContain("const initial = 3;");
       expect(page).not.toContain("省略章");
       servedHex = Buffer.from(await (await fetch(playerProps.src)).arrayBuffer()).toString("hex");
       expect((await readFile(saved)).toString("hex")).toBe(servedHex);
@@ -425,3 +427,16 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component preview packs offset narrati
     await rm(scratch, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("component preview rejects omitted or invalid initial source frames before rendering", async () => {
+  const options = {
+    input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu" as const,
+    compositionWidth: 32, compositionHeight: 32, fps: 25, durationInFrames: 8,
+    frameRanges: [{ startFrame: 1, endFrame: 3 }, { startFrame: 5, endFrame: 7 }],
+  };
+  for (const initialSourceFrame of [0, 3, 4, 7, 5.5, NaN]) {
+    await expect(withComponentPreview({ ...options, initialSourceFrame }, async () => {
+      throw new Error("unexpected preview");
+    })).rejects.toThrow("Initial source frame must be a retained integer frame");
+  }
+});
