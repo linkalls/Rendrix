@@ -30,7 +30,7 @@ const src = ${JSON.stringify(url)};
 const { audioData } = useWindowedAudioData({ src, frame: 0, fps: 8, windowInSeconds: 0.25 });
 function View() {
   const nonSilent = Math.abs(audioData?.channelWaveforms[0]?.[0] ?? 0) > 0.25;
-  return h(Solid, { color: nonSilent ? "#00ff00" : "#ff0000" });
+  return h(Solid, { width: 16, height: 16, color: nonSilent ? "#00ff00" : "#ff0000" });
 }
 registerRoot(() => h(Composition, { id: "Wave", component: View, width: 16, height: 16, fps: 8, durationInFrames: 2 }));
 `);
