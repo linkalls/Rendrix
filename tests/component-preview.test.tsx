@@ -58,6 +58,40 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player can scale the MP4 but
   });
 }, 30_000);
 
+test.skipIf(!process.env.RENDRIX_ENGINE)("component preview saves the original source frame as a native PNG", async () => {
+  let lastUrl: URL | undefined;
+  await withComponentPreview({
+    input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu",
+    compositionWidth: 32, compositionHeight: 32, fps: 25, durationInFrames: 5, scale: 0.5,
+    frameRanges: [{ startFrame: 0, endFrame: 1 }, { startFrame: 4, endFrame: 5 }],
+  }, async ({ url }) => {
+    expect(await fetch(url).then(r => r.text())).toContain("Save source frame PNG");
+    expect(await fetch(new URL("source-frame/1.png", url)).then(r => r.status)).toBe(400);
+    lastUrl = new URL("source-frame/4.png", url);
+    const sample = async (frameUrl: URL) => {
+      const response = await fetch(frameUrl);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Type")).toBe("image/png");
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const header = new DataView(bytes.buffer);
+      expect(header.getUint32(0)).toBe(0x89504e47);
+      expect(header.getUint32(16)).toBe(16);
+      expect(header.getUint32(20)).toBe(16);
+      const decoded = Bun.spawn([
+        process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", "pipe:0",
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+      ], { stdin: bytes, stdout: "pipe", stderr: "inherit" });
+      const raw = new Uint8Array(await new Response(decoded.stdout).arrayBuffer());
+      expect(await decoded.exited).toBe(0);
+      expect(raw.length).toBe(16 * 16 * 3);
+      return Array.from(raw.subarray(0, 3));
+    };
+    expect(await sample(new URL("source-frame/0.png", url))).toEqual([255, 0, 0]);
+    expect(await sample(lastUrl)).toEqual([0, 0, 255]);
+  });
+  await expect(fetch(lastUrl!)).rejects.toThrow();
+}, 30_000);
+
 test("component Player rejects non-local captions before starting a render", async () => {
   await expect(withComponentPreview({
     input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu",
