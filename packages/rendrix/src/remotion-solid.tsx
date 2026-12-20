@@ -1,7 +1,8 @@
 import type { CSSProperties } from "react";
 import { Sequence } from "./index";
+import { edgeCropPath, type EdgeCrop } from "./edge-crop";
 
-type NativeSolidProps = {
+type NativeSolidProps = EdgeCrop & {
   width: number;
   height: number;
   color?: string;
@@ -17,7 +18,8 @@ type NativeSolidProps = {
 
 /** Render an unfiltered fill as a native styled box, without a canvas. */
 export function Solid({ width, height, color = "transparent", style, className,
-  from = 0, durationInFrames, hidden = false, effects, pixelDensity = 1, ...unsupported }: NativeSolidProps) {
+  from = 0, durationInFrames, hidden = false, effects, pixelDensity = 1,
+  cropLeft, cropRight, cropTop, cropBottom, ...unsupported }: NativeSolidProps) {
   if (Object.keys(unsupported).length) {
     throw new Error("Unsupported Solid props: " + Object.keys(unsupported).join(", "));
   }
@@ -34,8 +36,12 @@ export function Solid({ width, height, color = "transparent", style, className,
   if (typeof color !== "string" || !Bun.color(color, "{rgba}")) {
     throw new Error("Solid requires a supported CSS fill color");
   }
+  const clipPath = edgeCropPath("Solid", { cropLeft, cropRight, cropTop, cropBottom });
+  if (clipPath && style?.clipPath && style.clipPath !== "none") {
+    throw new Error("Solid crop cannot be combined with an inline clipPath");
+  }
   if (hidden) return null;
   return <Sequence from={from} durationInFrames={durationInFrames} layout="none">
-    <span className={className} style={{ display: "inline-block", width, height, ...style, backgroundColor: color }} />
+    <span className={className} style={{ display: "inline-block", width, height, ...style, backgroundColor: color, ...(clipPath ? { clipPath } : {}) }} />
   </Sequence>;
 }
