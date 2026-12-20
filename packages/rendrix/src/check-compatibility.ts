@@ -292,7 +292,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     }
     return undefined;
   }
-  function remotionTimelineTag(tag: ts.JsxTagNameExpression): "Sequence" | "Series" | "Series.Sequence" | "Loop" | "Freeze" | "TransitionSeries" | "TransitionSeries.Sequence" | undefined {
+  function remotionTimelineTag(tag: ts.JsxTagNameExpression): "Sequence" | "Series" | "Series.Sequence" | "Loop" | "Freeze" | "Track" | "TransitionSeries" | "TransitionSeries.Sequence" | undefined {
     if (ts.isJsxNamespacedName(tag)) return undefined;
     if (ts.isPropertyAccessExpression(tag) && tag.name.text === "Sequence") {
       const parent = importedExport(tag.expression);
@@ -302,7 +302,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     const match = importedExport(tag);
     if (match?.module === "@remotion/transitions" && match.name === "TransitionSeries") return "TransitionSeries";
     if (match?.module !== "remotion") return undefined;
-    if (match.name === "Sequence" || match.name === "Series" || match.name === "Loop" || match.name === "Freeze") return match.name;
+    if (match.name === "Sequence" || match.name === "Series" || match.name === "Loop" || match.name === "Freeze" || match.name === "Track") return match.name;
     return undefined;
   }
   // Follow only same-file immutable aliases. Callers still check the resulting syntax.
@@ -522,7 +522,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
   function checkTimelineProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
     const attributes = node.attributes.properties;
     if (!attributes.some(attr => ts.isJsxAttribute(attr) && ts.isIdentifier(attr.name) &&
-        /^(playbackRate|premountFor|postmountFor|layout|loop|style|className|durationInFrames|times|from|trimBefore|freeze|frame)$/.test(attr.name.text))) return;
+        /^(playbackRate|premountFor|postmountFor|layout|loop|style|className|durationInFrames|times|from|trimBefore|freeze|frame|width|height|cropLeft|cropRight|cropTop|cropBottom)$/.test(attr.name.text))) return;
     const component = remotionTimelineTag(node.tagName);
     if (!component) return;
     const effective = effectiveJsxProps(attributes);
@@ -544,7 +544,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     if (explicitLoop && component === "TransitionSeries.Sequence") {
       add(loop.name, "@remotion/transitions:TransitionSeries.Sequence.loop",
         "Use a looping Sequence inside the scene; looping the scene item itself is not supported.");
-    } else if (explicitLoop && (component === "Sequence" || component === "TransitionSeries" || component === "Series")) {
+    } else if (explicitLoop && (component === "Sequence" || component === "Track" || component === "TransitionSeries" || component === "Series")) {
       const duration = effective.get("durationInFrames");
       if (duration ? invalidPositiveInteger(duration) : !hasSpread) {
         add(loop.name, module + component + ".loop", "Set durationInFrames to a positive integer for each loop.");
@@ -552,6 +552,10 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     }
     for (const [prop, attr] of effective) {
       const initializer = attr.initializer;
+      if (component === "Track" && /^(layout|style|className|width|height|cropLeft|cropRight|cropTop|cropBottom)$/.test(prop)) {
+        add(attr.name, "remotion:Track." + prop, "Native Track has no layout box; move layout or clipping to a child Sequence.");
+        continue;
+      }
       if (prop === "playbackRate" || ((component === "Sequence" || component === "Loop") && (prop === "premountFor" || prop === "postmountFor"))) {
         if (!initializer || !ts.isJsxExpression(initializer)) continue;
         const value = literalNumber(initializer.expression);
@@ -579,7 +583,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       }
       // Match the native Sequence/Freeze clocks without evaluating an expression
       // or assuming an overwritten JSX prop reaches the component.
-      const frameRule = component === "Sequence"
+      const frameRule = component === "Sequence" || component === "Track"
         ? prop === "from" ? "offset" : prop === "durationInFrames" ? "duration"
           : prop === "trimBefore" || prop === "freeze" ? "nonnegative" : undefined
         : component === "Freeze" && prop === "frame" ? "nonnegative" : undefined;
