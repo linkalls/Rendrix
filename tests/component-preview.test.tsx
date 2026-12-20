@@ -370,3 +370,58 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component preview embeds selected para
     await rm(scratch, { recursive: true, force: true });
   }
 }, 30_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("component preview packs offset narration on the same source clock as video", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "rendrix-component-narration-"));
+  const wav = join(scratch, "narration.wav"), saveMp4 = join(scratch, "review.mp4");
+  const rate = 48_000, samples = 13 * rate / 25;
+  try {
+    const pcm = Buffer.alloc(44 + samples * 2);
+    pcm.write("RIFF"); pcm.writeUInt32LE(pcm.length - 8, 4); pcm.write("WAVEfmt ", 8);
+    pcm.writeUInt32LE(16, 16); pcm.writeUInt16LE(1, 20); pcm.writeUInt16LE(1, 22);
+    pcm.writeUInt32LE(rate, 24); pcm.writeUInt32LE(rate * 2, 28);
+    pcm.writeUInt16LE(2, 32); pcm.writeUInt16LE(16, 34);
+    pcm.write("data", 36); pcm.writeUInt32LE(samples * 2, 40);
+    for (let i = 0; i < samples; i++) {
+      const frequency = i < 4 * rate / 25 ? 440 : i < 9 * rate / 25 ? 1_000 : 660;
+      pcm.writeInt16LE(Math.round(12_000 * Math.sin(2 * Math.PI * frequency * i / rate)), 44 + i * 2);
+    }
+    await Bun.write(wav, pcm);
+    const options = {
+      input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu" as const,
+      compositionWidth: 32, compositionHeight: 32, fps: 25, durationInFrames: 20,
+      frameRanges: [{ startFrame: 3, endFrame: 7 }, { startFrame: 12, endFrame: 16 }], saveMp4,
+      sourceNarration: { id: "Lesson", wav, startFrame: 3 },
+    };
+    await expect(withComponentPreview({ ...options, audioWav: wav }, async () => {}))
+      .rejects.toThrow("cannot be combined with other external audio inputs");
+    await withComponentPreview(options, async ({ playerProps }) => {
+      expect(playerProps.durationInFrames).toBe(8);
+      expect((await readFile(saveMp4)).toString("hex"))
+        .toBe(Buffer.from(await (await fetch(playerProps.src)).arrayBuffer()).toString("hex"));
+    });
+    const child = Bun.spawn([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", saveMp4,
+      "-map", "0:a:0", "-ac", "1", "-ar", String(rate), "-f", "s16le", "pipe:1"],
+      { stdout: "pipe", stderr: "inherit" });
+    const output = Buffer.from(await new Response(child.stdout).arrayBuffer());
+    expect(await child.exited).toBe(0);
+    expect(output.length / 2).toBeGreaterThanOrEqual(8 * rate / 25);
+    // Measure well inside each kept span, away from the AAC boundary.
+    const peak = (start: number, frequency: number) => {
+      let sin = 0, cos = 0;
+      for (let i = 0; i < rate / 10; i++) {
+        const sample = output.readInt16LE((i + Math.round(start * rate)) * 2);
+        sin += sample * Math.sin(2 * Math.PI * frequency * i / rate);
+        cos += sample * Math.cos(2 * Math.PI * frequency * i / rate);
+      }
+      return Math.hypot(sin, cos) / (rate / 10);
+    };
+    expect(peak(0.03, 440)).toBeGreaterThan(2_000);
+    expect(peak(0.19, 660)).toBeGreaterThan(2_000);
+    for (const start of [0.03, 0.19]) expect(peak(start, 1_000)).toBeLessThan(500);
+    expect(peak(0.03, 660)).toBeLessThan(500);
+    expect(peak(0.19, 440)).toBeLessThan(500);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}, 30_000);
