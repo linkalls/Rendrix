@@ -366,6 +366,8 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("hidden fractional Series item leaves i
 
 test("Series wrapper offset, trim, freeze and loop match the pinned Remotion clock", () => {
   const variants = [
+    { hidden: true },
+    { from: 4, trimBefore: 2, durationInFrames: 6, hidden: true },
     { from: 4, trimBefore: 2, durationInFrames: 6 },
     { from: -2, trimBefore: 3, durationInFrames: 5, playbackRate: .5 },
     { from: 2, trimBefore: 1, durationInFrames: 10, freeze: 6 },
@@ -397,6 +399,48 @@ test("Series wrapper offset, trim, freeze and loop match the pinned Remotion clo
   expect(() => native.frameHtml(() => <Series style={{ opacity: .7 }}><Series.Sequence durationInFrames={2} /></Series>, config, 0))
     .toThrow('Series style requires layout="absolute-fill"');
 });
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("hidden Series group suppresses native video pixels and PCM during its hidden frame", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-series-hidden-group-"));
+  try {
+    const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
+    const entry = join(dir, "entry.jsx"), out = join(dir, "hidden.mp4"), wav = join(dir, "mixed.wav");
+    const run = (args: string[]) => {
+      const p = Bun.spawnSync(args);
+      if (p.exitCode !== 0) throw new Error(p.stderr.toString());
+      return p.stdout;
+    };
+    run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=700:sample_rate=48000:duration=1",
+      "-ac", "2", "-c:a", "pcm_s16le", join(dir, "tone.wav")]);
+    await Bun.write(entry, `
+      import {AbsoluteFill, Composition, Html5Audio, Series, registerRoot, staticFile, useCurrentFrame} from "remotion";
+      const Part=()=><AbsoluteFill style={{backgroundColor: useCurrentFrame() < 3 ? "#ff0000" : "#0000ff"}}>
+        <Html5Audio src={staticFile("tone.wav")}/>
+      </AbsoluteFill>;
+      const Scene=()=><AbsoluteFill style={{backgroundColor:"#000000"}}>
+        <Series hidden={useCurrentFrame()===2}>
+          <Series.Sequence durationInFrames={5}><Part/></Series.Sequence>
+        </Series>
+      </AbsoluteFill>;
+      registerRoot(()=><Composition id="HiddenGroup" component={Scene} width={32} height={16} fps={10} durationInFrames={5}/>);
+    `);
+    run([process.execPath, "packages/rendrix/src/cli.ts", "render", entry, "HiddenGroup", out, "--renderer", "cpu",
+      "--remotion-entry", "--public-dir", dir, "--separate-audio-to", wav]);
+    const bytes = run([ffmpeg, "-v", "error", "-i", out, "-f", "rawvideo", "-pix_fmt", "rgb24", "-threads", "1", "-"]);
+    const stride = 32 * 16 * 3;
+    expect(bytes.length).toBe(5 * stride);
+    expect(Array.from({length:5}, (_, f) => {
+      const i = f * stride + (8 * 32 + 16) * 3;
+      return [...bytes.subarray(i, i + 3)].map(channel => channel > 200 ? 1 : channel < 16 ? 0 : -1);
+    })).toEqual([[1,0,0], [1,0,0], [0,0,0], [0,0,1], [0,0,1]]);
+    const pcm = run([ffmpeg, "-v", "error", "-i", wav, "-f", "s16le", "-"]);
+    const block = 4800 * 4;
+    expect(pcm.length).toBe(5 * block);
+    expect(pcm.subarray(2 * block, 3 * block).every(x => x === 0)).toBe(true);
+    expect(pcm.subarray(block, 2 * block).some(x => x !== 0)).toBe(true);
+    expect(pcm.subarray(3 * block, 4 * block).some(x => x !== 0)).toBe(true);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
 
 test.skipIf(!process.env.RENDRIX_ENGINE)("a placed looping Series repeats trimmed video and PCM together in CPU output", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-series-wrapper-"));
