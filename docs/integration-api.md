@@ -323,6 +323,15 @@ can call `playerRef.current?.seekTo(chapter.startFrame)` without translating
 back to the source clock. A chapter already active at the start of a retained
 range keeps its title; chapters present only in omitted footage disappear.
 
+Pass `saveMp4: "./review.mp4"` to keep the same verified MP4 the preview is
+serving, even after the callback closes. Use a new filename in an existing
+local directory; existing files are not overwritten. The saved file keeps
+the preview cuts and embedded chapters without a second render. To make one
+`captionsFile` selectable in other video players, also set
+`embedCaptionsLanguage: "jpn"` (three lowercase ISO 639-2 letters). This
+muxes the retimed track without transcoding the existing media. Multiple
+`captionsFiles` still work as browser sidecars; embedding that list is not supported.
+
 To switch between subtitle languages, pass
 `captionsFiles: [{ file: "./ja.srt", language: "ja", label: "日本語", default: true }, { file: "./en.vtt", language: "en" }]`
 and use the returned `playerProps.captionTracks`. Choose a single `captionsFile`
