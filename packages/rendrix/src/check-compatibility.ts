@@ -215,7 +215,13 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       host.getDirectories = () => [];
       bindingChecker = ts.createProgram([file.fileName], options, host).getTypeChecker();
     }
-    return bindingChecker.getSymbolAtLocation(expression)?.declarations ?? [];
+    // In {src}, the name denotes both a property and a reference to a local value.
+    // Follow the value binding, not the symbol declared by the object property.
+    const parent = expression.parent;
+    const symbol = ts.isShorthandPropertyAssignment(parent) && parent.name === expression
+      ? bindingChecker.getShorthandAssignmentValueSymbol(parent)
+      : bindingChecker.getSymbolAtLocation(expression);
+    return symbol?.declarations ?? [];
   }
   function isModuleLoader(call: ts.CallExpression) {
     const callee = call.expression;
