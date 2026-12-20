@@ -107,7 +107,7 @@ function Child() {
 }
 function Scene() {
   const frame = useCurrentFrame();
-  return <AbsoluteFill>
+  return <AbsoluteFill style={{backgroundColor: "#000000"}}>
     <Sequence from={1} durationInFrames={3} trimBefore={1} hidden={frame === 2}><Child /></Sequence>
     <Sequence from={2} durationInFrames={2} layout="none">
       <div style={{position:"absolute",left:8,top:0,width:8,height:8,backgroundColor:"#00ff00"}} />
