@@ -378,3 +378,45 @@ test.skipIf(!engine)("CLI narration manifest retains source audio at the packed 
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test.skipIf(!engine)("CLI chapter manifest packs retained source chapters into the native MP4", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-chapter-manifest-"));
+  try {
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const entry = join(dir, "entry.jsx");
+    await Bun.write(entry, `import { Composition, registerRoot } from "remotion";
+      const Scene = () => <div style={{width:64,height:64,background:"black"}}/>;
+      registerRoot(() => <Composition id="Clip" component={Scene} width={64} height={64} fps={10} durationInFrames={6}/>);`);
+    const cuts = join(dir, "cuts.json");
+    await Bun.write(cuts, JSON.stringify([{ id: "Clip", ranges: [{ startFrame: 0, endFrame: 1 }, { startFrame: 4, endFrame: 5 }] }]));
+    const chapters = join(dir, "chapters.json");
+    await Bun.write(chapters, JSON.stringify([
+      { id: "Other", chapters: [{ startFrame: 0, title: "Other composition" }] },
+      { id: "Clip", chapters: [{ startFrame: 0, title: "Opening" }, { startFrame: 2, title: "Omitted" }, { startFrame: 4, title: "Ending" }] },
+    ]));
+    const run = (file: string, ...args: string[]) => Bun.spawnSync([process.execPath, cli, "render", entry,
+      "--out", join(dir, file), "--engine", engine!, "--renderer", "cpu", "--remotion-entry", ...args]);
+    const result = run("out.mp4", "Clip", "--cuts", cuts, "--chapter-manifest", chapters);
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    const probe = Bun.spawnSync([Bun.which("ffprobe")!, "-v", "error", "-show_chapters", "-of", "json", join(dir, "out.mp4")]);
+    if (probe.exitCode !== 0) throw new Error(probe.stderr.toString());
+    expect(JSON.parse(probe.stdout.toString()).chapters.map((chapter: { start_time: string; end_time: string; tags: { title: string } }) =>
+      [Number(chapter.start_time), Number(chapter.end_time), chapter.tags.title])).toEqual([
+      [0, 0.1, "Opening"], [0.1, 0.2, "Ending"],
+    ]);
+    for (const [file, args, error] of [
+      ["invalid.mp4", ["--chapter-manifest", chapters], "requires an explicit composition ID"],
+      ["invalid.mp4", ["Missing", "--chapter-manifest", chapters], "No chapters for render composition: Missing"],
+      ["invalid.mp4", ["Clip", "--chapter-manifest", chapters, "--source-chapters", chapters], "Choose only one"],
+      ["invalid.mp4", ["Clip", "--chapter-manifest", chapters, "--chapter-manifest", chapters], "Pass --chapter-manifest only once"],
+      ["invalid.webm", ["Clip", "--chapter-manifest", chapters], "requires MP4 video output"],
+    ] as const) {
+      const failure = run(file, ...args);
+      expect(failure.exitCode).not.toBe(0);
+      expect(failure.stderr.toString()).toContain(error);
+      expect(await Bun.file(join(dir, file)).exists()).toBe(false);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
