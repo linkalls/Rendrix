@@ -311,6 +311,59 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("open-ended final Series scene follows 
   }
 }, 45_000);
 
+test("hidden Series items retain their slots in the pinned Remotion clock", () => {
+  for (const firstRate of [1, 2, 1.5]) for (const hideTail of [false, true]) {
+    const scene = ({ Series, useCurrentFrame }: Scope) => {
+      const Mark = ({ label }: { label: string }) =>
+        h("i", { "data-clock": label + ":" + Number(useCurrentFrame().toFixed(8)) });
+      return function View() {
+        const frame = useCurrentFrame();
+        return <Series layout="none">
+          <Series.Sequence durationInFrames={5} playbackRate={firstRate} hidden={frame === 1} layout="none">
+            <Mark label="first" />
+          </Series.Sequence>
+          <Series.Sequence durationInFrames={Infinity} hidden={hideTail} layout="none">
+            <Mark label="tail" />
+          </Series.Sequence>
+        </Series>;
+      };
+    };
+    const Candidate = scene(native), Reference = scene(remotion);
+    for (let frame = 0; frame < 8; frame++) {
+      expect(clocks(native.frameHtml(Candidate, config, frame)), `${firstRate} / ${hideTail} / ${frame}`)
+        .toEqual(clocks(referenceFrame(Reference, config, frame)));
+    }
+  }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("hidden fractional Series item leaves its following clip on the native MP4 timeline", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-series-hidden-"));
+  try {
+    const entry = join(dir, "entry.jsx"), out = join(dir, "hidden.mp4"), raw = join(dir, "hidden.rgba");
+    await Bun.write(entry, `
+      import {AbsoluteFill, Composition, Series, registerRoot} from "remotion";
+      const View=()=><AbsoluteFill style={{backgroundColor:"#000000"}}>
+        <Series>
+          <Series.Sequence durationInFrames={2} playbackRate={1.5} hidden><AbsoluteFill style={{backgroundColor:"#ff0000"}}/></Series.Sequence>
+          <Series.Sequence durationInFrames={2}><AbsoluteFill style={{backgroundColor:"#00ff00"}}/></Series.Sequence>
+        </Series>
+      </AbsoluteFill>;
+      registerRoot(()=><Composition id="Hidden" component={View} width={32} height={16} fps={10} durationInFrames={6}/>);
+    `);
+    const p = Bun.spawnSync([process.execPath, "packages/rendrix/src/cli.ts", "render", entry,
+      "--composition", "Hidden", "--out", out, "--raw-frames", raw, "--renderer", "cpu", "--remotion-entry"]);
+    if (p.exitCode !== 0) throw new Error(p.stderr.toString());
+    expect(JSON.parse(p.stdout.toString()).probe.streams[0].nb_read_frames).toBe("6");
+    const pixels = new Uint8Array(await Bun.file(raw).arrayBuffer());
+    expect(pixels.length).toBe(6 * 32 * 16 * 4);
+    const colors = Array.from({length: 6}, (_, i) => [...pixels.subarray(i * 32 * 16 * 4, i * 32 * 16 * 4 + 4)]);
+    const black = [0, 0, 0, 255], green = [0, 255, 0, 255];
+    expect(colors).toEqual([black, black, green, green, black, black]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 25_000);
+
 test("Series wrapper offset, trim, freeze and loop match the pinned Remotion clock", () => {
   const variants = [
     { from: 4, trimBefore: 2, durationInFrames: 6 },
