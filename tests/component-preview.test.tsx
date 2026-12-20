@@ -43,8 +43,11 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player can scale the MP4 but
   await withComponentPreview({
     input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu",
     compositionWidth: 32, compositionHeight: 32, fps: 30, durationInFrames: 3, startFrame: 1, endFrame: 2, scale: 0.5,
-  }, async ({ playerProps }) => {
+  }, async ({ playerProps, frameMap }) => {
     expect(playerProps).toMatchObject({ durationInFrames: 1, compositionWidth: 32, compositionHeight: 32 });
+    expect(frameMap.toPackedFrame(1)).toBe(0);
+    expect(frameMap.toSourceFrame(0)).toBe(1);
+    expect(frameMap.toPackedFrame(0)).toBeUndefined();
     const response = await fetch(playerProps.src);
     const decoded = Bun.spawn([
       process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", "pipe:0",
@@ -234,9 +237,14 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player packs disjoint CPU fr
       captionsFiles: [{ file: ja, language: "ja" }, { file: en, language: "en" }],
       sourceChapters: [{ startFrame: 0, title: "導入" }, { startFrame: 1, title: "省略章" },
         { startFrame: 2, title: "まとめ" }],
-    }, async ({ url, playerProps, chapters }) => {
+    }, async ({ url, playerProps, chapters, frameMap }) => {
       expect(playerProps.durationInFrames).toBe(2);
       expect(playerProps.initialFrame).toBe(1);
+      expect([0, 1, 2, 3, 4].map(frameMap.toPackedFrame)).toEqual([0, undefined, undefined, 1, undefined]);
+      expect([-1, 0, 1, 2].map(frameMap.toSourceFrame)).toEqual([undefined, 0, 3, undefined]);
+      expect(frameMap.toPackedFrame(0.5)).toBeUndefined();
+      expect(frameMap.toSourceFrame(Number.NaN)).toBeUndefined();
+      expect(Object.isFrozen(frameMap)).toBe(true);
       expect(progress).toEqual(["start:2", "1/2:0", "2/2:3"]);
       expect(chapters).toEqual([{ startFrame: 0, title: "導入" }, { startFrame: 1, title: "まとめ" }]);
       const page = await fetch(url).then(response => response.text());
