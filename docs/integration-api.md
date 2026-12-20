@@ -331,6 +331,14 @@ runs only after verification and any requested MP4 save. An AbortSignal can
 cancel the build. Omit progress callbacks when not needed to keep the native
 renderer's default pipelined path available.
 
+The callback also provides `frameMap`. Use
+`frameMap.toPackedFrame(sourceFrame)` before seeking with the React player
+from an authored marker, and `frameMap.toSourceFrame(packedFrame)` when
+displaying the original frame after a player event. Both are zero-based.
+A removed source frame, out-of-range index, or noninteger returns
+`undefined`; do not seek when there is no match. These conversions do
+not seek or render by themselves.
+
 Set `initialSourceFrame` to open both preview players paused at a specific\nzero-based composition frame. With cuts, returned `playerProps.initialFrame`\nis mapped to the packed MP4 clock. A frame outside the retained ranges is\nrejected before rendering. This does not change the saved video.\n\nUse `sourceNarration: { id: "Lesson", wav: "./voice.wav", startFrame: 120 }`
 to place a local PCM narration WAV at frame 120 of the original composition.
 Omit `startFrame` to start at frame zero. Preview cuts keep only the matching
