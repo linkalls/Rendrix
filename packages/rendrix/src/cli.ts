@@ -176,10 +176,10 @@ function cliConfigOverrides(values: Partial<Record<keyof typeof configFlags, str
 const usages = {
   "compositions": "Usage: rendrix compositions INPUT [--resolved [--composition ID] [--width N] [--height N] [--fps N] [--duration N]] [--props JSON|PATH] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "preview": "Usage: rendrix preview INPUT [COMPOSITION] [--frame N] [--frames START-END|START-|0-29,120-149 | --cuts PATH] [--scale N] [--width N] [--height N] [--fps N] [--duration N] [--audio [--refreshable]] [--save-mp4 PATH.mp4] [--embed-captions jpn] [--loop] [--captions FILE.srt|FILE.vtt | --caption-manifest TRACKS.json [--caption-track N]] [--chapters CHAPTERS.json | --source-chapters CHAPTERS.json | --chapter-manifest PATH] [--audio-wav PATH | --audio-tracks PATH | --narration-manifest PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--props-manifest PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
-  "sequence": "Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--no-overwrite] [--frames 0,30-59,90-] [--every-nth-frame N] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]. Video-only flags are not supported in image sequence mode.",
+  "sequence": "Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--no-overwrite] [--frames 0,30-59,90-] [--every-nth-frame N] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--props-manifest PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]. Video-only flags are not supported in image sequence mode.",
   "render-batch": "Usage: rendrix render-batch INPUT --out-dir DIR [--artifacts-dir NEW_DIR] [--dry-run] [--concurrency 1|2] [--skip-existing [--verify-existing [--verify-decode]]] [--revision LABEL] [--composition ID ...] [--frames N|START-END|START-|0-29,120-149 | --cuts PATH] [--chapter-manifest PATH] [--caption-manifest PATH] [--narration-manifest PATH] [--muted | --enforce-audio-track] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--renderer auto|cpu|gpu|hybrid] [--reuse-static-frames] [--codec h264|h264-mkv|h264-ts|h265|av1|vp8|vp9|prores|gif|wav|mp3|aac] [--pixel-format yuv420p|yuv422p|yuv444p|yuv420p10le] [--crf N | --video-bitrate RATE] [--x264-preset PRESET] [--av1-preset quality|balanced|draft] [--props JSON|PATH] [--props-manifest FILE] [--width N] [--height N] [--fps N] [--duration N] [--scale N] [--font PATH ...] [--engine PATH] [--total-timeout-ms N] [--timeout-ms N] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH] [--progress]",
-  "render-frames": "Usage: rendrix render-frames INPUT [DIR | --out DIR] [--no-overwrite] [--timeout-ms N] [--metadata-timeout-ms N] [--frames N|START-END|START-|0,30-59,90-] [--image-sequence-pattern NAME] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
-  "still": "Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
+  "render-frames": "Usage: rendrix render-frames INPUT [DIR | --out DIR] [--no-overwrite] [--timeout-ms N] [--metadata-timeout-ms N] [--frames N|START-END|START-|0,30-59,90-] [--image-sequence-pattern NAME] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--composition ID] [--props JSON|PATH] [--props-manifest PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
+  "still": "Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--props-manifest PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "render": "Usage: rendrix render INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--reuse-static-frames] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29 | --cuts PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--artifacts-dir NEW_DIR] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--chapters CHAPTERS.json | --source-chapters CHAPTERS.json | --chapter-manifest PATH] [--captions FILE --embed-captions jpn | --caption-manifest TRACKS.json] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--x265-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH | --audio-tracks PATH | --narration-manifest PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--props-manifest PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "stitch-frames": stitchFramesUsage,
   "combine-chunks": "Usage: rendrix combine-chunks --out OUTPUT.mp4 [--codec h264|h265|av1] --fps N --frames-per-chunk N --duration N [--frames START-END|START-] [--audio-wav MIX.wav [--sample-rate 44100|48000]] [--chapters CHAPTERS.json | --source-chapters CHAPTERS.json] [--caption-manifest TRACKS.json] [--timeout-ms N] [--force] -- CHUNK.mp4 [CHUNK.mp4 ...]",
@@ -366,6 +366,20 @@ async function readBatchManifest(path: string, flag: "--cuts" | "--chapter-manif
   catch { throw new Error(flag + " requires valid UTF-8 JSON"); }
   if (!Array.isArray(parsed)) throw new Error(flag + " requires a JSON array");
   return parsed;
+}
+
+async function readExportInputProps(
+  values: { props?: string; "props-manifest"?: string[] },
+  composition: string | undefined,
+  command: "render" | "still" | "render-frames",
+) {
+  const manifest = values["props-manifest"];
+  if (manifest === undefined) return readInputProps(values.props);
+  if (manifest.length !== 1) throw new Error("Pass --props-manifest only once");
+  if (!composition) throw new Error(command + " --props-manifest requires an explicit composition ID");
+  const override = resolveBatchCompositionProps(await readBatchManifest(manifest[0]!, "--props-manifest")).get(composition);
+  if (override === undefined) throw new Error("No props for " + command + " composition: " + composition);
+  return mergeBatchCompositionProps(await readInputProps(values.props), override);
 }
 
 async function renderBatchCli(args: string[]) {
@@ -591,8 +605,8 @@ async function main(args: string[]) {
   }
   const { positionals, values, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
     options: { refreshable: { type: "boolean" }, cuts: { type: "string", multiple: true }, "narration-manifest": { type: "string", multiple: true }, "chapter-manifest": { type: "string", multiple: true }, "props-manifest": { type: "string", multiple: true }, "follow-local": { type: "boolean" }, "source-root": { type: "string" }, "save-mp4": { type: "string", multiple: true }, "embed-captions": { type: "string", multiple: true }, captions: { type: "string", multiple: true }, "caption-manifest": { type: "string", multiple: true }, "caption-track": { type: "string", multiple: true }, chapters: { type: "string", multiple: true }, "source-chapters": { type: "string", multiple: true }, "artifacts-dir": { type: "string", multiple: true }, sequence: { type: "boolean" }, "image-sequence-pattern": { type: "string" }, transparent: { type: "boolean" }, "number-of-gif-loops": { type: "string" }, "prores-profile": { type: "string" }, "prores-bits-per-macroblock": { type: "string" }, "every-nth-frame": { type: "string" }, "pixel-format": { type: "string" }, scale: { type: "string" }, codec: { type: "string" }, output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "video-bitrate": { type: "string" }, "max-rate": { type: "string" }, "buffer-size": { type: "string" }, gop: { type: "string" }, metadata: { type: "string", multiple: true }, "x264-preset": { type: "string" }, "x265-preset": { type: "string" }, "av1-preset": { type: "string" }, "color-space": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, "reuse-static-frames": { type: "boolean" }, "enforce-audio-track": { type: "boolean" }, "separate-audio-to": { type: "string" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, overwrite: { type: "string", multiple: true }, audio: { type: "boolean" }, "audio-tracks": { type: "string" }, loop: { type: "boolean" }, "audio-bitrate": { type: "string" }, "audio-codec": { type: "string" }, "sample-rate": { type: "string" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, "asset-map": { type: "string" }, "env-file": { type: "string", multiple: true }, composition: { type: "string" }, resolved: { type: "boolean" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, "metadata-timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
-  if (values["props-manifest"] !== undefined && !["preview", "render"].includes(positionals[0] ?? "")) {
-    throw new Error("--props-manifest is only supported by preview, render, or render-batch");
+  if (values["props-manifest"] !== undefined && !["preview", "render", "still", "render-frames"].includes(positionals[0] ?? "")) {
+    throw new Error("--props-manifest is only supported by preview, render, render-batch, still, or render-frames");
   }
   if (values["narration-manifest"] !== undefined && !["preview", "render"].includes(positionals[0] ?? "")) {
     throw new Error("--narration-manifest is only supported by preview, render, or render-batch");
@@ -1031,10 +1045,9 @@ async function main(args: string[]) {
     if (values.cuts !== undefined) throw new Error("--cuts requires a media export; use --frames for image sequences");
     if (values["narration-manifest"] !== undefined) throw new Error("--narration-manifest requires an audio-capable media export");
     if (values["chapter-manifest"] !== undefined) throw new Error("--chapter-manifest requires MP4 video output");
-    if (values["props-manifest"] !== undefined) throw new Error("--props-manifest in render requires a media export, not an image sequence");
     const { out, composition } = cliDestination(positionals, values, sequence);
     const allowed = ["out", "renderer", "engine", "font", "remotion-entry", "public-dir", "asset-map", "env-file",
-      "composition", "props", "timeout-ms", "metadata-timeout-ms", "start", "end", "frames", "every-nth-frame", "scale", "progress", "transparent", "image-format", "jpeg-quality", "artifacts-dir", "image-sequence-pattern", "overwrite", "no-overwrite", ...Object.keys(configFlags)];
+      "composition", "props", "props-manifest", "timeout-ms", "metadata-timeout-ms", "start", "end", "frames", "every-nth-frame", "scale", "progress", "transparent", "image-format", "jpeg-quality", "artifacts-dir", "image-sequence-pattern", "overwrite", "no-overwrite", ...Object.keys(configFlags)];
     if (sequence) allowed.push("sequence", "output");
     if (artifactDir !== undefined && !out) throw new Error("--artifacts-dir requires an explicit image output directory");
     if (implicitSequence && !values.sequence && out &&
@@ -1055,7 +1068,7 @@ async function main(args: string[]) {
       // Keep the dedicated command's historical single-number frame count.
       const selection = sequence || values.frames?.includes(",")
         ? sequenceRanges(values.frames, values.start, values.end) : cliFrameRange(values);
-      const inputProps = await readInputProps(values.props);
+      const inputProps = await readExportInputProps(values, composition, nativeSequence ? "render-frames" : "render");
       const result = await withCliArtifactDirectory(artifactDir, { files: [], folders: [out] }, onArtifact => renderFrames({
         input: positionals[1]!, out, scale, configOverrides, transparent: values.transparent,
         reuseOutputDir: overwrite === false,
@@ -1078,7 +1091,7 @@ async function main(args: string[]) {
   } else if (positionals[0] === "still") {
     const { frame } = values;
     const { out, composition } = cliDestination(positionals, values, true, values["remotion-entry"]);
-    const allowed = ["image-format", "jpeg-quality", "scale", "transparent", "frame", "width", "height", "fps", "duration", "timeout-ms", "metadata-timeout-ms", "overwrite", "no-overwrite", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "asset-map", "env-file", "composition", "props", "artifacts-dir"];
+    const allowed = ["image-format", "jpeg-quality", "scale", "transparent", "frame", "width", "height", "fps", "duration", "timeout-ms", "metadata-timeout-ms", "overwrite", "no-overwrite", "out", "output", "renderer", "engine", "font", "remotion-entry", "public-dir", "asset-map", "env-file", "composition", "props", "props-manifest", "artifacts-dir"];
     if (positionals.length < 2 || positionals.length > 4 || out === "" || (out === undefined && !values["remotion-entry"]) || Object.keys(values).some(key => !allowed.includes(key))) {
       throw new Error(usages["still"]);
     }
@@ -1088,7 +1101,7 @@ async function main(args: string[]) {
     process.on("SIGINT", cancel);
     process.on("SIGTERM", cancel);
     try {
-      const inputProps = await readInputProps(values.props);
+      const inputProps = await readExportInputProps(values, composition, "still");
       const options = {
         input: positionals[1]!, frame: frame === undefined ? undefined : Number(frame),
         imageFormat,
@@ -1139,15 +1152,7 @@ async function main(args: string[]) {
     manifestChapters = resolveBatchSourceChapters(await readBatchManifest(chapterManifest[0]!, "--chapter-manifest")).get(composition);
     if (manifestChapters === undefined) throw new Error("No chapters for render composition: " + composition);
   }
-  const propsManifest = values["props-manifest"];
-  let manifestProps: Awaited<ReturnType<typeof readInputProps>>;
-  if (propsManifest !== undefined) {
-    if (propsManifest.length !== 1) throw new Error("Pass --props-manifest only once");
-    if (!composition) throw new Error("Render --props-manifest requires an explicit composition ID");
-    manifestProps = resolveBatchCompositionProps(await readBatchManifest(propsManifest[0]!, "--props-manifest")).get(composition);
-    if (manifestProps === undefined) throw new Error("No props for render composition: " + composition);
-  }
-  const inputProps = mergeBatchCompositionProps(await readInputProps(values.props), manifestProps);
+  const inputProps = await readExportInputProps(values, composition, "render");
   const chapters = chapterFiles[0] === undefined ? undefined : await readChapters(chapterFiles[0]);
   const sourceChapters = sourceChapterFiles[0] === undefined ? manifestChapters : await readChapters(sourceChapterFiles[0], "--source-chapters");
   const audioTracks = tracksFile === undefined ? undefined : await readAudioTracks(tracksFile);
