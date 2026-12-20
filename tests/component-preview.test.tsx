@@ -191,8 +191,23 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player packs disjoint CPU fr
       compositionWidth: 32, compositionHeight: 32, fps: 25, durationInFrames: 4,
       frameRanges: [{ startFrame: 3 }, { startFrame: 0, endFrame: 1 }],
       captionsFiles: [{ file: ja, language: "ja" }, { file: en, language: "en" }],
-    }, async ({ playerProps }) => {
+      sourceChapters: [{ startFrame: 0, title: "導入" }, { startFrame: 1, title: "省略章" },
+        { startFrame: 2, title: "まとめ" }],
+    }, async ({ url, playerProps, chapters }) => {
       expect(playerProps.durationInFrames).toBe(2);
+      expect(chapters).toEqual([{ startFrame: 0, title: "導入" }, { startFrame: 1, title: "まとめ" }]);
+      const page = await fetch(url).then(response => response.text());
+      expect(page).toContain("まとめ");
+      expect(page).not.toContain("省略章");
+      const mp4 = join(scratch, "probe.mp4");
+      await Bun.write(mp4, await fetch(playerProps.src));
+      const probe = Bun.spawn([process.env.RENDRIX_FFPROBE || "ffprobe", "-v", "error",
+        "-show_chapters", "-of", "json", mp4], { stdout: "pipe", stderr: "inherit" });
+      const metadata = await new Response(probe.stdout).json() as { chapters: { start_time: string; end_time: string; tags: { title: string } }[] };
+      expect(await probe.exited).toBe(0);
+      expect(metadata.chapters.map(ch => [ch.tags.title, Number(ch.start_time), Number(ch.end_time)])).toEqual([
+        ["導入", 0, 0.04], ["まとめ", 0.04, 0.08],
+      ]);
       const [japanese, english] = await Promise.all(playerProps.captionTracks!.map(track =>
         fetch(track.src).then(response => response.text())));
       expect(japanese).toContain("00:00:00.000 --> 00:00:00.040\n前");
