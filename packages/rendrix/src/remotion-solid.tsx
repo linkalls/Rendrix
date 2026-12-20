@@ -8,6 +8,7 @@ type NativeSolidProps = {
   className?: string;
   style?: CSSProperties;
   from?: number;
+  hidden?: boolean;
   durationInFrames?: number;
   /** The native solid has no backing canvas or effects. */
   effects?: readonly unknown[];
@@ -16,7 +17,7 @@ type NativeSolidProps = {
 
 /** Render an unfiltered fill as a native styled box, without a canvas. */
 export function Solid({ width, height, color = "transparent", style, className,
-  from = 0, durationInFrames, effects, pixelDensity = 1, ...unsupported }: NativeSolidProps) {
+  from = 0, durationInFrames, hidden = false, effects, pixelDensity = 1, ...unsupported }: NativeSolidProps) {
   if (Object.keys(unsupported).length) {
     throw new Error("Unsupported Solid props: " + Object.keys(unsupported).join(", "));
   }
@@ -33,6 +34,7 @@ export function Solid({ width, height, color = "transparent", style, className,
   if (typeof color !== "string" || !Bun.color(color, "{rgba}")) {
     throw new Error("Solid requires a supported CSS fill color");
   }
+  if (hidden) return null;
   return <Sequence from={from} durationInFrames={durationInFrames} layout="none">
     <span className={className} style={{ display: "inline-block", width, height, ...style, backgroundColor: color }} />
   </Sequence>;
