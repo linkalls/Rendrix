@@ -86,7 +86,7 @@ test("scoped Solid registers without requiring a canvas backend", async () => {
   expect((await listCompositions(input, { remotionEntry }))[0]).toMatchObject({ id: "Layers", durationInFrames: 4 });
 });
 
-test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Solid draws timed native layers and rejects canvas effects", async () => {
+test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Solid draws timed and hidden native layers and rejects canvas effects", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-solid-"));
   try {
     const input = fixture("solid-layers");
@@ -105,6 +105,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Solid draws timed native layers
       };
       expect(pixel(3, 4)).toEqual([255, 0, 0, 255]);
       expect(pixel(26, 17)).toEqual([0, 0, 0, 0]);
+      expect(pixel(28, 3)).toEqual(frame === 2 ? [0, 255, 0, 255] : [0, 0, 0, 0]);
       if (frame === 1 || frame === 2) {
         const [red, green, blue, alpha] = pixel(15, 10);
         expect([green, alpha]).toEqual([0, 255]);
