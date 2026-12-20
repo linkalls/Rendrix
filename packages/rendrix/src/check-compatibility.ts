@@ -843,9 +843,11 @@ export async function checkCompatibility(input: string,
   }
   const mappedSources = assetMapPath ? readRemotionAssetMap(assetMapPath) : {};
   const target = resolve(input);
-  // A source tree can contain multiple apps with different public roots.
-  // Only validate public files if the caller has selected the render root.
-  const staticFile = publicDir === undefined ? undefined : createRemotionStaticFile(remotionPublicDirectory(target, publicDir));
+  // A reachable-entry scan has the same single entry as a render.
+  // Directory/standalone source scans do not guess a shared project root.
+  const staticFile = publicDir !== undefined || followLocal
+    ? createRemotionStaticFile(remotionPublicDirectory(target, publicDir))
+    : undefined;
   const availability = new Map<string, boolean>();
   const hasPublicFile = staticFile === undefined ? undefined : (name: string) => {
     const cached = availability.get(name);
