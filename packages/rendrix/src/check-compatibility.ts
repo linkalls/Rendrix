@@ -413,7 +413,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     if (ts.isJsxNamespacedName(node.tagName) || !properties.some(attr => ts.isJsxAttribute(attr) &&
         ts.isIdentifier(attr.name) && cropProps.has(attr.name.text))) return;
     const target = importedExport(node.tagName);
-    if (target?.module !== "remotion" || (target.name !== "Sequence" && target.name !== "AnimatedImage")) return;
+    if (target?.module !== "remotion" || (target.name !== "Sequence" && target.name !== "AnimatedImage" && target.name !== "Solid")) return;
     const props = effectiveJsxProps(properties);
     const layout = sourceLiteral(jsxValue(props.get("layout")));
     const layoutConflict = target.name === "Sequence" && layout?.text === "none";
