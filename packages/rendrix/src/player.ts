@@ -440,7 +440,7 @@ async function savePreviewMp4(source: string, out: string, signal?: AbortSignal)
 
 async function withPreviewSnapshot<T>(
   build: (out: string) => Promise<{ frames: number; chapters?: readonly Mp4Chapter[]; probe: { streams: { r_frame_rate: string }[] } }>,
-  use: (preview: PreviewSite) => Promise<T>,
+  use: (preview: PreviewSite, chapters: readonly Mp4Chapter[]) => Promise<T>,
   firstFrame: number,
   signal?: AbortSignal,
   playback: Pick<PreviewServerOptions, "initialFrame" | "initialLoop" | "chapters" | "saveMp4" | "embedCaptionsLanguage" | "timeoutMs"> & {
@@ -493,8 +493,9 @@ async function withPreviewSnapshot<T>(
     const captions = selected?.vtt ?? (captionCues === undefined ? undefined : writePlainWebVtt(captionCues));
     const picker = tracks && tracks.length > 1
       ? { tracks: tracks.map(({ label, key }, value) => ({ label, key, value })), initial } : undefined;
+    const chapters = result.chapters ?? playback.chapters ?? [];
     const body = snapshotPageBody(fps, firstFrame, result.frames, playback.initialFrame, playback.initialLoop,
-      result.chapters ?? playback.chapters, captions !== undefined, ranges, playback.renderSourceFrame !== undefined, picker);
+      chapters, captions !== undefined, ranges, playback.renderSourceFrame !== undefined, picker);
     let playable = out;
     if (playback.embedCaptionsLanguage !== undefined) {
       if (!captionCues?.length) throw new Error("No captions are inside the retained preview frames");
@@ -560,7 +561,7 @@ async function withPreviewSnapshot<T>(
         try { return await work; } finally { pendingFrame = null; }
       }
       return new Response(null, { status: 404 });
-    }, use);
+    }, site => use(site, chapters));
   } finally {
     closed.abort();
     await pendingFrame;
@@ -581,7 +582,7 @@ type ComponentCaptionSource = Readonly<{
 }>;
 
 export type ComponentPreviewOptions<Props extends object> =
-  Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "signal" | "timeoutMs" | "startFrame" | "endFrame" | "frameRanges" | "scale"> &
+  Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "signal" | "timeoutMs" | "startFrame" | "endFrame" | "frameRanges" | "sourceChapters" | "scale"> &
   Omit<ComponentPlayerProps, "src" | "captionTrack" | "captionTracks"> & {
     component: ComponentType<Props>;
     inputProps: Props;
@@ -596,6 +597,8 @@ export async function withComponentPreview<Props extends object, Result>(
   options: ComponentPreviewOptions<Props>,
   use: (preview: PreviewSite & {
     playerProps: ComponentPlayerProps;
+    /** Chapters on the same zero-based packed frame clock as playerProps. */
+    readonly chapters: readonly Mp4Chapter[];
   }) => Promise<Result>,
 ): Promise<Result> {
   const { component, inputProps, fps, durationInFrames, compositionWidth, compositionHeight, captionsFile, captionsFiles, ...renderOptions } = options;
@@ -642,7 +645,7 @@ export async function withComponentPreview<Props extends object, Result>(
   const clipFrames = windows.reduce((sum, range) => sum + range.endFrame - range.startFrame, 0);
   return withPreviewSnapshot(
     out => renderLoadedComponent({ ...exportOptions, frameRanges: packedRanges, out }, Scene, config),
-    ({ url }) => use({ url, playerProps: { src: new URL("preview.mp4", url).href, fps, durationInFrames: clipFrames,
+    ({ url }, chapters) => use({ url, chapters, playerProps: { src: new URL("preview.mp4", url).href, fps, durationInFrames: clipFrames,
       compositionWidth, compositionHeight,
       ...(cues === undefined ? {} : { captionTrack: { src: new URL("captions.vtt", url).href } }),
       ...(sources === undefined ? {} : { captionTracks: sources.map(({ language, label, default: isDefault }, index) => ({
