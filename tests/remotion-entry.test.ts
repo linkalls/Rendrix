@@ -105,6 +105,30 @@ test("migration preflight checks known Solid crop props without executing the en
   }
 });
 
+test("migration preflight flags definite Solid canvas effects and density", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-solid-canvas-preflight-"));
+  try {
+    const path = join(dir, "entry.tsx");
+    await Bun.write(path, [
+      'import { Solid as Tile } from "remotion";',
+      'import * as R from "remotion";',
+      'const a = <Tile width={10} height={10} effects={[blur()]} />;',
+      'const b = <R.Solid width={10} height={10} pixelDensity={2} />;',
+      'const c = <Tile width={10} height={10} effects={[]} pixelDensity={1} />;',
+      'const d = <Tile width={10} height={10} effects={[...optional]} pixelDensity={choose()} />;',
+      'const e = <Tile width={10} height={10} effects={[blur()]} pixelDensity={3} {...props} />;',
+      'const local = (Tile: any) => <Tile effects={[blur()]} pixelDensity={3} />;',
+    ].join("\n"));
+    const result = await runCli(["check-compatibility", path]);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stdout).issues.map(({api}: {api: string}) => api)).toEqual([
+      "remotion:Solid.effects", "remotion:Solid.pixelDensity",
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("scoped Solid registers without requiring a canvas backend", async () => {
   const input = fixture("solid-layers");
   const { checkCompatibility } = await import("../packages/rendrix/src/check-compatibility");
