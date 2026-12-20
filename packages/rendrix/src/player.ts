@@ -613,6 +613,35 @@ export type ComponentPreviewOptions<Props extends object> =
     embedCaptionsLanguage?: string;
   };
 
+/** Both clocks are zero-based; a cut or invalid frame has no match. */
+export type ComponentPreviewFrameMap = Readonly<{
+  toPackedFrame: (sourceFrame: number) => number | undefined;
+  toSourceFrame: (packedFrame: number) => number | undefined;
+}>;
+
+function componentPreviewFrameMap(windows: readonly { startFrame: number; endFrame: number }[]) {
+  let frameCount = 0;
+  const segments = windows.map(({ startFrame, endFrame }) => {
+    const offset = frameCount;
+    frameCount += endFrame - startFrame;
+    return { startFrame, endFrame, offset };
+  });
+  const frameMap: ComponentPreviewFrameMap = Object.freeze({
+    toPackedFrame(sourceFrame: number) {
+      if (!Number.isSafeInteger(sourceFrame)) return undefined;
+      const span = segments.find(({ startFrame, endFrame }) => sourceFrame >= startFrame && sourceFrame < endFrame);
+      return span === undefined ? undefined : span.offset + (sourceFrame - span.startFrame);
+    },
+    toSourceFrame(packedFrame: number) {
+      if (!Number.isSafeInteger(packedFrame) || packedFrame < 0 || packedFrame >= frameCount) return undefined;
+      const span = segments.find(({ offset, startFrame, endFrame }) =>
+        packedFrame >= offset && packedFrame < offset + (endFrame - startFrame));
+      return span === undefined ? undefined : span.startFrame + (packedFrame - span.offset);
+    },
+  });
+  return { frameCount, frameMap };
+}
+
 /** Render a component on the Bun host and serve a synchronized video snapshot. */
 export async function withComponentPreview<Props extends object, Result>(
   options: ComponentPreviewOptions<Props>,
@@ -620,6 +649,8 @@ export async function withComponentPreview<Props extends object, Result>(
     playerProps: ComponentPlayerProps;
     /** Chapters on the same zero-based packed frame clock as playerProps. */
     readonly chapters: readonly Mp4Chapter[];
+    /** Convert between the original composition and the packed MP4 / Player. */
+    readonly frameMap: ComponentPreviewFrameMap;
   }) => Promise<Result>,
 ): Promise<Result> {
   const { component, inputProps, fps, durationInFrames, compositionWidth, compositionHeight, captionsFile, captionsFiles,
@@ -643,18 +674,10 @@ export async function withComponentPreview<Props extends object, Result>(
     throw new RangeError("Component preview accepts at most 256 source ranges");
   }
   const windows = normalizeFrameRanges(renderOptions, durationInFrames);
-  let initialFrame: number | undefined;
-  if (initialSourceFrame !== undefined) {
-    if (!Number.isSafeInteger(initialSourceFrame)) throw new RangeError("Initial source frame must be a retained integer frame");
-    let offset = 0;
-    for (const { startFrame, endFrame } of windows) {
-      if (initialSourceFrame >= startFrame && initialSourceFrame < endFrame) {
-        initialFrame = offset + initialSourceFrame - startFrame;
-        break;
-      }
-      offset += endFrame - startFrame;
-    }
-    if (initialFrame === undefined) throw new RangeError("Initial source frame must be a retained integer frame");
+  const { frameCount: clipFrames, frameMap } = componentPreviewFrameMap(windows);
+  const initialFrame = initialSourceFrame === undefined ? undefined : frameMap.toPackedFrame(initialSourceFrame);
+  if (initialSourceFrame !== undefined && initialFrame === undefined) {
+    throw new RangeError("Initial source frame must be a retained integer frame");
   }
   const packedRanges = frameRanges === undefined ? undefined : windows;
   let sources: ComponentCaptionSource[] | undefined;
@@ -698,10 +721,9 @@ export async function withComponentPreview<Props extends object, Result>(
   const Scene = () => createElement(component, inputProps);
   const config = { fps, durationInFrames, width: compositionWidth, height: compositionHeight };
   // Expose the trimmed MP4 clock, but retain the authored layout size even with a scaled snapshot.
-  const clipFrames = windows.reduce((sum, range) => sum + range.endFrame - range.startFrame, 0);
   return withPreviewSnapshot(
     out => renderLoadedComponent({ ...exportOptions, frameRanges: packedRanges, out }, Scene, config),
-    ({ url }, chapters) => use({ url, chapters, playerProps: { src: new URL("preview.mp4", url).href, fps, durationInFrames: clipFrames,
+    ({ url }, chapters) => use({ url, chapters, frameMap, playerProps: { src: new URL("preview.mp4", url).href, fps, durationInFrames: clipFrames,
       compositionWidth, compositionHeight,
       ...(initialFrame === undefined ? {} : { initialFrame }),
       ...(cues === undefined ? {} : { captionTrack: { src: new URL("captions.vtt", url).href } }),
