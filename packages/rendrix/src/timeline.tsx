@@ -27,6 +27,23 @@ type SeriesProps = Pick<Parameters<typeof Sequence>[0],
   children: ReactNode;
 };
 
+type TrackProps = Pick<Parameters<typeof Sequence>[0],
+  "from" | "durationInFrames" | "trimBefore" | "playbackRate" | "freeze" | "loop" | "hidden" | "children"> & {
+  name?: string;
+  showInTimeline?: boolean;
+};
+
+/** Native render subset: timing and grouping without a layout wrapper or Studio rows. */
+export function Track({
+  from, durationInFrames, trimBefore, playbackRate, freeze, loop, hidden, children,
+  name: _name, showInTimeline: _showInTimeline, ...unsupported
+}: TrackProps) {
+  const keys = Object.keys(unsupported);
+  if (keys.length) throw new Error("Unsupported Track props: " + keys.join(", "));
+  return <Sequence layout="none" from={from} durationInFrames={durationInFrames} trimBefore={trimBefore}
+    playbackRate={playbackRate} freeze={freeze} loop={loop} hidden={hidden}>{children}</Sequence>;
+}
+
 export function Series({
   children, layout = "none", playbackRate = 1, from = 0, durationInFrames, trimBefore = 0,
   freeze, loop = false, hidden = false, className, style,

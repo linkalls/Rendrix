@@ -13,7 +13,7 @@ const canvasContexts = new Set(["2d", "webgl", "webgl2", "experimental-webgl", "
 const transitions = new Set(["fade", "slide", "wipe", "none", "iris", "clock-wipe"]);
 const exportsByModule = new Map<string, Set<string>>([
   ["remotion", new Set(["AbsoluteFill", "AnimatedImage", "Artifact", "Audio", "Composition", "Easing", "Folder", "Freeze", "Html5Audio", "Html5Video", "Img",
-    "Loop", "OffthreadVideo", "Sequence", "Series", "Solid", "Still", "Video", "interpolate", "interpolateColors", "measureSpring", "random", "registerRoot",
+    "Loop", "OffthreadVideo", "Sequence", "Series", "Solid", "Still", "Track", "Video", "interpolate", "interpolateColors", "measureSpring", "random", "registerRoot",
     "cancelRender", "getInputProps", "getRemotionEnvironment", "getStaticFiles", "spring", "staticFile", "useCurrentFrame", "useCurrentScale", "usePixelDensity", "useRemotionEnvironment", "useVideoConfig"])],
   ["@remotion/animation-utils", new Set(["interpolateStyles", "makeTransform", "matrix", "rotate", "rotateX", "rotateY", "rotateZ", "scale", "scaleX", "scaleY", "skew", "skewX", "skewY", "translate", "translateX", "translateY"])],
   ["@remotion/gif", new Set(["Gif", "getGifDurationInSeconds"])],

@@ -309,7 +309,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               }
               export { Solid } from "rendrix-shared-remotion-solid";
               export { remotionInterpolate as interpolate, interpolateColors } from "rendrix-shared-remotion-interpolation";
-              export { AbsoluteFill, Artifact, Folder, Freeze, Sequence, Series, Loop, useCurrentFrame, useCurrentScale, usePixelDensity,
+              export { AbsoluteFill, Artifact, Folder, Freeze, Sequence, Series, Track, Loop, useCurrentFrame, useCurrentScale, usePixelDensity,
                 useRemotionVideoConfig as useVideoConfig } from ${JSON.stringify(runtime)};
               export { random } from "rendrix-shared-remotion-random";
               export { spring, measureSpring, remotionEasing as Easing } from ${JSON.stringify(motion)};

@@ -250,7 +250,7 @@ function renderFrameMarkup<P extends object>(Component: ComponentType<P>, config
 export { Composition, Folder, type CompositionInfo, type InputProps, type CalculateMetadata } from "./compositions";
 
 export type { RendrixPlugin, PluginContext, PluginFrame, PluginFramePatch } from "./plugins";
-export { Series, Loop, Transition, Captions, parseSrt, parseWebVtt, type Subtitle } from "./timeline";
+export { Series, Track, Loop, Transition, Captions, parseSrt, parseWebVtt, type Subtitle } from "./timeline";
 export { AudioClip, VideoClip, type AudioClipProps, type VideoClipProps, type Rational } from "./media";
 
 export { Furigana, type FuriganaProps } from "./furigana";
