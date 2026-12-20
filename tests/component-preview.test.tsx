@@ -278,6 +278,10 @@ test("component preview refuses existing output and ambiguous caption embedding 
     const unused = async () => { throw new Error("unexpected preview"); };
     await expect(withComponentPreview({ ...opts, saveMp4 }, unused)).rejects.toThrow("already exists");
     expect(await Bun.file(saveMp4).text()).toBe("original");
+    const captionsFiles = [{ file: "ja.srt", language: "ja", embedLanguage: "jpn" }];
+    await expect(withComponentPreview({ ...opts, captionsFiles }, unused)).rejects.toThrow("requires saveMp4");
+    await expect(withComponentPreview({ ...opts, saveMp4: join(scratch, "new.mp4"),
+      captionsFiles: [{ ...captionsFiles[0]!, embedLanguage: "ja" }] }, unused)).rejects.toThrow("ISO 639-2");
     await expect(withComponentPreview({ ...opts, embedCaptionsLanguage: "jpn", captionsFile: "ja.srt" },
       unused)).rejects.toThrow("requires saveMp4");
     await expect(withComponentPreview({ ...opts, saveMp4, embedCaptionsLanguage: "ja", captionsFile: "ja.srt" },
@@ -314,6 +318,54 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component preview embeds a selectable 
     expect(await decode.exited).toBe(0);
     expect(srt).toContain("00:00:00,000 --> 00:00:00,080\n明治");
     expect(srt).not.toContain("省略");
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("component preview embeds selected parallel tracks in one packed MP4", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "rendrix-component-multimux-"));
+  const ja = join(scratch, "ja.srt"), en = join(scratch, "en.vtt"), saveMp4 = join(scratch, "review.mp4");
+  const ffprobe = process.env.RENDRIX_FFPROBE || "ffprobe";
+  const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+  try {
+    await Bun.write(ja, "1\n00:00:00,000 --> 00:00:00,040\n前\n\n2\n00:00:00,120 --> 00:00:00,160\n後\n");
+    await Bun.write(en, "WEBVTT\n\n00:00:00.040 --> 00:00:00.120\nomitted\n\n00:00:00.120 --> 00:00:00.160\nend\n");
+    await withComponentPreview({
+      input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu",
+      compositionWidth: 32, compositionHeight: 32, fps: 25, durationInFrames: 4,
+      frameRanges: [{ startFrame: 0, endFrame: 1 }, { startFrame: 3 }], saveMp4,
+      sourceChapters: [{ startFrame: 0, title: "Intro" }, { startFrame: 3, title: "End" }],
+      captionsFiles: [
+        { file: ja, language: "ja", embedLanguage: "jpn" },
+        { file: en, language: "en", embedLanguage: "eng" },
+        { file: en, label: "Browser only", default: true },
+      ],
+    }, async ({ playerProps, chapters }) => {
+      expect(chapters).toEqual([{ startFrame: 0, title: "Intro" }, { startFrame: 1, title: "End" }]);
+      expect(playerProps.captionTracks?.map(track => track.label)).toEqual(["ja", "en", "Browser only"]);
+      expect((await readFile(saveMp4)).toString("hex"))
+        .toBe(Buffer.from(await (await fetch(playerProps.src)).arrayBuffer()).toString("hex"));
+    });
+    const probe = Bun.spawn([ffprobe, "-v", "error", "-select_streams", "s", "-show_chapters",
+      "-show_entries", "stream=codec_name:stream_tags=language:chapter=start_time,end_time:chapter_tags=title",
+      "-of", "json", saveMp4], { stdout: "pipe", stderr: "inherit" });
+    const result = await new Response(probe.stdout).json();
+    expect(await probe.exited).toBe(0);
+    expect(result).toMatchObject({
+      streams: [{ codec_name: "mov_text", tags: { language: "jpn" } }, { codec_name: "mov_text", tags: { language: "eng" } }],
+      chapters: [{ start_time: "0.000000", end_time: "0.040000", tags: { title: "Intro" } },
+        { start_time: "0.040000", end_time: "0.080000", tags: { title: "End" } }],
+    });
+    expect((result as { streams: unknown[] }).streams).toHaveLength(2);
+    for (const [index, cue] of ["後", "end"].entries()) {
+      const decode = Bun.spawn([ffmpeg, "-v", "error", "-i", saveMp4, "-map", "0:s:" + index, "-f", "srt", "pipe:1"],
+        { stdout: "pipe", stderr: "inherit" });
+      const srt = (await new Response(decode.stdout).text()).replaceAll("\r\n", "\n");
+      expect(await decode.exited).toBe(0);
+      expect(srt).toContain("00:00:00,040 --> 00:00:00,080\n" + cue);
+      expect(srt).not.toContain("omitted");
+    }
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
