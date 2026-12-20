@@ -161,3 +161,57 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player serves Japanese and E
     await rm(scratch, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("component Player rejects overlapping or ambiguous source ranges before rendering", async () => {
+  const options = {
+    input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu" as const,
+    compositionWidth: 32, compositionHeight: 32, fps: 25, durationInFrames: 8,
+  };
+  const unused = async () => { throw new Error("unexpected preview"); };
+  await expect(withComponentPreview({
+    ...options, frameRanges: [{ startFrame: 0, endFrame: 4 }, { startFrame: 3 }],
+  }, unused)).rejects.toThrow("must not overlap");
+  await expect(withComponentPreview({
+    ...options, startFrame: 1, frameRanges: [{ startFrame: 3 }],
+  }, unused)).rejects.toThrow("not both");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("component Player packs disjoint CPU frames and both source-clock subtitles", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "rendrix-component-ranges-"));
+  const ja = join(scratch, "ja.srt"), en = join(scratch, "en.vtt");
+  try {
+    await Bun.write(ja, [
+      "1", "00:00:00,000 --> 00:00:00,040", "前", "",
+      "2", "00:00:00,041 --> 00:00:00,119", "省く", "",
+      "3", "00:00:00,120 --> 00:00:00,160", "後", "",
+    ].join("\n"));
+    await Bun.write(en, "WEBVTT\n\n00:00:00.110 --> 00:00:00.150\nAfter\n");
+    await withComponentPreview({
+      input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu",
+      compositionWidth: 32, compositionHeight: 32, fps: 25, durationInFrames: 4,
+      frameRanges: [{ startFrame: 3 }, { startFrame: 0, endFrame: 1 }],
+      captionsFiles: [{ file: ja, language: "ja" }, { file: en, language: "en" }],
+    }, async ({ playerProps }) => {
+      expect(playerProps.durationInFrames).toBe(2);
+      const [japanese, english] = await Promise.all(playerProps.captionTracks!.map(track =>
+        fetch(track.src).then(response => response.text())));
+      expect(japanese).toContain("00:00:00.000 --> 00:00:00.040\n前");
+      expect(japanese).toContain("00:00:00.040 --> 00:00:00.080\n後");
+      expect(japanese).not.toContain("省く");
+      expect(english).toContain("00:00:00.040 --> 00:00:00.070\nAfter");
+      const response = await fetch(playerProps.src);
+      const decoded = Bun.spawn([
+        process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", "pipe:0",
+        "-map", "0:v:0", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+      ], { stdin: response, stdout: "pipe", stderr: "inherit" });
+      const bytes = new Uint8Array(await new Response(decoded.stdout).arrayBuffer());
+      expect(await decoded.exited).toBe(0);
+      const stride = 32 * 32 * 3;
+      expect(bytes.length).toBe(stride * 2);
+      expect(bytes[0]).toBeGreaterThan(235);
+      expect(bytes[stride + 2]).toBeGreaterThan(235);
+    });
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}, 30_000);
