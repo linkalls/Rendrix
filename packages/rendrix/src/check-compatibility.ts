@@ -452,6 +452,26 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     }
   }
 
+  function checkSolidCanvasProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
+    const properties = node.attributes.properties;
+    if (ts.isJsxNamespacedName(node.tagName) || !properties.some(attr => ts.isJsxAttribute(attr) &&
+        ts.isIdentifier(attr.name) && (attr.name.text === "effects" || attr.name.text === "pixelDensity"))) return;
+    const target = importedExport(node.tagName);
+    if (target?.module !== "remotion" || target.name !== "Solid") return;
+    for (const [prop, attr] of effectiveJsxProps(properties)) {
+      const value = literalExpression(jsxValue(attr));
+      if (prop === "effects" && value && ts.isArrayLiteralExpression(value) &&
+          value.elements.some(element => !ts.isSpreadElement(element))) {
+        add(attr.name, "remotion:Solid.effects", "Native Solid cannot apply canvas effects. Render the effect to a local asset or replace it with a native visual.");
+      }
+      if (prop === "pixelDensity") {
+        const density = literalNumber(value);
+        if (density !== undefined && density !== 1) {
+          add(attr.name, "remotion:Solid.pixelDensity", "Native Solid has no backing canvas. Remove pixelDensity or set it to 1.");
+        }
+      }
+    }
+  }
   function checkCatalogProps(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
     if (ts.isJsxNamespacedName(node.tagName)) return;
     const imported = importedExport(node.tagName);
@@ -720,6 +740,7 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
       checkCatalogProps(node);
       checkTimelineProps(node);
       checkCropProps(node);
+      checkSolidCanvasProps(node);
       checkMediaProps(node);
     }
     if (ts.isCallExpression(node) && node.arguments.length) {
