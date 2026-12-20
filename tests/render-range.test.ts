@@ -420,3 +420,41 @@ test.skipIf(!engine)("CLI chapter manifest packs retained source chapters into t
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test.skipIf(!engine)("CLI props manifest controls both native MP4 dimensions and decoded pixels", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-render-props-"));
+  try {
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const entry = join(dir, "entry.jsx");
+    await Bun.write(entry, `import { Composition, registerRoot } from "remotion";
+      const Scene = ({tone}) => <div style={{width:"100%",height:"100%",background:tone}}/>;
+      registerRoot(() => <Composition id="Clip" component={Scene} width={64} height={64} fps={10} durationInFrames={1}
+        defaultProps={{tone:"red",width:64}} calculateMetadata={({props})=>({width:props.width})}/>);`);
+    const manifest = join(dir, "props.json");
+    await Bun.write(manifest, JSON.stringify([{id:"Other",props:{tone:"green"}},{id:"Clip",props:{tone:"blue"}}]));
+    const run = (file: string, ...args: string[]) => Bun.spawnSync([process.execPath, cli, "render", entry,
+      "--out", join(dir, file), "--engine", engine!, "--renderer", "cpu", "--remotion-entry", ...args]);
+    const result = run("out.mp4", "Clip", "--props", JSON.stringify({tone:"red",width:80}), "--props-manifest", manifest);
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    const stream = JSON.parse(result.stdout.toString()).probe.streams[0];
+    expect([stream.width, stream.height]).toEqual([80,64]);
+    const decoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", join(dir,"out.mp4"),
+      "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-threads", "1", "pipe:1"]);
+    if (decoded.exitCode !== 0) throw new Error(decoded.stderr.toString());
+    expect(decoded.stdout.length).toBe(80*64*3);
+    expect(decoded.stdout[2]).toBeGreaterThan(210);
+    expect(decoded.stdout[0]).toBeLessThan(30);
+    for (const [args, error] of [
+      [["--props-manifest", manifest], "requires an explicit composition ID"],
+      [["Missing", "--props-manifest", manifest], "No props for render composition: Missing"],
+      [["Clip", "--props-manifest", manifest, "--props-manifest", manifest], "Pass --props-manifest only once"],
+    ] as const) {
+      const failure = run("invalid.mp4", ...args);
+      expect(failure.exitCode).not.toBe(0);
+      expect(failure.stderr.toString()).toContain(error);
+    }
+    expect(await Bun.file(join(dir, "invalid.mp4")).exists()).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
