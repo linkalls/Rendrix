@@ -66,3 +66,40 @@ test("reachable migration preflight verifies staticFile against the render entry
     await rm(root,{recursive:true,force:true});
   }
 });
+
+test("migration CLI detects unmapped font and waveform object sources without disclosing URLs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-option-sources-"));
+  try {
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts",import.meta.url));
+    const entry = join(root,"entry.ts");
+    const font = "https://example.invalid/font.woff2?token=private-font";
+    const wave = "https://example.invalid/narration.wav?token=private-wave";
+    await Bun.write(entry, `import { loadFont as add } from '@remotion/fonts';
+import * as Media from '@remotion/media-utils';
+const src = ${JSON.stringify(wave)};
+declare const override: object;
+add({family:'JP',url:${JSON.stringify(font)}});
+Media.useWindowedAudioData({src,frame:0,fps:30,windowInSeconds:1});
+add({family:'JP',url:'https://example.invalid/replaced',...override});
+function example(add: (args: object) => void) { add({url:'https://example.invalid/other'}); }
+`);
+    const run = (...flags:string[]) => Bun.spawnSync([process.execPath,cli,"check-compatibility",entry,...flags]);
+    const missing = run();
+    expect(missing.exitCode).toBe(1);
+    const output = missing.stdout.toString();
+    expect(output).not.toContain("private-font");
+    expect(output).not.toContain("private-wave");
+    expect(JSON.parse(output).issues.map(({api,line}:{api:string;line:number})=>[api,line])).toEqual([
+      ["@remotion/fonts:loadFont.remote-source",5],
+      ["@remotion/media-utils:useWindowedAudioData.remote-source",6],
+    ]);
+    await Bun.write(join(root,"local"),"map existence is not media validation");
+    const map = join(root,"map.json");
+    await Bun.write(map,JSON.stringify({[font]:"local",[wave]:"local"}));
+    const mapped = run("--asset-map",map);
+    expect(mapped.exitCode).toBe(0);
+    expect(JSON.parse(mapped.stdout.toString()).issues).toEqual([]);
+  } finally {
+    await rm(root,{recursive:true,force:true});
+  }
+});
