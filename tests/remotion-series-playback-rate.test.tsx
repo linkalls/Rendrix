@@ -404,7 +404,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("hidden Series group suppresses native 
   const dir = await mkdtemp(join(tmpdir(), "rendrix-series-hidden-group-"));
   try {
     const ffmpeg = process.env.RENDRIX_FFMPEG ?? "ffmpeg";
-    const entry = join(dir, "entry.jsx"), out = join(dir, "hidden.mp4"), wav = join(dir, "mixed.wav"), raw = join(dir, "hidden.rgba");
+    const entry = join(dir, "entry.jsx"), out = join(dir, "hidden.mp4"), wav = join(dir, "mixed.wav");
     const run = (args: string[]) => {
       const p = Bun.spawnSync(args);
       if (p.exitCode !== 0) throw new Error(p.stderr.toString());
@@ -425,12 +425,14 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("hidden Series group suppresses native 
       registerRoot(()=><Composition id="HiddenGroup" component={Scene} width={32} height={16} fps={10} durationInFrames={5}/>);
     `);
     run([process.execPath, "packages/rendrix/src/cli.ts", "render", entry, "HiddenGroup", out, "--renderer", "cpu",
-      "--remotion-entry", "--public-dir", dir, "--separate-audio-to", wav, "--raw-frames", raw]);
-    const bytes = new Uint8Array(await Bun.file(raw).arrayBuffer()), stride = 32 * 16 * 4;
+      "--remotion-entry", "--public-dir", dir, "--separate-audio-to", wav]);
+    const bytes = run([ffmpeg, "-v", "error", "-i", out, "-f", "rawvideo", "-pix_fmt", "rgb24", "-threads", "1", "-"]);
+    const stride = 32 * 16 * 3;
     expect(bytes.length).toBe(5 * stride);
-    const black = [0, 0, 0, 255], red = [255, 0, 0, 255], blue = [0, 0, 255, 255];
-    expect(Array.from({length:5}, (_, f) => [...bytes.subarray(f * stride, f * stride + 4)]))
-      .toEqual([red, red, black, blue, blue]);
+    expect(Array.from({length:5}, (_, f) => {
+      const i = f * stride + (8 * 32 + 16) * 3;
+      return [...bytes.subarray(i, i + 3)].map(channel => channel > 200 ? 1 : channel < 16 ? 0 : -1);
+    })).toEqual([[1,0,0], [1,0,0], [0,0,0], [0,0,1], [0,0,1]]);
     const pcm = run([ffmpeg, "-v", "error", "-i", wav, "-f", "s16le", "-"]);
     const block = 4800 * 4;
     expect(pcm.length).toBe(5 * block);
