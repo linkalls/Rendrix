@@ -11,6 +11,7 @@ import {
 type TimelineLayout = "absolute-fill" | "none";
 type SeriesItemProps = {
   durationInFrames: number;
+  hidden?: boolean;
   offset?: number;
   trimBefore?: number;
   layout?: TimelineLayout;
@@ -44,7 +45,7 @@ export function Series({
       throw new Error("Series accepts only Series.Sequence or Series.Item children");
     if (openEnded) throw new Error("Only the final Series.Sequence may have durationInFrames={Infinity}");
     const {
-      durationInFrames, offset = 0, trimBefore, layout: itemLayout,
+      durationInFrames, offset = 0, trimBefore, hidden = false, layout: itemLayout,
       className, style, freeze, playbackRate = 1,
     } = child.props;
     if (itemLayout === "none" && (className !== undefined || style !== undefined)) {
@@ -65,7 +66,7 @@ export function Series({
       const from = cursor + offset;
       if (!Number.isSafeInteger(from)) throw new Error("Series timeline exceeds the safe integer range");
       return <Sequence from={from} trimBefore={trimBefore} layout={itemLayout}
-        className={className} style={style} freeze={freeze} playbackRate={playbackRate}>{child}</Sequence>;
+        className={className} style={style} freeze={freeze} hidden={hidden} playbackRate={playbackRate}>{child}</Sequence>;
     }
     // Keep ordinary integer Series on the number-only path. Retimed items
     // accumulate rational spans so a fractional cut never rounds a sibling.
@@ -92,13 +93,13 @@ export function Series({
     if (playbackRate !== 1) {
       // Gate by the exact parent span, then apply the speed to the local clock.
       // Siblings use the same span, so rounding cannot add an extra cut frame.
-      return <Sequence from={from} durationInFrames={span} layout={itemLayout} className={className} style={style}>
+      return <Sequence from={from} durationInFrames={span} layout={itemLayout} className={className} style={style} hidden={hidden}>
         <Sequence playbackRate={playbackRate} durationInFrames={durationInFrames}
           trimBefore={trimBefore} freeze={freeze} layout="none">{child}</Sequence>
       </Sequence>;
     }
     return <Sequence from={from} durationInFrames={durationInFrames} trimBefore={trimBefore}
-      layout={itemLayout} className={className} style={style} freeze={freeze}>{child}</Sequence>;
+      layout={itemLayout} className={className} style={style} freeze={freeze} hidden={hidden}>{child}</Sequence>;
   });
   if (from !== 0 || trimBefore !== 0 || durationInFrames !== undefined || freeze != null || loop || playbackRate !== 1) {
     return <Sequence layout={layout} from={from} durationInFrames={durationInFrames} trimBefore={trimBefore}
@@ -112,7 +113,7 @@ export function Series({
 }
 /** Shared exact placement for a fractional scene start in either series variant. */
 export function SequenceAtExactStart({
-  start, durationInFrames, playbackRate = 1, trimBefore = 0, layout = "absolute-fill", freeze, className, style, children,
+  start, durationInFrames, playbackRate = 1, trimBefore = 0, layout = "absolute-fill", hidden = false, freeze, className, style, children,
 }: SeriesItemProps & { start: ExactFrame }) {
   const frame = useCurrentFrame();
   const config = useVideoConfig();
@@ -124,6 +125,7 @@ export function SequenceAtExactStart({
   if (!Number.isSafeInteger(trimBefore) || trimBefore < 0) {
     throw new Error("Sequence trimBefore requires a nonnegative integer");
   }
+  if (hidden) return null;
   const elapsed = deriveSequenceClock(parent, frame, start, playbackRate, durationInFrames, false, 0)();
   if (elapsed.numerator < 0n ||
       (durationInFrames !== Infinity && elapsed.numerator >= BigInt(durationInFrames) * elapsed.denominator)) return null;
