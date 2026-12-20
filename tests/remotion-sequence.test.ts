@@ -131,6 +131,30 @@ registerRoot(() => <Composition id="Hidden" component={Scene} width={16} height=
   }
 }, 25000);
 
+test("Track preflight reports definite invalid timing and layout props", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-track-preflight-"));
+  try {
+    const entry = join(dir, "entry.tsx");
+    await Bun.write(entry, [
+      'import { Track as T } from "remotion";',
+      'import * as R from "remotion";',
+      'const a = <T from={0.5} />;',
+      'const b = <R.Track playbackRate={0} />;',
+      'const c = <T loop />;',
+      'const d = <T cropTop={0.2} />;',
+      'const e = <R.Track style={{width: 100}} />;',
+      'const f = <T from={-2} loop durationInFrames={3} hidden />;',
+      'const g = <R.Track loop {...dynamicProps} />;',
+      'const local = (T: any) => <T cropTop={0.2} />;',
+    ].join("\n"));
+    const { checkCompatibility } = await import("../packages/rendrix/src/check-compatibility");
+    expect((await checkCompatibility(entry)).issues.map(issue => issue.api)).toEqual([
+      "remotion:Track.from", "remotion:Track.playbackRate", "remotion:Track.loop",
+      "remotion:Track.cropTop", "remotion:Track.style",
+    ]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 if (process.env.RENDRIX_ENGINE) test("scoped Track preserves its child clock and hides without a layout box", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-remotion-track-"));
   try {
