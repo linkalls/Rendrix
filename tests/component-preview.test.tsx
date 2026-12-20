@@ -215,6 +215,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player packs disjoint CPU fr
   const ja = join(scratch, "ja.srt"), en = join(scratch, "en.vtt");
   const saved = join(scratch, "review.mp4");
   let servedHex: string | undefined;
+  const progress: string[] = [];
   try {
     await Bun.write(ja, [
       "1", "00:00:00,000 --> 00:00:00,040", "前", "",
@@ -226,12 +227,17 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player packs disjoint CPU fr
       input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu",
       compositionWidth: 32, compositionHeight: 32, fps: 25, durationInFrames: 4,
       frameRanges: [{ startFrame: 3 }, { startFrame: 0, endFrame: 1 }], saveMp4: saved, initialSourceFrame: 3,
+      onStart: ({ frameCount }) => { progress.push("start:" + frameCount); },
+      onProgress: ({ completedFrames, totalFrames, compositionFrame }) => {
+        progress.push(completedFrames + "/" + totalFrames + ":" + compositionFrame);
+      },
       captionsFiles: [{ file: ja, language: "ja" }, { file: en, language: "en" }],
       sourceChapters: [{ startFrame: 0, title: "導入" }, { startFrame: 1, title: "省略章" },
         { startFrame: 2, title: "まとめ" }],
     }, async ({ url, playerProps, chapters }) => {
       expect(playerProps.durationInFrames).toBe(2);
       expect(playerProps.initialFrame).toBe(1);
+      expect(progress).toEqual(["start:2", "1/2:0", "2/2:3"]);
       expect(chapters).toEqual([{ startFrame: 0, title: "導入" }, { startFrame: 1, title: "まとめ" }]);
       const page = await fetch(url).then(response => response.text());
       expect(page).toContain("まとめ");
@@ -440,3 +446,25 @@ test("component preview rejects omitted or invalid initial source frames before 
     })).rejects.toThrow("Initial source frame must be a retained integer frame");
   }
 });
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("cancelling component preview from progress does not publish an MP4", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "rendrix-component-progress-"));
+  const saveMp4 = join(scratch, "cancelled.mp4");
+  const cancel = new AbortController();
+  const frames: number[] = [];
+  try {
+    await expect(withComponentPreview({
+      input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu",
+      compositionWidth: 32, compositionHeight: 32, fps: 25, durationInFrames: 5,
+      signal: cancel.signal, saveMp4,
+      onProgress: ({ compositionFrame }) => {
+        frames.push(compositionFrame);
+        cancel.abort(new Error("Review cancelled by host"));
+      },
+    }, async () => { throw new Error("unexpected preview"); })).rejects.toThrow("Review cancelled by host");
+    expect(frames).toEqual([0]);
+    expect(await Bun.file(saveMp4).exists()).toBe(false);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}, 30_000);
