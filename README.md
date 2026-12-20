@@ -897,6 +897,18 @@ To export multiple selectable languages, use
 or pass `captionTracks` to `render` or `renderMedia`. All tracks use the same
 original composition clock and are clipped together through any cuts.
 
+To export one edited composition with all of its saved inputs, use:
+
+```sh
+rendrix render INPUT COMPOSITION out.mp4 \
+  --props-manifest props.json --cuts cuts.json \
+  --narration-manifest narration.json --chapter-manifest chapters.json \
+  --caption-manifest tracks.json
+```
+
+The subtitle tracks start on the source clock, just like narration and
+chapters. Retained media and cues are shifted onto the packed output clock.
+
 For an existing MP4, add several subtitle languages together with
 `rendrix add-captions INPUT.mp4 --caption-manifest tracks.json --out OUTPUT.mp4`.
 See [the multi-track manifest](docs/integration-api.md#add-several-tracks-in-one-remux).
