@@ -323,7 +323,7 @@ can call `playerRef.current?.seekTo(chapter.startFrame)` without translating
 back to the source clock. A chapter already active at the start of a retained
 range keeps its title; chapters present only in omitted footage disappear.
 
-Use `sourceNarration: { id: "Lesson", wav: "./voice.wav", startFrame: 120 }`
+Set `initialSourceFrame` to open both preview players paused at a specific\nzero-based composition frame. With cuts, returned `playerProps.initialFrame`\nis mapped to the packed MP4 clock. A frame outside the retained ranges is\nrejected before rendering. This does not change the saved video.\n\nUse `sourceNarration: { id: "Lesson", wav: "./voice.wav", startFrame: 120 }`
 to place a local PCM narration WAV at frame 120 of the original composition.
 Omit `startFrame` to start at frame zero. Preview cuts keep only the matching
 audio and shift it onto the packed video clock. Use this instead of
