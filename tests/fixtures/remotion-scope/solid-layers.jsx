@@ -1,7 +1,7 @@
 import React from "react";
 import { AbsoluteFill, Composition, Solid, registerRoot, useCurrentFrame } from "remotion";
 
-function Scene({ effects, invalidCrop }) {
+function Scene({ effects, invalidCrop, invalidRate }) {
   const frame = useCurrentFrame();
   return <AbsoluteFill>
     <Solid width={20} height={16} color="#ff0000" style={{ position: "absolute", left: 2, top: 3 }} />
@@ -15,6 +15,11 @@ function Scene({ effects, invalidCrop }) {
       cropRight={0.25} cropTop={0.25} cropBottom={0.25}
       style={{ position: "absolute", left: 24, top: 7,
         ...(invalidCrop === "style" ? { clipPath: "polygon(0% 0%, 100% 0%, 100% 100%)" } : {}) }} />
+    <Solid width={3} height={3} color="#ff00ff" from={1} durationInFrames={2}
+      playbackRate={invalidRate ? 0 : 2}
+      style={{ position: "absolute", left: 23, top: 20 }} />
+    <Solid width={3} height={3} color="#00ffff" durationInFrames={1} playbackRate={0.5}
+      style={{ position: "absolute", left: 28, top: 20 }} />
     <Solid width={5} height={5} style={{ position: "absolute", left: 25, top: 15 }} />
   </AbsoluteFill>;
 }
