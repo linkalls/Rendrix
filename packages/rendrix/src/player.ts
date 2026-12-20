@@ -599,6 +599,7 @@ type ComponentCaptionSource = Readonly<{
 
 export type ComponentPreviewOptions<Props extends object> =
   Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "sourceNarration" | "signal" | "timeoutMs" | "startFrame" | "endFrame" | "frameRanges" | "sourceChapters" | "scale" | "saveMp4"> &
+  Pick<RenderOptions, "onStart" | "onProgress"> &
   Omit<ComponentPlayerProps, "src" | "captionTrack" | "captionTracks" | "initialFrame"> & {
     component: ComponentType<Props>;
     inputProps: Props;
@@ -623,6 +624,11 @@ export async function withComponentPreview<Props extends object, Result>(
 ): Promise<Result> {
   const { component, inputProps, fps, durationInFrames, compositionWidth, compositionHeight, captionsFile, captionsFiles,
     saveMp4: savePath, embedCaptionsLanguage, initialSourceFrame, ...renderOptions } = options;
+  for (const key of ["onStart", "onProgress"] as const) {
+    if (renderOptions[key] !== undefined && typeof renderOptions[key] !== "function") {
+      throw new TypeError("Component preview " + key + " must be a function");
+    }
+  }
   if (embedCaptionsLanguage !== undefined) {
     if (savePath === undefined || captionsFile === undefined || captionsFiles !== undefined) {
       throw new Error("Embedding a component preview subtitle requires saveMp4 and one captionsFile");
