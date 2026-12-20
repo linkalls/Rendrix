@@ -310,6 +310,14 @@ an omitted end keeps through the composition end. The embedded Player sees
 only the packed frame count. Subtitle cues are clipped to the retained ranges
 and rebased to the same MP4 clock.
 
+Pass `sourceChapters: [{ startFrame: 0, title: "Opening" }, …]` to reuse
+composition chapters. The snapshot MP4 embeds the retimed chapters, and
+the built-in preview page shows its chapter menu. The callback's `chapters`
+array uses the embedded Player's packed frame numbers, so custom controls
+can call `playerRef.current?.seekTo(chapter.startFrame)` without translating
+back to the source clock. A chapter already active at the start of a retained
+range keeps its title; chapters present only in omitted footage disappear.
+
 To switch between subtitle languages, pass
 `captionsFiles: [{ file: "./ja.srt", language: "ja", label: "日本語", default: true }, { file: "./en.vtt", language: "en" }]`
 and use the returned `playerProps.captionTracks`. Choose a single `captionsFile`
@@ -891,7 +899,7 @@ bun run rendrix render lesson.tsx --frames 30-59,120-149 --source-chapters chapt
 bun run rendrix preview lesson.tsx --audio --frames 30-59,120-149 --source-chapters chapters.json --save-mp4 review.mp4
 ```
 
-`chapters.json` contains up to 64 `{ startFrame, title }` objects on the full composition's zero-based frame clock, starting at frame 0. Use the resolved composition duration after any overrides. Both commands inherit the title already active at the start of a cut, omit titles not present in any retained frame, and avoid repeating the same chapter when a gap is cut out of it. The chapter menu jumps to original source frame numbers; the saved MP4 stores the adjusted starts on its packed output clock. In the A/V snapshot, **Use chapter range** fills the loop and export bounds for the selected chapter without moving the playhead or starting playback. The export flag keeps gaps cut out, even when the chapter crosses multiple retained spans. This works alongside caption retiming. The equivalent option in `render`, `renderMedia`, and `withPreviewServer` is `sourceChapters`. Do not combine it with `--chapters` or `chapters`, which still read frame numbers on the *finished* output. This is for MP4 rendering and A/V snapshots, not silent still previews or `render-batch`.
+`chapters.json` contains up to 64 `{ startFrame, title }` objects on the full composition's zero-based frame clock, starting at frame 0. Use the resolved composition duration after any overrides. Both commands inherit the title already active at the start of a cut, omit titles not present in any retained frame, and avoid repeating the same chapter when a gap is cut out of it. The chapter menu jumps to original source frame numbers; the saved MP4 stores the adjusted starts on its packed output clock. In the A/V snapshot, **Use chapter range** fills the loop and export bounds for the selected chapter without moving the playhead or starting playback. The export flag keeps gaps cut out, even when the chapter crosses multiple retained spans. This works alongside caption retiming. The equivalent option in `render`, `renderMedia`, `withPreviewServer`, and `withComponentPreview` is `sourceChapters`. Do not combine it with `--chapters` or `chapters`, which still read frame numbers on the *finished* output. This is for MP4 rendering and A/V snapshots, not silent still previews or `render-batch`.
 
 ## Match MP4 chapters to an excerpt or a set of cuts
 
