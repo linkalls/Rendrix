@@ -214,7 +214,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player packs disjoint CPU fr
   const scratch = await mkdtemp(join(tmpdir(), "rendrix-component-ranges-"));
   const ja = join(scratch, "ja.srt"), en = join(scratch, "en.vtt");
   const saved = join(scratch, "review.mp4");
-  let served: Buffer | undefined;
+  let servedHex: string | undefined;
   try {
     await Bun.write(ja, [
       "1", "00:00:00,000 --> 00:00:00,040", "前", "",
@@ -235,8 +235,8 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player packs disjoint CPU fr
       const page = await fetch(url).then(response => response.text());
       expect(page).toContain("まとめ");
       expect(page).not.toContain("省略章");
-      served = Buffer.from(await (await fetch(playerProps.src)).arrayBuffer());
-      expect(await readFile(saved)).toEqual(served);
+      servedHex = Buffer.from(await (await fetch(playerProps.src)).arrayBuffer()).toString("hex");
+      expect((await readFile(saved)).toString("hex")).toBe(servedHex);
       const probe = Bun.spawn([process.env.RENDRIX_FFPROBE || "ffprobe", "-v", "error",
         "-show_chapters", "-of", "json", saved], { stdout: "pipe", stderr: "inherit" });
       const metadata = await new Response(probe.stdout).json() as { chapters: { start_time: string; end_time: string; tags: { title: string } }[] };
@@ -262,7 +262,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player packs disjoint CPU fr
       expect(bytes[0]).toBeGreaterThan(235);
       expect(bytes[stride + 2]).toBeGreaterThan(235);
     });
-    expect(await readFile(saved)).toEqual(served!);
+    expect((await readFile(saved)).toString("hex")).toBe(servedHex!);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -299,7 +299,8 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component preview embeds a selectable 
       captionsFile, saveMp4, embedCaptionsLanguage: "jpn",
     }, async ({ playerProps, chapters }) => {
       expect(chapters).toEqual([{ startFrame: 0, title: "明治" }]);
-      expect(await readFile(saveMp4)).toEqual(Buffer.from(await (await fetch(playerProps.src)).arrayBuffer()));
+      expect((await readFile(saveMp4)).toString("hex"))
+        .toBe(Buffer.from(await (await fetch(playerProps.src)).arrayBuffer()).toString("hex"));
     });
     const probe = Bun.spawn([process.env.RENDRIX_FFPROBE || "ffprobe", "-v", "error",
       "-select_streams", "s:0", "-show_entries", "stream=codec_name:stream_tags=language", "-of", "json", saveMp4],
