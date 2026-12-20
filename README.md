@@ -506,6 +506,8 @@ into `rendrix render`. The copied `--frames` argument keeps gaps out and
 uses zero-based inclusive source numbers even though the page is one-based.
 To review cuts from a batch without retyping them, run
 `rendrix preview INPUT Asuka --cuts cuts.json`, optionally with `--audio`.
+Export just that composition with the same saved cuts using `rendrix render INPUT Asuka out.mp4 --cuts cuts.json`.
+An explicit composition ID is required. Do not combine `--cuts` with `--frames`, `--start` or `--end`; image sequences still use `--frames`.
 It reads the same [batch cut manifest](docs/integration-api.md),
 using only the explicitly named composition's row. Unlike the inline flag,
 manifest ranges have **exclusive** ends. The last range in source order can
