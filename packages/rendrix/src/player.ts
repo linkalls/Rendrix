@@ -16,7 +16,7 @@ import type { Subtitle } from "./timeline";
 import { resolveMp4Chapters, type Mp4Chapter } from "./mp4-chapters";
 import { normalizeFrameRanges } from "./frame-range";
 import { cropCaptionInterval, retimeCaptions, writeCutSrt } from "./retime-captions";
-import { addMp4Captions } from "./set-mp4-chapters";
+import { addMp4Captions, addMp4CaptionTracks } from "./set-mp4-chapters";
 import { render, renderLoadedComponent, renderLoadedComponentStill, renderStill, withHostPreviewSession, type PreviewSessionOptions, type RenderOptions } from "./render";
 
 export { createPreviewController, type PreviewOutcome, type PreviewSnapshot } from "./preview-controller";
@@ -445,7 +445,7 @@ async function withPreviewSnapshot<T>(
   signal?: AbortSignal,
   playback: Pick<PreviewServerOptions, "initialFrame" | "initialLoop" | "chapters" | "saveMp4" | "embedCaptionsLanguage" | "timeoutMs"> & {
     cues?: Subtitle[];
-    subtitleSources?: readonly { cues: Subtitle[]; label: string; key: string }[];
+    subtitleSources?: readonly { cues: Subtitle[]; label: string; key: string; embedLanguage?: string }[];
     initialSubtitleTrack?: number;
     ranges?: readonly { startFrame: number; endFrame: number }[];
     openFinalRange?: boolean;
@@ -483,9 +483,9 @@ async function withPreviewSnapshot<T>(
         fps, durationInFrames: ranges.at(-1)!.endFrame, frameRanges: ranges,
       }).cues, fps, 0, result.frames)
       : previewCaptionCues(cues, fps, firstFrame, result.frames);
-    const tracks = playback.subtitleSources?.map(({ cues, label, key }) => {
+    const tracks = playback.subtitleSources?.map(({ cues, label, key, embedLanguage }) => {
       const packed = packCues(cues);
-      return { cues: packed, label, key, vtt: writePlainWebVtt(packed) };
+      return { cues: packed, label, key, embedLanguage, vtt: writePlainWebVtt(packed) };
     });
     const initial = playback.initialSubtitleTrack ?? 0;
     const selected = tracks?.[initial];
@@ -497,7 +497,21 @@ async function withPreviewSnapshot<T>(
     const body = snapshotPageBody(fps, firstFrame, result.frames, playback.initialFrame, playback.initialLoop,
       chapters, captions !== undefined, ranges, playback.renderSourceFrame !== undefined, picker);
     let playable = out;
-    if (playback.embedCaptionsLanguage !== undefined) {
+    const embedded = tracks?.filter(track => track.embedLanguage !== undefined) ?? [];
+    if (embedded.length) {
+      for (const track of embedded) {
+        if (!track.cues.length) throw new Error("No captions are inside the retained preview frames: " + track.embedLanguage);
+      }
+      const inputs = [];
+      for (const [index, track] of embedded.entries()) {
+        const captionsFile = join(scratch, "preview-retimed-" + index + ".srt");
+        await writeFile(captionsFile, writeCutSrt(track.cues), { encoding: "utf8", signal });
+        inputs.push({ captionsFile, language: track.embedLanguage! });
+      }
+      playable = join(scratch, "preview-captioned.mp4");
+      await addMp4CaptionTracks({ input: out, outputLocation: playable, tracks: inputs,
+        timeoutMs: playback.timeoutMs, signal });
+    } else if (playback.embedCaptionsLanguage !== undefined) {
       if (!captionCues?.length) throw new Error("No captions are inside the retained preview frames");
       const sidecar = join(scratch, "preview-retimed.srt");
       playable = join(scratch, "preview-captioned.mp4");
@@ -578,6 +592,8 @@ type ComponentCaptionSource = Readonly<{
   label?: string;
   /** Browser language tag, e.g. ja or en-US. */
   language?: string;
+  /** With saveMp4, mux this track using the supplied ISO 639-2 code. */
+  embedLanguage?: string;
   default?: boolean;
 }>;
 
@@ -621,7 +637,7 @@ export async function withComponentPreview<Props extends object, Result>(
   const windows = normalizeFrameRanges(renderOptions, durationInFrames);
   const packedRanges = frameRanges === undefined ? undefined : windows;
   let sources: ComponentCaptionSource[] | undefined;
-  let subtitleSources: { cues: Subtitle[]; label: string; key: string }[] | undefined;
+  let subtitleSources: { cues: Subtitle[]; label: string; key: string; embedLanguage?: string }[] | undefined;
   if (captionsFiles !== undefined) {
     if (captionsFile !== undefined) throw new Error("Component preview accepts captionsFile or captionsFiles, not both");
     if (!Array.isArray(captionsFiles) || captionsFiles.length < 1 || captionsFiles.length > 16) {
@@ -636,6 +652,12 @@ export async function withComponentPreview<Props extends object, Result>(
           (source.default !== undefined && typeof source.default !== "boolean")) {
         throw new TypeError("Invalid component preview caption file: " + index);
       }
+      if (source.embedLanguage !== undefined) {
+        if (saveMp4 === undefined) throw new Error("Embedding component preview caption tracks requires saveMp4");
+        if (typeof source.embedLanguage !== "string" || !/^[a-z]{3}$/u.test(source.embedLanguage)) {
+          throw new Error("Embedded preview caption language must use three lowercase ISO 639-2 letters: track " + index);
+        }
+      }
     }
     if (sources.filter(source => source.default).length > 1) {
       throw new Error("Component preview caption files allow only one default");
@@ -647,6 +669,7 @@ export async function withComponentPreview<Props extends object, Result>(
         cues: await readPreviewCaptions(source.file, renderOptions.signal),
         label: source.label ?? source.language ?? "Captions " + (index + 1),
         key: String(index),
+        embedLanguage: source.embedLanguage,
       });
     }
   }

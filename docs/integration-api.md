@@ -329,8 +329,12 @@ local directory; existing files are not overwritten. The saved file keeps
 the preview cuts and embedded chapters without a second render. To make one
 `captionsFile` selectable in other video players, also set
 `embedCaptionsLanguage: "jpn"` (three lowercase ISO 639-2 letters). This
-muxes the retimed track without transcoding the existing media. Multiple
-`captionsFiles` still work as browser sidecars; embedding that list is not supported.
+muxes the retimed track without transcoding the existing media. With `captionsFiles`, add `embedLanguage: "jpn"` or `embedLanguage: "eng"`
+to the entries you want in the MP4. Those entries are embedded in list order
+in a single remux. Entries without `embedLanguage` remain browser-only.
+The browser's `default` selection does not change the embedded track order.
+An opted-in track must contain at least one cue in the retained frames; otherwise
+the preview rejects it without creating the requested file.
 
 To switch between subtitle languages, pass
 `captionsFiles: [{ file: "./ja.srt", language: "ja", label: "日本語", default: true }, { file: "./en.vtt", language: "en" }]`
