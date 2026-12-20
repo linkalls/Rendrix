@@ -582,7 +582,7 @@ type ComponentCaptionSource = Readonly<{
 }>;
 
 export type ComponentPreviewOptions<Props extends object> =
-  Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "signal" | "timeoutMs" | "startFrame" | "endFrame" | "frameRanges" | "sourceChapters" | "scale"> &
+  Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "signal" | "timeoutMs" | "startFrame" | "endFrame" | "frameRanges" | "sourceChapters" | "scale" | "saveMp4"> &
   Omit<ComponentPlayerProps, "src" | "captionTrack" | "captionTracks"> & {
     component: ComponentType<Props>;
     inputProps: Props;
@@ -590,6 +590,8 @@ export type ComponentPreviewOptions<Props extends object> =
     captionsFile?: string;
     /** Selectable local UTF-8 SRT/WebVTT files. Do not combine with captionsFile. */
     captionsFiles?: readonly ComponentCaptionSource[];
+    /** Mux one selectable caption track from captionsFile into the saved and served MP4. */
+    embedCaptionsLanguage?: string;
   };
 
 /** Render a component on the Bun host and serve a synchronized video snapshot. */
@@ -601,7 +603,17 @@ export async function withComponentPreview<Props extends object, Result>(
     readonly chapters: readonly Mp4Chapter[];
   }) => Promise<Result>,
 ): Promise<Result> {
-  const { component, inputProps, fps, durationInFrames, compositionWidth, compositionHeight, captionsFile, captionsFiles, ...renderOptions } = options;
+  const { component, inputProps, fps, durationInFrames, compositionWidth, compositionHeight, captionsFile, captionsFiles,
+    saveMp4: savePath, embedCaptionsLanguage, ...renderOptions } = options;
+  if (embedCaptionsLanguage !== undefined) {
+    if (savePath === undefined || captionsFile === undefined || captionsFiles !== undefined) {
+      throw new Error("Embedding a component preview subtitle requires saveMp4 and one captionsFile");
+    }
+    if (typeof embedCaptionsLanguage !== "string" || !/^[a-z]{3}$/u.test(embedCaptionsLanguage)) {
+      throw new Error("Embedded preview caption language must use three lowercase ISO 639-2 letters (such as jpn)");
+    }
+  }
+  const saveMp4 = await previewSavePath(savePath, true, renderOptions.signal);
   const { frameRanges, ...exportOptions } = renderOptions;
   if (Array.isArray(frameRanges) && frameRanges.length > 256) {
     throw new RangeError("Component preview accepts at most 256 source ranges");
@@ -659,6 +671,7 @@ export async function withComponentPreview<Props extends object, Result>(
     renderOptions.signal,
     {
       cues, ranges: packedRanges, subtitleSources, initialSubtitleTrack: Math.max(0, sources?.findIndex(source => source.default) ?? 0),
+      saveMp4, embedCaptionsLanguage, timeoutMs: renderOptions.timeoutMs,
       renderSourceFrame: (frame, out, signal) => renderLoadedComponentStill({
         input: renderOptions.input, renderer: renderOptions.renderer, engine: renderOptions.engine,
         fonts: renderOptions.fonts, timeoutMs: renderOptions.timeoutMs, scale: renderOptions.scale,
