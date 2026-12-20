@@ -227,7 +227,7 @@ export async function withRemotionRoot<R>(entry: string, use: (root: ComponentTy
               function resolveSource(src) {
                 if (typeof src !== "string" || !/^https?:/i.test(src)) return src;
                 const file = assetMap.get(src);
-                if (!file) throw new Error("Remote media URL requires a local mapping in assetMapFile / RENDRIX_ASSET_MAP: " + src);
+                if (!file) throw new Error("Remote media URL requires a local mapping in assetMapFile / RENDRIX_ASSET_MAP. Use check-compatibility to locate literal references without logging the URL.");
                 return file;
               }
               import { createLocalFontRegistry } from "rendrix-shared-remotion-fonts";
