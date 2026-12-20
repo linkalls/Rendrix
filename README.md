@@ -509,6 +509,7 @@ To review cuts from a batch without retyping them, run
 Export just that composition with the same saved cuts using `rendrix render INPUT Asuka out.mp4 --cuts cuts.json`.
 An explicit composition ID is required. Do not combine `--cuts` with `--frames`, `--start` or `--end`; image sequences still use `--frames`.
 For a narrated export, add `--narration-manifest narration.json` to the same `render` command. It uses the same per-composition `id`, `wav`, and optional source `startFrame` as audio preview and batch export. The WAV path is relative to the manifest; the selected composition must have an entry. Do not combine it with `--audio-wav`, `--audio-tracks`, or `--muted`.
+For MP4 chapters, `render ... --chapter-manifest chapters.json` selects the same per-composition source chapters as preview and batch. With saved cuts, retained chapter boundaries move to their packed output positions. Do not combine it with `--chapters` or `--source-chapters`.
 It reads the same [batch cut manifest](docs/integration-api.md),
 using only the explicitly named composition's row. Unlike the inline flag,
 manifest ranges have **exclusive** ends. The last range in source order can
