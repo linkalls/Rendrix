@@ -145,12 +145,14 @@ test("Track preflight reports definite invalid timing and layout props", async (
       'const e = <R.Track style={{width: 100}} />;',
       'const f = <T from={-2} loop durationInFrames={3} hidden />;',
       'const g = <R.Track loop {...dynamicProps} />;',
+      'const validSize = <T width={8} height={2} />;',
+      'const badSize = <T width={0} height="2" />;',
       'const local = (T: any) => <T cropTop={0.2} />;',
     ].join("\n"));
     const { checkCompatibility } = await import("../packages/rendrix/src/check-compatibility");
     expect((await checkCompatibility(entry)).issues.map(issue => issue.api)).toEqual([
       "remotion:Track.from", "remotion:Track.playbackRate", "remotion:Track.loop",
-      "remotion:Track.cropTop", "remotion:Track.style",
+      "remotion:Track.cropTop", "remotion:Track.style", "remotion:Track.width", "remotion:Track.height",
     ]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -161,17 +163,18 @@ if (process.env.RENDRIX_ENGINE) test("scoped Track preserves its child clock and
     const entry = join(dir, "entry.jsx"), out = join(dir, "track.mp4"), rawFrames = join(dir, "track.rgba");
     await Bun.write(entry, `
       import React from "react";
-      import { AbsoluteFill, Composition, Track, useCurrentFrame, registerRoot } from "remotion";
+      import { AbsoluteFill, Composition, Track, useCurrentFrame, useVideoConfig, registerRoot } from "remotion";
       function Child() {
         const f = useCurrentFrame();
-        return <div style={{position:"absolute", left:8, top:2, width:4, height:4,
+        const { width, height } = useVideoConfig();
+        return <div style={{position:"absolute", left:width, top:height, width:4, height:4,
           backgroundColor: f === 2 ? "#ff0000" : f === 6 ? "#0000ff" : "#00ff00"}} />;
       }
       function Scene() {
         const f = useCurrentFrame();
         return <AbsoluteFill style={{backgroundColor:"#000000"}}>
           <Track name="Markers" showInTimeline={false} from={1} trimBefore={2} durationInFrames={6}
-            playbackRate={2} hidden={f===2}><Child /></Track>
+            playbackRate={2} width={8} height={2} hidden={f===2}><Child /></Track>
         </AbsoluteFill>;
       }
       registerRoot(() => <Composition id="Track" component={Scene} width={16} height={8} fps={5} durationInFrames={6} />);
