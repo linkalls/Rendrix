@@ -188,6 +188,10 @@ other entries. The output remains an array and includes computed `props` and
 declared `defaultProps`; the catalog without `--resolved` is unchanged. The API
 equivalent is `getCompositions({ input, remotionEntry: true, inputProps, compositionId })`.
 Pass the original `inputProps` to the render, not the already computed props.
+To inspect the same named settings you will render, add
+`--props-manifest props.json` alongside `--resolved --composition Intro`.
+It requires a matching entry and uses the same precedence as exporting:
+matching keys in the manifest override `--props`, and other keys are kept.
 To preview the composition bounds for a specific export, pass the same
 `--width`, `--height`, `--fps` and `--duration` values (API: `configOverrides`).
 These replace the values from `calculateMetadata` just as in `render`. This

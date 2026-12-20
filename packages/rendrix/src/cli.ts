@@ -174,7 +174,7 @@ function cliConfigOverrides(values: Partial<Record<keyof typeof configFlags, str
 }
 
 const usages = {
-  "compositions": "Usage: rendrix compositions INPUT [--resolved [--composition ID] [--width N] [--height N] [--fps N] [--duration N]] [--props JSON|PATH] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
+  "compositions": "Usage: rendrix compositions INPUT [--resolved [--composition ID [--props-manifest PATH]] [--width N] [--height N] [--fps N] [--duration N]] [--props JSON|PATH] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "preview": "Usage: rendrix preview INPUT [COMPOSITION] [--frame N] [--frames START-END|START-|0-29,120-149 | --cuts PATH] [--scale N] [--width N] [--height N] [--fps N] [--duration N] [--audio [--refreshable]] [--save-mp4 PATH.mp4] [--embed-captions jpn] [--loop] [--captions FILE.srt|FILE.vtt | --caption-manifest TRACKS.json [--caption-track N]] [--chapters CHAPTERS.json | --source-chapters CHAPTERS.json | --chapter-manifest PATH] [--audio-wav PATH | --audio-tracks PATH | --narration-manifest PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--props-manifest PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "sequence": "Usage: rendrix render INPUT [COMPOSITION] [DIR | --out DIR | --output DIR] [--sequence] [--no-overwrite] [--frames 0,30-59,90-] [--every-nth-frame N] [--image-format jpeg|png|webp] [--image-sequence-pattern NAME] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--composition ID] [--props JSON|PATH] [--props-manifest PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]. Video-only flags are not supported in image sequence mode.",
   "render-batch": "Usage: rendrix render-batch INPUT --out-dir DIR [--artifacts-dir NEW_DIR] [--dry-run] [--concurrency 1|2] [--skip-existing [--verify-existing [--verify-decode]]] [--revision LABEL] [--composition ID ...] [--frames N|START-END|START-|0-29,120-149 | --cuts PATH] [--chapter-manifest PATH] [--caption-manifest PATH] [--narration-manifest PATH] [--muted | --enforce-audio-track] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--renderer auto|cpu|gpu|hybrid] [--reuse-static-frames] [--codec h264|h264-mkv|h264-ts|h265|av1|vp8|vp9|prores|gif|wav|mp3|aac] [--pixel-format yuv420p|yuv422p|yuv444p|yuv420p10le] [--crf N | --video-bitrate RATE] [--x264-preset PRESET] [--av1-preset quality|balanced|draft] [--props JSON|PATH] [--props-manifest FILE] [--width N] [--height N] [--fps N] [--duration N] [--scale N] [--font PATH ...] [--engine PATH] [--total-timeout-ms N] [--timeout-ms N] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH] [--progress]",
@@ -371,7 +371,7 @@ async function readBatchManifest(path: string, flag: "--cuts" | "--chapter-manif
 async function readExportInputProps(
   values: { props?: string; "props-manifest"?: string[] },
   composition: string | undefined,
-  command: "render" | "still" | "render-frames",
+  command: "render" | "still" | "render-frames" | "compositions",
 ) {
   const manifest = values["props-manifest"];
   if (manifest === undefined) return readInputProps(values.props);
@@ -605,8 +605,8 @@ async function main(args: string[]) {
   }
   const { positionals, values, tokens } = parseArgs({ args, allowPositionals: true, strict: true, tokens: true,
     options: { refreshable: { type: "boolean" }, cuts: { type: "string", multiple: true }, "narration-manifest": { type: "string", multiple: true }, "chapter-manifest": { type: "string", multiple: true }, "props-manifest": { type: "string", multiple: true }, "follow-local": { type: "boolean" }, "source-root": { type: "string" }, "save-mp4": { type: "string", multiple: true }, "embed-captions": { type: "string", multiple: true }, captions: { type: "string", multiple: true }, "caption-manifest": { type: "string", multiple: true }, "caption-track": { type: "string", multiple: true }, chapters: { type: "string", multiple: true }, "source-chapters": { type: "string", multiple: true }, "artifacts-dir": { type: "string", multiple: true }, sequence: { type: "boolean" }, "image-sequence-pattern": { type: "string" }, transparent: { type: "boolean" }, "number-of-gif-loops": { type: "string" }, "prores-profile": { type: "string" }, "prores-bits-per-macroblock": { type: "string" }, "every-nth-frame": { type: "string" }, "pixel-format": { type: "string" }, scale: { type: "string" }, codec: { type: "string" }, output: { type: "string" }, "image-format": { type: "string" }, "jpeg-quality": { type: "string" }, crf: { type: "string" }, "video-bitrate": { type: "string" }, "max-rate": { type: "string" }, "buffer-size": { type: "string" }, gop: { type: "string" }, metadata: { type: "string", multiple: true }, "x264-preset": { type: "string" }, "x265-preset": { type: "string" }, "av1-preset": { type: "string" }, "color-space": { type: "string" }, width: { type: "string" }, height: { type: "string" }, fps: { type: "string" }, duration: { type: "string" }, muted: { type: "boolean" }, "reuse-static-frames": { type: "boolean" }, "enforce-audio-track": { type: "boolean" }, "separate-audio-to": { type: "string" }, progress: { type: "boolean" }, "no-overwrite": { type: "boolean" }, overwrite: { type: "string", multiple: true }, audio: { type: "boolean" }, "audio-tracks": { type: "string" }, loop: { type: "boolean" }, "audio-bitrate": { type: "string" }, "audio-codec": { type: "string" }, "sample-rate": { type: "string" }, "remotion-entry": { type: "boolean" }, "public-dir": { type: "string" }, "asset-map": { type: "string" }, "env-file": { type: "string", multiple: true }, composition: { type: "string" }, resolved: { type: "boolean" }, props: { type: "string" }, "audio-wav": { type: "string" }, font: { type: "string", multiple: true }, encoder: { type: "string" }, "raw-frames": { type: "string" }, out: { type: "string" }, renderer: { type: "string", default: "auto" }, engine: { type: "string" }, stills: { type: "string" }, frames: { type: "string" }, "timeout-ms": { type: "string" }, "metadata-timeout-ms": { type: "string" }, start: { type: "string" }, end: { type: "string" }, frame: { type: "string" } } });
-  if (values["props-manifest"] !== undefined && !["preview", "render", "still", "render-frames"].includes(positionals[0] ?? "")) {
-    throw new Error("--props-manifest is only supported by preview, render, render-batch, still, or render-frames");
+  if (values["props-manifest"] !== undefined && !["preview", "render", "still", "render-frames", "compositions"].includes(positionals[0] ?? "")) {
+    throw new Error("--props-manifest is only supported by preview, render, render-batch, still, render-frames, or compositions --resolved");
   }
   if (values["narration-manifest"] !== undefined && !["preview", "render"].includes(positionals[0] ?? "")) {
     throw new Error("--narration-manifest is only supported by preview, render, or render-batch");
@@ -924,7 +924,7 @@ async function main(args: string[]) {
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.issues.length ? 1 : 0;
   } else if (positionals[0] === "compositions") {
-    const allowed = new Set(["renderer", "remotion-entry", "public-dir", "asset-map", "env-file", "props",
+    const allowed = new Set(["renderer", "remotion-entry", "public-dir", "asset-map", "env-file", "props", "props-manifest",
       "metadata-timeout-ms", "resolved", "composition", ...Object.keys(configFlags)]);
     if (positionals.length !== 2 || Object.keys(values).some(key => !allowed.has(key))) {
       throw new Error(usages["compositions"]);
@@ -932,9 +932,12 @@ async function main(args: string[]) {
     if (values.composition !== undefined && (!values.resolved || values.composition.trim() === "")) {
       throw new Error("compositions --composition needs --resolved and a nonempty ID");
     }
+    if (values["props-manifest"] !== undefined && !values.resolved) {
+      throw new Error("compositions --props-manifest needs --resolved");
+    }
     const input = positionals[1]!;
     const options = { remotionEntry: values["remotion-entry"], publicDir: values["public-dir"],
-      assetMapFile, inputProps: await readInputProps(values.props), metadataTimeoutMs };
+      assetMapFile, inputProps: await readExportInputProps(values, values.composition, "compositions"), metadataTimeoutMs };
     const result = values.resolved
       ? await getCompositions({ ...options, input, compositionId: values.composition, configOverrides })
       : await listCompositions(input, options);
