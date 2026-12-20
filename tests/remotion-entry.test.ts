@@ -86,7 +86,7 @@ test("scoped Solid registers without requiring a canvas backend", async () => {
   expect((await listCompositions(input, { remotionEntry }))[0]).toMatchObject({ id: "Layers", durationInFrames: 4 });
 });
 
-test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Solid draws timed, hidden and edge-cropped native layers", async () => {
+test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Solid draws retimed, hidden and edge-cropped native layers", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-solid-"));
   try {
     const input = fixture("solid-layers");
@@ -109,6 +109,8 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Solid draws timed, hidden and e
       const clear = [0, 0, 0, 0], yellow = [255, 255, 0, 255];
       expect(pixel(25, 10)).toEqual(frame === 0 ? yellow : clear);
       expect(pixel(29, 10)).toEqual(frame === 2 ? clear : yellow);
+      expect(pixel(24, 21)).toEqual(frame === 1 ? [255, 0, 255, 255] : clear);
+      expect(pixel(29, 21)).toEqual(frame < 2 ? [0, 255, 255, 255] : clear);
       for (const [x, y] of [[31, 10], [29, 7], [29, 14]]) expect(pixel(x, y)).toEqual(clear);
       if (frame === 1 || frame === 2) {
         const [red, green, blue, alpha] = pixel(15, 10);
@@ -124,6 +126,10 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("scoped Solid draws timed, hidden and e
       "--remotion-entry", "--renderer", "cpu", "--props", '{"effects":true}']);
     expect(effects.code).not.toBe(0);
     expect(effects.stderr).toContain("Solid canvas effects");
+    const rate = await runCli(["still", input, "Layers", rejected, "--frame", "1",
+      "--remotion-entry", "--renderer", "cpu", "--props", '{"invalidRate":true}']);
+    expect(rate.code).not.toBe(0);
+    expect(rate.stderr).toContain("Sequence playbackRate must be positive and finite");
     for (const [invalidCrop, message] of [["ratio", "Solid crop ratios"], ["style", "Solid crop cannot be combined"]]) {
       const invalid = await runCli(["still", input, "Layers", rejected, "--frame", "1",
         "--remotion-entry", "--renderer", "cpu", "--props", JSON.stringify({ invalidCrop })]);
