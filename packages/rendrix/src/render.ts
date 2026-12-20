@@ -1474,6 +1474,17 @@ export async function renderLoadedComponent(
   return renderInput(options, inputPath(options.input), { default: component, config }, performance.now(), encoding);
 }
 
+/** @internal Render one frame of an already loaded component with the native still pipeline. */
+export async function renderLoadedComponentStill(
+  options: Pick<RenderStillOptions, "input" | "out" | "renderer" | "engine" | "fonts" | "signal" | "timeoutMs" | "frame" | "scale">,
+  component: ComponentType,
+  config: VideoConfig,
+) {
+  const still = { ...options, imageFormat: "png" as const, transparent: false };
+  validateStillWorker(still);
+  return renderStillInput(still, inputPath(still.input), { default: component, config }, false);
+}
+
 type SceneOptions = Pick<RenderOptions, "composition" | "inputProps" | "signal" | "metadataTimeoutMs">;
 function sceneFromRootEntry(entry: Awaited<ReturnType<typeof resolveEntry>>) {
   const { width, height, fps, durationInFrames, defaultSampleRate, defaultCodec, defaultProResProfile,

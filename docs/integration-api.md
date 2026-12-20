@@ -310,6 +310,11 @@ an omitted end keeps through the composition end. The embedded Player sees
 only the packed frame count. Subtitle cues are clipped to the retained ranges
 and rebased to the same MP4 clock.
 
+On the built-in page, pause and choose **Save source frame PNG** to render the
+retained frame directly from the component, without decoding the preview MP4
+or burning in subtitles. The saved image uses the preview's requested
+`scale` and original composition frame number, including across cuts.
+
 Pass `sourceChapters: [{ startFrame: 0, title: "Opening" }, …]` to reuse
 composition chapters. The snapshot MP4 embeds the retimed chapters, and
 the built-in preview page shows its chapter menu. The callback's `chapters`
