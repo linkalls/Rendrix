@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "rendrix";
@@ -213,6 +213,8 @@ test("component Player rejects overlapping or ambiguous source ranges before ren
 test.skipIf(!process.env.RENDRIX_ENGINE)("component Player packs disjoint CPU frames and both source-clock subtitles", async () => {
   const scratch = await mkdtemp(join(tmpdir(), "rendrix-component-ranges-"));
   const ja = join(scratch, "ja.srt"), en = join(scratch, "en.vtt");
+  const saved = join(scratch, "review.mp4");
+  let served: Uint8Array | undefined;
   try {
     await Bun.write(ja, [
       "1", "00:00:00,000 --> 00:00:00,040", "前", "",
@@ -223,7 +225,7 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player packs disjoint CPU fr
     await withComponentPreview({
       input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu",
       compositionWidth: 32, compositionHeight: 32, fps: 25, durationInFrames: 4,
-      frameRanges: [{ startFrame: 3 }, { startFrame: 0, endFrame: 1 }],
+      frameRanges: [{ startFrame: 3 }, { startFrame: 0, endFrame: 1 }], saveMp4: saved,
       captionsFiles: [{ file: ja, language: "ja" }, { file: en, language: "en" }],
       sourceChapters: [{ startFrame: 0, title: "導入" }, { startFrame: 1, title: "省略章" },
         { startFrame: 2, title: "まとめ" }],
@@ -233,10 +235,10 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player packs disjoint CPU fr
       const page = await fetch(url).then(response => response.text());
       expect(page).toContain("まとめ");
       expect(page).not.toContain("省略章");
-      const mp4 = join(scratch, "probe.mp4");
-      await Bun.write(mp4, await fetch(playerProps.src));
+      served = new Uint8Array(await fetch(playerProps.src).then(r => r.arrayBuffer()));
+      expect(await readFile(saved)).toEqual(Buffer.from(served));
       const probe = Bun.spawn([process.env.RENDRIX_FFPROBE || "ffprobe", "-v", "error",
-        "-show_chapters", "-of", "json", mp4], { stdout: "pipe", stderr: "inherit" });
+        "-show_chapters", "-of", "json", saved], { stdout: "pipe", stderr: "inherit" });
       const metadata = await new Response(probe.stdout).json() as { chapters: { start_time: string; end_time: string; tags: { title: string } }[] };
       expect(await probe.exited).toBe(0);
       expect(metadata.chapters.map(ch => [ch.tags.title, Number(ch.start_time), Number(ch.end_time)])).toEqual([
@@ -260,6 +262,57 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player packs disjoint CPU fr
       expect(bytes[0]).toBeGreaterThan(235);
       expect(bytes[stride + 2]).toBeGreaterThan(235);
     });
+    expect(await readFile(saved)).toEqual(Buffer.from(served!));
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("component preview refuses existing output and ambiguous caption embedding before rendering", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "rendrix-component-no-overwrite-"));
+  const saveMp4 = join(scratch, "keep.mp4");
+  try {
+    await Bun.write(saveMp4, "original");
+    const opts = { input: import.meta.path, component: Scene, inputProps: { color: "red" },
+      renderer: "cpu" as const, compositionWidth: 32, compositionHeight: 32, fps: 25, durationInFrames: 4 };
+    const unused = async () => { throw new Error("unexpected preview"); };
+    await expect(withComponentPreview({ ...opts, saveMp4 }, unused)).rejects.toThrow("already exists");
+    expect(await Bun.file(saveMp4).text()).toBe("original");
+    await expect(withComponentPreview({ ...opts, embedCaptionsLanguage: "jpn", captionsFile: "ja.srt" },
+      unused)).rejects.toThrow("requires saveMp4");
+    await expect(withComponentPreview({ ...opts, saveMp4, embedCaptionsLanguage: "ja", captionsFile: "ja.srt" },
+      unused)).rejects.toThrow("ISO 639-2");
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("component preview embeds a selectable retimed caption in the saved MP4", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "rendrix-component-mux-"));
+  const captionsFile = join(scratch, "ja.srt"), saveMp4 = join(scratch, "review.mp4");
+  try {
+    await Bun.write(captionsFile, "1\n00:00:00,000 --> 00:00:00,040\n省略\n\n2\n00:00:00,080 --> 00:00:00,160\n明治\n");
+    await withComponentPreview({
+      input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu",
+      compositionWidth: 32, compositionHeight: 32, fps: 25, durationInFrames: 4, startFrame: 2,
+      sourceChapters: [{ startFrame: 0, title: "導入" }, { startFrame: 2, title: "明治" }],
+      captionsFile, saveMp4, embedCaptionsLanguage: "jpn",
+    }, async ({ playerProps, chapters }) => {
+      expect(chapters).toEqual([{ startFrame: 0, title: "明治" }]);
+      expect(await readFile(saveMp4)).toEqual(Buffer.from(await fetch(playerProps.src).then(r => r.arrayBuffer())));
+    });
+    const probe = Bun.spawn([process.env.RENDRIX_FFPROBE || "ffprobe", "-v", "error",
+      "-select_streams", "s:0", "-show_entries", "stream=codec_name:stream_tags=language", "-of", "json", saveMp4],
+      { stdout: "pipe", stderr: "inherit" });
+    const result = await new Response(probe.stdout).json();
+    expect(await probe.exited).toBe(0);
+    expect(result).toMatchObject({ streams: [{ codec_name: "mov_text", tags: { language: "jpn" } }] });
+    const decode = Bun.spawn([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", saveMp4,
+      "-map", "0:s:0", "-f", "srt", "pipe:1"], { stdout: "pipe", stderr: "inherit" });
+    const srt = (await new Response(decode.stdout).text()).replaceAll("\r\n", "\n");
+    expect(await decode.exited).toBe(0);
+    expect(srt).toContain("00:00:00,000 --> 00:00:00,080\n明治");
+    expect(srt).not.toContain("省略");
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
