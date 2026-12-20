@@ -598,7 +598,7 @@ type ComponentCaptionSource = Readonly<{
 }>;
 
 export type ComponentPreviewOptions<Props extends object> =
-  Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "signal" | "timeoutMs" | "startFrame" | "endFrame" | "frameRanges" | "sourceChapters" | "scale" | "saveMp4"> &
+  Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "sourceNarration" | "signal" | "timeoutMs" | "startFrame" | "endFrame" | "frameRanges" | "sourceChapters" | "scale" | "saveMp4"> &
   Omit<ComponentPlayerProps, "src" | "captionTrack" | "captionTracks"> & {
     component: ComponentType<Props>;
     inputProps: Props;
