@@ -581,7 +581,7 @@ type ComponentCaptionSource = Readonly<{
 }>;
 
 export type ComponentPreviewOptions<Props extends object> =
-  Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "signal" | "timeoutMs" | "startFrame" | "endFrame" | "scale"> &
+  Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "signal" | "timeoutMs" | "startFrame" | "endFrame" | "frameRanges" | "scale"> &
   Omit<ComponentPlayerProps, "src" | "captionTrack" | "captionTracks"> & {
     component: ComponentType<Props>;
     inputProps: Props;
@@ -599,6 +599,12 @@ export async function withComponentPreview<Props extends object, Result>(
   }) => Promise<Result>,
 ): Promise<Result> {
   const { component, inputProps, fps, durationInFrames, compositionWidth, compositionHeight, captionsFile, captionsFiles, ...renderOptions } = options;
+  const { frameRanges, ...exportOptions } = renderOptions;
+  if (Array.isArray(frameRanges) && frameRanges.length > 256) {
+    throw new RangeError("Component preview accepts at most 256 source ranges");
+  }
+  const windows = normalizeFrameRanges(renderOptions, durationInFrames);
+  const packedRanges = frameRanges === undefined ? undefined : windows;
   let sources: ComponentCaptionSource[] | undefined;
   let subtitleSources: { cues: Subtitle[]; label: string; key: string }[] | undefined;
   if (captionsFiles !== undefined) {
@@ -633,9 +639,9 @@ export async function withComponentPreview<Props extends object, Result>(
   const Scene = () => createElement(component, inputProps);
   const config = { fps, durationInFrames, width: compositionWidth, height: compositionHeight };
   // Expose the trimmed MP4 clock, but retain the authored layout size even with a scaled snapshot.
-  const clipFrames = (renderOptions.endFrame ?? durationInFrames) - (renderOptions.startFrame ?? 0);
+  const clipFrames = windows.reduce((sum, range) => sum + range.endFrame - range.startFrame, 0);
   return withPreviewSnapshot(
-    out => renderLoadedComponent({ ...renderOptions, out }, Scene, config),
+    out => renderLoadedComponent({ ...exportOptions, frameRanges: packedRanges, out }, Scene, config),
     ({ url }) => use({ url, playerProps: { src: new URL("preview.mp4", url).href, fps, durationInFrames: clipFrames,
       compositionWidth, compositionHeight,
       ...(cues === undefined ? {} : { captionTrack: { src: new URL("captions.vtt", url).href } }),
@@ -646,9 +652,9 @@ export async function withComponentPreview<Props extends object, Result>(
         ...(isDefault === undefined ? {} : { default: isDefault }),
       })) }),
     } }),
-    renderOptions.startFrame ?? 0,
+    windows[0]!.startFrame,
     renderOptions.signal,
-    { cues, subtitleSources, initialSubtitleTrack: Math.max(0, sources?.findIndex(source => source.default) ?? 0) },
+    { cues, ranges: packedRanges, subtitleSources, initialSubtitleTrack: Math.max(0, sources?.findIndex(source => source.default) ?? 0) },
   );
 }
 
