@@ -458,3 +458,48 @@ test.skipIf(!engine)("CLI props manifest controls both native MP4 dimensions and
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test.skipIf(!engine)("CLI image exports use the selected props manifest before resolving metadata", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-image-props-"));
+  try {
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const entry = join(dir, "entry.jsx");
+    await Bun.write(entry, `import { Composition, registerRoot } from "remotion";
+      const Scene = ({tone}) => <div style={{width:"100%",height:"100%",background:tone}}/>;
+      registerRoot(() => <Composition id="Clip" component={Scene} width={64} height={64} fps={10} durationInFrames={2}
+        defaultProps={{tone:"red",width:64}} calculateMetadata={({props})=>({width:props.width})}/>);`);
+    const manifest = join(dir, "props.json");
+    await Bun.write(manifest, JSON.stringify([{id:"Other",props:{tone:"green"}},{id:"Clip",props:{tone:"blue"}}]));
+    const run = (command: string, file: string, ...args: string[]) =>
+      Bun.spawnSync([process.execPath, cli, command, entry, "--out", join(dir, file), "--engine", engine!,
+        "--renderer", "cpu", "--remotion-entry", "--image-format", "png", ...args]);
+    for (const [command, name, flags] of [
+      ["still", "still.png", ["--frame", "0"]],
+      ["render-frames", "frames", ["--frames", "0-0"]],
+      ["render", "sequence", ["--sequence", "--frames", "0"]],
+    ] as const) {
+      const result = run(command, name, ...flags, "--composition", "Clip", "--props", JSON.stringify({tone:"red",width:80}), "--props-manifest", manifest);
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      const output = join(dir, name);
+      const images = command === "still" ? [output] : (await readdir(output)).filter(file => file.endsWith(".png")).map(file => join(output,file));
+      expect(images.length).toBe(1);
+      const bytes = await Bun.file(images[0]!).arrayBuffer();
+      const header = new DataView(bytes);
+      expect([header.getUint32(16), header.getUint32(20)]).toEqual([80,64]);
+      const decoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", images[0]!,
+        "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-threads", "1", "pipe:1"]);
+      if (decoded.exitCode !== 0) throw new Error(decoded.stderr.toString());
+      expect(Array.from(decoded.stdout.slice(0,3))).toEqual([0,0,255]);
+    }
+    const missing = run("still", "invalid.png", "--composition", "Missing", "--props-manifest", manifest);
+    expect(missing.exitCode).not.toBe(0);
+    expect(missing.stderr.toString()).toContain("No props for still composition: Missing");
+    expect(await Bun.file(join(dir, "invalid.png")).exists()).toBe(false);
+    const repeated = run("render-frames", "invalid-frames", "--composition", "Clip", "--props-manifest", manifest, "--props-manifest", manifest);
+    expect(repeated.exitCode).not.toBe(0);
+    expect(repeated.stderr.toString()).toContain("Pass --props-manifest only once");
+    expect(await readdir(dir)).not.toContain("invalid-frames");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
