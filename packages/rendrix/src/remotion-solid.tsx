@@ -11,6 +11,7 @@ type NativeSolidProps = EdgeCrop & {
   from?: number;
   hidden?: boolean;
   durationInFrames?: number;
+  playbackRate?: number;
   /** The native solid has no backing canvas or effects. */
   effects?: readonly unknown[];
   pixelDensity?: number;
@@ -18,7 +19,7 @@ type NativeSolidProps = EdgeCrop & {
 
 /** Render an unfiltered fill as a native styled box, without a canvas. */
 export function Solid({ width, height, color = "transparent", style, className,
-  from = 0, durationInFrames, hidden = false, effects, pixelDensity = 1,
+  from = 0, durationInFrames, playbackRate = 1, hidden = false, effects, pixelDensity = 1,
   cropLeft, cropRight, cropTop, cropBottom, ...unsupported }: NativeSolidProps) {
   if (Object.keys(unsupported).length) {
     throw new Error("Unsupported Solid props: " + Object.keys(unsupported).join(", "));
@@ -41,7 +42,7 @@ export function Solid({ width, height, color = "transparent", style, className,
     throw new Error("Solid crop cannot be combined with an inline clipPath");
   }
   if (hidden) return null;
-  return <Sequence from={from} durationInFrames={durationInFrames} layout="none">
+  return <Sequence from={from} durationInFrames={durationInFrames} playbackRate={playbackRate} layout="none">
     <span className={className} style={{ display: "inline-block", width, height, ...style, backgroundColor: color, ...(clipPath ? { clipPath } : {}) }} />
   </Sequence>;
 }
