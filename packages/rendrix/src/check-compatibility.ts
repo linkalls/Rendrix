@@ -78,8 +78,21 @@ export type CompatibilityIssue = {
   migration: string;
 };
 
+function scanSourceSyntax(file: ts.SourceFile, name: string, issues: CompatibilityIssue[]) {
+  // createSourceFile records parser errors without loading modules or running the project.
+  const diagnostics = (file as ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? [];
+  for (const diagnostic of diagnostics) {
+    if (diagnostic.category !== ts.DiagnosticCategory.Error) continue;
+    const { line, character } = file.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
+    const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, " ");
+    issues.push({ file: name, line: line + 1, column: character + 1, api: "source:syntax",
+      migration: `Fix the syntax before relying on this compatibility scan (TS${diagnostic.code}: ${message}).` });
+  }
+}
+
 function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIssue[], mappedSources: Readonly<Record<string, string>>, hasPublicFile?: (name: string) => boolean,
   onLiteralImport?: (specifier: string, node: ts.Expression) => void) {
+  scanSourceSyntax(file, name, issues);
   function add(node: ts.Node, api: string, migration: string) {
     const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
     issues.push({ file: name, line: line + 1, column: character + 1, api, migration });
