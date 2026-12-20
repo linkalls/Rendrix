@@ -513,9 +513,12 @@ export function Player({
     async requestFullscreen() {
       if (!allowFullscreen) throw new Error("Preview Player fullscreen is disabled");
       const element = video.current;
-      if (!element?.requestFullscreen || !element.ownerDocument.fullscreenEnabled)
+      const wrapper = container.current;
+      const target = wrapper ?? element;
+      if (!element || !target?.requestFullscreen || !target.ownerDocument.fullscreenEnabled)
         throw new Error("Preview Player fullscreen is unavailable in this browser or document");
-      if (!isPlayerFullscreen(element, container.current)) await element.requestFullscreen();
+      // Match the double-click route: keep layered controls and posters over the video.
+      if (!isPlayerFullscreen(element, wrapper)) await target.requestFullscreen();
     },
     async exitFullscreen() {
       const element = video.current;

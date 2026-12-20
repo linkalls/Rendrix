@@ -624,7 +624,7 @@ void (async () => {
   reporting.pause();
   good(periodic.length === count, "the removed progress listener is not called");
 
-  renderMedia({ initialFrame: 2 }, "fullscreen");
+  renderMedia({ initialFrame: 2, controls: false, clickToPlay: true }, "fullscreen");
   await checkDecoded(2, 2, "fullscreen test starts on blue");
   const full = mediaRef.current;
   const fullscreenVideo = mediaHost.querySelector("video");
@@ -662,8 +662,11 @@ void (async () => {
     };
     void fetch("/fullscreen-ready", { method: "POST" }).catch(reject);
   })]);
-  good(full.isFullscreen() && document.fullscreenElement === fullscreenVideo && !otherRef.current.isFullscreen(),
-    "a real user activation puts only the requested player in fullscreen");
+  const fullscreenTarget = full.getContainerNode();
+  good(full.isFullscreen() && fullscreenTarget !== fullscreenVideo &&
+    document.fullscreenElement === fullscreenTarget && fullscreenTarget.contains(fullscreenVideo) &&
+    fullscreenTarget.querySelector("button[aria-label='Play preview']") && !otherRef.current.isFullscreen(),
+    "a real ref request keeps the video and custom play control together in fullscreen");
   await full.requestFullscreen();
   await otherRef.current.exitFullscreen();
   good(full.isFullscreen() && fullscreenEvents.length === 1, "another player cannot exit our fullscreen");
