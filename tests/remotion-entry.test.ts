@@ -79,6 +79,32 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("a scoped Still exports a transparent n
   }
 }, 25_000);
 
+
+test("migration preflight checks known Solid crop props without executing the entry", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-solid-crop-preflight-"));
+  try {
+    const path = join(dir, "entry.tsx");
+    await Bun.write(path, [
+      'import { Solid as Tile } from "remotion";',
+      'import * as R from "remotion";',
+      'throw new Error("must not run");',
+      'const a = <Tile width={10} height={10} cropLeft={1.1} />;',
+      'const b = <R.Solid width={10} height={10} cropTop={0.25} style={{clipPath:"inset(0)"}} />;',
+      'const c = <R.Solid width={10} height={10} cropTop={0} style={{clipPath:"inset(0)"}} />;',
+      'const d = <Tile width={10} height={10} cropLeft={9} {...props} />;',
+      'const e = <Tile width={10} height={10} {...props} cropBottom="25%" />;',
+      'const local = (Tile: any) => <Tile cropLeft={2} />;',
+    ].join("\n"));
+    const result = await runCli(["check-compatibility", path]);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stdout).issues.map(({api}: {api: string}) => api)).toEqual([
+      "remotion:Solid.cropLeft", "remotion:Solid.cropTop", "remotion:Solid.cropBottom",
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("scoped Solid registers without requiring a canvas backend", async () => {
   const input = fixture("solid-layers");
   const { checkCompatibility } = await import("../packages/rendrix/src/check-compatibility");
