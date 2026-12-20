@@ -180,7 +180,7 @@ const usages = {
   "render-batch": "Usage: rendrix render-batch INPUT --out-dir DIR [--artifacts-dir NEW_DIR] [--dry-run] [--concurrency 1|2] [--skip-existing [--verify-existing [--verify-decode]]] [--revision LABEL] [--composition ID ...] [--frames N|START-END|START-|0-29,120-149 | --cuts PATH] [--chapter-manifest PATH] [--caption-manifest PATH] [--narration-manifest PATH] [--muted | --enforce-audio-track] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--renderer auto|cpu|gpu|hybrid] [--reuse-static-frames] [--codec h264|h264-mkv|h264-ts|h265|av1|vp8|vp9|prores|gif|wav|mp3|aac] [--pixel-format yuv420p|yuv422p|yuv444p|yuv420p10le] [--crf N | --video-bitrate RATE] [--x264-preset PRESET] [--av1-preset quality|balanced|draft] [--props JSON|PATH] [--props-manifest FILE] [--width N] [--height N] [--fps N] [--duration N] [--scale N] [--font PATH ...] [--engine PATH] [--total-timeout-ms N] [--timeout-ms N] [--metadata-timeout-ms N] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH] [--progress]",
   "render-frames": "Usage: rendrix render-frames INPUT [DIR | --out DIR] [--no-overwrite] [--timeout-ms N] [--metadata-timeout-ms N] [--frames N|START-END|START-|0,30-59,90-] [--image-sequence-pattern NAME] [--every-nth-frame N] [--width N] [--height N] [--fps N] [--duration N] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--artifacts-dir NEW_DIR] [--progress] [--renderer auto|cpu|gpu|hybrid] [--engine PATH] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "still": "Usage: rendrix still INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--frame N] [--artifacts-dir NEW_DIR] [--width N] [--height N] [--fps N] [--duration N] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--image-format png|jpeg|webp] [--jpeg-quality 0..100] [--scale N] [--transparent] [--renderer auto|cpu|gpu|hybrid] [--font PATH] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
-  "render": "Usage: rendrix render INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--reuse-static-frames] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--artifacts-dir NEW_DIR] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--chapters CHAPTERS.json | --source-chapters CHAPTERS.json] [--captions FILE --embed-captions jpn | --caption-manifest TRACKS.json] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--x265-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH | --audio-tracks PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
+  "render": "Usage: rendrix render INPUT [COMPOSITION] [FILE | --out FILE | --output FILE] [--codec wav|mp3|aac|gif|vp8|vp9|prores|h264|h264-mkv|h264-ts|h265|av1] [--prores-profile PROFILE] [--prores-bits-per-macroblock N] [--number-of-gif-loops N] [--every-nth-frame N] [--image-format png|none] [--transparent | --pixel-format FORMAT] [--renderer auto|cpu|gpu|hybrid] [--reuse-static-frames] [--encoder auto|libx264|h264_amf|h264_nvenc|h264_qsv|libvpx|libvpx-vp9|prores_ks|libx265|libaom-av1] [--font PATH] [--stills DIR] [--width N] [--height N] [--scale N] [--fps N] [--duration N] [--start N] [--end N | --frames N] or [--frames START-END|START-|0-9,20-29 | --cuts PATH] [--timeout-ms N] [--metadata-timeout-ms N] [--overwrite=false | --no-overwrite] [--progress] [--muted] [--enforce-audio-track] [--separate-audio-to AUDIO_FILE] [--artifacts-dir NEW_DIR] [--crf N | --video-bitrate RATE] [--metadata KEY=VALUE ...] [--chapters CHAPTERS.json | --source-chapters CHAPTERS.json] [--captions FILE --embed-captions jpn | --caption-manifest TRACKS.json] [--gop FRAMES] [--max-rate RATE --buffer-size SIZE] [--x264-preset PRESET] [--x265-preset PRESET] [--av1-preset quality|balanced|draft] [--color-space default|bt601|bt709] [--audio-wav PATH | --audio-tracks PATH] [--audio-bitrate RATE] [--sample-rate 44100|48000] [--audio-codec aac|mp3|opus|pcm-16] [--composition ID] [--props JSON|PATH] [--env-file PATH] [--remotion-entry] [--public-dir PATH] [--asset-map PATH]",
   "stitch-frames": stitchFramesUsage,
   "combine-chunks": "Usage: rendrix combine-chunks --out OUTPUT.mp4 [--codec h264|h265|av1] --fps N --frames-per-chunk N --duration N [--frames START-END|START-] [--audio-wav MIX.wav [--sample-rate 44100|48000]] [--chapters CHAPTERS.json | --source-chapters CHAPTERS.json] [--caption-manifest TRACKS.json] [--timeout-ms N] [--force] -- CHUNK.mp4 [CHUNK.mp4 ...]",
   "extract-audio": extractAudioUsage,
@@ -546,6 +546,18 @@ async function reviewMp4Cli(args: string[]) {
   }
 }
 
+async function cliCutSelection(
+  files: string[], composition: string | undefined, hasFrameFlags: boolean, command: "Preview" | "Render",
+): Promise<Pick<RenderOptions, "startFrame" | "endFrame" | "frameRanges">> {
+  if (files.length !== 1) throw new Error("Pass --cuts only once");
+  if (hasFrameFlags) throw new Error("Choose either --frames or --cuts (do not combine --cuts with --start or --end)");
+  if (!composition) throw new Error(command + " --cuts requires an explicit composition ID");
+  const cuts = resolveBatchCompositionRanges(await readBatchManifest(files[0]!, "--cuts"));
+  const selected = cuts.get(composition);
+  if (!selected) throw new Error("No cut list for " + command.toLowerCase() + " composition: " + composition);
+  return selected.length === 1 ? selected[0]! : { frameRanges: selected };
+}
+
 const previewRefreshWorker = process.env.RENDRIX_PREVIEW_REFRESH_WORKER === "1" && typeof process.send === "function";
 
 async function main(args: string[]) {
@@ -588,7 +600,7 @@ async function main(args: string[]) {
   if (values["chapter-manifest"] !== undefined && positionals[0] !== "preview") {
     throw new Error("--chapter-manifest is only supported by preview or render-batch");
   }
-  if (values.cuts !== undefined && positionals[0] !== "preview") throw new Error("--cuts is only supported by preview or render-batch");
+  if (values.cuts !== undefined && !["preview", "render"].includes(positionals[0] ?? "")) throw new Error("--cuts is only supported by preview, render, or render-batch");
   const envFiles = values["env-file"] ?? [];
   if (envFiles.length > 1) throw new Error("Pass --env-file only once");
   if (values.refreshable) {
@@ -952,15 +964,7 @@ async function main(args: string[]) {
       readBatchNarrationManifest(await readBatchManifest(narrationPath, "--narration-manifest"),
         dirname(resolve(narrationPath))).find(entry => entry.id === composition);
     const audioTracks = tracksFile === undefined ? undefined : await readAudioTracks(tracksFile);
-    if (values.cuts !== undefined) {
-      if (values.cuts.length !== 1) throw new Error("Pass --cuts only once");
-      if (frames !== undefined) throw new Error("Choose either --frames or --cuts");
-      if (!composition) throw new Error("Preview --cuts requires an explicit composition ID");
-      const cuts = resolveBatchCompositionRanges(await readBatchManifest(values.cuts[0]!, "--cuts"));
-      const selected = cuts.get(composition);
-      if (!selected) throw new Error("No cut list for preview composition: " + composition);
-      range = selected.length === 1 ? selected[0]! : { frameRanges: selected };
-    }
+    if (values.cuts !== undefined) range = await cliCutSelection(values.cuts, composition, frames !== undefined, "Preview");
     const chapterManifest = values["chapter-manifest"];
     if (chapterManifest !== undefined) {
       if (chapterManifest.length !== 1) throw new Error("Pass --chapter-manifest only once");
@@ -1024,6 +1028,7 @@ async function main(args: string[]) {
       }
     }
   } else if (nativeSequence || sequence) {
+    if (values.cuts !== undefined) throw new Error("--cuts requires a media export; use --frames for image sequences");
     const { out, composition } = cliDestination(positionals, values, sequence);
     const allowed = ["out", "renderer", "engine", "font", "remotion-entry", "public-dir", "asset-map", "env-file",
       "composition", "props", "timeout-ms", "metadata-timeout-ms", "start", "end", "frames", "every-nth-frame", "scale", "progress", "transparent", "image-format", "jpeg-quality", "artifacts-dir", "image-sequence-pattern", "overwrite", "no-overwrite", ...Object.keys(configFlags)];
@@ -1103,7 +1108,8 @@ async function main(args: string[]) {
   if (values.frame !== undefined) throw new Error("--frame is only supported by rendrix still and preview; use --frames with rendrix render");
   const { out: output, composition } = cliDestination(positionals, values, true, values["remotion-entry"]);
   if (positionals[0] !== "render" || positionals.length < 2 || positionals.length > 4 || output === "" || (output === undefined && !values["remotion-entry"])) throw new Error(usages["render"]);
-  const frameRange = videoRangeSelection(values);
+  const frameRange = values.cuts === undefined ? videoRangeSelection(values) : await cliCutSelection(values.cuts, composition,
+    values.frames !== undefined || values.start !== undefined || values.end !== undefined, "Render");
   const inputProps = await readInputProps(values.props);
   const chapters = chapterFiles[0] === undefined ? undefined : await readChapters(chapterFiles[0]);
   const sourceChapters = sourceChapterFiles[0] === undefined ? undefined : await readChapters(sourceChapterFiles[0], "--source-chapters");

@@ -281,3 +281,50 @@ test.skipIf(!engine)("Remotion-style disjoint muted video ranges retain source f
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30000);
+
+test.skipIf(!engine)("CLI saved cuts select exactly the same native MP4 frames as explicit ranges", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-saved-cuts-"));
+  try {
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const entry = join(dir, "entry.jsx");
+    await Bun.write(entry, `import { Composition, registerRoot, useCurrentFrame } from "remotion";
+      const Scene = () => <div style={{width:64,height:64,background:["red","green","black","blue"][useCurrentFrame()]}}/>;
+      registerRoot(() => <Composition id="Clip" component={Scene} width={64} height={64} fps={10} durationInFrames={4}/>);`);
+    const cuts = join(dir, "cuts.json");
+    await Bun.write(cuts, JSON.stringify([{ id: "Clip", ranges: [{ startFrame: 0, endFrame: 1 }, { startFrame: 3, endFrame: 4 }] }]));
+    const run = (file: string, ...args: string[]) => Bun.spawnSync([process.execPath, cli, "render", entry,
+      "--out", join(dir, file), "--engine", engine!, "--renderer", "cpu", "--remotion-entry", ...args]);
+    const viaManifest = run("cuts.mp4", "--composition", "Clip", "--cuts", cuts);
+    const viaFlags = run("flags.mp4", "--composition", "Clip", "--frames", "0-0,3-3");
+    for (const result of [viaManifest, viaFlags]) {
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      const stream = JSON.parse(result.stdout.toString()).probe.streams[0];
+      expect(stream.nb_read_frames).toBe("2");
+      expect(Number(stream.start_time)).toBe(0);
+    }
+    const decode = (file: string) => {
+      const result = Bun.spawnSync([process.env.RENDRIX_FFMPEG || "ffmpeg", "-v", "error", "-i", join(dir, file),
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-threads", "1", "pipe:1"]);
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      return new Uint8Array(result.stdout);
+    };
+    const pixels = decode("cuts.mp4");
+    expect(pixels.length).toBe(2 * 64 * 64 * 3);
+    expect(pixels).toEqual(decode("flags.mp4"));
+    expect(pixels[0]).toBeGreaterThan(210);
+    expect(pixels[64 * 64 * 3 + 2]).toBeGreaterThan(210);
+    for (const [args, error] of [
+      [["--cuts", cuts], "requires an explicit composition ID"],
+      [["--composition", "Other", "--cuts", cuts], "No cut list for render composition: Other"],
+      [["--composition", "Clip", "--cuts", cuts, "--start", "0"], "Choose either --frames or --cuts"],
+      [["--composition", "Clip", "--cuts", cuts, "--cuts", cuts], "Pass --cuts only once"],
+    ] as const) {
+      const failure = run("invalid.mp4", ...args);
+      expect(failure.exitCode).not.toBe(0);
+      expect(failure.stderr.toString()).toContain(error);
+    }
+    expect(await Bun.file(join(dir, "invalid.mp4")).exists()).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
