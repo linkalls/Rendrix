@@ -465,7 +465,7 @@ test.skipIf(!engine)("CLI combines saved cuts, props, narration, captions and ch
   }
 }, 30_000);
 
-test.skipIf(!engine)("CLI props manifest controls both native MP4 dimensions and decoded pixels", async () => {
+test.skipIf(!engine)("CLI props preflight matches actual native MP4 dimensions and decoded pixels", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-render-props-"));
   try {
     const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
@@ -478,7 +478,23 @@ test.skipIf(!engine)("CLI props manifest controls both native MP4 dimensions and
     await Bun.write(manifest, JSON.stringify([{id:"Other",props:{tone:"green"}},{id:"Clip",props:{tone:"blue"}}]));
     const run = (file: string, ...args: string[]) => Bun.spawnSync([process.execPath, cli, "render", entry,
       "--out", join(dir, file), "--engine", engine!, "--renderer", "cpu", "--remotion-entry", ...args]);
-    const result = run("out.mp4", "Clip", "--props", JSON.stringify({tone:"red",width:80}), "--props-manifest", manifest);
+    const args = ["--props", JSON.stringify({tone:"red",width:80}), "--props-manifest", manifest];
+    const inspect = (...flags:string[]) => Bun.spawnSync([process.execPath, cli, "compositions", entry,
+      "--remotion-entry", ...args, ...flags]);
+    const preflight = inspect("--resolved", "--composition", "Clip");
+    if (preflight.exitCode !== 0) throw new Error(preflight.stderr.toString());
+    const [resolved] = JSON.parse(preflight.stdout.toString());
+    expect([resolved.id,resolved.width,resolved.height,resolved.props.tone]).toEqual(["Clip",80,64,"blue"]);
+    for (const [flags,message] of [
+      [[], "needs --resolved"],
+      [["--resolved"], "requires an explicit composition ID"],
+      [["--resolved","--composition","Missing"], "No props for compositions composition: Missing"],
+    ] as const) {
+      const rejected = inspect(...flags);
+      expect(rejected.exitCode).not.toBe(0);
+      expect(rejected.stderr.toString()).toContain(message);
+    }
+    const result = run("out.mp4", "Clip", ...args);
     if (result.exitCode !== 0) throw new Error(result.stderr.toString());
     const stream = JSON.parse(result.stdout.toString()).probe.streams[0];
     expect([stream.width, stream.height]).toEqual([80,64]);
