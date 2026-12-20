@@ -552,7 +552,16 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     }
     for (const [prop, attr] of effective) {
       const initializer = attr.initializer;
-      if (component === "Track" && /^(layout|style|className|width|height|cropLeft|cropRight|cropTop|cropBottom)$/.test(prop)) {
+      if (component === "Track" && (prop === "width" || prop === "height")) {
+        const size = initializer && ts.isJsxExpression(initializer) ? literalNumber(initializer.expression) : undefined;
+        if (size !== undefined && (!Number.isFinite(size) || size <= 0)) {
+          add(attr.name, "remotion:Track." + prop, "Use a positive finite child dimension.");
+        } else if (!initializer || ts.isStringLiteral(initializer)) {
+          add(attr.name, "remotion:Track." + prop, "Pass the child dimension as a number.");
+        }
+        continue;
+      }
+      if (component === "Track" && /^(layout|style|className|cropLeft|cropRight|cropTop|cropBottom)$/.test(prop)) {
         add(attr.name, "remotion:Track." + prop, "Native Track has no layout box; move layout or clipping to a child Sequence.");
         continue;
       }
