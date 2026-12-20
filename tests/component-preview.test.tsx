@@ -103,3 +103,61 @@ test.skipIf(!process.env.RENDRIX_ENGINE)("component Player serves trimmed Japane
     await rm(scratch, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("component Player validates the caption list before rendering", async () => {
+  const options = {
+    input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu" as const,
+    compositionWidth: 32, compositionHeight: 32, fps: 30, durationInFrames: 3,
+  };
+  const unused = async () => { throw new Error("unexpected preview"); };
+  await expect(withComponentPreview({ ...options, captionsFiles: [] }, unused)).rejects.toThrow("1–16");
+  await expect(withComponentPreview({
+    ...options, captionsFile: "ja.srt", captionsFiles: [{ file: "en.vtt" }],
+  }, unused)).rejects.toThrow("not both");
+  await expect(withComponentPreview({
+    ...options, captionsFiles: [{ file: "ja.srt", default: true }, { file: "en.vtt", default: true }],
+  }, unused)).rejects.toThrow("one default");
+  await expect(withComponentPreview({
+    ...options, captionsFiles: [{ file: "https://example.invalid/en.vtt" }],
+  }, unused)).rejects.toThrow("require a local file path");
+});
+
+test.skipIf(!process.env.RENDRIX_ENGINE)("component Player serves Japanese and English on one trimmed native preview", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "rendrix-component-subtitles-"));
+  const japanese = join(scratch, "ja.srt"), english = join(scratch, "en.vtt");
+  const sidecars: string[] = [];
+  try {
+    await Bun.write(japanese, "1\n00:00:00,020 --> 00:00:00,051\n平安時代\n");
+    await Bun.write(english, "WEBVTT\n\n00:00:00.070 --> 00:00:00.167\nHeian period\n");
+    const options = {
+      input: import.meta.path, component: Scene, inputProps: { color: "red" }, renderer: "cpu" as const,
+      compositionWidth: 32, compositionHeight: 32, fps: 30, durationInFrames: 5,
+      startFrame: 1, endFrame: 4,
+    };
+    await withComponentPreview({
+      ...options, captionsFiles: [{ file: japanese, label: "日本語", language: "ja" },
+        { file: english, language: "en", default: true }],
+    }, async ({ url, playerProps }) => {
+      expect(playerProps.durationInFrames).toBe(3);
+      expect(playerProps.captionTrack).toBeUndefined();
+      expect(playerProps.captionTracks).toEqual([
+        { src: new URL("subtitle/0.vtt", url).href, label: "日本語", language: "ja" },
+        { src: new URL("subtitle/1.vtt", url).href, label: "en", language: "en", default: true },
+      ]);
+      sidecars.push(...playerProps.captionTracks!.map(track => track.src));
+      const [ja, en] = await Promise.all(sidecars.map(src => fetch(src).then(res => res.text())));
+      expect(ja).toContain("00:00:00.000 --> 00:00:00.018\n平安時代");
+      expect(ja).not.toContain("Heian period");
+      expect(en).toContain("00:00:00.037 --> 00:00:00.100\nHeian period");
+      expect(en).not.toContain("平安時代");
+      const head = await fetch(sidecars[1]!, { method: "HEAD" });
+      expect(head.headers.get("Content-Type")).toBe("text/vtt; charset=utf-8");
+      expect(await head.text()).toBe("");
+      expect(await fetch(new URL("subtitle/2.vtt", url)).then(res => res.status)).toBe(404);
+      expect(await fetch(playerProps.src).then(res => res.headers.get("Content-Type"))).toBe("video/mp4");
+    });
+    for (const src of sidecars) await expect(fetch(src)).rejects.toThrow();
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}, 30_000);
