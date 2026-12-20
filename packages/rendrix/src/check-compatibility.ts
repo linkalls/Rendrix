@@ -48,6 +48,11 @@ const sourceFunctionsByModule = new Map<string, Set<string>>([
   ["@remotion/media-utils", new Set(["getAudioDurationInSeconds", "getImageDimensions", "getVideoMetadata", "getAudioData", "useAudioData"])],
 ]);
 
+const sourceOptionByModule = new Map<string, ReadonlyMap<string, string>>([
+  ["@remotion/fonts", new Map([["loadFont", "url"]])],
+  ["@remotion/media-utils", new Map([["useWindowedAudioData", "src"]])],
+]);
+
 const excluded = new Set(["node_modules", "dist", "build", "out", "coverage", "target", "artifacts"]);
 const sourceFile = /\.[cm]?[jt]sx?$/i;
 const browserMediaProps = new Set([
@@ -353,6 +358,20 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     // Do not echo literal URLs: a query string may contain a signed token.
     add(input, module + ":" + name + ".remote-source",
       "Use a local asset (for example staticFile()), or map this exact HTTP(S) URL to a local file in RENDRIX_ASSET_MAP.");
+  }
+  function sourceOption(input: ts.Expression, field: string): ts.Expression | undefined {
+    // Only a direct object literal is stable here. Const objects can be mutated.
+    if (!ts.isObjectLiteralExpression(input)) return undefined;
+    let result: ts.Expression | undefined;
+    for (const property of input.properties) {
+      if (ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name)) {
+        result = undefined; // An unknown key may overwrite the prior field.
+      } else if ((ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name)) && property.name.text === field) {
+        result = ts.isPropertyAssignment(property) ? property.initializer :
+          ts.isShorthandPropertyAssignment(property) ? property.name : undefined;
+      }
+    }
+    return result;
   }
   function literalNumber(input: ts.Expression | undefined): number | undefined {
     input = literalExpression(input);
@@ -700,6 +719,11 @@ function checkSource(file: ts.SourceFile, name: string, issues: CompatibilityIss
     if (ts.isCallExpression(node) && node.arguments.length) {
       let value = node.arguments[0]!;
       while (ts.isParenthesizedExpression(value)) value = value.expression;
+      if (ts.isObjectLiteralExpression(value)) {
+        const target = importedExport(node.expression);
+        const field = target && sourceOptionByModule.get(target.module)?.get(target.name);
+        if (target && field) checkRemoteSource(sourceOption(value, field), target.module, target.name);
+      }
       const source = mayUseScopedMedia || mayUseSourceFunctions ? assetSource(value) : undefined;
       if (source !== undefined && ((hasPublicFile !== undefined && mayUseScopedMedia) || /^https?:/i.test(source))) {
         const target = importedExport(node.expression);
