@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,5 +28,41 @@ test("compatibility CLI reports syntax errors in reachable source without execut
     expect(JSON.parse(fixed.stdout.toString())).toEqual({scannedFiles:2,issues:[]});
   } finally {
     await rm(dir,{recursive:true,force:true});
+  }
+});
+
+test("reachable migration preflight verifies staticFile against the render entry public root", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rendrix-compat-assets-"));
+  try {
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts",import.meta.url));
+    const src = join(root,"src");
+    const entry = join(src,"entry.jsx");
+    const publicDir = join(root,"public");
+    const alternate = join(root,"alternate");
+    for (const path of [src,publicDir,alternate]) await mkdir(path);
+    await Bun.write(join(root,"package.json"), "{}");
+    await Bun.write(entry,"export { asset } from './chapter';\n");
+    await Bun.write(join(src,"chapter.ts"),"import { staticFile } from 'remotion';\nexport const asset = staticFile('港.svg');\n");
+    const run = (input:string, ...flags:string[]) => Bun.spawnSync([process.execPath,cli,"check-compatibility",input,...flags]);
+    const missing = run(entry,"--follow-local");
+    expect(missing.exitCode).toBe(1);
+    expect(JSON.parse(missing.stdout.toString())).toEqual({scannedFiles:2,issues:[
+      expect.objectContaining({file:"chapter.ts",line:2,api:"remotion:staticFile.local-source"}),
+    ]});
+    const withoutEntry = run(src);
+    expect(withoutEntry.exitCode).toBe(0);
+    expect(JSON.parse(withoutEntry.stdout.toString())).toEqual({scannedFiles:2,issues:[]});
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>';
+    await Bun.write(join(publicDir,"港.svg"),svg);
+    const defaultRoot = run(entry,"--follow-local");
+    expect(defaultRoot.exitCode).toBe(0);
+    expect(JSON.parse(defaultRoot.stdout.toString()).issues).toEqual([]);
+    const overridden = run(entry,"--follow-local","--public-dir",alternate);
+    expect(overridden.exitCode).toBe(1);
+    expect(JSON.parse(overridden.stdout.toString()).issues[0].api).toBe("remotion:staticFile.local-source");
+    await Bun.write(join(alternate,"港.svg"),svg);
+    expect(run(entry,"--follow-local","--public-dir",alternate).exitCode).toBe(0);
+  } finally {
+    await rm(root,{recursive:true,force:true});
   }
 });
