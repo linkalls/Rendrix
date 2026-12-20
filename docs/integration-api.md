@@ -323,6 +323,12 @@ can call `playerRef.current?.seekTo(chapter.startFrame)` without translating
 back to the source clock. A chapter already active at the start of a retained
 range keeps its title; chapters present only in omitted footage disappear.
 
+Use `sourceNarration: { id: "Lesson", wav: "./voice.wav", startFrame: 120 }`
+to place a local PCM narration WAV at frame 120 of the original composition.
+Omit `startFrame` to start at frame zero. Preview cuts keep only the matching
+audio and shift it onto the packed video clock. Use this instead of
+`audioWav` or `audioTracks` for that preview; it cannot be combined with them.
+
 Pass `saveMp4: "./review.mp4"` to keep the same verified MP4 the preview is
 serving, even after the callback closes. Use a new filename in an existing
 local directory; existing files are not overwritten. The saved file keeps
