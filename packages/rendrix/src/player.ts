@@ -585,7 +585,7 @@ async function withPreviewSnapshot<T>(
 
 type ComponentPlayerProps = Required<Pick<PlayerProps,
   "src" | "fps" | "durationInFrames" | "compositionWidth" | "compositionHeight">> &
-  Pick<PlayerProps, "captionTrack" | "captionTracks">;
+  Pick<PlayerProps, "captionTrack" | "captionTracks" | "initialFrame">;
 
 type ComponentCaptionSource = Readonly<{
   file: string;
@@ -599,9 +599,11 @@ type ComponentCaptionSource = Readonly<{
 
 export type ComponentPreviewOptions<Props extends object> =
   Pick<PreviewServerOptions, "input" | "renderer" | "engine" | "fonts" | "audioWav" | "audioTracks" | "sourceNarration" | "signal" | "timeoutMs" | "startFrame" | "endFrame" | "frameRanges" | "sourceChapters" | "scale" | "saveMp4"> &
-  Omit<ComponentPlayerProps, "src" | "captionTrack" | "captionTracks"> & {
+  Omit<ComponentPlayerProps, "src" | "captionTrack" | "captionTracks" | "initialFrame"> & {
     component: ComponentType<Props>;
     inputProps: Props;
+    /** Open paused on this zero-based source frame. It must survive the cuts. */
+    initialSourceFrame?: number;
     /** Local UTF-8 SRT/WebVTT on the untrimmed composition clock. */
     captionsFile?: string;
     /** Selectable local UTF-8 SRT/WebVTT files. Do not combine with captionsFile. */
@@ -620,7 +622,7 @@ export async function withComponentPreview<Props extends object, Result>(
   }) => Promise<Result>,
 ): Promise<Result> {
   const { component, inputProps, fps, durationInFrames, compositionWidth, compositionHeight, captionsFile, captionsFiles,
-    saveMp4: savePath, embedCaptionsLanguage, ...renderOptions } = options;
+    saveMp4: savePath, embedCaptionsLanguage, initialSourceFrame, ...renderOptions } = options;
   if (embedCaptionsLanguage !== undefined) {
     if (savePath === undefined || captionsFile === undefined || captionsFiles !== undefined) {
       throw new Error("Embedding a component preview subtitle requires saveMp4 and one captionsFile");
@@ -635,6 +637,19 @@ export async function withComponentPreview<Props extends object, Result>(
     throw new RangeError("Component preview accepts at most 256 source ranges");
   }
   const windows = normalizeFrameRanges(renderOptions, durationInFrames);
+  let initialFrame: number | undefined;
+  if (initialSourceFrame !== undefined) {
+    if (!Number.isSafeInteger(initialSourceFrame)) throw new RangeError("Initial source frame must be a retained integer frame");
+    let offset = 0;
+    for (const { startFrame, endFrame } of windows) {
+      if (initialSourceFrame >= startFrame && initialSourceFrame < endFrame) {
+        initialFrame = offset + initialSourceFrame - startFrame;
+        break;
+      }
+      offset += endFrame - startFrame;
+    }
+    if (initialFrame === undefined) throw new RangeError("Initial source frame must be a retained integer frame");
+  }
   const packedRanges = frameRanges === undefined ? undefined : windows;
   let sources: ComponentCaptionSource[] | undefined;
   let subtitleSources: { cues: Subtitle[]; label: string; key: string; embedLanguage?: string }[] | undefined;
@@ -682,6 +697,7 @@ export async function withComponentPreview<Props extends object, Result>(
     out => renderLoadedComponent({ ...exportOptions, frameRanges: packedRanges, out }, Scene, config),
     ({ url }, chapters) => use({ url, chapters, playerProps: { src: new URL("preview.mp4", url).href, fps, durationInFrames: clipFrames,
       compositionWidth, compositionHeight,
+      ...(initialFrame === undefined ? {} : { initialFrame }),
       ...(cues === undefined ? {} : { captionTrack: { src: new URL("captions.vtt", url).href } }),
       ...(sources === undefined ? {} : { captionTracks: sources.map(({ language, label, default: isDefault }, index) => ({
         src: new URL(`subtitle/${index}.vtt`, url).href,
@@ -693,7 +709,7 @@ export async function withComponentPreview<Props extends object, Result>(
     windows[0]!.startFrame,
     renderOptions.signal,
     {
-      cues, ranges: packedRanges, subtitleSources, initialSubtitleTrack: Math.max(0, sources?.findIndex(source => source.default) ?? 0),
+      initialFrame: initialSourceFrame, cues, ranges: packedRanges, subtitleSources, initialSubtitleTrack: Math.max(0, sources?.findIndex(source => source.default) ?? 0),
       saveMp4, embedCaptionsLanguage, timeoutMs: renderOptions.timeoutMs,
       renderSourceFrame: (frame, out, signal) => renderLoadedComponentStill({
         input: renderOptions.input, renderer: renderOptions.renderer, engine: renderOptions.engine,
