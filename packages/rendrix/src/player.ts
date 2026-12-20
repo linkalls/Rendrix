@@ -17,7 +17,7 @@ import { resolveMp4Chapters, type Mp4Chapter } from "./mp4-chapters";
 import { normalizeFrameRanges } from "./frame-range";
 import { cropCaptionInterval, retimeCaptions, writeCutSrt } from "./retime-captions";
 import { addMp4Captions } from "./set-mp4-chapters";
-import { render, renderLoadedComponent, renderStill, withHostPreviewSession, type PreviewSessionOptions, type RenderOptions } from "./render";
+import { render, renderLoadedComponent, renderLoadedComponentStill, renderStill, withHostPreviewSession, type PreviewSessionOptions, type RenderOptions } from "./render";
 
 export { createPreviewController, type PreviewOutcome, type PreviewSnapshot } from "./preview-controller";
 
@@ -657,7 +657,14 @@ export async function withComponentPreview<Props extends object, Result>(
     } }),
     windows[0]!.startFrame,
     renderOptions.signal,
-    { cues, ranges: packedRanges, subtitleSources, initialSubtitleTrack: Math.max(0, sources?.findIndex(source => source.default) ?? 0) },
+    {
+      cues, ranges: packedRanges, subtitleSources, initialSubtitleTrack: Math.max(0, sources?.findIndex(source => source.default) ?? 0),
+      renderSourceFrame: (frame, out, signal) => renderLoadedComponentStill({
+        input: renderOptions.input, renderer: renderOptions.renderer, engine: renderOptions.engine,
+        fonts: renderOptions.fonts, timeoutMs: renderOptions.timeoutMs, scale: renderOptions.scale,
+        frame, out, signal,
+      }, Scene, config),
+    },
   );
 }
 
