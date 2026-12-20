@@ -23,13 +23,13 @@ type SeriesItemProps = {
 };
 
 type SeriesProps = Pick<Parameters<typeof Sequence>[0],
-  "layout" | "playbackRate" | "from" | "durationInFrames" | "trimBefore" | "freeze" | "loop" | "className" | "style"> & {
+  "layout" | "playbackRate" | "from" | "durationInFrames" | "trimBefore" | "freeze" | "loop" | "className" | "style" | "hidden"> & {
   children: ReactNode;
 };
 
 export function Series({
   children, layout = "none", playbackRate = 1, from = 0, durationInFrames, trimBefore = 0,
-  freeze, loop = false, className, style,
+  freeze, loop = false, hidden = false, className, style,
 }: SeriesProps) {
   if (!Number.isFinite(playbackRate) || playbackRate <= 0) throw new Error("Series playbackRate must be positive and finite");
   if (layout === "none" && style != null) throw new Error('Series style requires layout="absolute-fill"');
@@ -101,9 +101,9 @@ export function Series({
     return <Sequence from={from} durationInFrames={durationInFrames} trimBefore={trimBefore}
       layout={itemLayout} className={className} style={style} freeze={freeze} hidden={hidden}>{child}</Sequence>;
   });
-  if (from !== 0 || trimBefore !== 0 || durationInFrames !== undefined || freeze != null || loop || playbackRate !== 1) {
+  if (hidden || from !== 0 || trimBefore !== 0 || durationInFrames !== undefined || freeze != null || loop || playbackRate !== 1) {
     return <Sequence layout={layout} from={from} durationInFrames={durationInFrames} trimBefore={trimBefore}
-      freeze={freeze} loop={loop} playbackRate={playbackRate} className={className} style={style}>
+      freeze={freeze} loop={loop} hidden={hidden} playbackRate={playbackRate} className={className} style={style}>
       {sequences}
     </Sequence>;
   }
