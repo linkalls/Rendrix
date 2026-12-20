@@ -356,12 +356,24 @@ export function Player({
     if (frame !== 0) element.currentTime = mediaTimeForFrame(frame, fps);
   }, [src, fps, durationInFrames, startFrame, first, last]);
   const fullscreenState = useRef(false);
+  const [fullscreenAspect, setFullscreenAspect] = useState<number | null>(null);
   useLayoutEffect(() => {
     const element = video.current;
     if (!element) return;
     const document = element.ownerDocument;
+    const syncLayeredFullscreen = () => {
+      const wrapper = container.current;
+      if (!wrapper || document.fullscreenElement !== wrapper) {
+        setFullscreenAspect(null);
+        return;
+      }
+      const aspect = (element.videoWidth || compositionWidth || 16) / (element.videoHeight || compositionHeight || 9);
+      setFullscreenAspect(Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9);
+    };
     fullscreenState.current = isPlayerFullscreen(element, container.current);
+    syncLayeredFullscreen();
     const onFullscreenChange = () => {
+      syncLayeredFullscreen();
       const isFullscreen = isPlayerFullscreen(element, container.current);
       if (fullscreenState.current === isFullscreen) return;
       fullscreenState.current = isFullscreen;
@@ -370,8 +382,12 @@ export function Player({
       }));
     };
     document.addEventListener("fullscreenchange", onFullscreenChange);
-    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
-  }, [durationInFrames, events, fps]);
+    element.addEventListener("loadedmetadata", syncLayeredFullscreen);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      element.removeEventListener("loadedmetadata", syncLayeredFullscreen);
+    };
+  }, [compositionHeight, compositionWidth, durationInFrames, events, fps]);
   const updateFrame = (element: HTMLVideoElement, frame = frameAt(element)) => {
     if (frame === lastFrame.current) return;
     lastFrame.current = frame;
@@ -529,10 +545,20 @@ export function Player({
     removeEventListener: (name, listener) => events.removeEventListener(name, listener as EventListener),
   }), [allowFullscreen, durationInFrames, events, fps, first, last]);
 
+  // Use one centered, aspect-preserving box for picture and layers. The
+  // fullscreen container itself may not have the same ratio as the snapshot.
+  const fullscreenBox = fullscreenAspect === null ? undefined : {
+    width: `min(100vw, ${100 * fullscreenAspect}vh)`,
+    height: `min(100vh, ${100 / fullscreenAspect}vw)`,
+    margin: "auto",
+  };
   const picture = <video ref={video} src={src} width={compositionWidth} height={compositionHeight} controls={controls}
     controlsList={allowFullscreen ? undefined : "nofullscreen"}
     autoPlay={autoPlay} loop={loop && !restricted} muted={muted ?? initialAudio.muted}
-    style={mediaError ? { ...style, display: "none" } : layeredLayout ? { verticalAlign: "top", ...style } : style}
+    style={mediaError ? { ...style, display: "none" } : layeredLayout ? { verticalAlign: "top", ...style, ...(fullscreenBox && {
+      ...fullscreenBox, position: "absolute", inset: 0, maxWidth: "none", maxHeight: "none",
+      minWidth: 0, minHeight: 0, objectFit: "contain", boxSizing: "border-box",
+    }) } : style}
     playsInline preload="metadata"
     onLoadStart={() => { lastFrame.current = -1; lastTimeUpdate.current = null; }}
     onEmptied={event => {
@@ -666,7 +692,7 @@ export function Player({
       : posterPlayback.paused && showPosterWhenPaused));
   return <><div ref={container} style={{ display: "inline-block", position: "relative", maxWidth: "100%", verticalAlign: "top" }}>
     {picture}
-    {showPoster && posterSize && renderPoster && <div style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
+    {showPoster && posterSize && renderPoster && <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
       {renderPoster({ ...posterSize, isBuffering })}
     </div>}
     {clickLayout && clickToPlay && !controls && !mediaError &&
@@ -713,7 +739,7 @@ export function Player({
             syncPosterPlayback(element);
           }
         }}
-        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", background: "transparent",
+        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", ...fullscreenBox, background: "transparent",
           border: 0, padding: 0, outlineOffset: -3, cursor: "pointer", touchAction: "manipulation" }} />}
   </div>{alert}</>;
 }

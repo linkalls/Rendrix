@@ -624,7 +624,8 @@ void (async () => {
   reporting.pause();
   good(periodic.length === count, "the removed progress listener is not called");
 
-  renderMedia({ initialFrame: 2, controls: false, clickToPlay: true }, "fullscreen");
+  renderMedia({ initialFrame: 2, controls: false, clickToPlay: true,
+    style: {width: 200, height: 100} }, "fullscreen");
   await checkDecoded(2, 2, "fullscreen test starts on blue");
   const full = mediaRef.current;
   const fullscreenVideo = mediaHost.querySelector("video");
@@ -667,6 +668,18 @@ void (async () => {
     document.fullscreenElement === fullscreenTarget && fullscreenTarget.contains(fullscreenVideo) &&
     fullscreenTarget.querySelector("button[aria-label='Play preview']") && !otherRef.current.isFullscreen(),
     "a real ref request keeps the video and custom play control together in fullscreen");
+  await waitFor(() => {
+    const bounds = fullscreenTarget.getBoundingClientRect();
+    const picture = fullscreenVideo.getBoundingClientRect();
+    const control = fullscreenTarget.querySelector("button").getBoundingClientRect();
+    const ratio = fullscreenVideo.videoWidth / fullscreenVideo.videoHeight;
+    const width = Math.min(bounds.width, bounds.height * ratio);
+    return picture.width > 200 && Math.abs(width - picture.width) < 2 &&
+      Math.abs(picture.height - picture.width / ratio) < 2 &&
+      Math.abs(picture.left - bounds.left - (bounds.width - picture.width) / 2) < 2 &&
+      Math.abs(picture.top - bounds.top - (bounds.height - picture.height) / 2) < 2 &&
+      ["left", "top", "width", "height"].every(key => Math.abs(picture[key] - control[key]) < 2);
+  }, "fullscreen fits and centers picture and play control on the same aspect-correct box");
   await full.requestFullscreen();
   await otherRef.current.exitFullscreen();
   good(full.isFullscreen() && fullscreenEvents.length === 1, "another player cannot exit our fullscreen");
@@ -674,6 +687,7 @@ void (async () => {
   await Promise.all([full.exitFullscreen(), exited]);
   good(!full.isFullscreen() && document.fullscreenElement === null && otherEvents.length === 0 &&
     JSON.stringify(fullscreenEvents) === "[[true,2],[false,2]]", "enter and exit notify only the owning player, without changing its frame");
+  await waitFor(() => fullscreenVideo.getBoundingClientRect().width === 200, "exit restores the authored inline width");
   await checkDecoded(2, 2, "exit leaves the decoded frame unchanged");
   flushSync(() => otherRoot.unmount());
   otherHost.remove();
