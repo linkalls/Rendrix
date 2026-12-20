@@ -328,3 +328,53 @@ test.skipIf(!engine)("CLI saved cuts select exactly the same native MP4 frames a
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test.skipIf(!engine)("CLI narration manifest retains source audio at the packed MP4 positions", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-cli-narration-"));
+  try {
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    const ffmpeg = process.env.RENDRIX_FFMPEG || "ffmpeg";
+    const entry = join(dir, "entry.jsx");
+    await Bun.write(entry, `import { Composition, registerRoot } from "remotion";
+      const Scene = () => <div style={{width:64,height:64,background:"black"}}/>;
+      registerRoot(() => <Composition id="Clip" component={Scene} width={64} height={64} fps={10} durationInFrames={6}/>);`);
+    const tone = join(dir, "voice.wav");
+    const makeWav = Bun.spawnSync([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+      "sine=frequency=1000:sample_rate=48000:duration=0.2", "-c:a", "pcm_s16le", tone]);
+    if (makeWav.exitCode !== 0) throw new Error(makeWav.stderr.toString());
+    const manifest = join(dir, "narration.json");
+    await Bun.write(manifest, JSON.stringify([{ id: "Unused", wav: "missing.wav" }, { id: "Clip", wav: "voice.wav", startFrame: 4 }]));
+    const cuts = join(dir, "cuts.json");
+    await Bun.write(cuts, JSON.stringify([{ id: "Clip", ranges: [{ startFrame: 0, endFrame: 1 }, { startFrame: 4, endFrame: 5 }] }]));
+    const run = (file: string, ...args: string[]) => Bun.spawnSync([process.execPath, cli, "render", entry,
+      "--out", join(dir, file), "--engine", engine!, "--renderer", "cpu", "--remotion-entry", ...args]);
+    const result = run("out.mp4", "Clip", "--cuts", cuts, "--narration-manifest", manifest);
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    const decoded = Bun.spawnSync([ffmpeg, "-v", "error", "-i", join(dir, "out.mp4"), "-map", "0:a:0",
+      "-c:a", "pcm_s16le", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"]);
+    if (decoded.exitCode !== 0) throw new Error(decoded.stderr.toString());
+    const samples = new DataView(decoded.stdout.buffer, decoded.stdout.byteOffset, decoded.stdout.byteLength);
+    expect(samples.byteLength).toBeGreaterThanOrEqual(9000 * 2);
+    const peak = (start: number, end: number) => {
+      let max = 0;
+      for (let i = start; i < end; i++) max = Math.max(max, Math.abs(samples.getInt16(i * 2, true)));
+      return max;
+    };
+    expect(peak(960, 3840)).toBeLessThan(100);
+    expect(peak(5760, 8640)).toBeGreaterThan(1000);
+    for (const [args, error] of [
+      [["--narration-manifest", manifest], "requires an explicit composition ID"],
+      [["Other", "--narration-manifest", manifest], "No narration for render composition: Other"],
+      [["Clip", "--narration-manifest", manifest, "--muted"], "requires unmuted audio output"],
+      [["Clip", "--narration-manifest", manifest, "--audio-wav", tone], "Choose only one"],
+      [["Clip", "--narration-manifest", manifest, "--narration-manifest", manifest], "Pass --narration-manifest only once"],
+    ] as const) {
+      const failure = run("invalid.mp4", ...args);
+      expect(failure.exitCode).not.toBe(0);
+      expect(failure.stderr.toString()).toContain(error);
+    }
+    expect(await Bun.file(join(dir, "invalid.mp4")).exists()).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
