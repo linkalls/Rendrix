@@ -94,6 +94,43 @@ if (process.env.RENDRIX_ENGINE) test("Sequence loop replays trimmed frames and s
 }, 25000);
 
 
+if (process.env.RENDRIX_ENGINE) test("hidden Sequence resumes its trimmed clock without shifting sibling pixels", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-sequence-hidden-"));
+  try {
+    const entry = join(dir, "entry.jsx"), out = join(dir, "hidden.mp4"), rawFrames = join(dir, "hidden.rgba");
+    await Bun.write(entry, `import React from "react";
+import { AbsoluteFill, Composition, Sequence, useCurrentFrame, registerRoot } from "remotion";
+function Child() {
+  const frame = useCurrentFrame();
+  const color = frame === 1 ? "#ff0000" : frame === 3 ? "#0000ff" : "#ffff00";
+  return <div style={{position:"absolute",left:0,top:0,width:8,height:8,backgroundColor:color}} />;
+}
+function Scene() {
+  const frame = useCurrentFrame();
+  return <AbsoluteFill style={{backgroundColor: "#000000"}}>
+    <Sequence from={1} durationInFrames={3} trimBefore={1} hidden={frame === 2}><Child /></Sequence>
+    <Sequence from={2} durationInFrames={2} layout="none">
+      <div style={{position:"absolute",left:8,top:0,width:8,height:8,backgroundColor:"#00ff00"}} />
+    </Sequence>
+  </AbsoluteFill>;
+}
+registerRoot(() => <Composition id="Hidden" component={Scene} width={16} height={8} fps={5} durationInFrames={5} />);
+`);
+    const result = await render({ input: entry, remotionEntry, renderer: "cpu", out, rawFrames });
+    expect(result.probe.streams[0].nb_read_frames).toBe("5");
+    const bytes = await readFile(rawFrames);
+    const pix = (f: number, x: number) => {
+      const offset = ((f * 8 + 2) * 16 + x) * 4;
+      return [...bytes.subarray(offset, offset + 4)];
+    };
+    const black = [0, 0, 0, 255], red = [255, 0, 0, 255], blue = [0, 0, 255, 255], green = [0, 255, 0, 255];
+    expect(Array.from({length: 5}, (_, f) => pix(f, 2))).toEqual([black, red, black, blue, black]);
+    expect(Array.from({length: 5}, (_, f) => pix(f, 10))).toEqual([black, black, green, green, black]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 25000);
+
 test("Sequence loop requires a finite range and validates speed", () => {
   const config = { width: 32, height: 16, fps: 12, durationInFrames: 9 };
   expect(() => frameHtml(() => createElement(Sequence, { loop: true }), config, 1)).toThrow("finite durationInFrames");

@@ -68,9 +68,9 @@ function validSequenceFrame(value: number, retimed: boolean) {
     ? Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER
     : Number.isSafeInteger(value);
 }
-export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = "absolute-fill", width, height, className, style,
+export function Sequence({ from = 0, durationInFrames, trimBefore = 0, hidden = false, layout = "absolute-fill", width, height, className, style,
   cropLeft = 0, cropRight = 0, cropTop = 0, cropBottom = 0, freeze, loop = false, playbackRate = 1, children }: {
-  from?: number; durationInFrames?: number; trimBefore?: number; layout?: "absolute-fill" | "none";
+  from?: number; durationInFrames?: number; trimBefore?: number; hidden?: boolean; layout?: "absolute-fill" | "none";
   width?: number; height?: number; className?: string; style?: CSSProperties;
   cropLeft?: number; cropRight?: number; cropTop?: number; cropBottom?: number; freeze?: number | null; loop?: boolean; playbackRate?: number; children?: ReactNode;
 }) {
@@ -86,6 +86,7 @@ export function Sequence({ from = 0, durationInFrames, trimBefore = 0, layout = 
   if (clipPath && style?.clipPath && style.clipPath !== "none") throw new Error("Sequence crop cannot be combined with an inline clipPath");
   if (!Number.isFinite(playbackRate) || playbackRate <= 0) throw new Error("Sequence playbackRate must be positive and finite");
   if (loop && duration === Infinity) throw new Error("Sequence loop requires a finite durationInFrames");
+  if (hidden) return null;
   const retimed = parentRetimed !== null || playbackRate !== 1;
   const exact = retimed ? readRetimedPosition(parentRetimed, context.frame, from, playbackRate, duration, loop) : null;
   const relativeFrame = exact?.elapsedFrame ?? (context.frame - from) * playbackRate;
