@@ -302,7 +302,20 @@ does not replace native controls or extend into native video fullscreen.
 
 On a Bun host, call `withComponentPreview` from `rendrix/player` with a React component, its `inputProps`, `compositionWidth`, `compositionHeight`, `durationInFrames`, `fps`, and an `input` path to anchor relative assets. The callback receives a loopback URL and serializable `playerProps` to pass to the browser adapter. Keep the callback open for the browser session. Changing component props requires a new snapshot. Import the browser adapter from `rendrix/preview-player`.
 
-For selectable captions in the embedded React Player, give the Bun host
+For a review reel, pass zero-based source intervals as
+`frameRanges: [{ startFrame: 30, endFrame: 60 }, { startFrame: 90 }]` to
+`withComponentPreview`, instead of `startFrame` or `endFrame`. Up to 256
+non-overlapping ranges are packed in source order. End frames are exclusive;
+an omitted end keeps through the composition end. The embedded Player sees
+only the packed frame count. Subtitle cues are clipped to the retained ranges
+and rebased to the same MP4 clock.
+
+To switch between subtitle languages, pass
+`captionsFiles: [{ file: "./ja.srt", language: "ja", label: "日本語", default: true }, { file: "./en.vtt", language: "en" }]`
+and use the returned `playerProps.captionTracks`. Choose a single `captionsFile`
+or up to 16 files in `captionsFiles`, with at most one explicit default.
+
+For a single caption track in the embedded React Player, give the Bun host
 `captionsFile: "./narration-ja.srt"` (or a UTF-8 `.vtt`). Use the untrimmed
 composition clock in that file. The host clips and shifts the cues to the
 snapshot and adds a serializable `captionTrack` to `playerProps`. Pass it
