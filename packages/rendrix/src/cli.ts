@@ -831,7 +831,7 @@ async function main(args: string[]) {
     throw new Error("--codec is only supported by rendrix render");
   }
   if (!["render", "still", "render-frames"].includes(positionals[0] ?? "") && values.output !== undefined) {
-    throw new Error("--output is only supported by rendrix render and still");
+    throw new Error("--output is only supported by rendrix render, still, and render-frames");
   }
   if (values.loop !== undefined && positionals[0] !== "preview") {
     throw new Error("--loop is only supported by rendrix preview");
