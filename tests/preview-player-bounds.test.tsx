@@ -22,3 +22,14 @@ test("MP4 playback range rejects invalid indices and reversed explicit bounds", 
   expect(() => render({ inFrame: 3, outFrame: 2 })).toThrow("outFrame");
   expect(() => render({ inFrame: 2, outFrame: 2 })).toThrow("outFrame");
 });
+
+
+test("Player className follows the existing container without adding an element", () => {
+  const bare = render({ className: "lesson-preview" });
+  expect(bare).toStartWith('<video class="lesson-preview"');
+  for (const props of [{ controls: false, clickToPlay: true }, { renderPoster: () => null }]) {
+    const html = render({ className: "lesson-preview", ...props });
+    expect(html).toStartWith('<div class="lesson-preview"');
+    expect(html.match(/class="lesson-preview"/g)).toHaveLength(1);
+  }
+});
