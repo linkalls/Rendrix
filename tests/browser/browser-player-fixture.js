@@ -286,6 +286,23 @@ void (async () => {
     throw new Error(label + ": did not decode expected frame " + frame + " (actual "
       + mediaRef.current.getCurrentFrame() + ", readyState " + el.readyState + ", pixel " + lastPixel + ")");
   };
+  renderMedia({className: "lesson-first", initialFrame: 1}, "class-bare");
+  const styledVideo = mediaHost.querySelector("video");
+  good(mediaRef.current.getContainerNode() === styledVideo && styledVideo.className === "lesson-first",
+    "bare player applies the host class to its existing video");
+  renderMedia({className: "lesson-second", initialFrame: 1}, "class-bare");
+  good(mediaRef.current.getContainerNode() === styledVideo && styledVideo.className === "lesson-second",
+    "updating the host class does not replace the video");
+  await checkDecoded(1, 1, "updated host class keeps MP4 seek");
+
+  renderMedia({className: "lesson-layered", renderPoster: () => null}, "class-layered");
+  const layeredVideo = mediaHost.querySelector("video");
+  const styledWrapper = mediaRef.current.getContainerNode();
+  good(styledWrapper === layeredVideo.parentElement && styledWrapper.className === "lesson-layered" &&
+    !layeredVideo.className, "layered player applies the host class only to the existing wrapper");
+  renderMedia({className: "lesson-layered-new", renderPoster: () => null}, "class-layered");
+  good(mediaRef.current.getContainerNode() === styledWrapper && styledWrapper.className === "lesson-layered-new" &&
+    mediaHost.querySelector("video") === layeredVideo, "layered host updates without replacing the video");
   renderMedia({initialFrame: 2});
   good(mediaRef.current.getCurrentFrame() === 2, "initial frame is visible to the ref before metadata");
   await checkDecoded(2, 2, "first shown frame is blue");

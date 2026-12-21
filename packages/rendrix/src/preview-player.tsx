@@ -108,6 +108,8 @@ export type PlayerProps = {
   showPosterWhenBuffering?: boolean;
   /** Delay only the buffering poster (0 by default), not playback events or ref state. */
   bufferStateDelayInMilliseconds?: number;
+  /** CSS class on the mounted player container (the video in bare mode). */
+  className?: string;
   style?: CSSProperties;
   ref?: Ref<PlayerRef>;
 };
@@ -130,7 +132,7 @@ export function Player({
   controls = true, clickToPlay = false, doubleClickToFullscreen = false, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderPoster, showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
-  showPosterWhenBuffering = false, bufferStateDelayInMilliseconds = 0, style, ref,
+  showPosterWhenBuffering = false, bufferStateDelayInMilliseconds = 0, className, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
     throw new Error("Preview Player requires a positive FPS and frame count");
@@ -552,7 +554,7 @@ export function Player({
     height: `min(100vh, ${100 / fullscreenAspect}vw)`,
     margin: "auto",
   };
-  const picture = <video ref={video} src={src} width={compositionWidth} height={compositionHeight} controls={controls}
+  const picture = <video ref={video} className={layeredLayout ? undefined : className} src={src} width={compositionWidth} height={compositionHeight} controls={controls}
     controlsList={allowFullscreen ? undefined : "nofullscreen"}
     autoPlay={autoPlay} loop={loop && !restricted} muted={muted ?? initialAudio.muted}
     style={mediaError ? { ...style, display: "none" } : layeredLayout ? { verticalAlign: "top", ...style, ...(fullscreenBox && {
@@ -690,7 +692,7 @@ export function Player({
     : !posterPlayback.seeking && (playedSource !== src ? showPosterWhenUnplayed
       : posterPlayback.ended && !moveToBeginningWhenEnded ? showPosterWhenEnded
       : posterPlayback.paused && showPosterWhenPaused));
-  return <><div ref={container} style={{ display: "inline-block", position: "relative", maxWidth: "100%", verticalAlign: "top" }}>
+  return <><div ref={container} className={className} style={{ display: "inline-block", position: "relative", maxWidth: "100%", verticalAlign: "top" }}>
     {picture}
     {showPoster && posterSize && renderPoster && <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
       {renderPoster({ ...posterSize, isBuffering })}
