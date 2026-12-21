@@ -830,6 +830,13 @@ async function main(args: string[]) {
   if (values.codec !== undefined && positionals[0] !== "render") {
     throw new Error("--codec is only supported by rendrix render");
   }
+  if (["render", "still", "render-frames"].includes(positionals[0] ?? "")) {
+    // parseArgs keeps only the last value of a non-repeatable string option.
+    const destinations = tokens.filter(token => token.kind === "option" && (token.name === "out" || token.name === "output"));
+    if (destinations.length > 1) {
+      throw new Error("Specify the output only once, either as an argument, --out or --output");
+    }
+  }
   if (!["render", "still", "render-frames"].includes(positionals[0] ?? "") && values.output !== undefined) {
     throw new Error("--output is only supported by rendrix render, still, and render-frames");
   }
