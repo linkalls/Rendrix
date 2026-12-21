@@ -572,7 +572,8 @@ A/V render, including edits to imported modules. A successful rebuild opens
 the new version at the previous source frame if it is still in range, keeping
 the playback speed and **Loop range** setting. A selected subtitle track also
 carries over if the same file and language appear once in the updated manifest,
-even when reordered. A selected subsection loop does not carry over. If the
+even when reordered. A selected subsection loop or bookmarked subsection does
+not carry over; the latest displayed source frame takes precedence. If the
 rebuild fails, the last playable preview stays open; see the terminal for errors.
 The first URL printed by the command always opens its latest version. This is
 an explicit rebuild, not a file watcher. Use **Download preview MP4** for each

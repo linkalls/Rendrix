@@ -1154,6 +1154,14 @@ async function checkRefreshButton(profile: string) {
         document.querySelector("video")?.readyState >= 2`)
         ? true : null, "A bad edit did not leave the previous preview ready and retryable");
       assert.deepEqual(new Uint8Array(await (await fetch(new URL("preview.mp4", generation))).arrayBuffer()), originalBytes);
+      // Simulate an existing subsection bookmark. The viewer later chooses
+      // another frame while rebuilding; the stale bookmark must not win.
+      await evaluate(`(() => {
+        const url = new URL(location.href);
+        url.searchParams.set("frame-in", "2");
+        url.searchParams.set("frame-out", "3");
+        history.replaceState(history.state, "", url);
+      })()`);
       const editedSource = originalSource.replace("#102030", "#18dd24");
       assert.notEqual(editedSource, originalSource);
       await Bun.write(entry, editedSource);
@@ -1196,6 +1204,8 @@ async function checkRefreshButton(profile: string) {
       })()`);
       await until(async () => await evaluate(`location.pathname !== ${JSON.stringify(original)} &&
         new URL(location.href).searchParams.get("frame") === "1" && (${latestFrameShown}) &&
+        !new URL(location.href).searchParams.has("frame-in") &&
+        !new URL(location.href).searchParams.has("frame-out") &&
         document.querySelector("video")?.readyState >= 2 && !document.querySelector("video").seeking &&
         document.querySelector("video").playbackRate === 1.5 && document.querySelector("#speed").value === "1.5" &&
         document.querySelector("video").loop && document.querySelector("#loop-range").checked &&
