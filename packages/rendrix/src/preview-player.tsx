@@ -1,6 +1,13 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 
 export type PlayerEvent = "play" | "pause" | "ended" | "frameupdate" | "timeupdate" | "seeked" | "mutechange" | "volumechange" | "ratechange" | "fullscreenchange" | "scalechange" | "error" | "waiting" | "resume" | "bufferingchange";
+export type RenderVolumeSlider = (state: {
+  volume: number;
+  setVolume: (volume: number) => void;
+  /** The always-visible MP4 overlay lays out its native range horizontally. */
+  isVertical: false;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+}) => ReactNode;
 type BufferingEvent = "waiting" | "resume" | "bufferingchange";
 const DEFAULT_PLAYBACK_RATES = [0.5, 0.8, 1, 1.2, 1.5, 1.8, 2];
 
@@ -104,6 +111,8 @@ export type PlayerProps = {
   initiallyMuted?: boolean;
   /** Custom audio control overlay for controls={false}; the rendered node owns its actions. */
   renderMuteButton?: (state: { muted: boolean; volume: number }) => React.ReactNode;
+  /** Author-owned MP4 volume slider. Opt in on mount with controls={false}. */
+  renderVolumeSlider?: RenderVolumeSlider;
   /** Initial volume, read on mount (0 to 1, disables volume persistence). */
   initialVolume?: number;
   /** Optional localStorage key for volume alone, read on mount. */
@@ -157,7 +166,7 @@ function isPlayerFullscreen(element: HTMLVideoElement | null, wrapper: HTMLDivEl
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight, captionTrack, captionTracks,
-  controls = true, spaceKeyToPlayOrPause, frameStepKeys = false, clickToPlay = false, renderPlayPauseButton, doubleClickToFullscreen = false, allowFullscreen = true, renderFullscreenButton, autoPlay, loop, muted, initiallyMuted = false, renderMuteButton, initialVolume, volumePersistenceKey, playbackRate = 1, showPlaybackRateControl = false,
+  controls = true, spaceKeyToPlayOrPause, frameStepKeys = false, clickToPlay = false, renderPlayPauseButton, doubleClickToFullscreen = false, allowFullscreen = true, renderFullscreenButton, autoPlay, loop, muted, initiallyMuted = false, renderMuteButton, renderVolumeSlider, initialVolume, volumePersistenceKey, playbackRate = 1, showPlaybackRateControl = false,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderLoading, renderPoster, posterFillMode = "player-size", showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
   showPosterWhenBuffering = false, showPosterWhenBufferingAndPaused = false, bufferStateDelayInMilliseconds = 0, renderCustomControls, className, style, ref,
@@ -222,16 +231,26 @@ export function Player({
   const [rateLayout] = useState(() => !controls && rateChoices !== null);
   const [displayedRate, setDisplayedRate] = useState(playbackRate);
   const [muteLayout] = useState(() => !controls && typeof renderMuteButton === "function");
+  const [volumeSliderLayout] = useState(() => !controls && typeof renderVolumeSlider === "function");
+  const volumeSliderInput = useRef<HTMLInputElement>(null);
   const [muteButtonState, setMuteButtonState] = useState(() => ({
     muted: muted ?? initialAudio.muted, volume: initialAudio.volume ?? 1,
   }));
   const syncMuteButton = (element: HTMLVideoElement) => {
-    if (muteLayout) setMuteButtonState(previous =>
+    if (muteLayout || volumeSliderLayout) setMuteButtonState(previous =>
       previous.muted === element.muted && previous.volume === element.volume
         ? previous : { muted: element.muted, volume: element.volume });
   };
+  const assignVolume = (volume: number) => {
+    if (!Number.isFinite(volume) || volume < 0 || volume > 1) throw new RangeError("Player volume must be between 0 and 1");
+    const element = video.current;
+    if (element) {
+      element.volume = volume;
+      syncMuteButton(element);
+    }
+  };
   const layeredLayout = posterLayout || loadingLayout || clickLayout || customControlsLayout ||
-    fullscreenButtonLayout || rateLayout || muteLayout;
+    fullscreenButtonLayout || rateLayout || muteLayout || volumeSliderLayout;
   const showClickTarget = clickLayout && clickToPlay && !controls;
   const hasCustomPlayButton = showClickTarget && typeof renderPlayPauseButton === "function";
   const pendingClick = useRef<number | null>(null);
@@ -298,7 +317,7 @@ export function Player({
   useLayoutEffect(() => {
     const element = video.current;
     if (element) syncMuteButton(element);
-  }, [muteLayout, muted, src]);
+  }, [muteLayout, volumeSliderLayout, muted, src]);
   useLayoutEffect(() => {
     const element = video.current;
     if (element && "preservesPitch" in element) element.preservesPitch = preservePitch;
@@ -624,10 +643,7 @@ export function Player({
     unmute: () => { if (video.current) video.current.muted = false; },
     isMuted: () => video.current?.muted ?? false,
     getVolume: () => video.current?.volume ?? 1,
-    setVolume(volume) {
-      if (!Number.isFinite(volume) || volume < 0 || volume > 1) throw new RangeError("Player volume must be between 0 and 1");
-      if (video.current) video.current.volume = volume;
-    },
+    setVolume: assignVolume,
     isFullscreen: () => isPlayerFullscreen(video.current, container.current),
     async requestFullscreen() {
       if (!allowFullscreen) throw new Error("Preview Player fullscreen is disabled");
@@ -909,7 +925,7 @@ export function Player({
           </span>
         </button>
       </div>}
-    {!controls && !mediaError && ((rateLayout && rateChoices) || (muteLayout && renderMuteButton)) &&
+    {!controls && !mediaError && ((rateLayout && rateChoices) || (muteLayout && renderMuteButton) || (volumeSliderLayout && renderVolumeSlider)) &&
       <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
         <div style={{ position: "absolute", top: 4, left: 4, display: "flex",
           alignItems: "center", gap: 4 }}>
@@ -930,6 +946,10 @@ export function Player({
         </select>}
         {muteLayout && renderMuteButton && <div style={{ pointerEvents: "auto" }}>
           {renderMuteButton(muteButtonState)}
+        </div>}
+        {volumeSliderLayout && renderVolumeSlider && <div style={{ pointerEvents: "auto" }}>
+          {renderVolumeSlider({ volume: muteButtonState.volume, setVolume: assignVolume,
+            isVertical: false, inputRef: volumeSliderInput })}
         </div>}
         </div>
       </div>}

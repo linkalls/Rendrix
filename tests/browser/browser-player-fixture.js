@@ -1289,6 +1289,37 @@ void (async () => {
   good(!muteSlot() && audioVideo.controls && mediaHost.querySelector("video") === audioVideo,
     "native controls do not render the custom overlay");
 
+  {
+    await phase("custom volume range changes volume on the same decoded video");
+    const volumeVisual = ({volume, setVolume, inputRef, isVertical}) => createElement("input", {
+      type: "range", "aria-label": "Preview volume", min: 0, max: 1, step: 0.05,
+      ref: inputRef, "data-horizontal": isVertical === false ? "true" : "false", value: volume,
+      onInput: event => setVolume(Number(event.currentTarget.value)),
+    });
+    const volumeProps = {...audioVisualProps, renderVolumeSlider: volumeVisual};
+    renderMedia(volumeProps, "custom-volume");
+    await checkDecoded(0, 0, "volume range over real decoded MP4");
+    const volumeVideo = mediaHost.querySelector("video");
+    const range = () => mediaHost.querySelector('input[aria-label="Preview volume"]');
+    good(range()?.value === "0.35" && range().dataset.horizontal === "true" && volumeVideo.muted,
+      "slider starts at real horizontal native volume even while muted");
+    range().focus();
+    good(document.activeElement === range(), "author range is focusable");
+    const volumeEdges = [];
+    mediaRef.current.addEventListener("volumechange", event => volumeEdges.push(event.detail.volume));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(range(), "0.6");
+    range().dispatchEvent(new Event("input", {bubbles: true}));
+    await untilMedia(() => volumeEdges.length === 1 && range()?.value === "0.6",
+      "author input did not update media volume and its control exactly once");
+    good(volumeEdges[0] === 0.6 && volumeVideo.volume === 0.6 && volumeVideo.muted && volumeVideo.paused &&
+      mediaHost.querySelector("video") === volumeVideo, "volume setter preserves mute, paused state and media node");
+    renderMedia({...volumeProps, renderVolumeSlider: () => null}, "custom-volume");
+    good(!range() && mediaHost.querySelector("video") === volumeVideo, "null removes range without reloading");
+    renderMedia({...volumeProps, controls: true}, "custom-volume");
+    good(!range() && volumeVideo.controls && mediaHost.querySelector("video") === volumeVideo,
+      "native controls never show the authored range");
+  }
+
   flushSync(() => mediaRoot.unmount());
   good(clickPlayer.getContainerNode() === null, "a retained ref does not expose an unmounted node");
   mediaHost.remove();
