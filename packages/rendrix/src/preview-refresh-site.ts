@@ -51,6 +51,10 @@ const toolbar = `<p><button id="refresh-preview" type="button">Render updated pr
       const visibleFrame = /^Source frame ([0-9]+) /.exec(document.querySelector("#frame-position")?.textContent ?? "");
       const next = new URL(location.href);
       next.pathname = path;
+      // The old subsection bookmark wins over a single-frame bookmark on load.
+      // Refresh intentionally preserves the latest playhead, not the old range.
+      next.searchParams.delete("frame-in");
+      next.searchParams.delete("frame-out");
       if (visibleFrame) next.searchParams.set("frame", visibleFrame[1]);
       const rate = document.querySelector("video")?.playbackRate;
       if (supportedRate(rate)) next.searchParams.set("previewSpeed", String(rate));
