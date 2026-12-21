@@ -62,3 +62,13 @@ test("custom mute content gets initial audio state and does not replace the nati
     .toContain("<button>muted:0.4</button>");
   expect(render({ controls: false, renderMuteButton: () => null })).not.toContain("<button");
 });
+
+
+test("authored volume slider is mounted only for custom controls", () => {
+  const renderVolumeSlider: NonNullable<PlayerProps["renderVolumeSlider"]> =
+    ({volume, isVertical}) => <input aria-label="Preview volume" type="range" defaultValue={volume} data-horizontal={!isVertical} />;
+  expect(render({renderVolumeSlider})).not.toContain("Preview volume");
+  expect(render({controls: false, renderVolumeSlider, initialVolume: 0.4}))
+    .toContain('aria-label="Preview volume"');
+  expect(render({controls: false, renderVolumeSlider: () => null})).not.toContain("Preview volume");
+});
