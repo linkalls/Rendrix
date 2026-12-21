@@ -126,6 +126,8 @@ export type PlayerProps = {
   showPosterWhenPaused?: boolean;
   showPosterWhenEnded?: boolean;
   showPosterWhenBuffering?: boolean;
+  /** Show the buffering poster while a paused seek is waiting for an MP4 frame. */
+  showPosterWhenBufferingAndPaused?: boolean;
   /** Delay only the buffering poster (0 by default), not playback events or ref state. */
   bufferStateDelayInMilliseconds?: number;
   /** CSS class on the mounted player container (the video in bare mode). */
@@ -152,7 +154,7 @@ export function Player({
   controls = true, spaceKeyToPlayOrPause, frameStepKeys = false, clickToPlay = false, renderPlayPauseButton, doubleClickToFullscreen = false, allowFullscreen = true, renderFullscreenButton, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderLoading, renderPoster, posterFillMode = "player-size", showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
-  showPosterWhenBuffering = false, bufferStateDelayInMilliseconds = 0, renderCustomControls, className, style, ref,
+  showPosterWhenBuffering = false, showPosterWhenBufferingAndPaused = false, bufferStateDelayInMilliseconds = 0, renderCustomControls, className, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
     throw new Error("Preview Player requires a positive FPS and frame count");
@@ -220,18 +222,21 @@ export function Player({
   const [posterSize, setPosterSize] = useState<{ width: number; height: number; sourceWidth: number; sourceHeight: number } | null>(null);
   const [playedSource, setPlayedSource] = useState<string | null>(null);
   const [posterWait, setPosterWait] = useState<{ src: string; since: number } | null>(null);
+  const [pausedSeekWait, setPausedSeekWait] = useState<{ src: string; since: number } | null>(null);
+  const pendingVisualWait = (showPosterWhenBufferingAndPaused ? pausedSeekWait : null) ??
+    (showPosterWhenBuffering || hasCustomPlayButton ? posterWait : null);
   const [revealedWait, setRevealedWait] = useState<typeof posterWait>(null);
   useLayoutEffect(() => {
-    if (!posterWait || posterWait.src !== src || (!showPosterWhenBuffering && !hasCustomPlayButton) ||
-      bufferStateDelayInMilliseconds === 0 || revealedWait === posterWait) return;
-    const remaining = bufferStateDelayInMilliseconds - (performance.now() - posterWait.since);
+    if (!pendingVisualWait || pendingVisualWait.src !== src ||
+      bufferStateDelayInMilliseconds === 0 || revealedWait === pendingVisualWait) return;
+    const remaining = bufferStateDelayInMilliseconds - (performance.now() - pendingVisualWait.since);
     if (remaining <= 0) {
-      setRevealedWait(posterWait);
+      setRevealedWait(pendingVisualWait);
       return;
     }
-    const timer = setTimeout(() => setRevealedWait(posterWait), Math.ceil(remaining));
+    const timer = setTimeout(() => setRevealedWait(pendingVisualWait), Math.ceil(remaining));
     return () => clearTimeout(timer);
-  }, [src, posterWait, revealedWait, showPosterWhenBuffering, hasCustomPlayButton, bufferStateDelayInMilliseconds]);
+  }, [src, pendingVisualWait, revealedWait, bufferStateDelayInMilliseconds]);
   const [posterPlayback, setPosterPlayback] = useState({ paused: true, ended: false, seeking: false });
   // A bounded range finishes without the browser's native ended flag.
   const rangeEndFrame = useRef<number | null>(null);
@@ -347,6 +352,14 @@ export function Player({
     const paused = element.paused;
     const ended = element.ended || rangeEndFrame.current !== null;
     const seeking = element.seeking;
+    if (posterLayout) {
+      // A paused scrub is a visual state only, not a stalled play request.
+      const needsFrame = paused && !ended && seeking && !element.error &&
+        element.readyState < HTMLMediaElement.HAVE_CURRENT_DATA;
+      setPausedSeekWait(previous => needsFrame
+        ? previous?.src === src ? previous : { src, since: performance.now() }
+        : null);
+    }
     setPosterPlayback(previous => previous.paused === paused && previous.ended === ended && previous.seeking === seeking
       ? previous : { paused, ended, seeking });
   };
@@ -379,7 +392,10 @@ export function Player({
     if (loadingLayout) setReadySource(null);
     setBuffering(element, false);
     rangeEndFrame.current = null;
-    if (posterLayout) setPlayedSource(null);
+    if (posterLayout) {
+      setPlayedSource(null);
+      setPausedSeekWait(null);
+    }
     if (layeredLayout) setPosterPlayback({ paused: true, ended: false, seeking: false });
     playStart.current = null;
     if (failedSource.current && failedSource.current.src !== src) {
@@ -643,7 +659,10 @@ export function Player({
       setBuffering(event.currentTarget, false);
       syncPosterPlayback(event.currentTarget);
     }}
-    onAbort={event => setBuffering(event.currentTarget, false)}
+    onAbort={event => {
+      setBuffering(event.currentTarget, false);
+      if (posterLayout) setPausedSeekWait(null);
+    }}
     onWaiting={event => {
       const element = event.currentTarget;
       // Do not treat paused seeking or an already recovered, queued event as a stall.
@@ -663,6 +682,7 @@ export function Player({
       const result = { src, error };
       failedSource.current = result;
       setFailure(result);
+      if (posterLayout) setPausedSeekWait(null);
       setBuffering(element, false);
       if (isPlayerFullscreen(element, container.current)) void element.ownerDocument.exitFullscreen().catch(() => {});
       events.dispatchEvent(new CustomEvent("error", { detail: { ...eventDetail(element), error } }));
@@ -765,15 +785,17 @@ export function Player({
   if (!layeredLayout) return <>{picture}{alert}</>;
   const visualBuffering = posterWait?.src === src &&
     (bufferStateDelayInMilliseconds === 0 || revealedWait === posterWait);
-  const isBuffering = playedSource === src && visualBuffering;
+  const pausedSeekBuffering = showPosterWhenBufferingAndPaused && pausedSeekWait?.src === src &&
+    (bufferStateDelayInMilliseconds === 0 || revealedWait === pausedSeekWait);
+  const isBuffering = pausedSeekBuffering || (playedSource === src && visualBuffering);
   const playing = !posterPlayback.paused && !posterPlayback.ended;
   const playButtonVisual = hasCustomPlayButton && !mediaError
     ? renderPlayPauseButton({ playing, isBuffering: playing && visualBuffering }) : null;
   const showLoading = hasLoadingVisual && !mediaError && readySource !== src;
-  const showPoster = !showLoading && !mediaError && (isBuffering ? showPosterWhenBuffering
+  const showPoster = !showLoading && !mediaError && (pausedSeekBuffering || (isBuffering ? showPosterWhenBuffering
     : !posterPlayback.seeking && (playedSource !== src ? showPosterWhenUnplayed
       : posterPlayback.ended && !moveToBeginningWhenEnded ? showPosterWhenEnded
-      : posterPlayback.paused && showPosterWhenPaused));
+      : posterPlayback.paused && showPosterWhenPaused)));
   const useCompositionSize = posterFillMode === "composition-size";
   const posterWidth = useCompositionSize ? posterSize?.sourceWidth : posterSize?.width;
   const posterHeight = useCompositionSize ? posterSize?.sourceHeight : posterSize?.height;
