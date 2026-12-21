@@ -52,6 +52,27 @@ test.skipIf(!engine)("native PNG sequence CLI preserves composition frame number
     expect((await readdir(sparse)).sort()).toEqual(["shot-0.png", "shot-2.png"]);
     expect(await readFile(join(sparse, "shot-2.png"))).toEqual(frames[1]!);
 
+    const alternate = join(dir, "spaced directory");
+    const positionalArgs = ["--renderer", "cpu", "--scale", "1.5", "--props", '{"phrase":"override"}'];
+    const withAlias = await invoke("render-frames", input, "Intro", "--output", alternate, "--frames", "1-2", ...positionalArgs);
+    if (withAlias.code !== 0) throw new Error(withAlias.stderr);
+    expect(JSON.parse(withAlias.stdout)).toEqual({ out: alternate, format: "png", frames: 2, startFrame: 1, endFrame: 3, fps: 25 });
+    expect(await readFile(join(alternate, "frame-000001.png"))).toEqual(frames[0]!);
+
+    const positionalOutput = join(dir, "positional-output");
+    const withBothPositionals = await invoke("render-frames", input, "Intro", positionalOutput, "--frames", "2-2", ...positionalArgs);
+    if (withBothPositionals.code !== 0) throw new Error(withBothPositionals.stderr);
+    expect(await readFile(join(positionalOutput, "frame-000002.png"))).toEqual(frames[1]!);
+
+    const invalid = join(dir, "duplicate-output");
+    const duplicateOutput = await invoke("render-frames", input, "Intro", invalid, "--output", alternate, ...positionalArgs);
+    expect(duplicateOutput.code).toBe(1);
+    expect(duplicateOutput.stderr).toContain("Specify the output only once");
+    const duplicateComposition = await invoke("render-frames", input, "Intro", "--output", invalid, ...args);
+    expect(duplicateComposition.code).toBe(1);
+    expect(duplicateComposition.stderr).toContain("Specify the composition ID only once");
+    expect(await readdir(dir)).not.toContain("duplicate-output");
+
     const counted = join(dir, "counted");
     const legacyCount = await invoke("render-frames", input, counted, "--frames", "2", ...args);
     if (legacyCount.code !== 0) throw new Error(legacyCount.stderr);
