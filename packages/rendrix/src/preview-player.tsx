@@ -25,6 +25,7 @@ export class PreviewMediaError extends Error {
 }
 
 export type ErrorFallback = (detail: { error: PreviewMediaError }) => ReactNode;
+export type RenderLoading = (detail: { width: number; height: number }) => ReactNode;
 export type RenderPoster = (detail: { width: number; height: number; isBuffering: boolean }) => ReactNode;
 /** Non-interactive content inside the existing click-to-play button. */
 export type RenderPlayPauseButton = (detail: { playing: boolean; isBuffering: boolean }) => ReactNode;
@@ -110,6 +111,8 @@ export type PlayerProps = {
   outFrame?: number | null;
   /** Render a message for a browser failure to load or decode the native MP4. */
   errorFallback?: ErrorFallback;
+  /** Visual overlay until the current MP4 has a decodable picture. Supply on mount. */
+  renderLoading?: RenderLoading;
   /** Visual overlay. Supply on mount to enable poster layout without remounting the video. */
   renderPoster?: RenderPoster;
   /** Use rendered-player CSS pixels or authored composition pixels for the poster. */
@@ -143,7 +146,7 @@ export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight, captionTrack, captionTracks,
   controls = true, spaceKeyToPlayOrPause, frameStepKeys = false, clickToPlay = false, renderPlayPauseButton, doubleClickToFullscreen = false, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
-  renderPoster, posterFillMode = "player-size", showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
+  renderLoading, renderPoster, posterFillMode = "player-size", showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
   showPosterWhenBuffering = false, bufferStateDelayInMilliseconds = 0, renderCustomControls, className, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
@@ -186,11 +189,18 @@ export function Player({
   const video = useRef<HTMLVideoElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const [posterLayout] = useState(() => typeof renderPoster === "function");
+  const [loadingLayout] = useState(() => typeof renderLoading === "function");
+  const hasLoadingVisual = loadingLayout && typeof renderLoading === "function";
+  const [readySource, setReadySource] = useState<string | null>(null);
+  const markInitialPicture = (element: HTMLVideoElement) => {
+    if (loadingLayout && !element.seeking && !element.error &&
+      element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) setReadySource(src);
+  };
   // Keep the same video node if the author hides the target later. Adding
   // a wrapping box to an already-mounted player would reload playback.
   const [clickLayout] = useState(() => clickToPlay && !controls);
   const [customControlsLayout] = useState(() => typeof renderCustomControls === "function");
-  const layeredLayout = posterLayout || clickLayout || customControlsLayout;
+  const layeredLayout = posterLayout || loadingLayout || clickLayout || customControlsLayout;
   const showClickTarget = clickLayout && clickToPlay && !controls;
   const hasCustomPlayButton = showClickTarget && typeof renderPlayPauseButton === "function";
   const pendingClick = useRef<number | null>(null);
@@ -270,7 +280,7 @@ export function Player({
     const measure = (content?: DOMRectReadOnly) => {
       const sourceWidth = compositionWidth ?? element.videoWidth;
       const sourceHeight = compositionHeight ?? element.videoHeight;
-      if (posterLayout) {
+      if (posterLayout || loadingLayout) {
         const { clientWidth: width, clientHeight: height } = element;
         if (width > 0 && height > 0) setPosterSize(previous =>
           previous?.width === width && previous.height === height &&
@@ -313,7 +323,7 @@ export function Player({
       element.removeEventListener("loadedmetadata", remeasure);
       element.removeEventListener("resize", remeasure);
     };
-  }, [compositionWidth, compositionHeight, events, posterLayout]);
+  }, [compositionWidth, compositionHeight, events, posterLayout, loadingLayout]);
   const clampFrame = (frame: number) => Math.max(0, Math.min(durationInFrames - 1, frame));
   const rawFrame = (element: HTMLVideoElement | null) =>
     clampFrame(Math.floor((element?.currentTime ?? 0) * fps + 1e-7));
@@ -360,6 +370,7 @@ export function Player({
       return;
     }
     initializedSource.current = src;
+    if (loadingLayout) setReadySource(null);
     setBuffering(element, false);
     rangeEndFrame.current = null;
     if (posterLayout) setPlayedSource(null);
@@ -373,7 +384,7 @@ export function Player({
     // Do it before exposing the ref so an immediate seekTo() can override it.
     const frame = clampRange(startFrame);
     if (frame !== 0) element.currentTime = mediaTimeForFrame(frame, fps);
-  }, [src, fps, durationInFrames, startFrame, first, last]);
+  }, [src, fps, durationInFrames, startFrame, first, last, loadingLayout]);
   const fullscreenState = useRef(false);
   const [fullscreenAspect, setFullscreenAspect] = useState<number | null>(null);
   useLayoutEffect(() => {
@@ -591,7 +602,7 @@ export function Player({
       ...fullscreenBox, position: "absolute", inset: 0, maxWidth: "none", maxHeight: "none",
       minWidth: 0, minHeight: 0, objectFit: "contain", boxSizing: "border-box",
     }) } : style}
-    playsInline preload="metadata"
+    playsInline preload={hasLoadingVisual ? "auto" : "metadata"}
     aria-keyshortcuts={controls ? [
       spaceKeyToPlayOrPause === true ? "Space" : "",
       frameStepKeys ? "ArrowLeft ArrowRight Home End" : "",
@@ -609,7 +620,10 @@ export function Player({
       }
     } : undefined}
     onLoadStart={() => { lastFrame.current = -1; lastTimeUpdate.current = null; }}
+    onLoadedData={loadingLayout ? event => markInitialPicture(event.currentTarget) : undefined}
+    onCanPlay={loadingLayout ? event => markInitialPicture(event.currentTarget) : undefined}
     onEmptied={event => {
+      if (loadingLayout && event.currentTarget.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) setReadySource(null);
       setBuffering(event.currentTarget, false);
       syncPosterPlayback(event.currentTarget);
     }}
@@ -700,6 +714,7 @@ export function Player({
     }}
     onSeeked={event => {
       if (event.currentTarget.seeking) return;
+      markInitialPicture(event.currentTarget);
       syncPosterPlayback(event.currentTarget);
       updateFrame(event.currentTarget);
       notify("seeked", event.currentTarget);
@@ -738,7 +753,8 @@ export function Player({
   const playing = !posterPlayback.paused && !posterPlayback.ended;
   const playButtonVisual = hasCustomPlayButton && !mediaError
     ? renderPlayPauseButton({ playing, isBuffering: playing && visualBuffering }) : null;
-  const showPoster = !mediaError && (isBuffering ? showPosterWhenBuffering
+  const showLoading = hasLoadingVisual && !mediaError && readySource !== src;
+  const showPoster = !showLoading && !mediaError && (isBuffering ? showPosterWhenBuffering
     : !posterPlayback.seeking && (playedSource !== src ? showPosterWhenUnplayed
       : posterPlayback.ended && !moveToBeginningWhenEnded ? showPosterWhenEnded
       : posterPlayback.paused && showPosterWhenPaused));
@@ -749,6 +765,10 @@ export function Player({
     ? Math.min(posterSize.width / posterWidth, posterSize.height / posterHeight) : 0;
   return <><div ref={container} className={className} style={{ display: "inline-block", position: "relative", maxWidth: "100%", verticalAlign: "top" }}>
     {picture}
+    {showLoading && posterSize && renderLoading &&
+      <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
+        {renderLoading({ width: posterSize.width, height: posterSize.height })}
+      </div>}
     {showPoster && posterWidth && posterHeight && renderPoster ? <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
       {useCompositionSize
         ? <div style={{ position: "absolute", left: "50%", top: "50%", width: posterWidth, height: posterHeight,

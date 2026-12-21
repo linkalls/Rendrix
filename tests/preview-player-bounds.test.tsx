@@ -33,3 +33,12 @@ test("Player className follows the existing container without adding an element"
     expect(html.match(/class="lesson-preview"/g)).toHaveLength(1);
   }
 });
+
+
+test("renderLoading opts into a wrapper and first-picture preload without changing defaults", () => {
+  expect(render({})).toContain('preload="metadata"');
+  const output = render({ renderLoading: () => "Opening..." });
+  expect(output).toStartWith("<div");
+  expect(output).toContain('preload="auto"');
+  expect(output.match(/<video/g)).toHaveLength(1);
+});

@@ -81,6 +81,8 @@ For app-owned playback buttons, supply `renderCustomControls={() => <MyControls 
 
 To skin the full-picture play/pause button, mount the React MP4 player with `controls={false}` and `clickToPlay`. Pass `renderPlayPauseButton={({ playing, isBuffering }) => <span>{isBuffering ? "Loading…" : playing ? "Pause" : "Play"}</span>}`. Return non-interactive visual content or `null` for the default transparent target. The existing focusable button still handles playback and keyboard input. `bufferStateDelayInMilliseconds` applies to its loading indicator without delaying buffering events. This does not customize native browser controls or change the exported MP4.
 
+For a custom first-picture preview placeholder, pass `renderLoading={({ width, height }) => <span>Opening {width} × {height}…</span>}` when mounting the React MP4 player. The dimensions are displayed CSS pixels. The player requests automatic preload while this callback is enabled, and replaces the placeholder with the decoded picture (or the opted-in poster) once a frame is available. Errors still use `errorFallback`. Later playback stalls still use the separate buffering poster. This only covers the native MP4 preview, not lazy React components or Suspense.
+
 ## Author a video
 
 ```tsx

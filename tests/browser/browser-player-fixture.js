@@ -845,6 +845,29 @@ void (async () => {
     renderPoster: ({width, height, isBuffering}) => createElement("span", {"data-test-poster": true},
       `${isBuffering ? "Buffering" : "Unplayed"} ${width}x${height}`),
   };
+  await phase("custom initial MP4 loading overlay");
+  const loader = () => mediaHost.querySelector("[data-test-loading]");
+  const loadingProps = {
+    ...posterProps, style: {width: 160, height: 90}, controls: false, clickToPlay: true,
+    renderLoading: ({width, height}) => createElement("span", {"data-test-loading": true}, `Opening ${width}x${height}`),
+  };
+  renderMedia({...loadingProps, src: "/delayed/initialload"}, "initial-loading");
+  const loadingVideo = mediaHost.querySelector("video");
+  await untilMedia(() => loader()?.textContent === "Opening 160x90", "initial loading UI must measure the displayed box");
+  good(!poster() && loadingVideo.paused && loadingVideo.preload === "auto" &&
+    !mediaRef.current.isBuffering() && !!mediaHost.querySelector("button"),
+    "loading wins over the poster without starting playback, reporting a stall or removing Play");
+  await release("initialload");
+  await untilMedia(() => !loader() && poster()?.textContent === "Unplayed 160x90",
+    "first decodable frame removes loading and shows the existing poster");
+  await checkDecoded(0, 0, "loading callback leaves the decoded preview intact");
+  renderMedia({...loadingProps, src: "/delayed/loadingfatal"}, "initial-loading");
+  await untilMedia(() => !!loader(), "a new URL gets a fresh loader");
+  good(mediaHost.querySelector("video") === loadingVideo, "loading the next URL keeps the video element");
+  await release("loadingfatal");
+  await waitForAlert();
+  good(!loader() && !poster() && !mediaHost.querySelector("button"), "error fallback replaces the loader");
+
   const boxPoster = {
     ...posterProps,
     style: {width: 240, height: 100, objectFit: "contain"},
