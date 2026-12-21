@@ -79,6 +79,8 @@ For a preview poster authored at the same size as your video, set `posterFillMod
 
 For app-owned playback buttons, supply `renderCustomControls={() => <MyControls />}` on mount. The buttons sit at the bottom of the video box and remain inside player-scoped fullscreen. Use a `PlayerRef` to play, pause or seek, and pass `controls={false}` if you want to replace the browser controls. This is a separate overlay, not an insertion into the browser’s native controls. Updating or hiding it does not reload the MP4.
 
+To skin the full-picture play/pause button, mount the React MP4 player with `controls={false}` and `clickToPlay`. Pass `renderPlayPauseButton={({ playing, isBuffering }) => <span>{isBuffering ? "Loading…" : playing ? "Pause" : "Play"}</span>}`. Return non-interactive visual content or `null` for the default transparent target. The existing focusable button still handles playback and keyboard input. `bufferStateDelayInMilliseconds` applies to its loading indicator without delaying buffering events. This does not customize native browser controls or change the exported MP4.
+
 ## Author a video
 
 ```tsx

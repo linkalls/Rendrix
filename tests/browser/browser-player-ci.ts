@@ -48,7 +48,7 @@ try {
   const enterPreviewFullscreen = Promise.withResolvers<void>();
   const exitPreviewFullscreen = Promise.withResolvers<void>();
   // Hold the actual HTTP response until the browser has observed a pending play.
-  const gates = new Map(["ready", "paused", "replaced", "failed", "quickbuffer", "slowbuffer", "cancelbuffer"].map(
+  const gates = new Map(["ready", "paused", "replaced", "failed", "quickbuffer", "slowbuffer", "cancelbuffer", "controlbuffer"].map(
     name => [name, Promise.withResolvers<void>()],
   ));
   let lastPhase = "initializing";
