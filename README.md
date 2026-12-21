@@ -73,7 +73,7 @@ Remove-Item Env:WGPU_BACKEND
 
 To style an existing React MP4 preview, pass `className` to `Player` from `rendrix/preview-player`. The class is set on the existing player container (the video element in bare mode), and changing it does not reload the clip. See the [Player compatibility notes](docs/compatibility-matrix.md).
 
-When using native controls, pass `spaceKeyToPlayOrPause={true}` to the React MP4 `Player` to toggle playback with Space on the focused video, or `false` to suppress it. Omit the prop to keep browser-default behavior. This does not affect the custom click-to-play button or export.
+When using native controls, pass `spaceKeyToPlayOrPause={true}` to the React MP4 `Player` to toggle playback with Space on the focused video, or `false` to suppress it. Omit the prop to keep browser-default behavior. This does not affect the custom click-to-play button or export. With native controls, opt into `frameStepKeys` to make unmodified Left/Right step one frame and Home/End jump to the current range boundaries while the paused video has focus. It does not change browser shortcuts while playing or when focus is elsewhere.
 
 For a preview poster authored at the same size as your video, set `posterFillMode="composition-size"` on the React MP4 `Player` with `renderPoster`. The callback receives composition dimensions (or the decoded MP4 dimensions if omitted), and the overlay is centered and scaled to fit. The default `"player-size"` uses the displayed video's CSS pixels, useful for controls that should remain the same size. Neither mode changes the source MP4 or its export.
 

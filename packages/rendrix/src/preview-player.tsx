@@ -71,6 +71,8 @@ export type PlayerProps = {
   controls?: boolean;
   /** Override unmodified Space on the focused video when native controls are enabled. */
   spaceKeyToPlayOrPause?: boolean;
+  /** Enable exact frame navigation on the focused, paused video with native controls. */
+  frameStepKeys?: boolean;
   /** Enable a focusable play target with paused frame shortcuts. Opt in on mount with controls={false}. */
   clickToPlay?: boolean;
   /** Desktop double-click fullscreen for the custom click-to-play surface. Off by default. */
@@ -135,7 +137,7 @@ function isPlayerFullscreen(element: HTMLVideoElement | null, wrapper: HTMLDivEl
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight, captionTrack, captionTracks,
-  controls = true, spaceKeyToPlayOrPause, clickToPlay = false, doubleClickToFullscreen = false, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
+  controls = true, spaceKeyToPlayOrPause, frameStepKeys = false, clickToPlay = false, doubleClickToFullscreen = false, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderPoster, posterFillMode = "player-size", showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
   showPosterWhenBuffering = false, bufferStateDelayInMilliseconds = 0, renderCustomControls, className, style, ref,
@@ -504,6 +506,19 @@ export function Player({
     else element?.pause();
   };
 
+  const stepWithKey = (element: HTMLVideoElement, key: string) => {
+    if (!element.paused || element.error || element.readyState < HTMLMediaElement.HAVE_METADATA ||
+        (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "Home" && key !== "End")) return false;
+    const current = frameAt(element);
+    const target = key === "Home" ? first : key === "End" ? last
+      : clampRange(current + (key === "ArrowRight" ? 1 : -1));
+    if (target !== current) {
+      element.currentTime = mediaTimeForFrame(target, fps);
+      syncPosterPlayback(element);
+    }
+    return true;
+  };
+
   useImperativeHandle(ref, () => ({
     play: async () => { if (video.current) await requestPlay(video.current); },
     pause: () => video.current?.pause(),
@@ -571,15 +586,21 @@ export function Player({
       minWidth: 0, minHeight: 0, objectFit: "contain", boxSizing: "border-box",
     }) } : style}
     playsInline preload="metadata"
-    aria-keyshortcuts={controls && spaceKeyToPlayOrPause === true ? "Space" : undefined}
-    onKeyDown={controls && spaceKeyToPlayOrPause !== undefined ? event => {
+    aria-keyshortcuts={controls ? [
+      spaceKeyToPlayOrPause === true ? "Space" : "",
+      frameStepKeys ? "ArrowLeft ArrowRight Home End" : "",
+    ].filter(Boolean).join(" ") || undefined : undefined}
+    onKeyDown={controls && (spaceKeyToPlayOrPause !== undefined || frameStepKeys) ? event => {
       if (event.target !== event.currentTarget ||
           event.currentTarget.ownerDocument.activeElement !== event.currentTarget ||
-          event.defaultPrevented || event.key !== " " || event.altKey || event.ctrlKey ||
-          event.metaKey || event.shiftKey) return;
-      event.preventDefault();
-      if (spaceKeyToPlayOrPause && !event.repeat && !event.currentTarget.error)
-        void togglePlayback().catch(() => {});
+          event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key === " " && spaceKeyToPlayOrPause !== undefined) {
+        event.preventDefault();
+        if (spaceKeyToPlayOrPause && !event.repeat && !event.currentTarget.error)
+          void togglePlayback().catch(() => {});
+      } else if (frameStepKeys && stepWithKey(event.currentTarget, event.key)) {
+        event.preventDefault();
+      }
     } : undefined}
     onLoadStart={() => { lastFrame.current = -1; lastTimeUpdate.current = null; }}
     onEmptied={event => {
@@ -756,19 +777,10 @@ export function Player({
           }, 200);
         }}
         onKeyDown={event => {
-          const { key } = event;
           const element = video.current;
-          if (!element?.paused || element.readyState < HTMLMediaElement.HAVE_METADATA ||
-              event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-              (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "Home" && key !== "End")) return;
-          event.preventDefault();
-          const current = frameAt(element);
-          const target = key === "Home" ? first : key === "End" ? last
-            : clampRange(current + (key === "ArrowRight" ? 1 : -1));
-          if (target !== current) {
-            element.currentTime = mediaTimeForFrame(target, fps);
-            syncPosterPlayback(element);
-          }
+          if (!element || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+            return;
+          if (stepWithKey(element, event.key)) event.preventDefault();
         }}
         style={{ position: "absolute", inset: 0, width: "100%", height: "100%", ...fullscreenBox, background: "transparent",
           border: 0, padding: 0, outlineOffset: -3, cursor: "pointer", touchAction: "manipulation" }} />}
