@@ -802,6 +802,39 @@ void (async () => {
     renderPoster: ({width, height, isBuffering}) => createElement("span", {"data-test-poster": true},
       `${isBuffering ? "Buffering" : "Unplayed"} ${width}x${height}`),
   };
+  const boxPoster = {
+    ...posterProps,
+    style: {width: 240, height: 100, objectFit: "contain"},
+    renderPoster: ({width, height}) => createElement("div",
+      {"data-test-poster": true, style: {width, height}}, width + "x" + height),
+  };
+  await phase("composition-sized poster fits and recenters without reloading MP4");
+  renderMedia({...boxPoster, posterFillMode: "composition-size"}, "poster-size");
+  await checkDecoded(0, 0, "composition poster keeps the decoded first frame");
+  const sizeVideo = mediaHost.querySelector("video");
+  await untilMedia(() => {
+    const layer = poster();
+    if (!layer) return false;
+    const p = layer.getBoundingClientRect(), v = sizeVideo.getBoundingClientRect();
+    return layer.textContent === "96x64" && Math.abs(p.width - 150) < 1 &&
+      Math.abs(p.height - 100) < 1 && Math.abs(p.left - v.left - 45) < 1 &&
+      Math.abs(p.top - v.top) < 1 && getComputedStyle(layer).pointerEvents === "none";
+  }, "composition poster receives authored dimensions and fits the real display box");
+  renderMedia({...boxPoster, style: {width: 240, height: 120, objectFit: "contain"},
+    posterFillMode: "composition-size"}, "poster-size");
+  await untilMedia(() => Math.abs(poster()?.getBoundingClientRect().width - 180) < 1,
+    "composition poster scales again after resize");
+  renderMedia(boxPoster, "poster-size");
+  await untilMedia(() => poster()?.textContent === "240x100", "default poster uses player pixels");
+  good(mediaHost.querySelector("video") === sizeVideo && mediaRef.current.getCurrentFrame() === 0,
+    "poster size mode and resize do not replace the video or move its clock");
+  renderMedia({...boxPoster, compositionWidth: undefined, compositionHeight: undefined,
+    posterFillMode: "composition-size"}, "poster-intrinsic");
+  await checkDecoded(0, 0, "intrinsic-size poster waits for real MP4 metadata");
+  await untilMedia(() => {
+    const video = mediaHost.querySelector("video");
+    return poster()?.textContent === video.videoWidth + "x" + video.videoHeight;
+  }, "poster falls back to the loaded MP4 dimensions");
   const startWaiting = async (name, delay = 0) => {
     await phase("real network wait: " + name);
     renderMedia({...posterProps, src: "/delayed/" + name, muted: true, bufferStateDelayInMilliseconds: delay}, name);

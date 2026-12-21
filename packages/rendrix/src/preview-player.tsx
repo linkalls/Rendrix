@@ -104,6 +104,8 @@ export type PlayerProps = {
   errorFallback?: ErrorFallback;
   /** Visual overlay. Supply on mount to enable poster layout without remounting the video. */
   renderPoster?: RenderPoster;
+  /** Use rendered-player CSS pixels or authored composition pixels for the poster. */
+  posterFillMode?: "player-size" | "composition-size";
   showPosterWhenUnplayed?: boolean;
   showPosterWhenPaused?: boolean;
   showPosterWhenEnded?: boolean;
@@ -133,7 +135,7 @@ export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight, captionTrack, captionTracks,
   controls = true, spaceKeyToPlayOrPause, clickToPlay = false, doubleClickToFullscreen = false, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
-  renderPoster, showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
+  renderPoster, posterFillMode = "player-size", showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
   showPosterWhenBuffering = false, bufferStateDelayInMilliseconds = 0, className, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
@@ -188,7 +190,7 @@ export function Player({
   };
   useLayoutEffect(() => cancelPendingClick,
     [allowFullscreen, clickToPlay, controls, doubleClickToFullscreen, first, last, fps, src]);
-  const [posterSize, setPosterSize] = useState<{ width: number; height: number } | null>(null);
+  const [posterSize, setPosterSize] = useState<{ width: number; height: number; sourceWidth: number; sourceHeight: number } | null>(null);
   const [playedSource, setPlayedSource] = useState<string | null>(null);
   const [posterWait, setPosterWait] = useState<{ src: string; since: number } | null>(null);
   const [revealedWait, setRevealedWait] = useState<typeof posterWait>(null);
@@ -255,13 +257,15 @@ export function Player({
     if (!element || !view) return;
     const px = (s: string) => Number.parseFloat(s) || 0;
     const measure = (content?: DOMRectReadOnly) => {
+      const sourceWidth = compositionWidth ?? element.videoWidth;
+      const sourceHeight = compositionHeight ?? element.videoHeight;
       if (posterLayout) {
         const { clientWidth: width, clientHeight: height } = element;
         if (width > 0 && height > 0) setPosterSize(previous =>
-          previous?.width === width && previous.height === height ? previous : { width, height });
+          previous?.width === width && previous.height === height &&
+          previous.sourceWidth === sourceWidth && previous.sourceHeight === sourceHeight
+            ? previous : { width, height, sourceWidth, sourceHeight });
       }
-      const sourceWidth = compositionWidth ?? element.videoWidth;
-      const sourceHeight = compositionHeight ?? element.videoHeight;
       if (!(sourceWidth > 0 && sourceHeight > 0)) return;
       // ResizeObserver reports the CSS content box without layout transforms.
       // Measure it synchronously on mount and when the intrinsic size changes.
@@ -704,11 +708,21 @@ export function Player({
     : !posterPlayback.seeking && (playedSource !== src ? showPosterWhenUnplayed
       : posterPlayback.ended && !moveToBeginningWhenEnded ? showPosterWhenEnded
       : posterPlayback.paused && showPosterWhenPaused));
+  const useCompositionSize = posterFillMode === "composition-size";
+  const posterWidth = useCompositionSize ? posterSize?.sourceWidth : posterSize?.width;
+  const posterHeight = useCompositionSize ? posterSize?.sourceHeight : posterSize?.height;
+  const posterScale = posterSize && posterWidth && posterHeight
+    ? Math.min(posterSize.width / posterWidth, posterSize.height / posterHeight) : 0;
   return <><div ref={container} className={className} style={{ display: "inline-block", position: "relative", maxWidth: "100%", verticalAlign: "top" }}>
     {picture}
-    {showPoster && posterSize && renderPoster && <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
-      {renderPoster({ ...posterSize, isBuffering })}
-    </div>}
+    {showPoster && posterWidth && posterHeight && renderPoster ? <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
+      {useCompositionSize
+        ? <div style={{ position: "absolute", left: "50%", top: "50%", width: posterWidth, height: posterHeight,
+            transform: `translate(-50%, -50%) scale(${posterScale})` }}>
+            {renderPoster({ width: posterWidth, height: posterHeight, isBuffering })}
+          </div>
+        : renderPoster({ width: posterWidth, height: posterHeight, isBuffering })}
+    </div> : null}
     {clickLayout && clickToPlay && !controls && !mediaError &&
       <button type="button" aria-label={posterPlayback.paused || posterPlayback.ended ? "Play preview" : "Pause preview"}
         aria-keyshortcuts="ArrowLeft ArrowRight Home End"
