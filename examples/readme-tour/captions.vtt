@@ -1,0 +1,14 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.500
+Author with React, TSX and Bun. Rendrix rasterizes in Rust without Chromium.
+
+00:00:03.500 --> 00:00:07.250
+Use native CPU on headless systems, or GPU and hybrid on suitable hardware.
+
+00:00:07.250 --> 00:00:11.333
+Export selected frames and add selectable subtitles and chapter markers.
+
+00:00:11.333 --> 00:00:15.000
+Run locally with Bun, Rust and FFmpeg.
+This video was rendered with Rendrix on CPU.

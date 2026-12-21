@@ -3,3 +3,6 @@ node_modules/
 /artifacts/
 *.mp4
 /.rendrix-benchmark.lock
+
+# Small, reproducible README feature tour.
+!/docs/demo/rendrix-tour.mp4
