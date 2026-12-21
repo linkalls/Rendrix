@@ -30,6 +30,9 @@ export type RenderPoster = (detail: { width: number; height: number; isBuffering
 /** Non-interactive content inside the existing click-to-play button. */
 export type RenderPlayPauseButton = (detail: { playing: boolean; isBuffering: boolean }) => ReactNode;
 
+/** Non-interactive content inside the custom fullscreen button. */
+export type RenderFullscreenButton = (detail: { isFullscreen: boolean }) => ReactNode;
+
 export interface PlayerRef {
   play(): Promise<void>;
   pause(): void;
@@ -90,6 +93,8 @@ export type PlayerProps = {
   renderCustomControls?: () => ReactNode;
   /** Enable the browser's fullscreen affordance and ref method. On by default. */
   allowFullscreen?: boolean;
+  /** Opt in on mount with controls={false}; does not skin the native video bar. */
+  renderFullscreenButton?: RenderFullscreenButton;
   autoPlay?: boolean;
   loop?: boolean;
   muted?: boolean;
@@ -144,7 +149,7 @@ function isPlayerFullscreen(element: HTMLVideoElement | null, wrapper: HTMLDivEl
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight, captionTrack, captionTracks,
-  controls = true, spaceKeyToPlayOrPause, frameStepKeys = false, clickToPlay = false, renderPlayPauseButton, doubleClickToFullscreen = false, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
+  controls = true, spaceKeyToPlayOrPause, frameStepKeys = false, clickToPlay = false, renderPlayPauseButton, doubleClickToFullscreen = false, allowFullscreen = true, renderFullscreenButton, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderLoading, renderPoster, posterFillMode = "player-size", showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
   showPosterWhenBuffering = false, bufferStateDelayInMilliseconds = 0, renderCustomControls, className, style, ref,
@@ -200,7 +205,8 @@ export function Player({
   // a wrapping box to an already-mounted player would reload playback.
   const [clickLayout] = useState(() => clickToPlay && !controls);
   const [customControlsLayout] = useState(() => typeof renderCustomControls === "function");
-  const layeredLayout = posterLayout || loadingLayout || clickLayout || customControlsLayout;
+  const [fullscreenButtonLayout] = useState(() => !controls && typeof renderFullscreenButton === "function");
+  const layeredLayout = posterLayout || loadingLayout || clickLayout || customControlsLayout || fullscreenButtonLayout;
   const showClickTarget = clickLayout && clickToPlay && !controls;
   const hasCustomPlayButton = showClickTarget && typeof renderPlayPauseButton === "function";
   const pendingClick = useRef<number | null>(null);
@@ -386,6 +392,7 @@ export function Player({
     if (frame !== 0) element.currentTime = mediaTimeForFrame(frame, fps);
   }, [src, fps, durationInFrames, startFrame, first, last, loadingLayout]);
   const fullscreenState = useRef(false);
+  const [fullscreenButtonState, setFullscreenButtonState] = useState({ available: false, active: false });
   const [fullscreenAspect, setFullscreenAspect] = useState<number | null>(null);
   useLayoutEffect(() => {
     const element = video.current;
@@ -400,11 +407,20 @@ export function Player({
       const aspect = (element.videoWidth || compositionWidth || 16) / (element.videoHeight || compositionHeight || 9);
       setFullscreenAspect(Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9);
     };
+    const syncFullscreenButton = (active: boolean) => {
+      if (!fullscreenButtonLayout) return;
+      const wrapper = container.current;
+      const available = !!wrapper?.requestFullscreen && !!document.exitFullscreen && document.fullscreenEnabled;
+      setFullscreenButtonState(previous => previous.available === available && previous.active === active
+        ? previous : { available, active });
+    };
     fullscreenState.current = isPlayerFullscreen(element, container.current);
     syncLayeredFullscreen();
+    syncFullscreenButton(fullscreenState.current);
     const onFullscreenChange = () => {
       syncLayeredFullscreen();
       const isFullscreen = isPlayerFullscreen(element, container.current);
+      syncFullscreenButton(isFullscreen);
       if (fullscreenState.current === isFullscreen) return;
       fullscreenState.current = isFullscreen;
       events.dispatchEvent(new CustomEvent("fullscreenchange", {
@@ -417,7 +433,7 @@ export function Player({
       document.removeEventListener("fullscreenchange", onFullscreenChange);
       element.removeEventListener("loadedmetadata", syncLayeredFullscreen);
     };
-  }, [compositionHeight, compositionWidth, durationInFrames, events, fps]);
+  }, [compositionHeight, compositionWidth, durationInFrames, events, fps, fullscreenButtonLayout]);
   const updateFrame = (element: HTMLVideoElement, frame = frameAt(element)) => {
     if (frame === lastFrame.current) return;
     lastFrame.current = frame;
@@ -817,6 +833,30 @@ export function Player({
           ...(playButtonVisual != null && { display: "grid", placeItems: "center" }) }}>
         {playButtonVisual != null && <span inert aria-hidden="true" style={{ pointerEvents: "none" }}>{playButtonVisual}</span>}
       </button>}
+    {!mediaError && fullscreenButtonLayout && !controls && allowFullscreen && fullscreenButtonState.available &&
+      renderFullscreenButton && <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
+        <button type="button" aria-label={fullscreenButtonState.active ? "Exit fullscreen" : "Enter fullscreen"}
+          onClick={async () => {
+            const wrapper = container.current;
+            const element = video.current;
+            if (!wrapper || !element) return;
+            try {
+              if (isPlayerFullscreen(element, wrapper)) await wrapper.ownerDocument.exitFullscreen();
+              else await wrapper.requestFullscreen();
+            } catch {
+              // A browser may deny individual requests even with the API enabled.
+              // Keep the button and the real fullscreen state unchanged.
+            }
+          }}
+          style={{ position: "absolute", top: 4, right: 4, display: "grid", placeItems: "center",
+            minWidth: 32, minHeight: 32, padding: 4, border: 0, borderRadius: 4, cursor: "pointer",
+            color: "white", background: "rgba(0,0,0,.72)", pointerEvents: "auto", font: "inherit" }}>
+          <span inert aria-hidden="true" style={{ pointerEvents: "none" }}>
+            {renderFullscreenButton({ isFullscreen: fullscreenButtonState.active }) ??
+              (fullscreenButtonState.active ? "↙" : "⛶")}
+          </span>
+        </button>
+      </div>}
     {layeredLayout && !mediaError && renderCustomControls &&
       <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
         <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, pointerEvents: "auto" }}>
