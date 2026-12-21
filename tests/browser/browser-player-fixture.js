@@ -303,6 +303,28 @@ void (async () => {
   renderMedia({className: "lesson-layered-new", renderPoster: () => null}, "class-layered");
   good(mediaRef.current.getContainerNode() === styledWrapper && styledWrapper.className === "lesson-layered-new" &&
     mediaHost.querySelector("video") === layeredVideo, "layered host updates without replacing the video");
+  const buttonFor = (label, frame) => () => createElement("button", {
+    type: "button", "data-test-custom-control": true, onClick: () => mediaRef.current.seekTo(frame),
+  }, label);
+  renderMedia({controls: false, renderCustomControls: buttonFor("Jump to green", 1)}, "custom-controls");
+  const customVideo = mediaHost.querySelector("video");
+  const customHost = mediaRef.current.getContainerNode();
+  const customButton = () => mediaHost.querySelector("[data-test-custom-control]");
+  good(customHost === customVideo.parentElement && customHost.contains(customButton()) &&
+    !customVideo.controls && getComputedStyle(customButton()).pointerEvents === "auto",
+    "custom controls are interactive inside the player's fullscreen container without a native bar");
+  await checkDecoded(0, 0, "custom controls mount leaves the first MP4 frame intact");
+  customButton().click();
+  await checkDecoded(1, 1, "custom control uses PlayerRef to seek the real MP4");
+  renderMedia({controls: false, renderCustomControls: buttonFor("Jump to blue", 2)}, "custom-controls");
+  good(mediaHost.querySelector("video") === customVideo && mediaRef.current.getContainerNode() === customHost &&
+    customButton().textContent === "Jump to blue" && mediaRef.current.getCurrentFrame() === 1,
+    "updating custom controls does not replace the video or reset the frame");
+  customButton().click();
+  await checkDecoded(2, 2, "updated custom action seeks without rebuilding the preview");
+  renderMedia({controls: false}, "custom-controls");
+  good(!customButton() && mediaHost.querySelector("video") === customVideo &&
+    mediaRef.current.getCurrentFrame() === 2, "hiding custom controls preserves the mounted video");
   renderMedia({ spaceKeyToPlayOrPause: true, muted: true }, "native-space");
   const spaceVideo = mediaHost.querySelector("video");
   await checkDecoded(0, 0, "native Space fixture loaded");
