@@ -30,6 +30,23 @@ try {
   if (encoded.exitCode !== 0) throw new Error(encoded.stderr.toString());
   const movieBytes = await readFile(movie);
   const mp4 = movieBytes.toString("base64");
+  // Front-loaded sample tables and multiple addressable keyframes let Chrome
+  // decode frame zero while the later paused seek truly awaits network bytes.
+  const seekMovie = join(out, "paused-seek.mp4");
+  const seekEncoded = Bun.spawnSync([process.env.RENDRIX_FFMPEG ?? "ffmpeg",
+    "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=3",
+    "-c:v", "libx264", "-threads", "1", "-preset", "veryfast", "-g", "15", "-bf", "0",
+    "-movflags", "+faststart", seekMovie,
+  ]);
+  if (seekEncoded.exitCode !== 0) throw new Error(seekEncoded.stderr.toString());
+  const probe = Bun.spawnSync([process.env.RENDRIX_FFPROBE ?? "ffprobe",
+    "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,pos", "-of", "json", seekMovie]);
+  if (probe.exitCode !== 0) throw new Error(probe.stderr.toString());
+  const cutoff = Number(JSON.parse(probe.stdout.toString()).packets.find(
+    (packet: { pts_time: string }) => Number(packet.pts_time) >= 0.75)?.pos);
+  const seekBytes = await readFile(seekMovie);
+  if (!Number.isSafeInteger(cutoff) || cutoff <= 0 || cutoff >= seekBytes.length)
+    throw new Error("Could not locate partial MP4 response boundary");
   const snapshotPage = '<!doctype html><meta charset="utf-8">' +
     snapshotPageBody(30, 10, colors.length).replace("./preview.mp4", "data:video/mp4;base64," + mp4);
   const cutSnapshot = '<!doctype html><meta charset="utf-8">' +
@@ -48,7 +65,7 @@ try {
   const enterPreviewFullscreen = Promise.withResolvers<void>();
   const exitPreviewFullscreen = Promise.withResolvers<void>();
   // Hold the actual HTTP response until the browser has observed a pending play.
-  const gates = new Map(["ready", "paused", "replaced", "failed", "quickbuffer", "slowbuffer", "cancelbuffer", "controlbuffer", "initialload", "loadingfatal"].map(
+  const gates = new Map(["ready", "paused", "replaced", "failed", "quickbuffer", "slowbuffer", "cancelbuffer", "controlbuffer", "initialload", "loadingfatal", "pausedseek"].map(
     name => [name, Promise.withResolvers<void>()],
   ));
   const enterFullscreenButton = Promise.withResolvers<void>();
@@ -66,26 +83,38 @@ try {
           return new Response(null, { status: 204 });
         }
         if (gate[1] === "delayed" && request.method === "GET") {
-          await latch.promise;
+          const partial = gate[2] === "pausedseek";
+          if (!partial) await latch.promise;
           if (gate[2] === "failed" || gate[2] === "loadingfatal") return new Response(null, { status: 404 });
           const headers = new Headers({
             "Content-Type": "video/mp4", "Cache-Control": "no-store", "Accept-Ranges": "bytes",
           });
+          const bytes = partial ? seekBytes : movieBytes;
           const range = request.headers.get("range");
-          if (!range) {
-            headers.set("Content-Length", String(movieBytes.length));
-            return new Response(new Uint8Array(movieBytes), { headers });
-          }
-          const match = /^bytes=(\d+)-(\d*)$/.exec(range);
-          const start = match ? Number(match[1]) : NaN;
-          const end = match?.[2] ? Math.min(Number(match[2]), movieBytes.length - 1) : movieBytes.length - 1;
+          const match = range ? /^bytes=(\d+)-(\d*)$/.exec(range) : null;
+          const start = range ? (match ? Number(match[1]) : NaN) : 0;
+          const end = match?.[2] ? Math.min(Number(match[2]), bytes.length - 1) : bytes.length - 1;
           if (!Number.isSafeInteger(start) || start > end) {
-            headers.set("Content-Range", `bytes */${movieBytes.length}`);
+            headers.set("Content-Range", `bytes */${bytes.length}`);
             return new Response(null, { headers, status: 416 });
           }
-          headers.set("Content-Range", `bytes ${start}-${end}/${movieBytes.length}`);
+          if (range) headers.set("Content-Range", `bytes ${start}-${end}/${bytes.length}`);
           headers.set("Content-Length", String(end - start + 1));
-          return new Response(new Uint8Array(movieBytes.subarray(start, end + 1)), { headers, status: 206 });
+          const status = range ? 206 : 200;
+          if (!partial || end < cutoff)
+            return new Response(new Uint8Array(bytes.subarray(start, end + 1)), { headers, status });
+          let canceled = false;
+          return new Response(new ReadableStream<Uint8Array>({
+            start(controller) {
+              if (start < cutoff) controller.enqueue(new Uint8Array(bytes.subarray(start, cutoff)));
+              void latch.promise.then(() => {
+                if (canceled) return;
+                controller.enqueue(new Uint8Array(bytes.subarray(Math.max(start, cutoff), end + 1)));
+                controller.close();
+              });
+            },
+            cancel() { canceled = true; },
+          }), { headers, status });
         }
         return new Response(null, { status: 405 });
       }
@@ -180,7 +209,7 @@ try {
     for (const latch of gates.values()) latch.resolve();
     await server.stop(true);
   }
-  console.log("PASS: Chromium timeline, real H.264 pixels, fullscreen, controlled HTTP buffering and delayed posters, failed MP4 recovery, trimmed snapshot jumps, speed, pitch, audio and stored volume, bounded MP4 playback, paused/ended posters, fitted layout scale, Japanese WebVTT on decoded frame clock, native click and Space on custom playback, throttled progress events, and rewind");
+  console.log("PASS: Chromium timeline, real H.264 pixels, fullscreen, controlled HTTP playback/paused-seek buffering and delayed posters, failed MP4 recovery, trimmed snapshot jumps, speed, pitch, audio and stored volume, bounded MP4 playback, paused/ended posters, fitted layout scale, Japanese WebVTT on decoded frame clock, native click and Space on custom playback, throttled progress events, and rewind");
 } finally {
   await rm(out, { recursive: true, force: true });
 }

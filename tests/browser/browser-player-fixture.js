@@ -992,6 +992,38 @@ void (async () => {
     "a canceled timer does not show a stale poster or report resume");
   await release("cancelbuffer");
 
+  await phase("paused seek poster awaits actual HTTP video bytes");
+  const pausedSeekDelay = 350;
+  const pausedSeekProps = {...posterProps, src: "/delayed/pausedseek",
+    showPosterWhenUnplayed: false, showPosterWhenBufferingAndPaused: true,
+    bufferStateDelayInMilliseconds: pausedSeekDelay};
+  renderMedia(pausedSeekProps, "paused-seek");
+  const pausedSeek = mediaRef.current;
+  const pausedSeekVideo = mediaHost.querySelector("video");
+  const pausedEdges = [];
+  for (const type of ["waiting", "resume", "bufferingchange"])
+    pausedSeek.addEventListener(type, () => pausedEdges.push(type));
+  await untilMedia(() => pausedSeekVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
+    "partial HTTP response did not decode its initial picture");
+  good(pausedSeekVideo.paused && poster() === null, "ordinary pause does not imply buffering");
+  const seekStartedAt = performance.now();
+  flushSync(() => pausedSeek.seekTo(75));
+  good(pausedSeekVideo.seeking && poster() === null, "poster delay leaves the paused seek immediately responsive");
+  await untilMedia(() => poster()?.textContent === "Buffering 96x64", "paused seek never showed the buffering poster");
+  good(pausedSeekVideo.seeking && performance.now() - seekStartedAt >= pausedSeekDelay - 15,
+    "the poster only shows after a sustained pending seek");
+  good(!pausedSeek.isBuffering() && !pausedSeek.isPlaying() && pausedEdges.length === 0,
+    "a paused seek emits no playback buffering events and does not start playback");
+  renderMedia({...pausedSeekProps, showPosterWhenBufferingAndPaused: false}, "paused-seek");
+  good(poster() === null && mediaHost.querySelector("video") === pausedSeekVideo,
+    "opting out clears the paused buffering poster without remounting");
+  renderMedia(pausedSeekProps, "paused-seek");
+  await untilMedia(() => !!poster(), "re-enabling the poster did not show the same wait");
+  await release("pausedseek");
+  await untilMedia(() => !pausedSeekVideo.seeking && pausedSeekVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+    pausedSeek.getCurrentFrame() === 75 && poster() === null, "frame arrival did not clear the paused seek poster");
+  good(pausedSeekVideo.paused && pausedEdges.length === 0, "frame arrival does not emit playback resume");
+
   await phase("pause and end posters on real MP4");
   const statePosters = {...posterProps, showPosterWhenUnplayed: false,
     showPosterWhenPaused: true, muted: true};
