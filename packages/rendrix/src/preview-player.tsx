@@ -26,6 +26,8 @@ export class PreviewMediaError extends Error {
 
 export type ErrorFallback = (detail: { error: PreviewMediaError }) => ReactNode;
 export type RenderPoster = (detail: { width: number; height: number; isBuffering: boolean }) => ReactNode;
+/** Non-interactive content inside the existing click-to-play button. */
+export type RenderPlayPauseButton = (detail: { playing: boolean; isBuffering: boolean }) => ReactNode;
 
 export interface PlayerRef {
   play(): Promise<void>;
@@ -75,6 +77,8 @@ export type PlayerProps = {
   frameStepKeys?: boolean;
   /** Enable a focusable play target with paused frame shortcuts. Opt in on mount with controls={false}. */
   clickToPlay?: boolean;
+  /** Replace the custom click-to-play button's visual content, not the native video bar. */
+  renderPlayPauseButton?: RenderPlayPauseButton;
   /** Desktop double-click fullscreen for the custom click-to-play surface. Off by default. */
   doubleClickToFullscreen?: boolean;
   /** Same-origin WebVTT sidecar; this does not modify the MP4. */
@@ -137,7 +141,7 @@ function isPlayerFullscreen(element: HTMLVideoElement | null, wrapper: HTMLDivEl
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight, captionTrack, captionTracks,
-  controls = true, spaceKeyToPlayOrPause, frameStepKeys = false, clickToPlay = false, doubleClickToFullscreen = false, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
+  controls = true, spaceKeyToPlayOrPause, frameStepKeys = false, clickToPlay = false, renderPlayPauseButton, doubleClickToFullscreen = false, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderPoster, posterFillMode = "player-size", showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
   showPosterWhenBuffering = false, bufferStateDelayInMilliseconds = 0, renderCustomControls, className, style, ref,
@@ -187,6 +191,8 @@ export function Player({
   const [clickLayout] = useState(() => clickToPlay && !controls);
   const [customControlsLayout] = useState(() => typeof renderCustomControls === "function");
   const layeredLayout = posterLayout || clickLayout || customControlsLayout;
+  const showClickTarget = clickLayout && clickToPlay && !controls;
+  const hasCustomPlayButton = showClickTarget && typeof renderPlayPauseButton === "function";
   const pendingClick = useRef<number | null>(null);
   const cancelPendingClick = () => {
     if (pendingClick.current === null) return;
@@ -200,7 +206,7 @@ export function Player({
   const [posterWait, setPosterWait] = useState<{ src: string; since: number } | null>(null);
   const [revealedWait, setRevealedWait] = useState<typeof posterWait>(null);
   useLayoutEffect(() => {
-    if (!posterWait || posterWait.src !== src || !showPosterWhenBuffering ||
+    if (!posterWait || posterWait.src !== src || (!showPosterWhenBuffering && !hasCustomPlayButton) ||
       bufferStateDelayInMilliseconds === 0 || revealedWait === posterWait) return;
     const remaining = bufferStateDelayInMilliseconds - (performance.now() - posterWait.since);
     if (remaining <= 0) {
@@ -209,7 +215,7 @@ export function Player({
     }
     const timer = setTimeout(() => setRevealedWait(posterWait), Math.ceil(remaining));
     return () => clearTimeout(timer);
-  }, [src, posterWait, revealedWait, showPosterWhenBuffering, bufferStateDelayInMilliseconds]);
+  }, [src, posterWait, revealedWait, showPosterWhenBuffering, hasCustomPlayButton, bufferStateDelayInMilliseconds]);
   const [posterPlayback, setPosterPlayback] = useState({ paused: true, ended: false, seeking: false });
   // A bounded range finishes without the browser's native ended flag.
   const rangeEndFrame = useRef<number | null>(null);
@@ -339,7 +345,7 @@ export function Player({
   const setBuffering = (element: HTMLVideoElement, next: boolean, resumed = false) => {
     if (buffering.current === next) return;
     buffering.current = next;
-    if (posterLayout) setPosterWait(next ? { src, since: performance.now() } : null);
+    if (posterLayout || clickLayout) setPosterWait(next ? { src, since: performance.now() } : null);
     const detail = { ...eventDetail(element), isBuffering: next };
     if (next || resumed) events.dispatchEvent(new CustomEvent(next ? "waiting" : "resume", { detail }));
     events.dispatchEvent(new CustomEvent("bufferingchange", { detail }));
@@ -726,8 +732,12 @@ export function Player({
     {errorFallback ? errorFallback({ error: mediaError }) : mediaError.message}
   </div>;
   if (!layeredLayout) return <>{picture}{alert}</>;
-  const isBuffering = playedSource === src && posterWait?.src === src &&
+  const visualBuffering = posterWait?.src === src &&
     (bufferStateDelayInMilliseconds === 0 || revealedWait === posterWait);
+  const isBuffering = playedSource === src && visualBuffering;
+  const playing = !posterPlayback.paused && !posterPlayback.ended;
+  const playButtonVisual = hasCustomPlayButton && !mediaError
+    ? renderPlayPauseButton({ playing, isBuffering: playing && visualBuffering }) : null;
   const showPoster = !mediaError && (isBuffering ? showPosterWhenBuffering
     : !posterPlayback.seeking && (playedSource !== src ? showPosterWhenUnplayed
       : posterPlayback.ended && !moveToBeginningWhenEnded ? showPosterWhenEnded
@@ -747,8 +757,8 @@ export function Player({
           </div>
         : renderPoster({ width: posterWidth, height: posterHeight, isBuffering })}
     </div> : null}
-    {clickLayout && clickToPlay && !controls && !mediaError &&
-      <button type="button" aria-label={posterPlayback.paused || posterPlayback.ended ? "Play preview" : "Pause preview"}
+    {showClickTarget && !mediaError &&
+      <button type="button" aria-label={playing ? "Pause preview" : "Play preview"}
         aria-keyshortcuts="ArrowLeft ArrowRight Home End"
         onClick={event => {
           const wrapper = container.current;
@@ -783,7 +793,10 @@ export function Player({
           if (stepWithKey(element, event.key)) event.preventDefault();
         }}
         style={{ position: "absolute", inset: 0, width: "100%", height: "100%", ...fullscreenBox, background: "transparent",
-          border: 0, padding: 0, outlineOffset: -3, cursor: "pointer", touchAction: "manipulation" }} />}
+          border: 0, padding: 0, outlineOffset: -3, cursor: "pointer", touchAction: "manipulation",
+          ...(playButtonVisual != null && { display: "grid", placeItems: "center" }) }}>
+        {playButtonVisual != null && <span inert aria-hidden="true" style={{ pointerEvents: "none" }}>{playButtonVisual}</span>}
+      </button>}
     {layeredLayout && !mediaError && renderCustomControls &&
       <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
         <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, pointerEvents: "auto" }}>

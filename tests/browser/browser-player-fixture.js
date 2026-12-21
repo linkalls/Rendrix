@@ -1037,6 +1037,35 @@ void (async () => {
     poster() === null && JSON.stringify(failed.edges.slice(2)) === '[["bufferingchange",false]]',
     "HTTP failure clears buffering and uses the error UI, not resume");
 
+  await phase("rendered play/pause content with delayed visual buffering");
+  const playVisual = ({playing, isBuffering}) => createElement("span", {"data-play-icon": true},
+    isBuffering ? "Loading movie" : playing ? "Pause icon" : "Play icon");
+  const visualProps = {controls: false, clickToPlay: true, muted: true, compositionWidth: 96,
+    compositionHeight: 64, renderPlayPauseButton: playVisual, bufferStateDelayInMilliseconds: 350};
+  const visual = () => mediaHost.querySelector("[data-play-icon]");
+  renderMedia({...visualProps, src: "/delayed/controlbuffer"}, "render-play-button");
+  good(visual()?.textContent === "Play icon", "custom content is rendered in the existing paused button");
+  const visualPlayer = mediaRef.current;
+  const controlVideo = mediaHost.querySelector("video");
+  let visualWaitStarted;
+  visualPlayer.addEventListener("waiting", () => { visualWaitStarted = performance.now(); });
+  const pending = visualPlayer.play();
+  await untilMedia(() => visualPlayer.isBuffering() && visual()?.textContent === "Pause icon",
+    "custom button is playing before the visual delay expires");
+  good(typeof visualWaitStarted === "number" && controlVideo.currentTime === 0,
+    "waiting is immediate and the custom control does not advance a stalled clock");
+  await untilMedia(() => visual()?.textContent === "Loading movie", "sustained wait never updated the button");
+  good(performance.now() - visualWaitStarted >= 330, "button showed loading before its configured delay");
+  await release("controlbuffer");
+  await pending;
+  await untilMedia(() => !visualPlayer.isBuffering() && visual()?.textContent === "Pause icon",
+    "custom control did not clear after video decoded");
+  visualPlayer.pause();
+  await untilMedia(() => visual()?.textContent === "Play icon", "paused button did not get visual state");
+  renderMedia({...visualProps, renderPlayPauseButton: () => null, src: "/delayed/controlbuffer"}, "render-play-button");
+  good(visual() === null && mediaHost.querySelector("button")?.getAttribute("aria-label") === "Play preview" &&
+    mediaHost.querySelector("video") === controlVideo, "null falls back without losing the accessible button or remounting the MP4");
+
   await phase("native click and Space with custom playback");
   const basicCustom = { controls: false, muted: true, compositionWidth: 96, compositionHeight: 64 };
   renderMedia(basicCustom, "hidden-controls");
