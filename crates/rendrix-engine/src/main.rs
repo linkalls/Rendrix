@@ -206,6 +206,25 @@ fn check_tool(name: &str) -> Result<()> {
     Ok(())
 }
 
+// Version checks are independent of encoder selection. Keep error
+// priority identical to the sequential path even if a later probe ends first.
+fn video_preflight<T>(
+    ffmpeg: impl FnOnce() -> Result<()> + Send,
+    ffprobe: impl FnOnce() -> Result<()> + Send,
+    encoder: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    std::thread::scope(|scope| {
+        let ffmpeg = scope.spawn(ffmpeg);
+        let ffprobe = scope.spawn(ffprobe);
+        let selected = encoder();
+        let ffmpeg = ffmpeg.join();
+        let ffprobe = ffprobe.join();
+        ffmpeg.map_err(|_| anyhow::anyhow!("FFmpeg tool probe panicked"))??;
+        ffprobe.map_err(|_| anyhow::anyhow!("ffprobe tool probe panicked"))??;
+        selected
+    })
+}
+
 // A compiled encoder listing alone does not prove that its driver can encode.
 fn encoder_works(name: &str) -> Result<bool> {
     encoder_works_for_pixel_format(name, "yuv420p")
@@ -1670,28 +1689,32 @@ fn run() -> Result<()> {
     } else if is_gif {
         "gif".to_owned()
     } else {
-        check_tool("ffmpeg")?;
-        check_tool("ffprobe")?;
-        if video_format.is_webm() || mov || hevc || av1 || avc_chroma.is_some() {
-            ensure!(
-                encoder_works_for_pixel_format(requested_encoder, pixel_format)?,
-                "{} export needs FFmpeg with working {requested_encoder} {pixel_format} support",
-                if mov {
-                    "ProRes"
-                } else if hevc {
-                    "H.265"
-                } else if av1 {
-                    "AV1"
-                } else if avc_chroma.is_some() {
-                    "H.264"
+        video_preflight(
+            || check_tool("ffmpeg"),
+            || check_tool("ffprobe"),
+            || {
+                if video_format.is_webm() || mov || hevc || av1 || avc_chroma.is_some() {
+                    ensure!(
+                        encoder_works_for_pixel_format(requested_encoder, pixel_format)?,
+                        "{} export needs FFmpeg with working {requested_encoder} {pixel_format} support",
+                        if mov {
+                            "ProRes"
+                        } else if hevc {
+                            "H.265"
+                        } else if av1 {
+                            "AV1"
+                        } else if avc_chroma.is_some() {
+                            "H.264"
+                        } else {
+                            "WebM"
+                        }
+                    );
+                    Ok(requested_encoder.to_owned())
                 } else {
-                    "WebM"
+                    choose_encoder(requested_encoder)
                 }
-            );
-            requested_encoder.to_owned()
-        } else {
-            choose_encoder(requested_encoder)?
-        }
+            },
+        )?
     };
     let tool_probe_ms = tools_start.elapsed().as_secs_f64() * 1000.0;
     eprintln!("Selected encoder: {selected_encoder}");
@@ -2866,6 +2889,34 @@ fn publish_render(final_stage: &Path, config: &Config) -> Result<()> {
         })?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod video_preflight_tests {
+    use super::*;
+
+    #[test]
+    fn successful_preflight_returns_the_selected_encoder() {
+        let result = video_preflight(|| Ok(()), || Ok(()), || Ok("libx264"));
+        assert_eq!(result.unwrap(), "libx264");
+    }
+
+    #[test]
+    fn preflight_prioritizes_tool_failures_before_encoder_errors() {
+        fn failed() -> Result<&'static str> {
+            anyhow::bail!("encoder failed")
+        }
+        let first = video_preflight(
+            || anyhow::bail!("FFmpeg missing"),
+            || anyhow::bail!("ffprobe missing"),
+            failed,
+        );
+        assert_eq!(first.unwrap_err().to_string(), "FFmpeg missing");
+        let second = video_preflight(|| Ok(()), || anyhow::bail!("ffprobe missing"), failed);
+        assert_eq!(second.unwrap_err().to_string(), "ffprobe missing");
+        let last = video_preflight(|| Ok(()), || Ok(()), failed);
+        assert_eq!(last.unwrap_err().to_string(), "encoder failed");
+    }
 }
 
 #[cfg(test)]

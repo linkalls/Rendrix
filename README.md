@@ -69,7 +69,7 @@ bun run render examples/intro.tsx --renderer hybrid --out artifacts/vulkan.mp4
 Remove-Item Env:WGPU_BACKEND
 ```
 
-`--encoder libx264` is the default. `auto` probes AMF, NVENC, QSV, then libx264 with an actual short encode. An explicit unavailable encoder fails; it never silently changes encoder. Hardware encoder output uses FFmpeg defaults beyond H.264/yuv420p and is not claimed to match x264 CRF 18 quality. Rendering and encoding choices are independent. `RENDRIX_FFMPEG` and `RENDRIX_FFPROBE` can specify executable paths. Frames still travel through CPU RGBA and FFmpeg stdin; zero-copy encoding is not implemented.
+`--encoder libx264` is the default. `auto` probes AMF, NVENC, QSV, then libx264 with an actual short encode. An explicit unavailable encoder fails; it never silently changes encoder. Native video export overlaps the FFmpeg and ffprobe version checks with encoder preflight to reduce startup time. The encoder trial order and output verification are unchanged. Hardware encoder output uses FFmpeg defaults beyond H.264/yuv420p and is not claimed to match x264 CRF 18 quality. Rendering and encoding choices are independent. `RENDRIX_FFMPEG` and `RENDRIX_FFPROBE` can specify executable paths. Frames still travel through CPU RGBA and FFmpeg stdin; zero-copy encoding is not implemented.
 
 To style an existing React MP4 preview, pass `className` to `Player` from `rendrix/preview-player`. The class is set on the existing player container (the video element in bare mode), and changing it does not reload the clip. See the [Player compatibility notes](docs/compatibility-matrix.md).
 
