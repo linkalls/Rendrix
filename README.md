@@ -77,6 +77,8 @@ When using native controls, pass `spaceKeyToPlayOrPause={true}` to the React MP4
 
 For a preview poster authored at the same size as your video, set `posterFillMode="composition-size"` on the React MP4 `Player` with `renderPoster`. The callback receives composition dimensions (or the decoded MP4 dimensions if omitted), and the overlay is centered and scaled to fit. The default `"player-size"` uses the displayed video's CSS pixels, useful for controls that should remain the same size. Neither mode changes the source MP4 or its export.
 
+For app-owned playback buttons, supply `renderCustomControls={() => <MyControls />}` on mount. The buttons sit at the bottom of the video box and remain inside player-scoped fullscreen. Use a `PlayerRef` to play, pause or seek, and pass `controls={false}` if you want to replace the browser controls. This is a separate overlay, not an insertion into the browser’s native controls. Updating or hiding it does not reload the MP4.
+
 ## Author a video
 
 ```tsx

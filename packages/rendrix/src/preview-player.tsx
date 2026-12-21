@@ -79,6 +79,8 @@ export type PlayerProps = {
   captionTrack?: PreviewCaptionTrack;
   /** Selectable WebVTT sidecars with at most one explicit default. Do not combine with captionTrack. */
   captionTracks?: readonly PreviewCaptionTrack[];
+  /** Optional app-owned control layer. Supply on mount to keep it inside fullscreen. */
+  renderCustomControls?: () => ReactNode;
   /** Enable the browser's fullscreen affordance and ref method. On by default. */
   allowFullscreen?: boolean;
   autoPlay?: boolean;
@@ -136,7 +138,7 @@ export function Player({
   controls = true, spaceKeyToPlayOrPause, clickToPlay = false, doubleClickToFullscreen = false, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderPoster, posterFillMode = "player-size", showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
-  showPosterWhenBuffering = false, bufferStateDelayInMilliseconds = 0, className, style, ref,
+  showPosterWhenBuffering = false, bufferStateDelayInMilliseconds = 0, renderCustomControls, className, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
     throw new Error("Preview Player requires a positive FPS and frame count");
@@ -181,7 +183,8 @@ export function Player({
   // Keep the same video node if the author hides the target later. Adding
   // a wrapping box to an already-mounted player would reload playback.
   const [clickLayout] = useState(() => clickToPlay && !controls);
-  const layeredLayout = posterLayout || clickLayout;
+  const [customControlsLayout] = useState(() => typeof renderCustomControls === "function");
+  const layeredLayout = posterLayout || clickLayout || customControlsLayout;
   const pendingClick = useRef<number | null>(null);
   const cancelPendingClick = () => {
     if (pendingClick.current === null) return;
@@ -769,5 +772,11 @@ export function Player({
         }}
         style={{ position: "absolute", inset: 0, width: "100%", height: "100%", ...fullscreenBox, background: "transparent",
           border: 0, padding: 0, outlineOffset: -3, cursor: "pointer", touchAction: "manipulation" }} />}
+    {layeredLayout && !mediaError && renderCustomControls &&
+      <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
+        <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, pointerEvents: "auto" }}>
+          {renderCustomControls()}
+        </div>
+      </div>}
   </div>{alert}</>;
 }
