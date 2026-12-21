@@ -23,7 +23,7 @@ const tag = (active: boolean) => ({
 });
 
 function Preview({stage, local}: { stage: number; local: number }) {
-  const draw = interpolate(local, [0, 34], [0, 1], { easing: Easing.cubic.out, extrapolateRight: "clamp" });
+  const draw = interpolate(local, [0, 34], [0, 1], { easing: Easing.out(Easing.cubic), extrapolateRight: "clamp" });
   return <div style={{...at(519, 125), width: 386, height: 297, backgroundColor: "#18242f", border: `1px solid ${line}`, borderRadius: 16, overflow: "hidden"}}>
     <div style={{...at(19,19), ...mono(13), color: dim}}>{["COMPOSITION / 960×540", "BACKEND / SELECT", "TIMELINE / EXCERPT", "TERMINAL / BUN"][stage]}</div>
     <div style={{...at(19,48), width: 348, height: 1, backgroundColor: line}} />
@@ -71,7 +71,7 @@ export default function RendrixTour() {
   const stage = frame >= 272 ? 3 : frame >= 174 ? 2 : frame >= 84 ? 1 : 0;
   const chapter = chapters[stage]!;
   const local = frame - chapter.start;
-  const rise = interpolate(local, [0, 14], [11, 0], { easing: Easing.cubic.out, extrapolateRight: "clamp" });
+  const rise = interpolate(local, [0, 14], [11, 0], { easing: Easing.out(Easing.cubic), extrapolateRight: "clamp" });
   return <AbsoluteFill style={{ backgroundColor: base, color: ink, fontFamily: "Roboto", overflow: "hidden" }}>
     <div style={{...at(54,39),...mono(17),color:mint}}>RENDRIX</div>
     <div style={{...at(720,43),...mono(12),color:dim}}>NATIVE FEATURE TOUR</div>
