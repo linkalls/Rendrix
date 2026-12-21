@@ -10,6 +10,31 @@ const engine = process.env.RENDRIX_ENGINE;
 const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
 const input = fileURLToPath(new URL("./composition-fixture.tsx", import.meta.url));
 
+test("export CLI rejects repeated destination options before evaluating the input", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-destination-"));
+  try {
+    const missing = join(dir, "not-present.tsx");
+    for (const command of ["render", "still", "render-frames"]) {
+      const first = join(dir, "first");
+      const second = join(dir, "second");
+      for (const flags of [
+        ["--out", first, "--out", second],
+        ["--output=" + first, "--output", second],
+        ["--out", first, "--output=" + second],
+      ]) {
+        const result = Bun.spawnSync([process.execPath, cli, command, missing, "Intro", ...flags],
+          { stdout: "pipe", stderr: "pipe" });
+        expect(result.exitCode).not.toBe(0);
+        expect(result.stderr.toString()).toContain("Specify the output only once");
+        expect(result.stderr.toString()).not.toContain("Cannot find module");
+      }
+    }
+    expect(await readdir(dir)).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test.skipIf(!engine)("native PNG sequence CLI preserves composition frame numbers and scaled still pixels", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-sequence-"));
   try {
