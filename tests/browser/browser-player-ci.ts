@@ -48,7 +48,7 @@ try {
   const enterPreviewFullscreen = Promise.withResolvers<void>();
   const exitPreviewFullscreen = Promise.withResolvers<void>();
   // Hold the actual HTTP response until the browser has observed a pending play.
-  const gates = new Map(["ready", "paused", "replaced", "failed", "quickbuffer", "slowbuffer", "cancelbuffer", "controlbuffer"].map(
+  const gates = new Map(["ready", "paused", "replaced", "failed", "quickbuffer", "slowbuffer", "cancelbuffer", "controlbuffer", "initialload", "loadingfatal"].map(
     name => [name, Promise.withResolvers<void>()],
   ));
   let lastPhase = "initializing";
@@ -65,7 +65,7 @@ try {
         }
         if (gate[1] === "delayed" && request.method === "GET") {
           await latch.promise;
-          if (gate[2] === "failed") return new Response(null, { status: 404 });
+          if (gate[2] === "failed" || gate[2] === "loadingfatal") return new Response(null, { status: 404 });
           const headers = new Headers({
             "Content-Type": "video/mp4", "Cache-Control": "no-store", "Accept-Ranges": "bytes",
           });
