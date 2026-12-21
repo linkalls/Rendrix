@@ -73,6 +73,8 @@ Remove-Item Env:WGPU_BACKEND
 
 To style an existing React MP4 preview, pass `className` to `Player` from `rendrix/preview-player`. The class is set on the existing player container (the video element in bare mode), and changing it does not reload the clip. See the [Player compatibility notes](docs/compatibility-matrix.md).
 
+When using native controls, pass `spaceKeyToPlayOrPause={true}` to the React MP4 `Player` to toggle playback with Space on the focused video, or `false` to suppress it. Omit the prop to keep browser-default behavior. This does not affect the custom click-to-play button or export.
+
 ## Author a video
 
 ```tsx

@@ -303,6 +303,24 @@ void (async () => {
   renderMedia({className: "lesson-layered-new", renderPoster: () => null}, "class-layered");
   good(mediaRef.current.getContainerNode() === styledWrapper && styledWrapper.className === "lesson-layered-new" &&
     mediaHost.querySelector("video") === layeredVideo, "layered host updates without replacing the video");
+  renderMedia({ spaceKeyToPlayOrPause: true, muted: true }, "native-space");
+  const spaceVideo = mediaHost.querySelector("video");
+  await checkDecoded(0, 0, "native Space fixture loaded");
+  good(key(spaceVideo, " ") && !mediaRef.current.isPlaying(), "unfocused native preview does not capture Space");
+  spaceVideo.focus();
+  good(document.activeElement === spaceVideo &&
+    spaceVideo.getAttribute("aria-keyshortcuts") === "Space", "opt-in video advertises focused Space");
+  good(key(spaceVideo, " ", { ctrlKey: true }), "modified Space is not captured");
+  good(!key(spaceVideo, " "), "focused Space prevents the browser's second toggle");
+  for (let i = 0; i < 100 && !mediaRef.current.isPlaying(); i++) await new Promise(r => setTimeout(r, 20));
+  good(mediaRef.current.isPlaying(), "native Space starts playback");
+  good(!key(spaceVideo, " ", { repeat: true }) && mediaRef.current.isPlaying(), "held Space only toggles once");
+  good(!key(spaceVideo, " ") && !mediaRef.current.isPlaying(), "second focused Space pauses");
+  renderMedia({ spaceKeyToPlayOrPause: false, muted: true }, "native-space");
+  good(spaceVideo === mediaHost.querySelector("video") && !spaceVideo.hasAttribute("aria-keyshortcuts") &&
+    !key(spaceVideo, " ") && !mediaRef.current.isPlaying(), "false suppresses Space without replacing video");
+  renderMedia({ muted: true }, "native-space");
+  good(key(spaceVideo, " "), "without an override the native video has its original keyboard behavior");
   renderMedia({initialFrame: 2});
   good(mediaRef.current.getCurrentFrame() === 2, "initial frame is visible to the ref before metadata");
   await checkDecoded(2, 2, "first shown frame is blue");

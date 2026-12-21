@@ -69,6 +69,8 @@ export type PlayerProps = {
   compositionWidth?: number;
   compositionHeight?: number;
   controls?: boolean;
+  /** Override unmodified Space on the focused video when native controls are enabled. */
+  spaceKeyToPlayOrPause?: boolean;
   /** Enable a focusable play target with paused frame shortcuts. Opt in on mount with controls={false}. */
   clickToPlay?: boolean;
   /** Desktop double-click fullscreen for the custom click-to-play surface. Off by default. */
@@ -129,7 +131,7 @@ function isPlayerFullscreen(element: HTMLVideoElement | null, wrapper: HTMLDivEl
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight, captionTrack, captionTracks,
-  controls = true, clickToPlay = false, doubleClickToFullscreen = false, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
+  controls = true, spaceKeyToPlayOrPause, clickToPlay = false, doubleClickToFullscreen = false, allowFullscreen = true, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderPoster, showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
   showPosterWhenBuffering = false, bufferStateDelayInMilliseconds = 0, className, style, ref,
@@ -562,6 +564,16 @@ export function Player({
       minWidth: 0, minHeight: 0, objectFit: "contain", boxSizing: "border-box",
     }) } : style}
     playsInline preload="metadata"
+    aria-keyshortcuts={controls && spaceKeyToPlayOrPause === true ? "Space" : undefined}
+    onKeyDown={controls && spaceKeyToPlayOrPause !== undefined ? event => {
+      if (event.target !== event.currentTarget ||
+          event.currentTarget.ownerDocument.activeElement !== event.currentTarget ||
+          event.defaultPrevented || event.key !== " " || event.altKey || event.ctrlKey ||
+          event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      if (spaceKeyToPlayOrPause && !event.repeat && !event.currentTarget.error)
+        void togglePlayback().catch(() => {});
+    } : undefined}
     onLoadStart={() => { lastFrame.current = -1; lastTimeUpdate.current = null; }}
     onEmptied={event => {
       setBuffering(event.currentTarget, false);
