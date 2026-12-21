@@ -1259,6 +1259,36 @@ void (async () => {
   good(speedSelect()?.value === "1.25" && speedSelect().selectedOptions[0]?.disabled &&
     speedEdges.join(",") === "1.5,1.25", "prop changes reset speed and show an unlisted rate without adding a choice");
 
+  await phase("custom mute content tracks audio state on the same decoded MP4");
+  const audioVisual = ({muted, volume}) => createElement("button", {
+    type: "button", "data-mute-slot": true, "aria-label": muted ? "Unmute preview" : "Mute preview",
+    onClick: () => muted ? mediaRef.current.unmute() : mediaRef.current.mute(),
+  }, `${muted ? "muted" : "audible"}:${volume}`);
+  const audioVisualProps = {controls: false, initiallyMuted: true, initialVolume: 0.35,
+    compositionWidth: 96, compositionHeight: 64, showPlaybackRateControl: [0.5, 1],
+    renderMuteButton: audioVisual};
+  renderMedia(audioVisualProps, "custom-mute");
+  await checkDecoded(0, 0, "audio controls render over real decoded MP4");
+  const audioVideo = mediaHost.querySelector("video");
+  const muteSlot = () => mediaHost.querySelector("[data-mute-slot]");
+  const muteEdges = [];
+  mediaRef.current.addEventListener("mutechange", event => muteEdges.push(event.detail.isMuted));
+  good(muteSlot()?.textContent === "muted:0.35" && audioVideo.muted &&
+    mediaHost.querySelector('select[aria-label="Playback speed"]'), "custom mute and rate controls coexist");
+  muteSlot().click();
+  await untilMedia(() => muteSlot()?.textContent === "audible:0.35" && muteEdges.length === 1,
+    "owner click did not unmute the video exactly once");
+  good(muteEdges[0] === false && !audioVideo.muted && audioVideo.paused,
+    "unmuting leaves the same frame, paused playback and original volume");
+  mediaRef.current.setVolume(0);
+  await untilMedia(() => muteSlot()?.textContent === "audible:0", "renderer did not receive an independent zero volume");
+  good(muteEdges.length === 1, "zero volume is not a native mute transition");
+  renderMedia({...audioVisualProps, renderMuteButton: () => null}, "custom-mute");
+  good(!muteSlot() && mediaHost.querySelector("video") === audioVideo, "null hides custom mute without reloading");
+  renderMedia({...audioVisualProps, controls: true}, "custom-mute");
+  good(!muteSlot() && audioVideo.controls && mediaHost.querySelector("video") === audioVideo,
+    "native controls do not render the custom overlay");
+
   flushSync(() => mediaRoot.unmount());
   good(clickPlayer.getContainerNode() === null, "a retained ref does not expose an unmounted node");
   mediaHost.remove();

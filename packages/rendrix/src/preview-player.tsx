@@ -102,6 +102,8 @@ export type PlayerProps = {
   muted?: boolean;
   /** Default mute state, read on mount. An explicit muted prop takes precedence. */
   initiallyMuted?: boolean;
+  /** Custom audio control overlay for controls={false}; the rendered node owns its actions. */
+  renderMuteButton?: (state: { muted: boolean; volume: number }) => React.ReactNode;
   /** Initial volume, read on mount (0 to 1, disables volume persistence). */
   initialVolume?: number;
   /** Optional localStorage key for volume alone, read on mount. */
@@ -155,7 +157,7 @@ function isPlayerFullscreen(element: HTMLVideoElement | null, wrapper: HTMLDivEl
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight, captionTrack, captionTracks,
-  controls = true, spaceKeyToPlayOrPause, frameStepKeys = false, clickToPlay = false, renderPlayPauseButton, doubleClickToFullscreen = false, allowFullscreen = true, renderFullscreenButton, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1, showPlaybackRateControl = false,
+  controls = true, spaceKeyToPlayOrPause, frameStepKeys = false, clickToPlay = false, renderPlayPauseButton, doubleClickToFullscreen = false, allowFullscreen = true, renderFullscreenButton, autoPlay, loop, muted, initiallyMuted = false, renderMuteButton, initialVolume, volumePersistenceKey, playbackRate = 1, showPlaybackRateControl = false,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderLoading, renderPoster, posterFillMode = "player-size", showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
   showPosterWhenBuffering = false, showPosterWhenBufferingAndPaused = false, bufferStateDelayInMilliseconds = 0, renderCustomControls, className, style, ref,
@@ -219,7 +221,17 @@ export function Player({
   const [fullscreenButtonLayout] = useState(() => !controls && typeof renderFullscreenButton === "function");
   const [rateLayout] = useState(() => !controls && rateChoices !== null);
   const [displayedRate, setDisplayedRate] = useState(playbackRate);
-  const layeredLayout = posterLayout || loadingLayout || clickLayout || customControlsLayout || fullscreenButtonLayout || rateLayout;
+  const [muteLayout] = useState(() => !controls && typeof renderMuteButton === "function");
+  const [muteButtonState, setMuteButtonState] = useState(() => ({
+    muted: muted ?? initialAudio.muted, volume: initialAudio.volume ?? 1,
+  }));
+  const syncMuteButton = (element: HTMLVideoElement) => {
+    if (muteLayout) setMuteButtonState(previous =>
+      previous.muted === element.muted && previous.volume === element.volume
+        ? previous : { muted: element.muted, volume: element.volume });
+  };
+  const layeredLayout = posterLayout || loadingLayout || clickLayout || customControlsLayout ||
+    fullscreenButtonLayout || rateLayout || muteLayout;
   const showClickTarget = clickLayout && clickToPlay && !controls;
   const hasCustomPlayButton = showClickTarget && typeof renderPlayPauseButton === "function";
   const pendingClick = useRef<number | null>(null);
@@ -283,6 +295,10 @@ export function Player({
     if (volume !== undefined) element.volume = volume;
     lastVolume.current = element.volume;
   }, [initialAudio]);
+  useLayoutEffect(() => {
+    const element = video.current;
+    if (element) syncMuteButton(element);
+  }, [muteLayout, muted, src]);
   useLayoutEffect(() => {
     const element = video.current;
     if (element && "preservesPitch" in element) element.preservesPitch = preservePitch;
@@ -770,6 +786,7 @@ export function Player({
     }}
     onVolumeChange={event => {
       const element = event.currentTarget;
+      syncMuteButton(element);
       if (element.muted !== lastMuted.current) {
         lastMuted.current = element.muted;
         events.dispatchEvent(new CustomEvent("mutechange", {
@@ -892,9 +909,11 @@ export function Player({
           </span>
         </button>
       </div>}
-    {rateLayout && !controls && !mediaError && rateChoices &&
+    {!controls && !mediaError && ((rateLayout && rateChoices) || (muteLayout && renderMuteButton)) &&
       <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
-        <select aria-label="Playback speed" value={displayedRate}
+        <div style={{ position: "absolute", top: 4, left: 4, display: "flex",
+          alignItems: "center", gap: 4 }}>
+        {rateLayout && rateChoices && <select aria-label="Playback speed" value={displayedRate}
           onChange={event => {
             const element = video.current;
             const value = Number(event.currentTarget.value);
@@ -903,12 +922,16 @@ export function Player({
               setDisplayedRate(element.playbackRate);
             }
           }}
-          style={{ position: "absolute", top: 4, left: 4, minHeight: 32, padding: 4,
+          style={{ minHeight: 32, padding: 4,
             border: 0, borderRadius: 4, color: "white", background: "rgba(0,0,0,.85)",
             pointerEvents: "auto", font: "inherit" }}>
           {!rateChoices.includes(displayedRate) && <option value={displayedRate} disabled>{displayedRate}×</option>}
           {rateChoices.map(rate => <option key={rate} value={rate}>{rate}×</option>)}
-        </select>
+        </select>}
+        {muteLayout && renderMuteButton && <div style={{ pointerEvents: "auto" }}>
+          {renderMuteButton(muteButtonState)}
+        </div>}
+        </div>
       </div>}
     {layeredLayout && !mediaError && renderCustomControls &&
       <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
