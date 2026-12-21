@@ -75,6 +75,8 @@ To style an existing React MP4 preview, pass `className` to `Player` from `rendr
 
 When using native controls, pass `spaceKeyToPlayOrPause={true}` to the React MP4 `Player` to toggle playback with Space on the focused video, or `false` to suppress it. Omit the prop to keep browser-default behavior. This does not affect the custom click-to-play button or export.
 
+For a preview poster authored at the same size as your video, set `posterFillMode="composition-size"` on the React MP4 `Player` with `renderPoster`. The callback receives composition dimensions (or the decoded MP4 dimensions if omitted), and the overlay is centered and scaled to fit. The default `"player-size"` uses the displayed video's CSS pixels, useful for controls that should remain the same size. Neither mode changes the source MP4 or its export.
+
 ## Author a video
 
 ```tsx
