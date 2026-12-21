@@ -4,8 +4,11 @@ Current development version: **0.1.7**. See [version notes](CHANGELOG.md). No re
 
 A browserless React/TSX → Bun → Rust → MP4/WebM renderer. The initial MVP renders real HTML/CSS with Blitz, records AnyRender commands, and rasterizes with native Vello CPU, Vello compute GPU, or Vello hybrid. Chromium is not used by Rendrix.
 
-![CPU-rendered Intro frame](docs/intro-preview.png)
+[![Rendrix feature tour: author, render, edit, run](docs/demo/rendrix-tour.gif)](docs/demo/rendrix-tour.mp4)
 
+[Watch the MP4 with captions and chapters](docs/demo/rendrix-tour.mp4) · [Source and reproduction](examples/readme-tour/README.md)
+
+The 15-second tour was rendered with Rendrix on CPU. The inline GIF is a smaller copy of that video.
 
 The integration branch adds local VFR `VideoClip`, render ranges, cooperative cancellation, export progress, AudioClip, HTML export plugins, native timeline components, SRT/WebVTT captions and opt-in FFmpeg audio normalization. See the [authoring and export API](docs/integration-api.md), [integration audit](docs/integration-audit.md), [Remotion compatibility matrix](docs/compatibility-matrix.md) and [local verification results](docs/integration-results.md).
 
@@ -30,6 +33,8 @@ bun run render examples/intro.tsx --out artifacts/intro.mp4 --renderer cpu
 ```
 
 This produces 1280×720, 30 fps, 150 frames, five seconds of H.264/yuv420p video. Success is reported only after FFmpeg exits successfully and ffprobe verifies codec, dimensions, frame count, frame rate and duration. Output is finalized by renaming a temporary MP4. Errors remove the temporary video and return a nonzero exit status.
+
+For image sequences, use `bun run rendrix render-frames lesson.tsx ID --out artifacts/frames --renderer cpu`. The legacy form with `--composition ID` also works. Pass only one output destination; repeated `--out` / `--output` options fail before the input is loaded.
 
 Use `bun run rendrix --help` for commands and examples, or
 `bun run rendrix render --help` (or `render --sequence --help`) for the
@@ -65,6 +70,8 @@ Remove-Item Env:WGPU_BACKEND
 ```
 
 `--encoder libx264` is the default. `auto` probes AMF, NVENC, QSV, then libx264 with an actual short encode. An explicit unavailable encoder fails; it never silently changes encoder. Hardware encoder output uses FFmpeg defaults beyond H.264/yuv420p and is not claimed to match x264 CRF 18 quality. Rendering and encoding choices are independent. `RENDRIX_FFMPEG` and `RENDRIX_FFPROBE` can specify executable paths. Frames still travel through CPU RGBA and FFmpeg stdin; zero-copy encoding is not implemented.
+
+To style an existing React MP4 preview, pass `className` to `Player` from `rendrix/preview-player`. The class is set on the existing player container (the video element in bare mode), and changing it does not reload the clip. See the [Player compatibility notes](docs/compatibility-matrix.md).
 
 ## Author a video
 
