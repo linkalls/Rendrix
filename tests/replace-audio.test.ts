@@ -651,7 +651,9 @@ test.skipIf(!toolsAvailable || !hasEncoder("libx264") || !hasEncoder("libmp3lame
       expect(await Bun.file(notOutput).exists()).toBe(false);
       expect(await Bun.file(video).bytes()).toEqual(original);
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      // FFmpeg or a filesystem scanner can release a temporary fixture handle
+      // shortly after the process exits on Windows.
+      await rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 });
     }
   }, 60_000,
 );

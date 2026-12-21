@@ -91,3 +91,28 @@ test.skipIf(process.platform !== "win32")("Windows cleanup retries a real tempor
     await rm(dir, { recursive: true, force: true });
   }
 }, 10_000);
+
+
+test.skipIf(process.platform !== "win32")("Windows cancellation removes a stage that appears during native teardown", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-stage-late-"));
+  try {
+    const worker = spawnFixtureWorker();
+    await worker.exited;
+    const out = join(dir, "clip.mp4");
+    const lateStage = join(dir, `clip.${worker.pid}.partial.mp4`);
+    const otherStage = join(dir, `clip.${worker.pid + 1}.partial.mp4`);
+    await Bun.write(out, "previous output");
+    await Bun.write(otherStage, "other worker");
+    const cleanup = stopRenderWorker(worker, out);
+    // Model a late file open by an encoder whose parent already exited.
+    // The old single sweep declares success before this file exists.
+    await Bun.sleep(35);
+    await Bun.write(lateStage, "late worker stage");
+    await cleanup;
+    expect(await Bun.file(lateStage).exists()).toBe(false);
+    expect(await readFile(out, "utf8")).toBe("previous output");
+    expect(await readFile(otherStage, "utf8")).toBe("other worker");
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 40 });
+  }
+}, 10_000);
