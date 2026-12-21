@@ -1235,6 +1235,30 @@ void (async () => {
   good(!fullscreenButton() && buttonVideo.controls && mediaHost.querySelector("video") === buttonVideo,
     "native video controls remain distinct from the custom button");
 
+  await phase("MP4 speed selector changes its decoded video without remount");
+  const speedProps = {...basicCustom, clickToPlay: true, showPlaybackRateControl: [0.5, 1, 1.5]};
+  renderMedia(speedProps, "speed-selector");
+  await checkDecoded(0, 0, "rate selector renders with a real decoded MP4");
+  const speedVideo = mediaHost.querySelector("video");
+  const speedPlayer = mediaRef.current;
+  const speedSelect = () => mediaHost.querySelector('select[aria-label="Playback speed"]');
+  const speedEdges = [];
+  speedPlayer.addEventListener("ratechange", event => speedEdges.push(event.detail.playbackRate));
+  good(speedSelect()?.value === "1" && speedSelect().options.length === 3,
+    "custom choices show current speed and omit the native control bar");
+  speedSelect().value = "1.5";
+  speedSelect().dispatchEvent(new Event("change", {bubbles: true}));
+  await untilMedia(() => speedEdges.length === 1, "rate change did not reach Player listener");
+  good(speedVideo.playbackRate === 1.5 && speedVideo.paused && speedEdges.join(",") === "1.5",
+    "changing speed emits exactly one event without triggering clickToPlay");
+  renderMedia({...speedProps, showPlaybackRateControl: false}, "speed-selector");
+  good(!speedSelect() && mediaHost.querySelector("video") === speedVideo && speedVideo.playbackRate === 1.5,
+    "hiding the selector preserves the same video and selected rate");
+  renderMedia({...speedProps, playbackRate: 1.25}, "speed-selector");
+  await untilMedia(() => speedEdges.length === 2, "rate prop change did not reach Player listener");
+  good(speedSelect()?.value === "1.25" && speedSelect().selectedOptions[0]?.disabled &&
+    speedEdges.join(",") === "1.5,1.25", "prop changes reset speed and show an unlisted rate without adding a choice");
+
   flushSync(() => mediaRoot.unmount());
   good(clickPlayer.getContainerNode() === null, "a retained ref does not expose an unmounted node");
   mediaHost.remove();
