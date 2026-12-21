@@ -343,6 +343,27 @@ void (async () => {
     !key(spaceVideo, " ") && !mediaRef.current.isPlaying(), "false suppresses Space without replacing video");
   renderMedia({ muted: true }, "native-space");
   good(key(spaceVideo, " "), "without an override the native video has its original keyboard behavior");
+  renderMedia({frameStepKeys: true, spaceKeyToPlayOrPause: true,
+    inFrame: 1, outFrame: 2, muted: true}, "native-frame-keys");
+  const frameKeysVideo = mediaHost.querySelector("video");
+  await checkDecoded(1, 1, "native frame keys respect the start boundary");
+  good(key(frameKeysVideo, "ArrowRight"), "unfocused video leaves frame keys alone");
+  frameKeysVideo.focus();
+  good(frameKeysVideo.getAttribute("aria-keyshortcuts") === "Space ArrowLeft ArrowRight Home End",
+    "native frame navigation is advertised alongside enabled Space");
+  good(key(frameKeysVideo, "ArrowRight", {ctrlKey: true}), "modified frame keys pass through");
+  good(!key(frameKeysVideo, "ArrowLeft") && mediaRef.current.getCurrentFrame() === 1,
+    "left at the start stays inside the selected range");
+  good(!key(frameKeysVideo, "ArrowRight"), "focused right steps exactly one frame");
+  await checkDecoded(2, 2, "right arrow decodes the blue frame");
+  good(!key(frameKeysVideo, "Home"), "Home seeks to the first selected frame");
+  await checkDecoded(1, 1, "Home decodes the green frame");
+  good(!key(frameKeysVideo, "End"), "End seeks to the last selected frame");
+  await checkDecoded(2, 2, "End decodes the blue frame");
+  renderMedia({inFrame: 1, outFrame: 2, muted: true}, "native-frame-keys");
+  good(mediaHost.querySelector("video") === frameKeysVideo &&
+    !frameKeysVideo.hasAttribute("aria-keyshortcuts") && key(frameKeysVideo, "ArrowLeft"),
+    "turning off frame keys preserves the current native video and browser default");
   renderMedia({initialFrame: 2});
   good(mediaRef.current.getCurrentFrame() === 2, "initial frame is visible to the ref before metadata");
   await checkDecoded(2, 2, "first shown frame is blue");
