@@ -19,6 +19,7 @@ async function stopLinuxGroupChildren(group: number): Promise<void> {
 }
 
 const windowsDeleteRetryMs = [25, 50, 100, 200, 400] as const;
+const windowsStageSettleMs = 125;
 
 // A Windows file can be delete-pending: unlink or path lookup may report it
 // absent while its name still appears in its directory. Verify that exact
@@ -71,21 +72,29 @@ export async function stopRenderWorker(child: Worker, out: string | null, rawFra
   }
 
   if (out === null) return;
-  const removeStage = (path: string, suffix: string) => {
+  const stage = (path: string, suffix: string) => {
     const stem = path.slice(0, path.length - extname(path).length);
-    return removeWorkerStage(`${stem}.${child.pid}.partial.${suffix}`);
+    return `${stem}.${child.pid}.partial.${suffix}`;
   };
-  if (stillFormat !== undefined) {
-    await removeStage(out, stillFormat);
-    return;
+  const paths = stillFormat !== undefined ? [stage(out, stillFormat)] : [
+    ...["mp4", "mux.mp4", "ts", "mkv", "mux.mkv", "webm", "mux.webm", "mov", "mux.mov", "gif", "pcm", "wav", "audio"].map(suffix => stage(out, suffix)),
+    ...(chapterStage ? [stage(out, "ffmeta")] : []),
+    ...(rawFrames ? [stage(rawFrames, "rgba")] : []),
+    ...(separateAudioTo ? ["sidecar.wav", "sidecar.audio"].map(suffix => stage(separateAudioTo, suffix)) : []),
+  ];
+  const cleanup = async () => {
+    const results = await Promise.allSettled(paths.map(removeWorkerStage));
+    const errors = results.flatMap(result => result.status === "rejected" ? [result.reason] : []);
+    if (errors.length === 1) throw errors[0];
+    if (errors.length) throw new AggregateError(errors, "Could not remove render staging files");
+  };
+  await cleanup();
+  if (process.platform === "win32") {
+    // Worker exit and a single absent directory entry are not enough to
+    // prove native encoder teardown is visible to the filesystem. Sweep the
+    // same exact names once more after a bounded settling window. This only
+    // affects cancelled or failed renders, never the success path.
+    await Bun.sleep(windowsStageSettleMs);
+    await cleanup();
   }
-  const results = await Promise.allSettled([
-    ...["mp4", "mux.mp4", "ts", "mkv", "mux.mkv", "webm", "mux.webm", "mov", "mux.mov", "gif", "pcm", "wav", "audio"].map(suffix => removeStage(out, suffix)),
-    ...(chapterStage ? [removeStage(out, "ffmeta")] : []),
-    ...(rawFrames ? [removeStage(rawFrames, "rgba")] : []),
-    ...(separateAudioTo ? ["sidecar.wav", "sidecar.audio"].map(suffix => removeStage(separateAudioTo, suffix)) : []),
-  ]);
-  const errors = results.flatMap(result => result.status === "rejected" ? [result.reason] : []);
-  if (errors.length === 1) throw errors[0];
-  if (errors.length) throw new AggregateError(errors, "Could not remove render staging files");
 }
