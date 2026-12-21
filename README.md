@@ -20,6 +20,8 @@ Use `rendrix render-batch src/lesson.tsx --out-dir out/lesson --renderer cpu` to
 
 Run `scripts/validate-local.sh` on Linux or `./scripts/validate.ps1` in Windows PowerShell with Bun, Rust and FFmpeg installed. The native acceptance scripts use the locally built engine. Browser fixtures use an installed Chrome/Chromium when available. They exercise the Player without adding a browser to the native renderer.
 
+On Windows, a cancelled or failed native render rechecks its own temporary output names after a brief cleanup window. It does not remove an existing final export or another worker’s files.
+
 For a longer CPU comparison with the pinned Remotion release, set `RENDRIX_QUIZ_REPEATS=3` before running `bun benchmarks/quiz-remotion.ts` on Linux with FFmpeg and IPA Gothic (`RENDRIX_QUIZ_FONT`). It repeats the same Japanese quiz and cue sounds on one 63-second 720p/30 timeline and verifies decoded frames and every cue. The default remains 21 seconds; timings exclude Remotion bundling and browser acquisition.
 
 ## Run
