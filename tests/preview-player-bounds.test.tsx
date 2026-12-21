@@ -53,3 +53,12 @@ test("MP4 speed selector is opt-in, separate from native controls, and validates
     expect(() => render({ controls: false, showPlaybackRateControl: options })).toThrow("unique rates");
   }
 });
+
+test("custom mute content gets initial audio state and does not replace the native bar", () => {
+  const renderMuteButton: NonNullable<PlayerProps["renderMuteButton"]> =
+    ({ muted, volume }) => <button>{muted ? "muted" : "unmuted"}:{volume}</button>;
+  expect(render({ renderMuteButton })).not.toContain("<button");
+  expect(render({ controls: false, renderMuteButton, initiallyMuted: true, initialVolume: 0.4 }))
+    .toContain("<button>muted:0.4</button>");
+  expect(render({ controls: false, renderMuteButton: () => null })).not.toContain("<button");
+});
