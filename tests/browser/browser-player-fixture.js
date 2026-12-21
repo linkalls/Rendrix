@@ -625,7 +625,12 @@ void (async () => {
   good(periodic.length === count, "the removed progress listener is not called");
 
   renderMedia({ initialFrame: 2, controls: false, clickToPlay: true,
-    style: {width: 200, height: 100} }, "fullscreen");
+    style: {width: 200, height: 100}, showPosterWhenUnplayed: true,
+    renderPoster: ({width, height}) => createElement("div", {
+      "data-fullscreen-poster": "true", "data-width": width, "data-height": height,
+      style: {width: "100%", height: "100%"},
+    })
+  }, "fullscreen");
   await checkDecoded(2, 2, "fullscreen test starts on blue");
   const full = mediaRef.current;
   const fullscreenVideo = mediaHost.querySelector("video");
@@ -672,14 +677,20 @@ void (async () => {
     const bounds = fullscreenTarget.getBoundingClientRect();
     const picture = fullscreenVideo.getBoundingClientRect();
     const control = fullscreenTarget.querySelector("button").getBoundingClientRect();
+    const poster = fullscreenTarget.querySelector("[data-fullscreen-poster]");
+    if (!poster) return false;
+    const overlay = poster.getBoundingClientRect();
     const ratio = fullscreenVideo.videoWidth / fullscreenVideo.videoHeight;
     const width = Math.min(bounds.width, bounds.height * ratio);
     return picture.width > 200 && Math.abs(width - picture.width) < 2 &&
       Math.abs(picture.height - picture.width / ratio) < 2 &&
       Math.abs(picture.left - bounds.left - (bounds.width - picture.width) / 2) < 2 &&
       Math.abs(picture.top - bounds.top - (bounds.height - picture.height) / 2) < 2 &&
-      ["left", "top", "width", "height"].every(key => Math.abs(picture[key] - control[key]) < 2);
-  }, "fullscreen fits and centers picture and play control on the same aspect-correct box");
+      Math.abs(Number(poster.dataset.width) - picture.width) < 2 &&
+      Math.abs(Number(poster.dataset.height) - picture.height) < 2 &&
+      ["left", "top", "width", "height"].every(key =>
+        Math.abs(picture[key] - control[key]) < 2 && Math.abs(picture[key] - overlay[key]) < 2);
+  }, "fullscreen fits picture, poster and play control to the same aspect-correct box");
   await full.requestFullscreen();
   await otherRef.current.exitFullscreen();
   good(full.isFullscreen() && fullscreenEvents.length === 1, "another player cannot exit our fullscreen");
@@ -687,7 +698,11 @@ void (async () => {
   await Promise.all([full.exitFullscreen(), exited]);
   good(!full.isFullscreen() && document.fullscreenElement === null && otherEvents.length === 0 &&
     JSON.stringify(fullscreenEvents) === "[[true,2],[false,2]]", "enter and exit notify only the owning player, without changing its frame");
-  await waitFor(() => fullscreenVideo.getBoundingClientRect().width === 200, "exit restores the authored inline width");
+  await waitFor(() => {
+    const poster = fullscreenTarget.querySelector("[data-fullscreen-poster]");
+    return fullscreenVideo.getBoundingClientRect().width === 200 &&
+      Number(poster?.dataset.width) === 200 && poster.getBoundingClientRect().width === 200;
+  }, "exit restores both the authored inline width and the poster dimensions");
   await checkDecoded(2, 2, "exit leaves the decoded frame unchanged");
   flushSync(() => otherRoot.unmount());
   otherHost.remove();
