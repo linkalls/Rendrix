@@ -1173,6 +1173,36 @@ void (async () => {
   good(fullscreenEdges.join(",") === "true,false" && edges.join(",") === "play,pause" &&
     clickVideo.paused && clickVideo.currentTime === retainedTime,
     "neither double click triggers playback or changes the media clock");
+  await phase("custom fullscreen button keeps its media and reflects browser state");
+  const fullscreenVisual = ({isFullscreen}) => createElement("span", {"data-test-fullscreen-art": true},
+    isFullscreen ? "Shrink" : "Expand");
+  const fullscreenProps = {...basicCustom, renderFullscreenButton: fullscreenVisual};
+  const fullscreenButton = () => mediaHost.querySelector("button");
+  renderMedia(fullscreenProps, "fullscreen-button");
+  await checkDecoded(0, 0, "fullscreen button renders over a real decoded MP4");
+  const buttonPlayer = mediaRef.current;
+  const buttonVideo = mediaHost.querySelector("video");
+  const buttonContainer = buttonPlayer.getContainerNode();
+  const buttonEdges = [];
+  buttonPlayer.addEventListener("fullscreenchange", event => buttonEdges.push(event.detail.isFullscreen));
+  good(fullscreenButton()?.textContent === "Expand" && fullscreenButton()?.getAttribute("aria-label") === "Enter fullscreen",
+    "fullscreen artwork appears with a native button and accessible label without clickToPlay");
+  await fetch("/enter-fullscreen-button", { method: "POST" });
+  await untilMedia(() => fullscreenButton()?.textContent === "Shrink", "fullscreen artwork did not update after a real click");
+  good(document.fullscreenElement === buttonContainer && buttonContainer.contains(fullscreenButton()) && buttonVideo.paused,
+    "the original decoded picture and custom button enter fullscreen together without playing");
+  await fetch("/exit-fullscreen-button", { method: "POST" });
+  await untilMedia(() => fullscreenButton()?.textContent === "Expand", "fullscreen artwork did not reset after exiting");
+  good(buttonEdges.join(",") === "true,false" && document.fullscreenElement === null, "one real entry and one real exit");
+  renderMedia({...fullscreenProps, renderFullscreenButton: () => null}, "fullscreen-button");
+  good(fullscreenButton()?.textContent === "⛶", "null uses the built-in visual");
+  renderMedia({...fullscreenProps, allowFullscreen: false}, "fullscreen-button");
+  good(!fullscreenButton() && mediaHost.querySelector("video") === buttonVideo && buttonVideo.paused,
+    "allowFullscreen false hides the control without replacing the video");
+  renderMedia({...fullscreenProps, controls: true}, "fullscreen-button");
+  good(!fullscreenButton() && buttonVideo.controls && mediaHost.querySelector("video") === buttonVideo,
+    "native video controls remain distinct from the custom button");
+
   flushSync(() => mediaRoot.unmount());
   good(clickPlayer.getContainerNode() === null, "a retained ref does not expose an unmounted node");
   mediaHost.remove();

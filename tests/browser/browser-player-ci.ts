@@ -51,6 +51,8 @@ try {
   const gates = new Map(["ready", "paused", "replaced", "failed", "quickbuffer", "slowbuffer", "cancelbuffer", "controlbuffer", "initialload", "loadingfatal"].map(
     name => [name, Promise.withResolvers<void>()],
   ));
+  const enterFullscreenButton = Promise.withResolvers<void>();
+  const exitFullscreenButton = Promise.withResolvers<void>();
   let lastPhase = "initializing";
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
@@ -116,6 +118,11 @@ try {
           if (request.method !== "POST") return new Response(null, { status: 405 });
           (path === "/enter-preview-fullscreen" ? enterPreviewFullscreen : exitPreviewFullscreen).resolve();
           return new Response(null, { status: 204 });
+        case "/enter-fullscreen-button":
+        case "/exit-fullscreen-button":
+          if (request.method !== "POST") return new Response(null, { status: 405 });
+          (path === "/enter-fullscreen-button" ? enterFullscreenButton : exitFullscreenButton).resolve();
+          return new Response(null, { status: 204 });
         case "/phase":
           if (request.method !== "POST") return new Response(null, { status: 405 });
           lastPhase = await request.text();
@@ -156,6 +163,8 @@ try {
         whenReady(spaceReady.promise, () => runPreviewGesture(profile, server.url.href, "space")),
         whenReady(enterPreviewFullscreen.promise, () => runPreviewGesture(profile, server.url.href, "double")),
         whenReady(exitPreviewFullscreen.promise, () => runPreviewGesture(profile, server.url.href, "double")),
+        whenReady(enterFullscreenButton.promise, () => runPreviewGesture(profile, server.url.href, "click", "Enter fullscreen")),
+        whenReady(exitFullscreenButton.promise, () => runPreviewGesture(profile, server.url.href, "click", "Exit fullscreen")),
       ]);
       if (status !== 0 || !stdout.includes('data-result="PASS"')) {
         const outcome = stdout.match(/<output[^>]*>(.*?)<\/output>/s)?.[1] ??
@@ -220,7 +229,7 @@ function runFullscreenGesture(profile: string, pageUrl: string) {
   });
 }
 
-function runPreviewGesture(profile: string, pageUrl: string, kind: "click" | "space" | "double") {
+function runPreviewGesture(profile: string, pageUrl: string, kind: "click" | "space" | "double", label = "Play preview") {
   return withCdp(profile, pageUrl, async send => {
     if (kind === "space") {
       const key = { key: " ", code: "Space", windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 };
@@ -230,7 +239,7 @@ function runPreviewGesture(profile: string, pageUrl: string, kind: "click" | "sp
     }
     const result = await send("Runtime.evaluate", {
       expression: `(() => {
-        const button = document.querySelector('#clickable-player button[aria-label="Play preview"]');
+        const button = document.querySelector('#clickable-player button[aria-label="' + ${JSON.stringify(label)} + '"]');
         button.scrollIntoView({block: "center"});
         const box = button.getBoundingClientRect();
         return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
