@@ -2,6 +2,8 @@ import { useImperativeHandle, useLayoutEffect, useRef, useState, type CSSPropert
 
 export type PlayerEvent = "play" | "pause" | "ended" | "frameupdate" | "timeupdate" | "seeked" | "mutechange" | "volumechange" | "ratechange" | "fullscreenchange" | "scalechange" | "error" | "waiting" | "resume" | "bufferingchange";
 type BufferingEvent = "waiting" | "resume" | "bufferingchange";
+const DEFAULT_PLAYBACK_RATES = [0.5, 0.8, 1, 1.2, 1.5, 1.8, 2];
+
 type PlayerDetail = { frame: number; muted: boolean; volume: number; playbackRate: number };
 type PlayerListener<K extends PlayerEvent> = (event: CustomEvent<
   K extends "scalechange" ? { scale: number } :
@@ -105,6 +107,8 @@ export type PlayerProps = {
   /** Optional localStorage key for volume alone, read on mount. */
   volumePersistenceKey?: string;
   playbackRate?: number;
+  /** Opt-in selector mounted with controls={false}; rates must be within 0.25–2. */
+  showPlaybackRateControl?: boolean | readonly number[];
   /** Keep the pitch of the rendered MP4 when adjusting its playback rate. */
   preservePitch?: boolean;
   /** Rewind the non-looping preview when playback ends. Off by default. */
@@ -151,7 +155,7 @@ function isPlayerFullscreen(element: HTMLVideoElement | null, wrapper: HTMLDivEl
 /** Browser adapter for an MP4 rendered by the native preview server. */
 export function Player({
   src, fps, durationInFrames, compositionWidth, compositionHeight, captionTrack, captionTracks,
-  controls = true, spaceKeyToPlayOrPause, frameStepKeys = false, clickToPlay = false, renderPlayPauseButton, doubleClickToFullscreen = false, allowFullscreen = true, renderFullscreenButton, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1,
+  controls = true, spaceKeyToPlayOrPause, frameStepKeys = false, clickToPlay = false, renderPlayPauseButton, doubleClickToFullscreen = false, allowFullscreen = true, renderFullscreenButton, autoPlay, loop, muted, initiallyMuted = false, initialVolume, volumePersistenceKey, playbackRate = 1, showPlaybackRateControl = false,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderLoading, renderPoster, posterFillMode = "player-size", showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
   showPosterWhenBuffering = false, showPosterWhenBufferingAndPaused = false, bufferStateDelayInMilliseconds = 0, renderCustomControls, className, style, ref,
@@ -160,6 +164,11 @@ export function Player({
     throw new Error("Preview Player requires a positive FPS and frame count");
   if (!Number.isFinite(playbackRate) || playbackRate < 0.25 || playbackRate > 2)
     throw new RangeError("Preview Player playbackRate must be between 0.25 and 2");
+  const rateChoices = showPlaybackRateControl === true ? DEFAULT_PLAYBACK_RATES
+    : showPlaybackRateControl === false ? null : showPlaybackRateControl;
+  if (rateChoices && (!rateChoices.length || new Set(rateChoices).size !== rateChoices.length ||
+    rateChoices.some(rate => !Number.isFinite(rate) || rate < 0.25 || rate > 2)))
+    throw new RangeError("Preview Player showPlaybackRateControl requires unique rates between 0.25 and 2");
   if (!Number.isFinite(bufferStateDelayInMilliseconds) || bufferStateDelayInMilliseconds < 0 ||
     bufferStateDelayInMilliseconds > 2_147_483_647)
     throw new RangeError("Preview Player bufferStateDelayInMilliseconds must be between 0 and 2147483647");
@@ -208,7 +217,9 @@ export function Player({
   const [clickLayout] = useState(() => clickToPlay && !controls);
   const [customControlsLayout] = useState(() => typeof renderCustomControls === "function");
   const [fullscreenButtonLayout] = useState(() => !controls && typeof renderFullscreenButton === "function");
-  const layeredLayout = posterLayout || loadingLayout || clickLayout || customControlsLayout || fullscreenButtonLayout;
+  const [rateLayout] = useState(() => !controls && rateChoices !== null);
+  const [displayedRate, setDisplayedRate] = useState(playbackRate);
+  const layeredLayout = posterLayout || loadingLayout || clickLayout || customControlsLayout || fullscreenButtonLayout || rateLayout;
   const showClickTarget = clickLayout && clickToPlay && !controls;
   const hasCustomPlayButton = showClickTarget && typeof renderPlayPauseButton === "function";
   const pendingClick = useRef<number | null>(null);
@@ -253,7 +264,8 @@ export function Player({
     // Both values are needed: loading a new source restores the default rate.
     element.defaultPlaybackRate = playbackRate;
     element.playbackRate = playbackRate;
-  }, [playbackRate, src]);
+    if (rateLayout) setDisplayedRate(element.playbackRate);
+  }, [playbackRate, src, rateLayout]);
   useLayoutEffect(() => {
     const element = video.current;
     if (!element) return;
@@ -700,6 +712,7 @@ export function Player({
     }}
     onRateChange={event => {
       const element = event.currentTarget;
+      if (rateLayout) setDisplayedRate(element.playbackRate);
       if (element.playbackRate === lastRate.current) return;
       lastRate.current = element.playbackRate;
       notify("ratechange", element);
@@ -878,6 +891,24 @@ export function Player({
               (fullscreenButtonState.active ? "↙" : "⛶")}
           </span>
         </button>
+      </div>}
+    {rateLayout && !controls && !mediaError && rateChoices &&
+      <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
+        <select aria-label="Playback speed" value={displayedRate}
+          onChange={event => {
+            const element = video.current;
+            const value = Number(event.currentTarget.value);
+            if (element && rateChoices.includes(value)) {
+              element.playbackRate = value;
+              setDisplayedRate(element.playbackRate);
+            }
+          }}
+          style={{ position: "absolute", top: 4, left: 4, minHeight: 32, padding: 4,
+            border: 0, borderRadius: 4, color: "white", background: "rgba(0,0,0,.85)",
+            pointerEvents: "auto", font: "inherit" }}>
+          {!rateChoices.includes(displayedRate) && <option value={displayedRate} disabled>{displayedRate}×</option>}
+          {rateChoices.map(rate => <option key={rate} value={rate}>{rate}×</option>)}
+        </select>
       </div>}
     {layeredLayout && !mediaError && renderCustomControls &&
       <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>

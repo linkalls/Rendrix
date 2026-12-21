@@ -42,3 +42,14 @@ test("renderLoading opts into a wrapper and first-picture preload without changi
   expect(output).toContain('preload="auto"');
   expect(output.match(/<video/g)).toHaveLength(1);
 });
+
+test("MP4 speed selector is opt-in, separate from native controls, and validates choices", () => {
+  expect(render({ controls: false })).not.toContain("<select");
+  expect(render({ showPlaybackRateControl: true })).not.toContain("<select");
+  const output = render({ controls: false, playbackRate: 1.3, showPlaybackRateControl: [0.25, 1, 2] });
+  expect(output).toContain('aria-label="Playback speed"');
+  expect(output).toContain('value="1.3" disabled="" selected=""');
+  for (const options of [[], [1, 1], [0], [2.5], [NaN], [Infinity]]) {
+    expect(() => render({ controls: false, showPlaybackRateControl: options })).toThrow("unique rates");
+  }
+});
