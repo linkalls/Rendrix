@@ -1320,6 +1320,40 @@ void (async () => {
       "native controls never show the authored range");
   }
 
+  {
+    await phase("custom overlay hides on mouse idle and reappears for keyboard focus");
+    const idleDelay = 140;
+    const idleProps = {...audioVisualProps, playbackRate: 0.25, loop: true,
+      autoHideCustomControlsAfterMs: idleDelay,
+      renderCustomControls: () => createElement("button", {type: "button", id: "idle-control"}, "Overlay")};
+    renderMedia(idleProps, "overlay-idle");
+    await checkDecoded(0, 0, "overlay idle over real decoded video");
+    const idleVideo = mediaHost.querySelector("video");
+    const idlePlayer = mediaRef.current;
+    const idleControl = mediaHost.querySelector("#idle-control");
+    const visible = () => getComputedStyle(idleControl.parentElement).opacity === "1";
+    const move = (pointerType) => idleVideo.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, pointerType}));
+    await idlePlayer.play();
+    move("touch");
+    await new Promise(resolve => setTimeout(resolve, idleDelay * 2));
+    good(visible() && !idleVideo.paused, "touch-only playback leaves the overlay visible");
+    move("mouse");
+    await untilMedia(() => !visible(), "mouse inactivity did not hide the controls");
+    idleControl.focus();
+    await untilMedia(visible, "hidden overlay did not reveal on keyboard focus");
+    await new Promise(resolve => setTimeout(resolve, idleDelay * 2));
+    good(document.activeElement === idleControl && visible(), "focused controls remain visible past timeout");
+    idleControl.blur();
+    await untilMedia(() => !visible(), "blur did not restart the idle timer");
+    move("mouse");
+    await untilMedia(visible, "mouse activity did not reveal the overlay");
+    await untilMedia(() => !visible(), "mouse activity did not restart the idle timer");
+    idlePlayer.pause();
+    await untilMedia(visible, "pause did not reveal the overlay");
+    good(mediaHost.querySelector("video") === idleVideo && idleVideo.paused,
+      "overlay visibility never remounts the decoded video");
+  }
+
   flushSync(() => mediaRoot.unmount());
   good(clickPlayer.getContainerNode() === null, "a retained ref does not expose an unmounted node");
   mediaHost.remove();

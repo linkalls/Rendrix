@@ -100,6 +100,8 @@ export type PlayerProps = {
   captionTracks?: readonly PreviewCaptionTrack[];
   /** Optional app-owned control layer. Supply on mount to keep it inside fullscreen. */
   renderCustomControls?: () => ReactNode;
+  /** Hide the author overlay after mouse inactivity during playback. Omit or use 0 to disable. */
+  autoHideCustomControlsAfterMs?: number;
   /** Enable the browser's fullscreen affordance and ref method. On by default. */
   allowFullscreen?: boolean;
   /** Opt in on mount with controls={false}; does not skin the native video bar. */
@@ -169,7 +171,7 @@ export function Player({
   controls = true, spaceKeyToPlayOrPause, frameStepKeys = false, clickToPlay = false, renderPlayPauseButton, doubleClickToFullscreen = false, allowFullscreen = true, renderFullscreenButton, autoPlay, loop, muted, initiallyMuted = false, renderMuteButton, renderVolumeSlider, initialVolume, volumePersistenceKey, playbackRate = 1, showPlaybackRateControl = false,
   preservePitch = true, moveToBeginningWhenEnded = false, initialFrame = 0, inFrame, outFrame, errorFallback,
   renderLoading, renderPoster, posterFillMode = "player-size", showPosterWhenUnplayed = false, showPosterWhenPaused = false, showPosterWhenEnded = false,
-  showPosterWhenBuffering = false, showPosterWhenBufferingAndPaused = false, bufferStateDelayInMilliseconds = 0, renderCustomControls, className, style, ref,
+  showPosterWhenBuffering = false, showPosterWhenBufferingAndPaused = false, bufferStateDelayInMilliseconds = 0, renderCustomControls, autoHideCustomControlsAfterMs = 0, className, style, ref,
 }: PlayerProps) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1)
     throw new Error("Preview Player requires a positive FPS and frame count");
@@ -828,13 +830,43 @@ export function Player({
   const alert = mediaError && <div role="alert" style={{ width: compositionWidth, ...style }}>
     {errorFallback ? errorFallback({ error: mediaError }) : mediaError.message}
   </div>;
-  if (!layeredLayout) return <>{picture}{alert}</>;
+
   const visualBuffering = posterWait?.src === src &&
     (bufferStateDelayInMilliseconds === 0 || revealedWait === posterWait);
   const pausedSeekBuffering = showPosterWhenBufferingAndPaused && pausedSeekWait?.src === src &&
     (bufferStateDelayInMilliseconds === 0 || revealedWait === pausedSeekWait);
   const isBuffering = pausedSeekBuffering || (playedSource === src && visualBuffering);
   const playing = !posterPlayback.paused && !posterPlayback.ended;
+  const autoHideOverlay = customControlsLayout && Boolean(renderCustomControls) && !controls &&
+    Number.isFinite(autoHideCustomControlsAfterMs) && autoHideCustomControlsAfterMs > 0 &&
+    autoHideCustomControlsAfterMs <= 2_147_483_647 && playing && !isBuffering && !mediaError;
+  const [overlayIdle, setOverlayIdle] = useState(false);
+  const overlay = useRef<HTMLDivElement>(null);
+  const overlayTimer = useRef<number | null>(null);
+  const mouseActive = useRef(false);
+  const cancelOverlayTimer = () => {
+    if (overlayTimer.current === null) return;
+    window.clearTimeout(overlayTimer.current);
+    overlayTimer.current = null;
+  };
+  const scheduleOverlayHide = () => {
+    cancelOverlayTimer();
+    if (autoHideOverlay && mouseActive.current) {
+      overlayTimer.current = window.setTimeout(() => {
+        overlayTimer.current = null;
+        if (!overlay.current?.contains(document.activeElement)) setOverlayIdle(true);
+      }, autoHideCustomControlsAfterMs);
+    }
+  };
+  const refreshOverlay = () => {
+    setOverlayIdle(false);
+    scheduleOverlayHide();
+  };
+  useLayoutEffect(() => {
+    refreshOverlay();
+    return cancelOverlayTimer;
+  }, [autoHideOverlay, autoHideCustomControlsAfterMs, src]);
+  const overlayHidden = autoHideOverlay && overlayIdle;
   const playButtonVisual = hasCustomPlayButton && !mediaError
     ? renderPlayPauseButton({ playing, isBuffering: playing && visualBuffering }) : null;
   const showLoading = hasLoadingVisual && !mediaError && readySource !== src;
@@ -842,12 +874,22 @@ export function Player({
     : !posterPlayback.seeking && (playedSource !== src ? showPosterWhenUnplayed
       : posterPlayback.ended && !moveToBeginningWhenEnded ? showPosterWhenEnded
       : posterPlayback.paused && showPosterWhenPaused)));
+  if (!layeredLayout) return <>{picture}{alert}</>;
   const useCompositionSize = posterFillMode === "composition-size";
   const posterWidth = useCompositionSize ? posterSize?.sourceWidth : posterSize?.width;
   const posterHeight = useCompositionSize ? posterSize?.sourceHeight : posterSize?.height;
   const posterScale = posterSize && posterWidth && posterHeight
     ? Math.min(posterSize.width / posterWidth, posterSize.height / posterHeight) : 0;
-  return <><div ref={container} className={className} style={{ display: "inline-block", position: "relative", maxWidth: "100%", verticalAlign: "top" }}>
+  return <><div ref={container} className={className}
+    onPointerMove={autoHideCustomControlsAfterMs > 0 && customControlsLayout ? (event) => {
+      mouseActive.current = event.pointerType === "mouse";
+      refreshOverlay();
+    } : undefined}
+    onPointerDown={autoHideCustomControlsAfterMs > 0 && customControlsLayout ? (event) => {
+      mouseActive.current = event.pointerType === "mouse";
+      refreshOverlay();
+    } : undefined}
+    style={{ display: "inline-block", position: "relative", maxWidth: "100%", verticalAlign: "top" }}>
     {picture}
     {showLoading && posterSize && renderLoading &&
       <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
@@ -955,7 +997,14 @@ export function Player({
       </div>}
     {layeredLayout && !mediaError && renderCustomControls &&
       <div style={{ position: "absolute", inset: 0, ...fullscreenBox, pointerEvents: "none" }}>
-        <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, pointerEvents: "auto" }}>
+        <div ref={overlay} onFocus={() => {
+          setOverlayIdle(false);
+          cancelOverlayTimer();
+        }} onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) scheduleOverlayHide();
+        }} style={{ position: "absolute", bottom: 0, left: 0, right: 0,
+          pointerEvents: overlayHidden ? "none" : "auto", opacity: overlayHidden ? 0 : 1,
+          clipPath: overlayHidden ? "inset(50%)" : undefined }}>
           {renderCustomControls()}
         </div>
       </div>}
