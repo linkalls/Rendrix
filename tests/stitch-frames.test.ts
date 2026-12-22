@@ -820,3 +820,64 @@ test.skipIf(!ffmpegAvailable)("stitch optionally respects mixed JPEG EXIF orient
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test.skipIf(!ffmpegAvailable)("stitch PNG matte composites in RGB without shortening sparse holds", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-stitch-matte-"));
+  try {
+    const red = join(dir, "half-red.png");
+    const clear = join(dir, "clear.png");
+    makeFrame(red, "red@0.5", undefined, true);
+    makeFrame(clear, "yellow@0", undefined, true);
+    const outputLocation = join(dir, "matte.mp4");
+    await stitchFramesToVideo({ ...size, frames: [{ path: red, holdFrames: 19 }, { path: clear, holdFrames: 3 }],
+      backgroundColor: "#FFFFFF", pixelFormat: "yuv444p", outputLocation });
+    const decoded = readVideo(outputLocation);
+    expect(decoded.length).toBe(22 * frameBytes);
+    for (const i of [0, 18]) {
+      const [r, g, b] = decoded.subarray(i * frameBytes, i * frameBytes + 3);
+      expect(r!).toBeGreaterThan(239);
+      for (const channel of [g!, b!]) {
+        expect(channel).toBeGreaterThan(115);
+        expect(channel).toBeLessThan(142);
+      }
+    }
+    for (const i of [19, 21]) for (const channel of decoded.subarray(i * frameBytes, i * frameBytes + 3)) {
+      expect(channel).toBeGreaterThan(245);
+    }
+    const timeline = JSON.parse(command(ffprobe, "-v", "error", "-select_streams", "v:0", "-show_frames",
+      "-show_entries", "frame=best_effort_timestamp_time", "-of", "json", outputLocation).toString());
+    expect(timeline.frames).toHaveLength(22);
+    for (const [i, pts] of timeline.frames.entries()) {
+      expect(Number(pts.best_effort_timestamp_time)).toBeCloseTo(i / size.fps, 5);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 20_000);
+
+test("stitch rejects non-opaque color syntax and JPEG matte options before reading frames", async () => {
+  const base = { ...size, frames: ["unused.png"] };
+  await expect(stitchFramesToVideo({ ...base, backgroundColor: "#ffffff00" })).rejects.toThrow("opaque #RRGGBB");
+  await expect(stitchFramesToVideo({ ...base, backgroundColor: "white:duration=10" })).rejects.toThrow("opaque #RRGGBB");
+  await expect(stitchFramesToVideo({ ...base, frames: ["unused.jpg"], imageFormat: "jpeg",
+    backgroundColor: "#ffffff" })).rejects.toThrow("requires PNG or WebP");
+});
+
+test.skipIf(!ffmpegAvailable)("stitch CLI accepts a WebP matte from the manifest and a hex override", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-stitch-webp-matte-"));
+  try {
+    const png = join(dir, "transparent.png"), webp = join(dir, "transparent.webp");
+    makeFrame(png, "yellow@0", undefined, true);
+    command(ffmpeg, "-v", "error", "-i", png, "-c:v", "libwebp", "-lossless", "1", "-threads", "1", webp);
+    const manifest = join(dir, "frames.json"), cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    await writeFile(manifest, JSON.stringify({ ...size, frames: ["transparent.webp"], imageFormat: "webp", backgroundColor: "#FF0000" }));
+    const red = join(dir, "red.mp4"), blue = join(dir, "blue.mp4");
+    command(process.execPath, cli, "stitch-frames", manifest, "--out", red);
+    command(process.execPath, cli, "stitch-frames", manifest, "--out", blue, "--background-color", "#0000FF");
+    for (const [file, hot] of [[red, 0], [blue, 2]] as const) {
+      const rgb = readVideo(file);
+      expect(rgb.length).toBe(frameBytes);
+      expect(rgb[hot]!).toBeGreaterThan(242);
+      expect(rgb[[0, 2].find(i => i !== hot)!]!).toBeLessThan(12);
+      expect(rgb[1]!).toBeLessThan(12);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 20_000);

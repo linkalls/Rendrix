@@ -32,6 +32,8 @@ export type StitchFramesOptions = {
   codec?: "h264";
   /** Opaque H.264 chroma format. Defaults to yuv420p. */
   pixelFormat?: StitchPixelFormat;
+  /** Opaque #RRGGBB behind transparent PNG or WebP pixels. Defaults to black. */
+  backgroundColor?: string;
   crf?: number;
   /** Optional premixed mono/stereo PCM16 or PCM24 WAV at 16, 22.05, 24, 32, 44.1, 48 or 96 kHz, starting at video time zero. */
   audioWav?: string;
@@ -54,7 +56,7 @@ const maxBufferBytes = 256 * 1024 * 1024;
 const audioHz = 48_000;
 const keys = new Set([
   "frames", "chapters", "width", "height", "fps", "imageFormat", "respectJpegOrientation", "codec", "pixelFormat",
-  "crf", "audioWav", "captionTrack", "captionTracks", "outputLocation", "force", "signal", "cancelSignal", "timeoutMs",
+  "crf", "backgroundColor", "audioWav", "captionTrack", "captionTracks", "outputLocation", "force", "signal", "cancelSignal", "timeoutMs",
 ]);
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const vp8Keyframe = Buffer.from([0x9d, 0x01, 0x2a]);
@@ -389,7 +391,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   for (const key of Object.keys(options)) {
     if (!keys.has(key)) throw new Error(`Unsupported native stitchFramesToVideo option: ${key}`);
   }
-  const { frames, width, height, fps, imageFormat = "png", codec = "h264", pixelFormat = "yuv420p",
+  const { frames, width, height, fps, imageFormat = "png", codec = "h264", pixelFormat = "yuv420p", backgroundColor,
     audioWav, outputLocation, respectJpegOrientation = false, force = false, crf = 18, timeoutMs = 120_000, cancelSignal } = options;
   const { inputs, frameCount } = resolveStitchFrames(frames);
   const chapters = resolveStitchChapters(options.chapters, frameCount);
@@ -402,6 +404,12 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     throw new Error("Stitching supports PNG, JPEG or static WebP input and opaque H.264 yuv420p, yuv422p or yuv444p output");
   if (typeof respectJpegOrientation !== "boolean" || (respectJpegOrientation && imageFormat !== "jpeg"))
     throw new Error("respectJpegOrientation requires JPEG input and a boolean value");
+  if (backgroundColor !== undefined) {
+    if (typeof backgroundColor !== "string" || !/^#[a-f\d]{6}$/i.test(backgroundColor)) {
+      throw new Error("backgroundColor must be an opaque #RRGGBB color");
+    }
+    if (imageFormat === "jpeg") throw new Error("backgroundColor requires PNG or WebP input");
+  }
   if (pixelFormat === "yuv420p" && (width % 2 || height % 2)) throw new Error("H.264 yuv420p requires even dimensions");
   if (pixelFormat === "yuv422p" && width % 2) throw new Error("H.264 yuv422p requires even width");
   const [inputCodec, dimensions] = imageFormat === "jpeg" ? ["mjpeg", jpegDimensions] as const
@@ -449,6 +457,12 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   const held = holdProfile !== undefined ? schedule : undefined;
   const colorFilter = (imageFormat === "jpeg" && !respectJpegOrientation ? "scale=out_range=tv"
     : "format=gbrap,premultiply=inplace=1:planes=7") + ",format=" + pixelFormat;
+  // Keep the default black path unchanged. Composite an explicit matte in RGB,
+  // after expanding any sparse holds onto the output frame clock.
+  const matte = backgroundColor === undefined || backgroundColor === "#000000" ? undefined
+    : `[0:v]${held ? held + "," : ""}format=rgba[stills];` +
+      `color=c=0x${backgroundColor.slice(1)}:s=${width}x${height}:r=${fps},format=rgba[matte];` +
+      `[matte][stills]overlay=shortest=1:format=rgb:alpha=straight,format=${pixelFormat}[video]`;
   const parent = out === null ? tmpdir() : dirname(out);
   if (out !== null) await mkdir(parent, { recursive: true });
 
@@ -469,14 +483,15 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
       ...(soundtrack === undefined ? [] : ["-protocol_whitelist", "file", "-f", "wav", "-i", soundtrack]),
       ...(chapterFile === undefined ? [] : ["-protocol_whitelist", "file", "-f", "ffmetadata", "-i", chapterFile,
         "-map_chapters", soundtrack === undefined ? "1" : "2"]),
-      "-map", "0:v:0",
+      "-map", matte === undefined ? "0:v:0" : "[video]",
       ...(soundtrack === undefined ? ["-an"] : [
         "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-af",
         `aformat=sample_rates=${audioHz}:channel_layouts=stereo,apad=whole_len=${audioSamples},atrim=end_sample=${audioSamples},asetpts=N/SR/TB`,
         // The default 1 kHz movie clock would round the AAC edit list to milliseconds.
         "-movie_timescale", String(audioHz),
       ]),
-      "-filter_threads", "1", "-vf", held ? colorFilter + "," + held : colorFilter,
+      ...(matte === undefined ? ["-filter_threads", "1", "-vf", held ? colorFilter + "," + held : colorFilter]
+        : ["-filter_complex_threads", "1", "-filter_complex", matte]),
       ...(held ? ["-fps_mode", "passthrough"] : []),
       "-color_range", "tv",
       "-c:v", "libx264", "-preset", "veryfast", "-crf", String(crf), "-pix_fmt", pixelFormat,
