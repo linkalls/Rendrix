@@ -1,10 +1,12 @@
 import { normalizeFrameRanges, type FrameSelection } from "./frame-range";
+import { isExactNtscFps, localFrameRate, type ExactNtscFps, type LocalFrameRate } from "./frame-timebase";
 import type { Subtitle } from "./timeline";
 
-export type RetimeCaptionsOptions = FrameSelection & { fps: number; durationInFrames: number };
-export type ExactCaptionFrameRate = { numerator: number; denominator: number };
+export type RetimeCaptionsOptions = FrameSelection & { fps: LocalFrameRate; durationInFrames: number };
 export type RetimedCaptions = {
   fps: number;
+  /** Present only when the caller explicitly uses an exact noninteger clock. */
+  frameRate?: ExactNtscFps;
   frames: number;
   /** Source intervals in chronological order. Starts inclusive, ends exclusive. */
   sourceRanges: { startFrame: number; endFrameExclusive: number }[];
@@ -14,15 +16,13 @@ export type RetimedCaptions = {
 const maxCues = 10_000, maxRanges = 256, maxCueBytes = 1024 * 1024;
 
 /** Clip cues to the same source frame ranges as render(), removing holes on the output clock. */
-export function retimeCaptions(cues: readonly Subtitle[], options: RetimeCaptionsOptions, exact?: ExactCaptionFrameRate): RetimedCaptions {
+export function retimeCaptions(cues: readonly Subtitle[], options: RetimeCaptionsOptions): RetimedCaptions {
   const { fps, durationInFrames } = options;
-  const numerator = exact?.numerator ?? fps, denominator = exact?.denominator ?? 1;
-  if (!Number.isSafeInteger(numerator) || numerator < 1 || numerator > 60_000 ||
-      !Number.isSafeInteger(denominator) || denominator < 1 || denominator > 1001 ||
-      numerator / denominator !== fps || fps < 1 || fps > 240 ||
-      !Number.isSafeInteger(durationInFrames) || durationInFrames < 1 || durationInFrames > 0xffffffff) {
-    throw new Error("Caption cuts require an integer FPS from 1 to 240 and a positive 32-bit frame duration");
+  const rate = localFrameRate(fps);
+  if (!rate || !Number.isSafeInteger(durationInFrames) || durationInFrames < 1 || durationInFrames > 0xffffffff) {
+    throw new Error("Caption cuts require an integer FPS from 1 to 240 or an exact NTSC rate, and a positive 32-bit frame duration");
   }
+  const { numerator, denominator } = rate;
   if (options.frameRanges && options.frameRanges.length > maxRanges) throw new Error("Caption cuts accept at most 256 intervals");
   const ranges = normalizeFrameRanges(options, durationInFrames);
   if (!Array.isArray(cues) || cues.length > maxCues) throw new Error("Caption cuts accept at most 10,000 cues");
@@ -58,7 +58,7 @@ export function retimeCaptions(cues: readonly Subtitle[], options: RetimeCaption
     }
     kept += range.endFrame - range.startFrame;
   }
-  return { fps, frames: kept, sourceRanges: ranges.map(({startFrame,endFrame})=>({startFrame,endFrameExclusive:endFrame})), cues: output };
+  return { fps: numerator / denominator, ...(isExactNtscFps(fps) ? { frameRate: fps } : {}), frames: kept, sourceRanges: ranges.map(({startFrame,endFrame})=>({startFrame,endFrameExclusive:endFrame})), cues: output };
 }
 
 function srtClock(ms: number) {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { isNarrationWavCodec, isNarrationWavRate, narrationWavRates } from "./audio-command";
 import { jpegExifOrientation } from "./jpeg-exif-orientation";
+import { localFrameRate, type LocalFrameRate } from "./frame-timebase";
 import { waitForRenderOperation } from "./render-wait";
 import { loadRenderCaptions, type RenderCaptionTrack } from "./render-mp4-captions";
 import { addMp4CaptionTracksOnMovieClock } from "./set-mp4-chapters";
@@ -12,20 +13,14 @@ import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, resolveMp4Chap
 
 export type StitchFrame = string | Readonly<{ path: string; holdFrames: number }>;
 export type StitchChapter = Mp4Chapter;
-type StitchFps = number | "24000/1001" | "30000/1001" | "60000/1001";
-
 function stitchRate(fps: unknown) {
-  if (typeof fps === "number" && Number.isSafeInteger(fps) && fps >= 1 && fps <= 240) {
-    return { numerator: fps, denominator: 1, ffmpeg: String(fps) };
-  }
-  if (fps === "24000/1001" || fps === "30000/1001" || fps === "60000/1001") {
-    return { numerator: Number(fps.split("/")[0]), denominator: 1001, ffmpeg: fps };
-  }
+  const rate = localFrameRate(fps);
+  if (rate) return { ...rate, ffmpeg: String(fps) };
   throw new Error("Expected integer fps from 1 to 240, or 24000/1001, 30000/1001 or 60000/1001");
 }
 
-export function isStitchFps(value: unknown): value is StitchFps {
-  try { stitchRate(value); return true; } catch { return false; }
+export function isStitchFps(value: unknown): value is LocalFrameRate {
+  return localFrameRate(value) !== undefined;
 }
 
 type StitchPixelFormat = "yuv420p" | "yuv422p" | "yuv444p";
@@ -42,7 +37,7 @@ export type StitchFramesOptions = {
   width: number;
   height: number;
   /** Integer FPS or one of three exact NTSC rates. */
-  fps: StitchFps;
+  fps: LocalFrameRate;
   imageFormat?: "png" | "jpeg" | "webp";
   /** JPEG only: normalize each photo to its displayed EXIF orientation before stitching. */
   respectJpegOrientation?: boolean;
@@ -473,7 +468,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   // Clip to a whole millisecond inside the movie so MOV text cannot extend it.
   const captions = await loadRenderCaptions({ out: out ?? "buffer.mp4",
     captionTrack: options.captionTrack, captionTracks: options.captionTracks, signal },
-    { fps, durationInFrames: frameCount }, "floor", rate.denominator === 1 ? undefined : rate);
+    { fps: requestedFps, durationInFrames: frameCount }, "floor");
   for (const { sourceStatus } of captions) {
     if (prior?.dev === sourceStatus.dev && prior.ino === sourceStatus.ino) {
       throw new Error("Stitched output must differ from the captions file");
