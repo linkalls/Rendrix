@@ -40,6 +40,9 @@ test("stitch rejects remote paths, ambiguous cancellation, foreign assets and in
   await expect(stitchFramesToVideo({ ...base, width: 63, pixelFormat: "yuv422p" })).rejects.toThrow("even width");
   await expect(stitchFramesToVideo({ ...base, pixelFormat: "yuv444p10le" as never })).rejects.toThrow("opaque H.264");
   await expect(stitchFramesToVideo({ ...base, fps: 240.1 })).rejects.toThrow("integer fps");
+  for (const fps of ["29.97", "1/0", "29970/1000", " 30000/1001", "30000/1001,format=yuv444p"]) {
+    await expect(stitchFramesToVideo({ ...base, fps: fps as never })).rejects.toThrow("integer fps");
+  }
   await expect(stitchFramesToVideo({ ...base, outputLocation: "unused.webm" })).rejects.toThrow("local .mp4");
   await expect(stitchFramesToVideo({ ...base, cancelSignal: new AbortController().signal,
     signal: new AbortController().signal })).rejects.toThrow("not both");
@@ -79,6 +82,48 @@ test.skipIf(!ffmpegAvailable)("PNG stitch respects explicit order, retains const
     expect((await readdir(dir)).sort()).toEqual(["a 青 [2].png", "b 赤 [1] %.png", "movie.mp4"]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 20_000);
+
+test.skipIf(!ffmpegAvailable)("exact NTSC stitch preserves pixels, 1001-tick frames, chapters and AAC", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-stitch-ntsc-"));
+  try {
+    const red = join(dir, "red.png"), blue = join(dir, "blue.png"), wav = join(dir, "tone.wav");
+    makeFrame(red, "red@0.6", undefined, true);
+    makeFrame(blue, "blue", undefined, true);
+    command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.15",
+      "-c:a", "pcm_s16le", wav);
+    const probe = (path: string, args: string[]) => JSON.parse(command(ffprobe, "-v", "error", ...args, "-of", "json", path).toString());
+    const manifest = join(dir, "stills.json"), srt = join(dir, "subtitles.srt");
+    await writeFile(srt, "1\n00:00:00,100 --> 00:00:02,000\ncaption\n");
+    const cli = fileURLToPath(new URL("../packages/rendrix/src/cli.ts", import.meta.url));
+    for (const fps of ["24000/1001", "30000/1001", "60000/1001"] as const) {
+      const num = Number(fps.split("/")[0]);
+      const out = join(dir, "m-" + num + ".mp4"), dense = join(dir, "d-" + num + ".mp4");
+      await writeFile(manifest, JSON.stringify({
+        ...size, fps, frames: [{path: "red.png", holdFrames: 18}, {path: "blue.png", holdFrames: 5}],
+        chapters: [{startFrame: 0, title: "one"}, {startFrame: 18, title: "two"}], backgroundColor: "#ffffff",
+      }));
+      const result = JSON.parse(command(process.execPath, cli, "stitch-frames", manifest, "--out", out, "--audio-wav", wav,
+        "--captions", srt, "--embed-captions", "eng").toString());
+      expect(result.fps).toBe(fps);
+      const m = probe(out, ["-count_frames", "-show_streams", "-show_chapters"]);
+      const tracks = new Map<string, Record<string, unknown>>(m.streams.map((row: Record<string, unknown>) => [row.codec_type, row]));
+      const video = tracks.get("video")!, audio = tracks.get("audio")!, captions = tracks.get("subtitle")!;
+      expect(video.avg_frame_rate).toBe(fps);
+      expect(video.time_base).toBe("1/" + num);
+      expect(Number(video.duration_ts)).toBe(23 * 1001);
+      expect(Number(video.nb_read_frames)).toBe(23);
+      expect(Number(audio.duration_ts)).toBe(Math.round(23 * 1001 * 48000 / num));
+      expect(Number(captions.duration)).toBeLessThanOrEqual(23 * 1001 / num);
+      expect(Number(m.chapters[1].start_time)).toBeCloseTo(18 * 1001 / num, 4);
+      const frames: string[] = [...Array(18).fill(red), ...Array(5).fill(blue)];
+      await stitchFramesToVideo({ ...size, fps, frames, backgroundColor: "#ffffff", outputLocation: dense });
+      expect(readVideo(out).equals(readVideo(dense))).toBe(true);
+      const timestamps = probe(out, ["-select_streams", "v:0", "-show_frames", "-show_entries",
+        "frame=best_effort_timestamp"]).frames.map((f: {best_effort_timestamp: number}) => f.best_effort_timestamp);
+      expect(timestamps).toEqual(Array.from({length: 23}, (_, n) => 1001 * n));
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
 
 test.skipIf(!ffmpegAvailable)("chaptered 29fps stitch preserves full chroma, odd sizes and AAC timing", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-stitch-chroma-"));

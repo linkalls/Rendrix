@@ -3,7 +3,7 @@ import { open } from "node:fs/promises";
 import { dirname, extname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { readCaptionManifest } from "./cli-audio-tools";
-import { isStitchPixelFormat, resolveStitchChapters, resolveStitchFrames, stitchFramesToVideo, type StitchFramesOptions } from "./stitch-frames";
+import { isStitchFps, isStitchPixelFormat, resolveStitchChapters, resolveStitchFrames, stitchFramesToVideo, type StitchFramesOptions } from "./stitch-frames";
 
 export const stitchFramesUsage =
   "Usage: rendrix stitch-frames MANIFEST.json --out OUTPUT.mp4 [--pixel-format yuv420p|yuv422p|yuv444p] [--background-color #RRGGBB] [--respect-jpeg-orientation] [--audio-wav MIX.wav] [--captions FILE --embed-captions jpn | --caption-manifest TRACKS.json] [--timeout-ms N] [--force]";
@@ -43,8 +43,8 @@ async function readManifest(path: string): Promise<Pick<StitchFramesOptions, "fr
     if (!manifestKeys.has(key)) throw new Error(`Unsupported stitch manifest key: ${key}`);
   }
   const m = data as Record<string, unknown>;
-  if (typeof m.width !== "number" || typeof m.height !== "number" || typeof m.fps !== "number") {
-    throw new Error("The stitch manifest needs numeric width, height and fps");
+  if (typeof m.width !== "number" || typeof m.height !== "number" || !isStitchFps(m.fps)) {
+    throw new Error("The stitch manifest needs numeric width and height and a supported fps (integer or exact NTSC string)");
   }
   if (m.imageFormat !== undefined && m.imageFormat !== "png" && m.imageFormat !== "jpeg" && m.imageFormat !== "webp") {
     throw new Error("The stitch manifest imageFormat must be png, jpeg or webp");

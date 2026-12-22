@@ -88,10 +88,10 @@ export function resolveTimedMp4Chapters(value: unknown, durationMs: number) {
   }
 }
 
-export function chapterMetadata(chapters: readonly Mp4Chapter[], fps: number, frameCount: number) {
+export function chapterMetadata(chapters: readonly Mp4Chapter[], rateNumerator: number, frameCount: number, rateDenominator = 1) {
   const parts = [";FFMETADATA1"];
   for (const [i, { startFrame, title }] of chapters.entries()) {
-    parts.push("[CHAPTER]", "TIMEBASE=1/" + fps, "START=" + startFrame,
+    parts.push("[CHAPTER]", "TIMEBASE=" + rateDenominator + "/" + rateNumerator, "START=" + startFrame,
       "END=" + (chapters[i + 1]?.startFrame ?? frameCount),
       "title=" + title.replace(/[\\#;=]/g, "\\$&"));
   }
