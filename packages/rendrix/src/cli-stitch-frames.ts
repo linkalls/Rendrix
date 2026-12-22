@@ -6,12 +6,12 @@ import { readCaptionManifest } from "./cli-audio-tools";
 import { isStitchPixelFormat, resolveStitchChapters, resolveStitchFrames, stitchFramesToVideo, type StitchFramesOptions } from "./stitch-frames";
 
 export const stitchFramesUsage =
-  "Usage: rendrix stitch-frames MANIFEST.json --out OUTPUT.mp4 [--pixel-format yuv420p|yuv422p|yuv444p] [--respect-jpeg-orientation] [--audio-wav MIX.wav] [--captions FILE --embed-captions jpn | --caption-manifest TRACKS.json] [--timeout-ms N] [--force]";
+  "Usage: rendrix stitch-frames MANIFEST.json --out OUTPUT.mp4 [--pixel-format yuv420p|yuv422p|yuv444p] [--background-color #RRGGBB] [--respect-jpeg-orientation] [--audio-wav MIX.wav] [--captions FILE --embed-captions jpn | --caption-manifest TRACKS.json] [--timeout-ms N] [--force]";
 
 const maxManifestBytes = 16 * 1024 * 1024;
-const manifestKeys = new Set(["frames", "chapters", "width", "height", "fps", "imageFormat", "pixelFormat", "crf"]);
+const manifestKeys = new Set(["frames", "chapters", "width", "height", "fps", "imageFormat", "pixelFormat", "backgroundColor", "crf"]);
 
-async function readManifest(path: string): Promise<Pick<StitchFramesOptions, "frames" | "chapters" | "width" | "height" | "fps" | "imageFormat" | "pixelFormat" | "crf"> & { frameCount: number }> {
+async function readManifest(path: string): Promise<Pick<StitchFramesOptions, "frames" | "chapters" | "width" | "height" | "fps" | "imageFormat" | "pixelFormat" | "crf" | "backgroundColor"> & { frameCount: number }> {
   if (path.includes("://") || path.includes("\0") || extname(path).toLowerCase() !== ".json") {
     throw new Error("stitch-frames expects a local .json manifest");
   }
@@ -49,6 +49,9 @@ async function readManifest(path: string): Promise<Pick<StitchFramesOptions, "fr
   if (m.imageFormat !== undefined && m.imageFormat !== "png" && m.imageFormat !== "jpeg" && m.imageFormat !== "webp") {
     throw new Error("The stitch manifest imageFormat must be png, jpeg or webp");
   }
+  if (m.backgroundColor !== undefined && typeof m.backgroundColor !== "string") {
+    throw new Error("The stitch manifest backgroundColor must be an opaque #RRGGBB color");
+  }
   if (m.crf !== undefined && typeof m.crf !== "number") throw new Error("The stitch manifest crf must be a number");
   if (m.pixelFormat !== undefined && !isStitchPixelFormat(m.pixelFormat)) {
     throw new Error("The stitch manifest pixelFormat must be yuv420p, yuv422p or yuv444p");
@@ -56,7 +59,7 @@ async function readManifest(path: string): Promise<Pick<StitchFramesOptions, "fr
   const { inputs: frames, frameCount } = resolveStitchFrames(m.frames, dirname(resolve(path)));
   const chapters = resolveStitchChapters(m.chapters, frameCount);
   return { frames, chapters, frameCount, width: m.width, height: m.height, fps: m.fps,
-    imageFormat: m.imageFormat, pixelFormat: m.pixelFormat, crf: m.crf };
+    imageFormat: m.imageFormat, pixelFormat: m.pixelFormat, backgroundColor: m.backgroundColor, crf: m.crf };
 }
 
 export async function stitchFramesCli(args: string[]) {
@@ -64,7 +67,7 @@ export async function stitchFramesCli(args: string[]) {
     args, strict: true, allowPositionals: true, tokens: true,
     options: {
       out: { type: "string" }, output: { type: "string" }, "audio-wav": { type: "string" },
-      "pixel-format": { type: "string" }, captions: { type: "string" }, "embed-captions": { type: "string" }, "caption-manifest": { type: "string" },
+      "pixel-format": { type: "string" }, "background-color": { type: "string" }, captions: { type: "string" }, "embed-captions": { type: "string" }, "caption-manifest": { type: "string" },
       "respect-jpeg-orientation": { type: "boolean" }, "timeout-ms": { type: "string" }, force: { type: "boolean" },
     },
   });
@@ -99,6 +102,7 @@ export async function stitchFramesCli(args: string[]) {
     const captionTracks = captionManifest === undefined ? undefined : (await readCaptionManifest(captionManifest, out, controller.signal))
       .map(({ captionsFile, language = "und" }) => ({ file: captionsFile, language }));
     await stitchFramesToVideo({ ...options, pixelFormat: pixelFormat ?? options.pixelFormat,
+      backgroundColor: values["background-color"] ?? options.backgroundColor,
       outputLocation: out, respectJpegOrientation: values["respect-jpeg-orientation"], audioWav: values["audio-wav"], captionTrack, captionTracks, force: values.force,
       timeoutMs: timeoutFlag === undefined ? undefined : Number(timeoutFlag), signal: controller.signal });
     console.log(JSON.stringify({ outputLocation: resolve(out), frameCount, fps: options.fps }));
