@@ -287,7 +287,27 @@ async function stableHoldPng(size: number, read: (offset: number, length: number
   return undefined;
 }
 
-async function stableHoldInputs(inputs: readonly { path: string }[], signal?: AbortSignal) {
+type StableHoldProfile = (size: number, read: (offset: number, length: number) => Promise<Buffer>) =>
+  Promise<string | undefined>;
+
+// Restrict timestamp holds to the simple, single-chunk lossless layout. Match
+// coded size and alpha hint across images, and let all extended, metadata-bearing
+// or mixed layouts use the established path to avoid filter reinitialization.
+async function stableHoldWebp(size: number, read: (offset: number, length: number) => Promise<Buffer>) {
+  if (size < 26 || size > maxFrameBytes) return undefined;
+  const header = await read(0, 25);
+  if (header.length !== 25 ||
+      header.toString("latin1", 0, 4) !== "RIFF" ||
+      header.readUInt32LE(4) !== size - 8 ||
+      header.toString("latin1", 8, 16) !== "WEBPVP8L" ||
+      header[20] !== 0x2f) return undefined;
+  const length = header.readUInt32LE(16);
+  if (length < 5 || size !== 20 + length + (length & 1)) return undefined;
+  const layout = header.readUInt32LE(21);
+  return layout >>> 29 === 0 ? "vp8l:" + layout : undefined;
+}
+
+async function stableHoldInputs(inputs: readonly { path: string }[], profileFor: StableHoldProfile, signal?: AbortSignal) {
   const checked = new Set<string>();
   let profile: string | undefined;
   for (const { path } of inputs) {
@@ -301,7 +321,7 @@ async function stableHoldInputs(inputs: readonly { path: string }[], signal?: Ab
       try {
         const info = await file.stat();
         if (!info.isFile()) return undefined;
-        const source = await stableHoldPng(info.size, async (offset, length) => {
+        const source = await profileFor(info.size, async (offset, length) => {
           const bytes = Buffer.allocUnsafe(length);
           const { bytesRead } = await file.read(bytes, 0, length, offset);
           return bytes.subarray(0, bytesRead);
@@ -452,8 +472,9 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
       throw new Error("Soundtrack changed during stitching; the output was not overwritten");
     }
   };
-  const schedule = imageFormat === "png" ? heldFrameFilter(inputs, fps, frameCount) : undefined;
-  const holdProfile = schedule ? await stableHoldInputs(inputs, signal) : undefined;
+  const profileFor = imageFormat === "png" ? stableHoldPng : imageFormat === "webp" ? stableHoldWebp : undefined;
+  const schedule = profileFor ? heldFrameFilter(inputs, fps, frameCount) : undefined;
+  const holdProfile = schedule && profileFor ? await stableHoldInputs(inputs, profileFor, signal) : undefined;
   const held = holdProfile !== undefined ? schedule : undefined;
   const colorFilter = (imageFormat === "jpeg" && !respectJpegOrientation ? "scale=out_range=tv"
     : "format=gbrap,premultiply=inplace=1:planes=7") + ",format=" + pixelFormat;
@@ -515,9 +536,10 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
             const frameBytes = respectJpegOrientation
               ? await orientedJpeg(bytes, orientation, width, height, normalize.signal) : bytes;
             if (stopped) return;
-            if (held) {
-              const profile = await stableHoldPng(bytes.length, async (offset, length) => bytes.subarray(offset, offset + length));
-              if (profile !== holdProfile) throw new Error("PNG layout changed during stitch");
+            if (held && profileFor) {
+              const profile = await profileFor(bytes.length, async (offset, length) => bytes.subarray(offset, offset + length));
+              if (profile !== holdProfile) throw new Error(imageFormat === "png"
+                ? "PNG layout changed during stitch" : "WebP layout changed during stitch");
             }
             const copies = held ? (index === inputs.length - 1 ? 2 : 1) : holdFrames;
             for (let frame = 0; frame < copies; frame++) {

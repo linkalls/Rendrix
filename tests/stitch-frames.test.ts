@@ -881,3 +881,28 @@ test.skipIf(!ffmpegAvailable)("stitch CLI accepts a WebP matte from the manifest
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 20_000);
+
+test.skipIf(!ffmpegAvailable)("lossless WebP holds match dense frames with and without a matte", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-webp-held-"));
+  try {
+    const webps: string[] = [];
+    for (const [name, color] of [["red", "red@0.5"], ["blue", "blue@0.75"], ["opaque", "green"]] as const) {
+      const png = join(dir, name + ".png"), webp = join(dir, name + ".webp");
+      makeFrame(png, color, undefined, true);
+      command(ffmpeg, "-v", "error", "-i", png, "-c:v", "libwebp", "-lossless", "1", "-threads", "1", webp);
+      expect((await readFile(webp)).toString("ascii", 12, 16)).toBe("VP8L");
+      webps.push(webp);
+    }
+    const [red, blue, opaque] = webps as [string, string, string];
+    for (const [name, second, matte] of [["transparent", blue, undefined], ["matte", blue, "#ffe000"],
+      ["mixed", opaque, "#ffe000"]] as const) {
+      const sparse = join(dir, name + "-held.mp4"), dense = join(dir, name + "-dense.mp4");
+      const a = { ...size, imageFormat: "webp" as const, backgroundColor: matte };
+      await stitchFramesToVideo({ ...a, frames: [{ path: red, holdFrames: 15 }, { path: second, holdFrames: 8 }], outputLocation: sparse });
+      await stitchFramesToVideo({ ...a, frames: [...Array(15).fill(red), ...Array(8).fill(second)], outputLocation: dense });
+      const decoded = readVideo(sparse), baseline = readVideo(dense);
+      expect(decoded.length).toBe(23 * frameBytes);
+      expect(decoded.equals(baseline)).toBe(true);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}, 25_000);
