@@ -177,6 +177,10 @@ enum Orientation {
     CounterClockwise,
     HalfTurn,
     Clockwise,
+    HorizontalFlip,
+    VerticalFlip,
+    CounterClockwiseFlip,
+    ClockwiseFlip,
 }
 
 impl Orientation {
@@ -214,6 +218,10 @@ impl Orientation {
                     [0, -65536, 0, 65536, 0, 0, 0, 0, 1073741824] => Self::CounterClockwise,
                     [-65536, 0, 0, 0, -65536, 0, 0, 0, 1073741824] => Self::HalfTurn,
                     [0, 65536, 0, -65536, 0, 0, 0, 0, 1073741824] => Self::Clockwise,
+                    [-65536, 0, 0, 0, 65536, 0, 0, 0, 1073741824] => Self::HorizontalFlip,
+                    [65536, 0, 0, 0, -65536, 0, 0, 0, 1073741824] => Self::VerticalFlip,
+                    [0, 65536, 0, 65536, 0, 0, 0, 0, 1073741824] => Self::CounterClockwiseFlip,
+                    [0, -65536, 0, -65536, 0, 0, 0, 0, 1073741824] => Self::ClockwiseFlip,
                     _ => {
                         anyhow::bail!("Unsupported video display matrix; normalize the clip first")
                     }
@@ -225,7 +233,10 @@ impl Orientation {
 
     fn dimensions(self, width: u32, height: u32) -> (u32, u32) {
         match self {
-            Self::CounterClockwise | Self::Clockwise => (height, width),
+            Self::CounterClockwise
+            | Self::Clockwise
+            | Self::CounterClockwiseFlip
+            | Self::ClockwiseFlip => (height, width),
             _ => (width, height),
         }
     }
@@ -236,6 +247,10 @@ impl Orientation {
             Self::CounterClockwise => Some("transpose=cclock"),
             Self::HalfTurn => Some("hflip,vflip"),
             Self::Clockwise => Some("transpose=clock"),
+            Self::HorizontalFlip => Some("hflip"),
+            Self::VerticalFlip => Some("vflip"),
+            Self::CounterClockwiseFlip => Some("transpose=cclock_flip"),
+            Self::ClockwiseFlip => Some("transpose=clock_flip"),
         }
     }
 }
