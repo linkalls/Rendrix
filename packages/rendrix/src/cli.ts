@@ -19,6 +19,7 @@ import { withMp4Review, withPreviewServer } from "./player";
 import type { Renderer, VideoConfig } from "./index";
 import { propsObject } from "./compositions";
 import { maxCaptionBytes, readCaptionFile } from "./preview-captions";
+import { isExactNtscFps } from "./frame-timebase";
 import { retimeCaptions, writeCutSrt } from "./retime-captions";
 import { writePlainWebVtt } from "./webvtt-text";
 import { retimeChapters } from "./retime-chapters";
@@ -195,8 +196,8 @@ const usages = {
   "set-chapters": setChaptersUsage,
   "extract-chapters": extractChaptersUsage,
   "extract-captions": extractCaptionsUsage,
-  "cut-chapters": "Usage: rendrix cut-chapters CHAPTERS.json --fps N --duration N --frames N|START-END|START-|0-29,120-149",
-  "cut-captions": "Usage: rendrix cut-captions INPUT.srt|INPUT.vtt --fps N --duration N --frames N|START-END|START-|0-29,120-149 [--format srt|vtt|json]",
+  "cut-chapters": "Usage: rendrix cut-chapters CHAPTERS.json --fps N|30000/1001 --duration N --frames N|START-END|START-|0-29,120-149",
+  "cut-captions": "Usage: rendrix cut-captions INPUT.srt|INPUT.vtt --fps N|30000/1001 --duration N --frames N|START-END|START-|0-29,120-149 [--format srt|vtt|json]",
   "silent-parts": silentPartsUsage,
   "doctor": "Usage: rendrix doctor [--engine PATH]",
   "check-compatibility": "Usage: rendrix check-compatibility INPUT [--follow-local [--source-root DIR]] [--env-file PATH] [--asset-map PATH] [--public-dir PATH]",
@@ -490,9 +491,12 @@ async function cutTimelineCli(kind: "cut-captions" | "cut-chapters", args: strin
     if (seen.has(token.name)) throw new Error("Pass --" + token.name + " only once");
     seen.add(token.name);
   }
-  if (!/^\d+$/u.test(values.fps) || !/^\d+$/u.test(values.duration)) throw new Error("--fps and --duration must be positive integers");
+  const fps = isExactNtscFps(values.fps) ? values.fps : /^\d+$/u.test(values.fps) ? Number(values.fps) : undefined;
+  if (fps === undefined || !/^\d+$/u.test(values.duration)) {
+    throw new Error("--fps requires a positive integer or exact NTSC rate; --duration must be a positive integer");
+  }
   const selection = videoRangeSelection({ frames: values.frames });
-  const options = { ...selection, fps: Number(values.fps), durationInFrames: Number(values.duration) };
+  const options = { ...selection, fps, durationInFrames: Number(values.duration) };
   const input = positionals[0]!;
   if (kind === "cut-chapters") {
     if (values.format !== undefined) throw new Error("cut-chapters always writes JSON; omit --format");

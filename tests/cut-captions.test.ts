@@ -32,6 +32,25 @@ test("cut-captions clips and rebases UTF-8 text across an omitted interval", () 
   });
 }));
 
+test("cut-captions keeps exact NTSC boundaries and reports the frame-rate fraction", () => workspace(async dir => {
+  const input = join(dir, "source.srt");
+  await Bun.write(input, "1\n00:00:01,000 --> 00:00:01,001\ncut\n\n2\n00:00:01,001 --> 00:00:01,009\nfirst\n\n3\n00:00:02,001 --> 00:00:02,020\nsecond\n");
+  for (const fps of ["24000/1001", "30000/1001", "60000/1001"] as const) {
+    const numerator = Number(fps.split("/")[0]), secondFrames = numerator / 1000, oneFrameMs = 1001000 / numerator;
+    const args = ["cut-captions", input, "--fps", fps, "--duration", String(3 * secondFrames),
+      "--frames", `${secondFrames}-${secondFrames},${2 * secondFrames}-${2 * secondFrames + 1}`];
+    const expected = [{startMs: 0, endMs: 8, text: "first"},
+      {startMs: Math.round(oneFrameMs), endMs: Math.round(oneFrameMs + 18), text: "second"}];
+    expect(parseSrt(success(run(...args)))).toEqual(expected);
+    expect(JSON.parse(success(run(...args, "--format", "json")))).toMatchObject({ fps: numerator / 1001,
+      frameRate: fps, frames: 3, cues: expected });
+  }
+  for (const invalid of ["29.97", "30000/1", "60/2", "30000/1001,24"]) {
+    expect(run("cut-captions", input, "--fps", invalid, "--duration", "60", "--frames", "30").stderr.toString())
+      .toContain("exact NTSC rate");
+  }
+}));
+
 test("cut-captions rounds only once on the final 29 fps clock and accepts an empty output", () => workspace(async dir => {
   const input=join(dir,"sub.srt");
   await Bun.write(input,"1\n00:00:01,034 --> 00:00:01,044\na\n\n2\n00:00:01,720 --> 00:00:01,755\nb\n");

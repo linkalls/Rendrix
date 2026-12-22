@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
 import { mp4FileStatus, publishStagedMp4, sameFileRevision } from "./publish-mp4";
 import { maxCaptionBytes, readCaptionFile } from "./preview-captions";
-import { retimeCaptions, writeCutSrt, type ExactCaptionFrameRate, type RetimeCaptionsOptions } from "./retime-captions";
+import { localFrameRate } from "./frame-timebase";
+import { retimeCaptions, writeCutSrt, type RetimeCaptionsOptions } from "./retime-captions";
 import { addMp4CaptionTracks, maxCaptionTracks, normalizedCaptions } from "./set-mp4-chapters";
 
 export type RenderCaptionTrack = Readonly<{
@@ -93,7 +94,7 @@ export function readBatchCompositionCaptions(value: unknown, baseDir?: string): 
 }
 
 export async function loadRenderCaptions(options: Request, timeline: RetimeCaptionsOptions,
-  endRounding: "nearest" | "floor" = "nearest", exact?: ExactCaptionFrameRate): Promise<PreparedRenderCaptionTrack[]> {
+  endRounding: "nearest" | "floor" = "nearest"): Promise<PreparedRenderCaptionTrack[]> {
   validateRenderCaptionTrack(options);
   const { captionTrack, captionTracks, signal } = options;
   const tracks = captionTracks ?? (captionTrack === undefined ? [] : [captionTrack]);
@@ -103,8 +104,9 @@ export async function loadRenderCaptions(options: Request, timeline: RetimeCapti
     const file = resolve(track.file);
     const language = track.language;
     const sourceStatus = await stat(file, { bigint: true });
-    const cut = retimeCaptions(await readCaptionFile(file, signal, "Render captions"), timeline, exact);
-    const endMs = cut.frames * 1000 * (exact?.denominator ?? 1) / (exact?.numerator ?? cut.fps);
+    const cut = retimeCaptions(await readCaptionFile(file, signal, "Render captions"), timeline);
+    const rate = localFrameRate(timeline.fps)!; // validated by retimeCaptions
+    const endMs = cut.frames * 1000 * rate.denominator / rate.numerator;
     const end = endRounding === "floor" ? Math.floor(endMs) : Math.round(endMs);
     const withinMovie = endRounding === "floor" ? cut.cues.flatMap(cue =>
       cue.startMs < end ? [{ ...cue, endMs: Math.min(cue.endMs, end) }] : []) : cut.cues;

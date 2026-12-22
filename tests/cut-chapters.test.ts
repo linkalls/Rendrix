@@ -42,6 +42,22 @@ test("cut-chapters inherits the chapter active at a splice point and drops skipp
   }
 }));
 
+test("cut-chapters inherits and rebases titles on an exact NTSC frame clock", () => workspace(async dir => {
+  const input = join(dir, "source.json");
+  const chapters = [chapter(0,"before"), chapter(1000,"not retained"), chapter(1001,"first"),
+    chapter(2001,"second"), chapter(2020,"third")];
+  await Bun.write(input, JSON.stringify(chapters));
+  for (const fps of ["24000/1001", "30000/1001", "60000/1001"] as const) {
+    const numerator = Number(fps.split("/")[0]), f = numerator / 1000, oneFrameMs = 1001000 / numerator;
+    const expected = [chapter(0,"first"), chapter(Math.round(oneFrameMs),"second"),
+      chapter(Math.round(oneFrameMs + 18),"third")];
+    const out = success(run("cut-chapters", input, "--fps", fps, "--duration", String(3*f), "--frames", `${f}-${f},${2*f}-${2*f+1}`));
+    expect(JSON.parse(out)).toEqual(expected);
+    expect(retimeChapters(chapters, {fps, durationInFrames: 3*f,
+      frameRanges: [{startFrame:f,endFrame:f+1}, {startFrame:2*f,endFrame:2*f+2}]})).toEqual(expected);
+  }
+}));
+
 test("chapter cuts round once even on an irregular millisecond clock", () => {
   const options = { fps:29, durationInFrames:90, frameRanges:[{startFrame:28,endFrame:31},{startFrame:57,endFrame:60}] };
   expect(retimeChapters([chapter(0,"first"),chapter(1000,"second"),chapter(2000,"third")],options))
