@@ -308,7 +308,7 @@ or the Remotion flip transition.
 ### Video display dimensions
 
 Local media with a declared non-square pixel aspect ratio is normalized before display,
-including right-angle rotations. `getVideoMetadata` reports those display dimensions.
+including right-angle rotations and horizontal or vertical reflections (with or without a right-angle rotation). `getVideoMetadata` reports those display dimensions. Reflected MP4/MOV inputs no longer need an intermediate transcode; arbitrary-angle and sheared matrices are still rejected.
 Embedded cover images do not count as video tracks; previews and exports
 use the same first moving-picture stream as the metadata probe.
 For a local MPEG-TS clip, `getVideoMetadata` reports the selected video track's

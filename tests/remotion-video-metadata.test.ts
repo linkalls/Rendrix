@@ -219,6 +219,63 @@ registerRoot(() => <Composition id="Oblique" component={() => <OffthreadVideo mu
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
+if (ffmpeg && ffprobe) test("four reflected MP4 display matrices preserve displayed quadrants and duration", async () => {
+  const binary = ffmpeg;
+  const probe = ffprobe;
+  const options = await run([binary, "-hide_banner", "-h", "full"]);
+  // FFmpeg older than 6 cannot write these display-matrix test fixtures.
+  if (!options.includes("-display_hflip") || !options.includes("-display_vflip")) return;
+  const dir = await mkdtemp(join(tmpdir(), "rendrix-reflected-source-"));
+  try {
+    const base = join(dir, "base.mp4");
+    await run([binary, "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x48:r=10:d=0.3",
+      "-vf", "drawbox=x=32:y=0:w=32:h=24:color=blue:t=fill,drawbox=x=0:y=24:w=32:h=24:color=green:t=fill,drawbox=x=32:y=24:w=32:h=24:color=white:t=fill",
+      "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", base]);
+    const entry = join(dir, "entry.jsx");
+    await writeFile(entry, `
+import React from "react";
+import {Composition, OffthreadVideo, registerRoot, staticFile} from "remotion";
+import {getVideoMetadata} from "@remotion/media-utils";
+registerRoot(() => <Composition id="Reflected" width={16} height={16} fps={10} durationInFrames={1}
+  defaultProps={{file:"base.mp4"}}
+  calculateMetadata={async ({props}) => {
+    const {width,height,durationInSeconds} = await getVideoMetadata(staticFile(props.file));
+    return {width,height,durationInFrames: Math.round(durationInSeconds*10)};
+  }}
+  component={({file}) => <OffthreadVideo muted src={staticFile(file)} style={{width:"100%",height:"100%"}}/>}/>);
+`);
+    for (const [angle, axis, width, height] of [
+      [0, "h", 64, 48], [0, "v", 64, 48], [90, "h", 48, 64], [90, "v", 48, 64],
+    ] as const) {
+      const name = `reflected-${angle}-${axis}.mp4`;
+      const source = join(dir, name);
+      await run([binary, "-v", "error", "-display_rotation:v:0", String(angle), `-display_${axis}flip:v:0`,
+        "-i", base, "-map", "0:v:0", "-c:v", "copy", source]);
+      expect(await probeLocalVideoMetadata(source, dir)).toEqual({ width, height, aspectRatio: width / height, durationInSeconds: 0.3 });
+      if (!process.env.RENDRIX_ENGINE) continue;
+      const out = join(dir, name + ".out.mp4"), raw = join(dir, name + ".rgba");
+      await run([process.execPath, cli, "render", entry, "--remotion-entry", "--renderer", "cpu",
+        "--public-dir", dir, "--props", JSON.stringify({file: name}), "--out", out, "--raw-frames", raw]);
+      expect(JSON.parse(await run([probe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "stream=width,height,nb_frames,duration", "-of", "json", out])).streams).toEqual([
+        {width, height, nb_frames: "3", duration: "0.300000"},
+      ]);
+      const ref = Bun.spawnSync([binary, "-v", "error", "-i", source, "-frames:v", "1", "-pix_fmt", "rgba",
+        "-threads", "1", "-f", "rawvideo", "pipe:1"]);
+      if (!ref.success) throw new Error(ref.stderr.toString());
+      const rgba = new Uint8Array(await Bun.file(raw).arrayBuffer());
+      expect(rgba.byteLength).toBe(width * height * 4 * 3);
+      const samples = [];
+      for (const y of [height / 4, height * 3 / 4]) for (const x of [width / 4, width * 3 / 4]) {
+        const offset = (y * width + x) * 4;
+        expect([...rgba.subarray(offset, offset + 4)]).toEqual([...ref.stdout.subarray(offset, offset + 4)]);
+        samples.push(rgba.subarray(offset, offset + 4).join(","));
+      }
+      expect(new Set(samples).size).toBe(4);
+    }
+  } finally { await rm(dir, {recursive: true, force: true}); }
+}, 45_000);
+
 if (ffmpeg && ffprobe) test("video display corrects non-square pixels before rotation without changing the frame clock", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rendrix-video-pixel-aspect-"));
   try {

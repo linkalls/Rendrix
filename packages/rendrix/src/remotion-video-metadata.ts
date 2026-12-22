@@ -15,6 +15,10 @@ const matrices = new Map<string, boolean>([
   ["0 -65536 0 65536 0 0 0 0 1073741824", true],
   ["-65536 0 0 0 -65536 0 0 0 1073741824", false],
   ["0 65536 0 -65536 0 0 0 0 1073741824", true],
+  ["-65536 0 0 0 65536 0 0 0 1073741824", false],
+  ["65536 0 0 0 -65536 0 0 0 1073741824", false],
+  ["0 65536 0 65536 0 0 0 0 1073741824", true],
+  ["0 -65536 0 -65536 0 0 0 0 1073741824", true],
 ]);
 
 function swapDisplayDimensions(video: VideoStream): boolean {
