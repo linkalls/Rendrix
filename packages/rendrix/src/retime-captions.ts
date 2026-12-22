@@ -2,6 +2,7 @@ import { normalizeFrameRanges, type FrameSelection } from "./frame-range";
 import type { Subtitle } from "./timeline";
 
 export type RetimeCaptionsOptions = FrameSelection & { fps: number; durationInFrames: number };
+export type ExactCaptionFrameRate = { numerator: number; denominator: number };
 export type RetimedCaptions = {
   fps: number;
   frames: number;
@@ -13,9 +14,12 @@ export type RetimedCaptions = {
 const maxCues = 10_000, maxRanges = 256, maxCueBytes = 1024 * 1024;
 
 /** Clip cues to the same source frame ranges as render(), removing holes on the output clock. */
-export function retimeCaptions(cues: readonly Subtitle[], options: RetimeCaptionsOptions): RetimedCaptions {
+export function retimeCaptions(cues: readonly Subtitle[], options: RetimeCaptionsOptions, exact?: ExactCaptionFrameRate): RetimedCaptions {
   const { fps, durationInFrames } = options;
-  if (!Number.isSafeInteger(fps) || fps < 1 || fps > 240 ||
+  const numerator = exact?.numerator ?? fps, denominator = exact?.denominator ?? 1;
+  if (!Number.isSafeInteger(numerator) || numerator < 1 || numerator > 60_000 ||
+      !Number.isSafeInteger(denominator) || denominator < 1 || denominator > 1001 ||
+      numerator / denominator !== fps || fps < 1 || fps > 240 ||
       !Number.isSafeInteger(durationInFrames) || durationInFrames < 1 || durationInFrames > 0xffffffff) {
     throw new Error("Caption cuts require an integer FPS from 1 to 240 and a positive 32-bit frame duration");
   }
@@ -26,7 +30,7 @@ export function retimeCaptions(cues: readonly Subtitle[], options: RetimeCaption
   for (const cue of cues) {
     if (!cue || typeof cue.text !== "string" || !cue.text.trim() || /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(cue.text) ||
         /\n[ \t]*\n/u.test(cue.text) || !Number.isSafeInteger(cue.startMs) || cue.startMs < 0 ||
-        !Number.isSafeInteger(cue.endMs) || cue.endMs <= cue.startMs || !Number.isSafeInteger(cue.endMs * fps)) {
+        !Number.isSafeInteger(cue.endMs) || cue.endMs <= cue.startMs || !Number.isSafeInteger(cue.endMs * numerator)) {
       throw new Error("Invalid cue text or timing");
     }
     chars += Buffer.byteLength(cue.text);
@@ -36,17 +40,17 @@ export function retimeCaptions(cues: readonly Subtitle[], options: RetimeCaption
   const output: Subtitle[] = [];
   let kept = 0, outputBytes = 0;
   for (const range of ranges) {
-    const sourceStart = range.startFrame * 1000;
-    const sourceEnd = range.endFrame * 1000;
-    const dest = kept * 1000;
+    const sourceStart = range.startFrame * 1000 * denominator;
+    const sourceEnd = range.endFrame * 1000 * denominator;
+    const dest = kept * 1000 * denominator;
     for (const cue of sorted) {
-      const start = cue.startMs * fps, end = cue.endMs * fps;
+      const start = cue.startMs * numerator, end = cue.endMs * numerator;
       if (start >= sourceEnd) break;
       if (end <= sourceStart) continue;
       // Use integer numerator units (one millisecond times fps) through clipping
       // and concatenation, and round only after placing the cue on the new clock.
-      const startMs = Math.round((dest + Math.max(start, sourceStart) - sourceStart) / fps);
-      const endMs = Math.round((dest + Math.min(end, sourceEnd) - sourceStart) / fps);
+      const startMs = Math.round((dest + Math.max(start, sourceStart) - sourceStart) / numerator);
+      const endMs = Math.round((dest + Math.min(end, sourceEnd) - sourceStart) / numerator);
       if (startMs >= endMs) continue;
       outputBytes += Buffer.byteLength(cue.text);
       if (output.length >= maxCues || outputBytes > maxCueBytes) throw new Error("Caption cuts exceed 10,000 cues or 1 MiB of output cue text");

@@ -657,6 +657,8 @@ cannot be combined with a sidecar `captionsFile`.
 
 ## Stitch existing frames
 
+For exact NTSC video, use `fps: "24000/1001"`, `"30000/1001"` or `"60000/1001"` in the manifest or API. Other rates must be integers; decimal approximations are rejected. PNG/WebP holds, AAC, chapters and selectable captions use that same timeline.
+
 If the images already exist, `stitchFramesToVideo` does not rerender the composition:
 
 ```ts

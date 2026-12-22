@@ -12,6 +12,22 @@ import { chapterMetadata, chapterProbeEntries, isMp4ChapterTrack, resolveMp4Chap
 
 export type StitchFrame = string | Readonly<{ path: string; holdFrames: number }>;
 export type StitchChapter = Mp4Chapter;
+type StitchFps = number | "24000/1001" | "30000/1001" | "60000/1001";
+
+function stitchRate(fps: unknown) {
+  if (typeof fps === "number" && Number.isSafeInteger(fps) && fps >= 1 && fps <= 240) {
+    return { numerator: fps, denominator: 1, ffmpeg: String(fps) };
+  }
+  if (fps === "24000/1001" || fps === "30000/1001" || fps === "60000/1001") {
+    return { numerator: Number(fps.split("/")[0]), denominator: 1001, ffmpeg: fps };
+  }
+  throw new Error("Expected integer fps from 1 to 240, or 24000/1001, 30000/1001 or 60000/1001");
+}
+
+export function isStitchFps(value: unknown): value is StitchFps {
+  try { stitchRate(value); return true; } catch { return false; }
+}
+
 type StitchPixelFormat = "yuv420p" | "yuv422p" | "yuv444p";
 
 export function isStitchPixelFormat(value: unknown): value is StitchPixelFormat {
@@ -25,7 +41,8 @@ export type StitchFramesOptions = {
   chapters?: readonly StitchChapter[];
   width: number;
   height: number;
-  fps: number;
+  /** Integer FPS or one of three exact NTSC rates. */
+  fps: StitchFps;
   imageFormat?: "png" | "jpeg" | "webp";
   /** JPEG only: normalize each photo to its displayed EXIF orientation before stitching. */
   respectJpegOrientation?: boolean;
@@ -341,7 +358,7 @@ async function stableHoldInputs(inputs: readonly { path: string }[], profileFor:
 // For substantial holds, let FFmpeg repeat an already-decoded image on the
 // output frame clock. A bounded, balanced expression converts source-image
 // indices into presentation frames without scanning every previous hold.
-function heldFrameFilter(inputs: readonly { holdFrames: number }[], fps: number, frameCount: number) {
+function heldFrameFilter(inputs: readonly { holdFrames: number }[], rate: ReturnType<typeof stitchRate>, frameCount: number) {
   // Avoid a header pass when it is unlikely to pay for itself.
   if (frameCount - inputs.length < Math.max(17, inputs.length)) return undefined;
   const offsets = [{ index: 0, offset: 0 }];
@@ -362,7 +379,7 @@ function heldFrameFilter(inputs: readonly { holdFrames: number }[], fps: number,
   // The last still is sent once more at frameCount so the fps filter knows
   // exactly where its hold ends. Drop that sentinel alone, not later frames:
   // excess decoded images must still fail the normal output-count check.
-  return "settb=1/" + fps + ",setpts='N+" + pts + "',fps=" + fps +
+  return "settb=" + rate.denominator + "/" + rate.numerator + ",setpts='N+" + pts + "',fps=" + rate.ffmpeg +
     ":start_time=0:round=near,select='not(eq(n," + frameCount + "))'";
 }
 
@@ -411,14 +428,14 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   for (const key of Object.keys(options)) {
     if (!keys.has(key)) throw new Error(`Unsupported native stitchFramesToVideo option: ${key}`);
   }
-  const { frames, width, height, fps, imageFormat = "png", codec = "h264", pixelFormat = "yuv420p", backgroundColor,
+  const { frames, width, height, fps: requestedFps, imageFormat = "png", codec = "h264", pixelFormat = "yuv420p", backgroundColor,
     audioWav, outputLocation, respectJpegOrientation = false, force = false, crf = 18, timeoutMs = 120_000, cancelSignal } = options;
   const { inputs, frameCount } = resolveStitchFrames(frames);
   const chapters = resolveStitchChapters(options.chapters, frameCount);
-  if (![width, height].every(n => Number.isSafeInteger(n) && n > 0 && n <= 8192) ||
-    !Number.isSafeInteger(fps) || fps < 1 || fps > 240) {
-    throw new Error("Expected positive integer dimensions up to 8192 and integer fps from 1 to 240");
+  if (![width, height].every(n => Number.isSafeInteger(n) && n > 0 && n <= 8192)) {
+    throw new Error("Expected positive integer dimensions up to 8192");
   }
+  const rate = stitchRate(requestedFps), fps = rate.numerator / rate.denominator;
   if ((imageFormat !== "png" && imageFormat !== "jpeg" && imageFormat !== "webp") ||
     codec !== "h264" || !isStitchPixelFormat(pixelFormat))
     throw new Error("Stitching supports PNG, JPEG or static WebP input and opaque H.264 yuv420p, yuv422p or yuv444p output");
@@ -449,14 +466,14 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   if (audioWav !== undefined && (!isPath(audioWav) || extname(audioWav).toLowerCase() !== ".wav"))
     throw new Error("audioWav requires a local .wav path");
   const soundtrack = audioWav === undefined ? undefined : resolve(audioWav);
-  const audioSamples = Math.round(frameCount * audioHz / fps);
+  const audioSamples = Math.round(frameCount * audioHz * rate.denominator / rate.numerator);
   const prior = out === null ? null : await mp4FileStatus(out);
   if (prior && !force) throw new Error("Output already exists");
   if (prior && !prior.isFile()) throw new Error("Output must be a regular file");
   // Clip to a whole millisecond inside the movie so MOV text cannot extend it.
   const captions = await loadRenderCaptions({ out: out ?? "buffer.mp4",
     captionTrack: options.captionTrack, captionTracks: options.captionTracks, signal },
-    { fps, durationInFrames: frameCount }, "floor");
+    { fps, durationInFrames: frameCount }, "floor", rate.denominator === 1 ? undefined : rate);
   for (const { sourceStatus } of captions) {
     if (prior?.dev === sourceStatus.dev && prior.ino === sourceStatus.ino) {
       throw new Error("Stitched output must differ from the captions file");
@@ -473,7 +490,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     }
   };
   const profileFor = imageFormat === "png" ? stableHoldPng : imageFormat === "webp" ? stableHoldWebp : undefined;
-  const schedule = profileFor ? heldFrameFilter(inputs, fps, frameCount) : undefined;
+  const schedule = profileFor ? heldFrameFilter(inputs, rate, frameCount) : undefined;
   const holdProfile = schedule && profileFor ? await stableHoldInputs(inputs, profileFor, signal) : undefined;
   const held = holdProfile !== undefined ? schedule : undefined;
   const colorFilter = (imageFormat === "jpeg" && !respectJpegOrientation ? "scale=out_range=tv"
@@ -482,7 +499,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   // after expanding any sparse holds onto the output frame clock.
   const matte = backgroundColor === undefined || backgroundColor === "#000000" ? undefined
     : `[0:v]${held ? held + "," : ""}format=rgba[stills];` +
-      `color=c=0x${backgroundColor.slice(1)}:s=${width}x${height}:r=${fps},format=rgba[matte];` +
+      `color=c=0x${backgroundColor.slice(1)}:s=${width}x${height}:r=${rate.ffmpeg},format=rgba[matte];` +
       `[matte][stills]overlay=shortest=1:format=rgb:alpha=straight,format=${pixelFormat}[video]`;
   const parent = out === null ? tmpdir() : dirname(out);
   if (out !== null) await mkdir(parent, { recursive: true });
@@ -493,14 +510,14 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
   try {
     signal?.throwIfAborted();
     const chapterFile = chapters.length ? join(dir, "chapters.ffmeta") : undefined;
-    if (chapterFile) await writeFile(chapterFile, chapterMetadata(chapters, fps, frameCount), { flag: "wx", signal });
+    if (chapterFile) await writeFile(chapterFile, chapterMetadata(chapters, rate.numerator, frameCount, rate.denominator), { flag: "wx", signal });
     signal?.throwIfAborted();
     await verifySoundtrackRevision();
     signal?.throwIfAborted();
     const encoder = spawnMedia(process.env.RENDRIX_FFMPEG || "ffmpeg", [
       "-hide_banner", "-v", "error", "-xerror", "-err_detect", "explode", "-protocol_whitelist", "pipe",
       "-f", "image2pipe", "-c:v", respectJpegOrientation ? "png" : inputCodec,
-      "-framerate", String(fps), "-noautorotate", "-i", "pipe:0",
+      "-framerate", rate.ffmpeg, "-noautorotate", "-i", "pipe:0",
       ...(soundtrack === undefined ? [] : ["-protocol_whitelist", "file", "-f", "wav", "-i", soundtrack]),
       ...(chapterFile === undefined ? [] : ["-protocol_whitelist", "file", "-f", "ffmetadata", "-i", chapterFile,
         "-map_chapters", soundtrack === undefined ? "1" : "2"]),
@@ -580,7 +597,7 @@ export async function stitchFramesToVideo(options: StitchFramesOptions): Promise
     const video = streams[0];
     if (streams.length !== (soundtrack === undefined ? 1 : 2) || video?.codec_type !== "video" || video.codec_name !== "h264" ||
       video.pix_fmt !== pixelFormat || video.width !== width || video.height !== height ||
-      Number(video.nb_read_frames) !== frameCount || video.avg_frame_rate !== `${fps}/1` ||
+      Number(video.nb_read_frames) !== frameCount || video.avg_frame_rate !== `${rate.numerator}/${rate.denominator}` ||
       !(Math.abs(Number(video.duration) - frameCount / fps) < 0.001)) {
       throw new Error("Stitched MP4 does not match the requested frame count, timeline or dimensions");
     }
